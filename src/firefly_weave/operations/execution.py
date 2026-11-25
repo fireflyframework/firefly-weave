@@ -26,6 +26,7 @@ from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from functools import partial, wraps
 
+from firefly_weave.compiler.work import abandoned
 from firefly_weave.definitions.models import CatalogError
 
 WORK_SLOTS = 2
@@ -384,6 +385,9 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
         future: Future[Result] = Future()
         startup = threading.Lock()
         context = copy_context()
+        # The thread asks this between the parts of its work, so it ends soon after its waiter left (compiler/work.py).
+        left = threading.Event()
+        context.run(abandoned.set, left.is_set)
         accepted = False
 
         def run() -> None:
@@ -414,7 +418,10 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
                 future.cancel()
                 leave()
                 raise
-        return await asyncio.wrap_future(future)
+        try:
+            return await asyncio.wrap_future(future)
+        finally:
+            left.set()
     finally:
         if inherited is None:
             lease.close()

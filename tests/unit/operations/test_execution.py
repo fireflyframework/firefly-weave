@@ -613,3 +613,61 @@ async def test_a_held_place_is_taken_on_entry_and_given_back_after_its_last_thre
         await asyncio.gather(task, return_exceptions=True)
     assert await eventually(lambda: hold("one")) == "held"
     assert reservation.slots._value == 2
+
+
+@pytest.mark.parametrize("ending", ["its caller is cancelled", "its event loop ends"])
+def test_a_cancelled_call_ends_and_returns_its_slot(ending):
+    """The thread learns that its result has nobody left to go to, however the wait ended."""
+    from firefly_weave.compiler.work import ExecutionAbandoned, abandoned, stop_if_abandoned
+    from firefly_weave.operations.execution import ReservedSlots
+
+    reservation, entered, finished, ends = ReservedSlots(1), threading.Event(), threading.Event(), []
+
+    def computes():
+        stop_if_abandoned()
+        entered.set()
+        try:
+            # It gives up by itself so that the test can't leave a thread behind.
+            while not finished.wait(0.001):
+                stop_if_abandoned()
+        except ExecutionAbandoned:
+            ends.append("abandoned")
+            raise
+
+    async def call():
+        async with reservation.execution():
+            await execute_pure(computes)
+
+    async def left():
+        task = asyncio.create_task(call())
+        assert await asyncio.to_thread(entered.wait, 5)
+        if ending == "its caller is cancelled":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    try:
+        asyncio.run(left())
+        assert reservation.slots.acquire(timeout=5)
+        assert ends == ["abandoned"]
+        # The flag is the thread's own: nothing around the call may ask it.
+        assert abandoned.get() is None
+    finally:
+        finished.set()
+
+
+async def test_a_call_somebody_waits_for_is_not_abandoned():
+    """Neither another call that was left, nor one that ended, ends the next one."""
+    from firefly_weave.compiler.work import abandoned
+
+    held = Held()
+    task = asyncio.create_task(execute_pure(held))
+    try:
+        await held.started()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        for _ in range(2):
+            asked = await execute_pure(lambda: abandoned.get()(), control=True)
+            assert asked is False
+    finally:
+        held.release.set()
