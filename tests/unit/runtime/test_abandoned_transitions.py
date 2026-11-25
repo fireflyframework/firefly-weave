@@ -39,7 +39,7 @@ from firefly_weave.operations.debug.models import DebugCommand
 from firefly_weave.operations.debug.simulator import Simulator
 from firefly_weave.operations.execution import ReservedSlots
 from firefly_weave.runtime import kernel, record_repair
-from firefly_weave.runtime.models import RuntimeEvent
+from firefly_weave.runtime.models import RunState, RuntimeEvent, TransactionRecord
 
 NOW = datetime(2026, 11, 25, tzinfo=UTC)
 DATA = {"ref": "/input/data"}
@@ -321,3 +321,54 @@ async def test_a_record_repair_that_was_left_ends(under_way, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert await asyncio.to_thread(reservation.slots.acquire, True, 10)
+
+
+def holding(**records):
+    """A suspended run with these transactions."""
+    state = RunState(input=None, status="suspended")
+    state.transactions.update({key: TransactionRecord(status=status, opened_at=NOW) for key, status in records.items()})
+    return state
+
+
+def sent(event_type, /, **data):
+    return RuntimeEvent(id=uuid4(), type=event_type, timestamp=NOW, sequence=1, data=data)
+
+
+@pytest.mark.parametrize(
+    ("event", "settled", "unsettled"),
+    [
+        (sent("cancelled"), True, False),
+        (sent("timed_out"), True, False),
+        (sent("cancelled", skip_undo=True), True, True),
+        (sent("incident_resolved", kind="terminate"), True, False),
+        (sent("incident_resolved", kind="retry_safe"), False, False),
+        (sent("incident_resolved", kind="accept_reconciled_result"), False, False),
+        (sent("resumed"), False, False),
+        (sent("signal_received", skip_undo=True, kind="terminate"), False, False),
+        (sent("wait_elapsed"), False, False),
+    ],
+)
+def test_ends_now(event, settled, unsettled):
+    """A cancel that has something to undo, and Force end of a transaction in doubt, compute the run's next steps."""
+    assert kernel.ends_now(holding(), event) is settled
+    assert kernel.ends_now(holding(move="compensated"), event) is settled
+    for status in ("open", "compensating", "in_doubt"):
+        assert kernel.ends_now(holding(move=status), event) is unsettled
+
+
+@pytest.mark.parametrize("over", [True, False])
+async def test_a_request_whose_time_is_over_can_still_end_the_run(over, monkeypatch):
+    from firefly_weave.definitions.models import CatalogError
+    from firefly_weave.operations import execution
+
+    if over:
+        monkeypatch.setattr(execution, "REQUEST_PURE_SECONDS", 0)
+    monkeypatch.setattr(kernel, "transition", lambda state, event, artifact: event.type)
+    async with execution.request_execution():
+        assert await kernel.transition_async(holding(), sent("cancelled"), None) == "cancelled"
+        if over:
+            with pytest.raises(CatalogError) as refused:
+                await kernel.transition_async(holding(), sent("resumed"), None)
+            assert (refused.value.status, refused.value.retry_after) == (429, 30)
+        else:
+            assert await kernel.transition_async(holding(), sent("resumed"), None) == "resumed"

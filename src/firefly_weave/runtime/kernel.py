@@ -607,11 +607,23 @@ def transition(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact 
     return cursor.result
 
 
+def ends_now(state: RunState, event: RuntimeEvent) -> bool:
+    """Whether the event ends the run without computing another step of it, so a request may always send it."""
+    if event.type == "cancelled" and event.data.get("skip_undo") is True:
+        return True
+    stops = event.type in {"cancelled", "timed_out"} or (
+        event.type == "incident_resolved" and event.data.get("kind") == "terminate"
+    )
+    return stops and not unsettled(state)
+
+
 async def transition_async(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact | None) -> Transition:
     from firefly_weave.operations.execution import execute_pure
 
     return await execute_pure(
-        lambda: transition(state, event, artifact), control=event.type in {"cancelled", "timed_out"}
+        lambda: transition(state, event, artifact),
+        control=event.type in {"cancelled", "timed_out"},
+        limited=not ends_now(state, event),
     )
 
 
