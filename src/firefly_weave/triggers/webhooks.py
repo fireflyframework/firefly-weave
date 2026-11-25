@@ -29,7 +29,10 @@ def denied() -> CatalogError:
     return CatalogError(401, "WV-WEBHOOK-AUTH", "Webhook authentication failed")
 
 
-def authenticate(secret: bytes, raw_body: bytes, headers: dict[str, str], *, tolerance: int) -> str:
+def authenticate(
+    secret: bytes, raw_body: bytes, headers: dict[str, str], *, tolerance: int, max_body: int = 1048576
+) -> str:
+    """The event of a signed body. The body is read after its signature and its size are checked."""
     stamp = headers.get("x-weave-timestamp", "")
     header_event = headers.get("x-weave-event-id")
     signature = headers.get("x-weave-signature", "")
@@ -40,6 +43,8 @@ def authenticate(secret: bytes, raw_body: bytes, headers: dict[str, str], *, tol
     expected = hmac.new(secret, stamp.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature, expected):
         raise denied()
+    if len(raw_body) > max_body:
+        raise CatalogError(413, "WV-WEBHOOK-SIZE", "Webhook body exceeds limit")
     try:
         envelope = parse_value(raw_body, format="json")
     except (ValueError, UnicodeError, RecursionError):
