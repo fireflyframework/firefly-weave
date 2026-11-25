@@ -415,7 +415,7 @@ async def test_effects_registered_before_the_error_are_dropped():
     assert tx.session.info["weave_runtime_candidate"] is None
 
 
-@pytest.mark.parametrize("kind", ["deadline", "cancel", "expired", "retry", "dispatch", "event_start"])
+@pytest.mark.parametrize("kind", ["deadline", "cancel", "expired", "retry", "dispatch", "event_start", "schedule"])
 def test_every_kind_of_work_has_its_own_metric_label(kind):
     assert COUNTERS["recovery_failure"] == "weave.recovery_failures"
     assert attributes(f"recovery.{kind}", "failed")["operation"] == f"recovery.{kind}"

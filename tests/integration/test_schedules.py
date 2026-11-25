@@ -17,6 +17,7 @@
 """Recurring starts and duration waits on real, scoped PostgreSQL."""
 
 import asyncio
+import threading
 from uuid import UUID
 
 import pytest
@@ -397,6 +398,163 @@ async def test_post_admission_database_clock_rejects_stale_start(services, acces
             )
     async with access_db[1]() as session:
         assert await session.scalar(text("SELECT count(*) FROM runs")) == 0
+
+
+@pytest.fixture
+async def three_due(worker_setup, services, access_db, monkeypatch):
+    """Three due schedules of one environment, by the name of their workflow, on a clock that stays in their minute."""
+    from datetime import timedelta
+
+    from transaction_platform import build, workflow
+
+    from firefly_weave.access.scheduler import _CATALOG_AUTHORITY, _SchedulerScope
+    from firefly_weave.runtime.repository import RuntimeRepository
+    from firefly_weave.triggers.scheduler import Scheduler
+    from firefly_weave.triggers.schedules import ScheduleRequest, ScheduleService
+
+    built = await build(worker_setup, services, access_db, monkeypatch)
+    graph = services(access_db[0])
+    scheduler, schedules = graph.resolve(Scheduler), graph.resolve(ScheduleService)
+    built.clock = 0.0
+    scheduler.failures.clock = lambda: built.clock
+    [row] = await built.query("SELECT date_trunc('minute',clock_timestamp()) AS minute")
+    minute = row["minute"]
+
+    async def now(self):
+        return minute + timedelta(seconds=5)
+
+    monkeypatch.setattr(RuntimeRepository, "now", now)
+    built.schedules = {}
+    for name in ("first", "bad", "last"):
+        copies = [{"id": f"copy{index}", "kind": "transform", "value": {"ref": "/input"}} for index in range(40)]
+        document = workflow(name, copies if name == "bad" else [{"id": "w", "kind": "wait", "durationSeconds": 60}])
+        document["spec"]["inputSchema"] = {}
+        activation = await built.publish(document)
+        async with UnitOfWork(access_db[0]).open(built.scope) as tx:
+            saved = await schedules.save(
+                tx,
+                ScheduleRequest(
+                    cron="* * * * *",
+                    activation_id=activation.id,
+                    input={"name": name, "text": "x" * 10_000},
+                ),
+                None,
+                actor=built.actor,
+                context=AuditContext(),
+            )
+        built.schedules[name] = saved.id
+    await built.execute("UPDATE schedules SET next_due_at=:minute", minute=minute)
+
+    async def tick() -> int:
+        return await scheduler._scan_scheduled(_SchedulerScope(built.scope, _CATALOG_AUTHORITY), 10)
+
+    async def started() -> dict[str, int]:
+        rows = await built.query("SELECT schedule_id,count(*) AS n FROM schedule_occurrences GROUP BY schedule_id")
+        return {name: sum(row["n"] for row in rows if row["schedule_id"] == id) for name, id in built.schedules.items()}
+
+    async def status(name: str) -> tuple[str, str | None]:
+        [row] = await built.query("SELECT status,blocked_reason FROM schedules WHERE id=:id", id=built.schedules[name])
+        return row["status"], row["blocked_reason"]
+
+    built.tick, built.started, built.status = tick, started, status
+    return built
+
+
+@pytest.fixture
+def recovery_log(caplog):
+    caplog.set_level("WARNING", logger="firefly_weave.runtime.run_failures")
+    return lambda: [
+        record.getMessage() for record in caplog.records if record.name == "firefly_weave.runtime.run_failures"
+    ]
+
+
+async def test_a_schedule_too_large_to_start_is_blocked_and_the_others_fire(three_due, monkeypatch, recovery_log):
+    from firefly_weave.runtime import capacity, kernel
+
+    for module in (capacity, kernel):
+        monkeypatch.setattr(module, "STATE_BYTES", 256 * 1024)
+    assert await three_due.tick() == 2
+    assert await three_due.started() == {"first": 1, "bad": 0, "last": 1}
+    assert await three_due.status("bad") == ("blocked", "WV-SCHEDULE-READINESS")
+    assert await three_due.status("first") == await three_due.status("last") == ("enabled", None)
+    assert await three_due.query("SELECT 1 FROM runtime_capacity_blocks WHERE active") == []
+    assert recovery_log() == []
+    assert await three_due.tick() == 0
+
+
+@pytest.mark.parametrize("refusal", ["raises", "WQ001"])
+async def test_a_schedule_that_raises_is_put_off_and_the_others_fire(three_due, monkeypatch, recovery_log, refusal):
+    from firefly_weave.runtime.repository import RuntimeRepository
+
+    persist = RuntimeRepository.persist
+    failing = [True]
+
+    async def fails(self, view, *args, **kwargs):
+        await persist(self, view, *args, **kwargs)
+        if failing and view.state.input["name"] == "bad":
+            if refusal == "raises":
+                raise KeyError("secret-value")
+            await self.tx.session.execute(
+                text(f"DO $$ BEGIN RAISE EXCEPTION USING ERRCODE='{refusal}',MESSAGE='secret-value'; END $$")
+            )
+
+    monkeypatch.setattr(RuntimeRepository, "persist", fails)
+    assert await three_due.tick() == 2
+    assert await three_due.started() == {"first": 1, "bad": 0, "last": 1}
+    assert await three_due.status("bad") == ("enabled", None)
+    [line] = recovery_log()
+    how = "was refused for now" if refusal == "WQ001" else "failed"
+    bad = three_due.schedules["bad"]
+    assert line.startswith(
+        f"Recovery {how}: schedule of schedule {bad} in environment {three_due.scope.environment_id} ("
+    )
+    assert "secret-value" not in line
+    # It is left out until its wait ends; its occurrence then starts as long as its minute lasts.
+    failing.clear()
+    three_due.clock += 4
+    assert await three_due.tick() == 0
+    three_due.clock += 1
+    assert await three_due.tick() == 1
+    assert await three_due.started() == {"first": 1, "bad": 1, "last": 1}
+
+
+async def test_a_schedule_whose_first_event_was_cut_lets_the_others_fire_at_the_next_tick(
+    three_due, monkeypatch, recovery_log
+):
+    from firefly_weave.operations import execution
+    from firefly_weave.runtime import kernel
+
+    original, loop, left, heavy = kernel.transition, asyncio.get_running_loop(), threading.Event(), [True]
+
+    def transition(state, event, artifact):
+        if heavy and state.input["name"] == "bad":
+            # The tick's bound runs out while this computes.
+            bound = execution._bound.get()
+            loop.call_soon_threadsafe(bound.reschedule, loop.time())
+            left.wait(30)
+        return original(state, event, artifact)
+
+    monkeypatch.setattr(kernel, "transition", transition)
+
+    async def tick() -> int:
+        left.clear()
+        try:
+            async with execution.bounded(60):
+                return await three_due.tick()
+        finally:
+            left.set()
+
+    with pytest.raises(TimeoutError):
+        await tick()
+    assert await three_due.started() == {"first": 0, "bad": 0, "last": 0}
+    assert await tick() == 2
+    assert await three_due.started() == {"first": 1, "bad": 0, "last": 1}
+    [line] = recovery_log()
+    assert line.startswith(f"Recovery was cut: schedule of schedule {three_due.schedules['bad']} in environment ")
+    heavy.clear()
+    three_due.clock += 5
+    assert await tick() == 1
+    assert await three_due.started() == {"first": 1, "bad": 1, "last": 1}
 
 
 async def test_noisy_multi_environment_tenant_cannot_monopolize_or_block_recovery(
