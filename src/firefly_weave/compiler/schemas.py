@@ -843,11 +843,12 @@ class _Budget:
         return budget
 
     def charge(self, work: int = 1) -> None:
-        self._count(work)
+        self.count(work)
         if self.checks is not None:
             self.checks.charge(work=work)
 
-    def _count(self, work: int) -> None:
+    def count(self, work: int) -> None:
+        """Count work that is part of this check and that a total has already, or that isn't done again."""
         self.work += work
         if self.work > self.limits.max_validation_work:
             raise ValueLimit("RESOURCE_LIMIT")
@@ -858,7 +859,7 @@ class _Budget:
 
     def follow(self, walk: LiteralWalk) -> None:
         """Count a walk that was made before: its work and time are part of this check too, as far as they are new."""
-        self._count(walk.work - sum(walk.patterns.get(pattern, 0) for pattern in self.patterns))
+        self.count(walk.work - sum(walk.patterns.get(pattern, 0) for pattern in self.patterns))
         known = [walk.answers[search] for search in self.answers if search in walk.answers]
         if len(known) < len(walk.answers):
             self.time.charge(

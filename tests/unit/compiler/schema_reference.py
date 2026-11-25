@@ -19,6 +19,7 @@
 The tests compare what a call shares between its schemas with this.
 """
 
+from collections.abc import Iterator
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator
@@ -26,6 +27,7 @@ from jsonschema.exceptions import SchemaError
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
+from firefly_weave.compiler.admission import contains_literal
 from firefly_weave.compiler.schema_profile import DIALECT, SUPPORTED_FORMATS, SUPPORTED_KEYWORDS, SchemaLimits
 from firefly_weave.compiler.schemas import (
     _Budget,
@@ -289,3 +291,57 @@ def literals(self) -> None:
 
     for name, root in self.documents.items():
         walk([(root, name)])
+
+
+def expression_shape(expression: JsonObject) -> JsonValue:
+    if "literal" in expression:
+        return expression["literal"]
+    if isinstance(expression.get("object"), dict):
+        return {
+            k: expression_shape(v) if isinstance(v, dict) else None
+            for k, v in cast(JsonObject, expression["object"]).items()
+        }
+    if isinstance(expression.get("array"), list):
+        return [
+            expression_shape(v) if isinstance(v, dict) else None for v in cast(list[JsonValue], expression["array"])
+        ]
+    return None
+
+
+def check_binding(policy: Classification, schema: JsonObject, expression: JsonObject) -> None:
+    """Check every value that a binding may have, each one made whole."""
+
+    def shapes(value: JsonObject) -> Iterator[JsonValue]:
+        policy.budget.charge()
+        yield expression_shape(value)
+        if "literal" in value:
+            return
+        if isinstance(value.get("object"), dict):
+            fields = cast(JsonObject, value["object"])
+            for key, child in fields.items():
+                if isinstance(child, dict):
+                    for possible in shapes(child):
+                        policy.budget.charge(len(fields))
+                        yield {**cast(JsonObject, expression_shape(value)), key: possible}
+        elif isinstance(value.get("array"), list):
+            items = cast(list[JsonValue], value["array"])
+            for index, child in enumerate(items):
+                if isinstance(child, dict):
+                    for possible in shapes(child):
+                        policy.budget.charge(len(items))
+                        candidate = cast(list[JsonValue], expression_shape(value))
+                        candidate[index] = possible
+                        yield candidate
+        elif isinstance(value.get("op"), dict):
+            arguments = cast(JsonObject, value["op"]).get("args")
+            if isinstance(arguments, list):
+                for argument in arguments:
+                    if isinstance(argument, dict):
+                        yield from shapes(argument)
+            elif contains_literal(value):
+                raise _Failure("INVALID_INSTANCE")
+        elif contains_literal(value):
+            raise _Failure("INVALID_INSTANCE")
+
+    for possible in shapes(expression):
+        policy.check(schema, possible)

@@ -24,25 +24,9 @@ from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Failure, check_total, pattern_total, shared_checks
+from firefly_weave.compiler.schemas import _Budget, _Failure, check_total, pattern_total, shared_checks
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
-
-
-def expression_shape(expression: JsonObject) -> JsonValue:
-    if "literal" in expression:
-        return expression["literal"]
-    if isinstance(expression.get("object"), dict):
-        return {
-            k: expression_shape(v) if isinstance(v, dict) else None
-            for k, v in cast(JsonObject, expression["object"]).items()
-        }
-    if isinstance(expression.get("array"), list):
-        return [
-            expression_shape(v) if isinstance(v, dict) else None for v in cast(list[JsonValue], expression["array"])
-        ]
-    # Every expression produces a present value; unknown nested structure is checked at runtime.
-    return None
 
 
 def contains_literal(value: JsonValue) -> bool:
@@ -51,44 +35,83 @@ def contains_literal(value: JsonValue) -> bool:
     return isinstance(value, list) and any(contains_literal(v) for v in value)
 
 
-def admit_binding(schema: JsonObject, expression: JsonObject, bundle: dict[str, JsonObject]) -> None:
-    policy = Classification(schema, bundle, SchemaLimits())
+class _Shapes:
+    """The values that a binding may have, as far as it shows them; they share the parts they have in common."""
 
-    def shapes(value: JsonObject) -> Iterator[JsonValue]:
-        policy.budget.charge()
-        yield expression_shape(value)
-        if "literal" in value:
+    def __init__(self, budget: _Budget) -> None:
+        self.budget = budget
+        # What each expression is without choosing an operand, by its identity: they all live as long as the binding.
+        self.known: dict[int, JsonValue] = {}
+
+    def whole(self, expression: JsonObject) -> JsonValue:
+        if id(expression) not in self.known:
+            self.known[id(expression)] = self._whole(expression)
+        return self.known[id(expression)]
+
+    def _whole(self, expression: JsonObject) -> JsonValue:
+        if "literal" in expression:
+            return expression["literal"]
+        fields, items = expression.get("object"), expression.get("array")
+        if isinstance(fields, dict):
+            return {key: self.whole(child) if isinstance(child, dict) else None for key, child in fields.items()}
+        if isinstance(items, list):
+            return [self.whole(child) if isinstance(child, dict) else None for child in items]
+        # Every expression produces a present value; unknown nested structure is checked at runtime.
+        return None
+
+    def each(self, expression: JsonObject) -> Iterator[JsonValue]:
+        self.budget.charge()
+        whole = self.whole(expression)
+        yield whole
+        if "literal" in expression:
             return
-        if isinstance(value.get("object"), dict):
-            fields = cast(JsonObject, value["object"])
+        fields, items, operation = expression.get("object"), expression.get("array"), expression.get("op")
+        if isinstance(fields, dict):
+            named = cast(JsonObject, whole)
             for key, child in fields.items():
                 if isinstance(child, dict):
-                    for possible in shapes(child):
-                        policy.budget.charge(len(fields))
-                        yield {**cast(JsonObject, expression_shape(value)), key: possible}
-        elif isinstance(value.get("array"), list):
-            items = cast(list[JsonValue], value["array"])
+                    for possible in self.each(child):
+                        self.budget.charge(len(fields))
+                        yield whole if possible is named[key] else {**named, key: possible}
+        elif isinstance(items, list):
+            listed = cast(list[JsonValue], whole)
             for index, child in enumerate(items):
                 if isinstance(child, dict):
-                    for possible in shapes(child):
-                        policy.budget.charge(len(items))
-                        candidate = cast(list[JsonValue], expression_shape(value))
-                        candidate[index] = possible
-                        yield candidate
-        elif isinstance(value.get("op"), dict):
-            arguments = cast(JsonObject, value["op"]).get("args")
-            if isinstance(arguments, list):
-                # Retain visible alternatives/operands without evaluating unknown references.
-                for argument in arguments:
-                    if isinstance(argument, dict):
-                        yield from shapes(argument)
-            elif contains_literal(value):
-                raise _Failure("INVALID_INSTANCE")
-        elif contains_literal(value):
+                    for possible in self.each(child):
+                        self.budget.charge(len(items))
+                        yield (
+                            whole if possible is listed[index] else [*listed[:index], possible, *listed[index + 1 :]]
+                        )
+        elif isinstance(operation, dict) and isinstance(operation.get("args"), list):
+            # Retain visible alternatives/operands without evaluating unknown references.
+            for argument in cast(list[JsonValue], operation["args"]):
+                if isinstance(argument, dict):
+                    yield from self.each(argument)
+        elif contains_literal(expression):
             raise _Failure("INVALID_INSTANCE")
 
-    for possible in shapes(expression):
-        policy.check(schema, possible)
+
+def admit_binding(
+    schema: JsonObject, expression: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits
+) -> None:
+    check_binding(Classification(schema, bundle, limits), schema, expression)
+
+
+def check_binding(policy: Classification, schema: JsonObject, expression: JsonObject) -> None:
+    """Check every value that a binding may have."""
+    shapes = _Shapes(policy.budget)
+    whole = shapes.whole(expression)
+    # What checking the whole value costs each time that it comes back, which isn't done again.
+    again: int | None = None
+    for possible in shapes.each(expression):
+        if possible is not whole:
+            policy.check(schema, possible)
+        elif again is not None:
+            policy.budget.count(again)
+        else:
+            before, compiled = policy.budget.work, sum(policy.budget.costs.values())
+            policy.check(schema, possible)
+            again = policy.budget.work - before - (sum(policy.budget.costs.values()) - compiled)
 
 
 def admit_authoring(
@@ -105,14 +128,14 @@ def admit_authoring(
     """
     limits = SchemaLimits()
     with pattern_total(limits), shared_checks(), check_total(limits) if total else nullcontext():
-        _admit(document, _Admission(catalog), unresolved_literals=unresolved_literals, incomplete=incomplete)
+        _admit(document, _Admission(catalog, limits), unresolved_literals=unresolved_literals, incomplete=incomplete)
 
 
 class _Admission:
     """A catalog as admission reads it: its schemas with the platform's, and each definition once."""
 
-    def __init__(self, catalog: CatalogSnapshot) -> None:
-        self.catalog = catalog
+    def __init__(self, catalog: CatalogSnapshot, limits: SchemaLimits) -> None:
+        self.catalog, self.limits = catalog, limits
         # Platform schemas resolve here as they do in the analysis; a catalog's own schema under a platform name wins
         # here and is refused by the analysis.
         self.bundle = platform_schema_bundle() | {name: value.value for name, value in catalog.schemas.items()}
@@ -140,7 +163,7 @@ def _admit(
         if not isinstance(value, dict):
             return
         try:
-            Classification(value, bundle, SchemaLimits()).literals()
+            Classification(value, bundle, known.limits).literals()
         except _Failure as error:
             # A declaration-only unresolved reference has no stored operand to classify.
             if error.code == "INVALID_REF" and not any_literals(value):
@@ -155,7 +178,7 @@ def _admit(
                 raise _Failure("INVALID_REF")
             return
         try:
-            admit_binding(target, expression, bundle)
+            admit_binding(target, expression, bundle, known.limits)
         except _Failure as error:
             if error.code == "INVALID_REF" and (not unresolved_literals or not contains_literal(expression)):
                 return
@@ -269,13 +292,13 @@ def _admit_artifact(executable: JsonObject) -> None:
         )
         resources[(resource.kind, resource.reference)] = resource
     catalog = CatalogSnapshot(resources, {})
-    known = _Admission(catalog)
+    known = _Admission(catalog, SchemaLimits())
     bundle = {name: value.value for name, value in catalog.schemas.items()}
     for value in cast(JsonObject, executable["schemas"]).values():
-        Classification(cast(JsonObject, value), bundle, SchemaLimits()).literals()
+        Classification(cast(JsonObject, value), bundle, known.limits).literals()
     for resource in catalog.resources.values():
         if resource.kind == "Schema":
-            Classification(resource.definition.value, bundle, SchemaLimits()).literals()
+            Classification(resource.definition.value, bundle, known.limits).literals()
         elif resource.kind == "Workflow":
             # A called workflow is an interface: its steps were admitted when it was published.
             spec = cast(JsonObject, resource.definition.value["spec"])
@@ -313,4 +336,5 @@ def _admit_artifact(executable: JsonObject) -> None:
                     cast(JsonObject, schemas[cast(str, executable["outputSchema"])]),
                     cast(JsonObject, node["output"]),
                     bundle,
+                    known.limits,
                 )
