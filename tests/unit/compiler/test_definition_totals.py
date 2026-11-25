@@ -205,6 +205,40 @@ class TestWhatAPatternCounts:
         refused(lambda: admitted(table(40), max_compile_schema_work=200_000, max_compile_cpu_seconds=10**9))
 
 
+def nested(depth: int, group: str = "(?:") -> str:
+    return group * depth + "a" + ")" * depth
+
+
+class TestAPatternNestedTooDeep:
+    """Groups nested more than 32 deep aren't compiled where the work of a definition counts, and none is raised."""
+
+    def test_it_is_refused_where_the_work_counts_and_nowhere_else(self, admitted):
+        admitted(inputs({"pattern": nested(32)}))
+        for group in ("(?:", "("):
+            with pytest.raises(schemas._Failure) as found:
+                admitted(inputs({"pattern": nested(33, group)}))
+            assert (found.value.code, found.value.path) == ("RESOURCE_LIMIT", "/pattern")
+        compiled = compile_source(workflow(waits([{"pattern": nested(33)}])), format="object", catalog=EMPTY)
+        # Admission refuses it before the analysis, at the root.
+        assert [(issue.code, issue.path) for issue in compiled.diagnostics] == [("WV-SCHEMA-RESOURCE_LIMIT", "")]
+        # A stored draft is read, and what was published still checks its payloads.
+        admitted(inputs({"pattern": nested(40)}), total=False)
+        assert schemas.validate_payload({"pattern": nested(40)}, "a", {}) == ()
+
+    def test_one_that_the_engine_compiled_before_is_refused_too(self, admitted):
+        deep = nested(150)
+        regex.compile(deep, regex.ASCII | regex.VERSION0)
+        with pytest.raises(schemas._Failure) as found:
+            admitted(inputs({"pattern": deep}))
+        assert found.value.code == "RESOURCE_LIMIT"
+
+    def test_one_too_deep_for_the_stack_is_refused_where_nothing_counts(self, admitted):
+        deepest = nested(250)
+        with pytest.raises(schemas._Failure) as found:
+            admitted(inputs({"pattern": deepest}), total=False)
+        assert (found.value.code, found.value.path) == ("RESOURCE_LIMIT", "/pattern")
+
+
 def test_the_checks_of_bindings_count_together(admitted):
     fields = range(30)
     bound: JsonObject = {

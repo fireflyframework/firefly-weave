@@ -89,6 +89,10 @@ _WORK_BYTES = 200
 _COMPILE_WORK = 60
 _PATTERN_WORK = 4
 _SEARCH_WORK = 4
+# How deep the groups of a pattern nest at most where the work of a definition counts. The engine's parser takes about
+# 6 frames of Python's stack for each, so 32 take about 200 of the 1,000 that Python allows; how many more a pattern
+# can have would depend on what called it, and on what the engine already compiled.
+_PATTERN_DEPTH = 32
 # How much work is done at most between two readings of the clock, and what a node that is checked against the
 # metaschema counts as in it.
 _CLOCK_WORK = 1_000
@@ -221,6 +225,8 @@ def _pattern(
     if shared is not None and key in shared.patterns:
         shared.patterns.move_to_end(key)
         known = shared.patterns[key]
+        if known.depth > _PATTERN_DEPTH and _counted(trusted):
+            raise _Failure("RESOURCE_LIMIT", pointer_text(place))
         if charge is not None:
             charge(known.cost)
         return known.compiled
@@ -228,6 +234,7 @@ def _pattern(
     index = 0
     in_class = False
     expansion_cost = max(1, len(pattern))
+    depth = deepest = 0
     while index < len(pattern):
         char = pattern[index]
         if char == "\\":
@@ -265,7 +272,15 @@ def _pattern(
             )
         ):
             raise _Failure("UNSUPPORTED_PATTERN", pointer_text(place))
+        elif char == "(":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif char == ")":
+            depth -= 1
         index += 1
+    # The engine may have compiled it before, deeper in the stack or not, so it is refused before the engine sees it.
+    if deepest > _PATTERN_DEPTH and _counted(trusted):
+        raise _Failure("RESOURCE_LIMIT", pointer_text(place))
     if charge is not None:
         charge(expansion_cost)
     work = _COMPILE_WORK + _PATTERN_WORK * len(pattern)
@@ -274,8 +289,11 @@ def _pattern(
         compiled = regex.compile(pattern, regex.ASCII | regex.VERSION0)
     except regex.error:
         raise _Failure("INVALID_SCHEMA", pointer_text(place)) from None
+    except RecursionError:
+        # What is stored or published has no such limit: a pattern too deep for the stack of this call is refused.
+        raise _Failure("RESOURCE_LIMIT", pointer_text(place)) from None
     if shared is not None:
-        shared.keep(key, _Pattern(compiled, expansion_cost, work))
+        shared.keep(key, _Pattern(compiled, expansion_cost, work, deepest))
     return compiled
 
 
@@ -805,11 +823,12 @@ def _without_dialect(nodes: _Nodes) -> None:
 
 
 class _Pattern(NamedTuple):
-    """A compiled pattern, what it may expand to, and the work of compiling it."""
+    """A compiled pattern, what it may expand to, the work of compiling it, and how deep its groups nest."""
 
     compiled: regex.Pattern[str]
     cost: int
     work: int
+    depth: int
 
 
 class _Shared:
@@ -980,6 +999,12 @@ def spend(*, nodes: int = 0, work: int = 0, counted: bool = True) -> None:
     total = _check_total.get()
     if total is not None:
         total.charge(nodes=nodes, work=work, counted=counted)
+
+
+def _counted(trusted: bool) -> bool:
+    """Whether the work of a check counts: in a compile or a draft that is saved, outside the platform's contracts."""
+    total = _check_total.get()
+    return total is not None and total.counted and not trusted
 
 
 class OutOfTime(ValueLimit):

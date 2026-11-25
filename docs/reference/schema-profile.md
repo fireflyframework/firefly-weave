@@ -190,7 +190,11 @@ character instead.
 
 **Rejected before compilation:** backreferences, lookaround, named groups, flags,
 atomic and possessive constructs, recursion and subroutines, backtracking verbs,
-fuzzy matching, and engine-specific escapes.
+fuzzy matching, and engine-specific escapes. A compile and a saved draft also refuse
+groups nested more than 32 deep, with `WV-SCHEMA-RESOURCE_LIMIT`. Stored artifacts and
+drafts are read without this limit, but a pattern nested too deep for the engine is
+refused there too, and such a stored draft is unavailable, with HTTP 409
+`WV-LEGACY-UNAVAILABLE`.
 
 Patterns run with the timeout-enabled `regex` engine, never Python's unbounded
 matcher; this also applies when `additionalProperties` decides which names

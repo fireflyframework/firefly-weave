@@ -995,3 +995,19 @@ async def test_a_draft_that_takes_too_long_is_not_saved_and_a_stored_one_is_unav
     assert replaced.status_code == 200, replaced.text
     read = await author[0].get(first, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})
+
+
+async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_unavailable(
+    author, headers, project_url, access_db
+):
+    deep = {"kind": "Workflow", "x": [{"inputSchema": {"pattern": "(?:" * 250 + "a" + ")" * 250}}]}
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    refused = await author[0].put(url, headers=headers, json={"document": deep})
+    assert (refused.status_code, refused.json()["code"]) == (422, "WV-DRAFT-CLASSIFICATION")
+    await store_revision(access_db, author[2], identifier, 1, deep)
+    for path in ("", "/export"):
+        unavailable = await author[0].get(url + path, headers=headers)
+        assert (unavailable.status_code, unavailable.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+    listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
+    assert [(item["id"], item.get("unavailable")) for item in listed] == [(str(identifier), True)]
