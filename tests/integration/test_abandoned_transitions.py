@@ -143,9 +143,11 @@ async def refused(monkeypatch, paused, request):
     assert paused.reached.is_set()
     assert (refusal.value.status, refusal.value.code) == (429, "WV-OPERATION-CAPACITY")
     assert refusal.value.retry_after == 30
-    # The slot comes back once the thread has ended.
-    assert await asyncio.to_thread(execution._work_slots.acquire, True, 10)
-    execution._work_slots.release()
+    # Every slot comes back once the thread has ended; a free one alone says nothing of it, since there are more.
+    taken = [await asyncio.to_thread(execution._work_slots.acquire, True, 10) for _ in range(execution.WORK_SLOTS)]
+    for _ in filter(None, taken):
+        execution._work_slots.release()
+    assert all(taken)
 
 
 async def test_a_start_whose_computation_takes_too_long_leaves_nothing(platform, monkeypatch):
