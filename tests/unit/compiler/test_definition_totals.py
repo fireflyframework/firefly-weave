@@ -1,0 +1,232 @@
+# Copyright 2026 Firefly Software Foundation.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Author: Firefly Software Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The schemas and bindings of one definition share limits that count the same on every machine."""
+
+import json
+import math
+from functools import partial
+
+import pytest
+from test_shared_schema_checks import DOCUMENTS, EMPTY, TASK, action, answers, titled, waits, workflow
+
+from firefly_weave.compiler import admission, schemas
+from firefly_weave.compiler.admission import admit_authoring
+from firefly_weave.compiler.api import compile_source, import_artifact, validate_authoring, validate_source
+from firefly_weave.compiler.catalog import CatalogSnapshot
+from firefly_weave.compiler.platform_catalog import platform_event_view
+from firefly_weave.compiler.schema_profile import SchemaLimits
+from firefly_weave.compiler.typecheck import TypeCheckLimit, check_compatibility
+from firefly_weave.contracts.definitions import load_definition
+from firefly_weave.contracts.values import JsonObject
+
+MESSAGE = "Schema checks of the whole definition exceeded their limits."
+PLATFORM_NODES = schemas._weight(platform_event_view())
+
+
+@pytest.fixture
+def admitted(monkeypatch):
+    """Admit a document as a draft that is saved, under some limits."""
+
+    def admit(document: JsonObject, catalog: CatalogSnapshot = EMPTY, *, total: bool = True, **limits: int) -> None:
+        monkeypatch.setattr(admission, "SchemaLimits", partial(SchemaLimits, **limits))
+        admit_authoring(document, catalog, incomplete=True, total=total)
+
+    return admit
+
+
+def refused(call) -> None:
+    with pytest.raises(schemas.TotalLimit) as found:
+        call()
+    assert (found.value.code, found.value.path, found.value.message) == ("RESOURCE_LIMIT", "", MESSAGE)
+
+
+def test_the_nodes_of_each_distinct_document_count_once(admitted):
+    # {"type": "object"} and {"title": …, "type": …} have 2 and 3 nodes, {} has one, and the bundle has its own.
+    nodes = 2 + 1 + 3 * 5 + PLATFORM_NODES
+    admitted(titled(5), max_compile_schema_nodes=nodes)
+    refused(lambda: admitted(titled(5), max_compile_schema_nodes=nodes - 1))
+    repeated = workflow(waits([{"type": "object", "title": "t"}] * 50))
+    admitted(repeated, max_compile_schema_nodes=2 + 1 + 3 + PLATFORM_NODES)
+
+
+def test_the_schemas_of_the_catalog_count_once(admitted):
+    catalog = CatalogSnapshot.from_definitions([], schema_bundle={"shared": {"title": "x"}})
+    nodes = 2 + 1 + 3 * 5 + PLATFORM_NODES + 2
+    admitted(titled(5), catalog, max_compile_schema_nodes=nodes)
+    refused(lambda: admitted(titled(5), catalog, max_compile_schema_nodes=nodes - 1))
+
+
+def test_every_schema_of_a_draft_counts_also_a_repeated_one(admitted):
+    def empty(count: int) -> JsonObject:
+        return {"kind": "Workflow", "x": [{"inputSchema": {}}] * count}
+
+    # 50 for a schema and 8 for its node, the few steps of its own walk, and the bundle's walk once.
+    least = next(work for work in range(1, 5_000) if not fails(admitted, empty(1), work))
+    each = next(work for work in range(1, 5_000) if not fails(admitted, empty(2), work)) - least
+    assert 58 < each < 80
+    admitted(empty(10), max_compile_schema_work=least + 9 * each)
+    refused(lambda: admitted(empty(10), max_compile_schema_work=least + 9 * each - 1))
+
+
+def fails(admitted, document: JsonObject, work: int) -> bool:
+    try:
+        admitted(document, max_compile_schema_work=work)
+    except schemas.TotalLimit:
+        return True
+    return False
+
+
+def test_the_nodes_of_a_repeated_schema_count_as_work(admitted):
+    large: JsonObject = {"required": [f"p{i}" for i in range(200)]}
+    admitted(workflow(waits([large] * 5)), max_compile_schema_work=5 * 8 * 202 + 2_000)
+    refused(lambda: admitted(workflow(waits([large] * 5)), max_compile_schema_work=5 * 8 * 202))
+
+
+def test_the_checks_of_bindings_count_together(admitted):
+    fields = range(30)
+    bound: JsonObject = {
+        "outputSchema": {"type": "object", "properties": {f"p{i}": {} for i in fields}},
+        "output": {"object": {f"p{i}": {"literal": 1} for i in fields}},
+    }
+    one: JsonObject = {"kind": "Workflow", "x": [bound]}
+    many: JsonObject = {"kind": "Workflow", "x": [bound] * 10}
+    admitted(one, max_compile_schema_work=8_000)
+    refused(lambda: admitted(many, max_compile_schema_work=8_000))
+    admitted(many, max_compile_schema_work=80_000)
+
+
+def test_the_bindings_of_steps_count_with_the_schemas_they_bind_to(admitted):
+    catalog = CatalogSnapshot.from_definitions(
+        [load_definition(action({"required": [f"p{i}" for i in range(200)]}))], tasks=[TASK]
+    )
+    call = {"kind": "action", "uses": "send@1.0.0", "with": {"object": {"a": {"literal": 1}}}}
+    document = workflow([{**call, "id": f"c{i}"} for i in range(5)])
+    refused(lambda: admitted(document, catalog, max_compile_schema_work=5 * 8 * 202))
+    admitted(document, catalog, max_compile_schema_work=5 * 8 * 202 + 3_000)
+
+
+def test_unresolved_references_count_too(admitted):
+    refused(
+        lambda: admitted(
+            {"kind": "Workflow", "x": [{"inputSchema": {"$ref": "nothere"}}] * 50}, max_compile_schema_work=50 * 50
+        )
+    )
+
+
+def test_the_default_limits_refuse_many_schemas_and_admit_the_most_steps(admitted):
+    admitted(titled(1_000))
+    refused(lambda: admitted({"kind": "Workflow", "x": [{"inputSchema": {}}] * 35_000}))
+    many = {f"p{i}": {"title": f"t{i}"} for i in range(4_000)}
+    wide: list[JsonObject] = [{"properties": many}, {"properties": many, "title": "b"}, {"items": {"properties": many}}]
+    admitted(workflow(waits(wide[:2])))
+    refused(lambda: admitted(workflow(waits(wide))))
+
+
+def test_a_stored_draft_is_read_without_a_total(admitted):
+    refused(lambda: admitted(titled(50), max_compile_schema_nodes=1))
+    admitted(titled(50), total=False, max_compile_schema_nodes=1, max_compile_schema_work=1)
+
+
+class TestOneCompile:
+    def compiled(self, document: JsonObject, **limits: int):
+        return compile_source(document, format="object", catalog=EMPTY, schema_limits=SchemaLimits(**limits))
+
+    @pytest.mark.parametrize("name", ["max_compile_schema_nodes", "max_compile_schema_work"])
+    def test_it_is_refused_at_its_root_while_it_is_admitted(self, name):
+        result = self.compiled(titled(5), **{name: 100})
+        assert [(d.code, d.path, d.message) for d in result.diagnostics] == [("WV-SCHEMA-RESOURCE_LIMIT", "", MESSAGE)]
+
+    def test_it_is_refused_at_its_schemas_while_it_is_analyzed(self):
+        result = self.compiled(titled(50), max_compile_schema_work=8_000)
+        assert result.artifact is None
+        assert {(d.code, d.message) for d in result.diagnostics} == {("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE)}
+        assert "" not in {d.path for d in result.diagnostics}
+
+    @pytest.mark.parametrize("check", [validate_source, validate_authoring])
+    def test_a_validation_without_a_catalog_has_the_limits_too(self, check):
+        assert check(titled(5), format="object").validation_ok
+        found = check(titled(5), format="object", schema_limits=SchemaLimits(max_compile_schema_nodes=10))
+        assert [d.message for d in found.diagnostics] == [MESSAGE]
+
+    def test_its_admission_and_its_analysis_share_the_limits(self):
+        nodes = 2 + 1 + 3 * 5 + PLATFORM_NODES
+        assert self.compiled(titled(5), max_compile_schema_nodes=nodes).ok
+        assert not self.compiled(titled(5), max_compile_schema_nodes=nodes - 1).ok
+
+    def test_each_compile_has_limits_of_its_own(self):
+        for _ in range(3):
+            assert self.compiled(titled(5), max_compile_schema_work=3_000).ok
+
+    def test_a_stored_artifact_loads_without_them(self, monkeypatch):
+        artifact = self.compiled(titled(20)).artifact
+        assert artifact is not None
+        monkeypatch.setattr(admission, "SchemaLimits", partial(SchemaLimits, max_compile_schema_nodes=1))
+        assert import_artifact(artifact.to_bytes() + b"  ").digest == artifact.digest
+
+    def test_the_most_steps_compile(self):
+        assert self.compiled(titled(1_000)).ok
+
+
+def test_a_type_check_that_reaches_a_total_ends():
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=100)):
+        for _ in range(2):
+            with pytest.raises(TypeCheckLimit):
+                check_compatibility({"const": 1}, {"type": "integer", "title": "any"}, {})
+
+
+def test_a_bundle_refused_by_a_total_is_not_refused_for_the_next_definition():
+    bundle: dict[str, JsonObject] = {"a": {"properties": {f"p{i}": {"default": i} for i in range(20)}}}
+    for limits in ({"max_compile_schema_nodes": 10}, {"max_compile_schema_work": 120}):
+        with schemas.shared_checks():
+            with schemas.check_total(SchemaLimits(**limits)):
+                for _ in range(2):
+                    assert [d.message for d in schemas.validate_schema({}, bundle)] == [MESSAGE]
+            assert schemas.validate_schema({}, bundle) == ()
+            assert schemas.validate_schema({"title": "b"}, bundle) == ()
+
+
+def test_a_place_that_is_found_by_expanding_everything_again_counts():
+    deep: JsonObject = {}
+    for _ in range(50):
+        deep = {"items": deep}
+    nested: JsonObject = {"$ref": "a"}
+    for _ in range(30):
+        nested = {"items": nested}
+    with schemas.shared_checks(), schemas.check_total(SchemaLimits(max_compile_schema_work=2_000)):
+        found = [schemas.validate_schema({**nested, "title": str(i)}, {"a": deep}) for i in range(20)]
+    assert found[0][0].path and found[-1][0].message == MESSAGE
+
+
+def test_the_contracts_of_the_platform_do_not_count():
+    with schemas.check_total(SchemaLimits(max_compile_schema_nodes=1, max_compile_schema_work=1)):
+        assert schemas.validate_contract_payload("workflow", titled(1)) == ()
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.5, math.nan, math.inf, True, "1", None])
+@pytest.mark.parametrize("name", ["max_compile_schema_nodes", "max_compile_schema_work"])
+def test_the_limits_are_positive_whole_numbers(name, value):
+    with pytest.raises(ValueError, match=name):
+        SchemaLimits(**{name: value})
+
+
+def test_the_shipped_documents_are_far_below_the_limits(monkeypatch):
+    expected = [answers(document) for _, document in DOCUMENTS]
+    tenth = partial(SchemaLimits, max_compile_schema_nodes=2_000, max_compile_schema_work=200_000)
+    monkeypatch.setattr(admission, "SchemaLimits", tenth)
+    for (_, document), answer in zip(DOCUMENTS, expected, strict=True):
+        result = compile_source(document, format="object", catalog=EMPTY, schema_limits=tenth())
+        assert json.loads(result.to_bytes()) == json.loads(answer[1])

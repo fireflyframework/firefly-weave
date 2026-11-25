@@ -309,6 +309,14 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_regex_seconds` | 0.1 | CPU time of all matches in one validation; a payload's two checks share it |
 | `max_pattern_search` | 67,108,864 | Length of a pattern times the length of the string that it searches |
 | `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
+| `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
+| `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile: 50 for each prepared schema, 8 for each of its nodes, and the validation work that its checks do |
+
+The last two also apply to a saved draft, and count the same on every machine. Weave's
+own contracts don't count. A compile over one of them reports
+`WV-SCHEMA-RESOURCE_LIMIT`, and a draft over one answers HTTP 422
+`WV-DRAFT-CLASSIFICATION`. Stored artifacts load without them, and a stored draft over
+them can still be read, listed, and exported.
 
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except

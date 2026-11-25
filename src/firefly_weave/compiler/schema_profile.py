@@ -106,6 +106,10 @@ class SchemaLimits:
     # The length of a pattern times the length of the string that it searches; a shorthand in a class counts as 12.
     max_pattern_search: int = 67_108_864
     max_compile_regex_seconds: float = 1.0
+    # One compile or one saved draft: the nodes of the distinct documents it checks against the metaschema, and the
+    # work of all its schemas and bindings.
+    max_compile_schema_nodes: int = 20_000
+    max_compile_schema_work: int = 2_000_000
 
     def __post_init__(self) -> None:
         for name, value in vars(self).items():

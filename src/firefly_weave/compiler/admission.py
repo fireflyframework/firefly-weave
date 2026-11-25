@@ -17,13 +17,14 @@
 """Secret admission for authoring, including incomplete drafts; no graph execution."""
 
 from collections.abc import Iterator
+from contextlib import nullcontext
 from typing import cast
 
 from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Failure, pattern_total, shared_checks
+from firefly_weave.compiler.schemas import _Failure, check_total, pattern_total, shared_checks
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
 
@@ -91,10 +92,19 @@ def admit_binding(schema: JsonObject, expression: JsonObject, bundle: dict[str, 
 
 
 def admit_authoring(
-    document: JsonObject, catalog: CatalogSnapshot, *, unresolved_literals: bool = True, incomplete: bool = False
+    document: JsonObject,
+    catalog: CatalogSnapshot,
+    *,
+    unresolved_literals: bool = True,
+    incomplete: bool = False,
+    total: bool = False,
 ) -> None:
-    """Unresolved declarations are editable; ambiguous payload-bearing bindings are not."""
-    with pattern_total(SchemaLimits()), shared_checks():
+    """Unresolved declarations are editable; ambiguous payload-bearing bindings are not.
+
+    With a ``total``, the whole definition has the limits of one compile, so a draft over them isn't saved.
+    """
+    limits = SchemaLimits()
+    with pattern_total(limits), shared_checks(), check_total(limits) if total else nullcontext():
         _admit(document, _Admission(catalog), unresolved_literals=unresolved_literals, incomplete=incomplete)
 
 

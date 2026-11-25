@@ -691,5 +691,5 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | `WV-COMP-CATALOG_PENDING` notes in Studio | Studio works without the catalog and checks references later | Nothing; connect and **Validate** against the project catalog |
 | `WV-COMP-CONNECTION` | A step names a connection slot the workflow does not declare, omits a slot its action requires, or uses a slot declared for a different connector | Declare the slot in `spec.connections` with the action's exact connector, or fix the step's `connection` |
 | `WV-COMP-CONFIG_CONTRACT` | An action's `config` does not fit its connector | Fix the configuration; [HTTP profiles](../connectors/http-profiles.md) lists the built-in HTTP rules |
-| `WV-DRAFT-CLASSIFICATION` when saving a draft | A literal binding cannot be classified yet | Remove the literal or wait until its target contract is available |
+| `WV-DRAFT-CLASSIFICATION` when saving a draft | A literal binding cannot be classified yet, or the schemas and bindings exceed the [limits of one compile](schema-profile.md#limits) | Remove the literal or wait until its target contract is available; split a definition that exceeds the limits |
 | `WV-CLI-EXPORT` on `compile --directory` | Export refuses to overwrite files | Choose a new directory, or add `--force` deliberately |

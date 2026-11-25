@@ -35,7 +35,7 @@ from firefly_weave.compiler.ir import ArtifactEnvelope, require_supported_ir
 from firefly_weave.compiler.lowering import DEFAULT_ARTIFACT_LIMITS, ArtifactLimits, ConstructionBudget, lower
 from firefly_weave.compiler.parser import ParseFailure, parse_source
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
-from firefly_weave.compiler.schemas import pattern_total, shared_checks
+from firefly_weave.compiler.schemas import check_total, pattern_total, shared_checks
 from firefly_weave.contracts import language_features
 from firefly_weave.contracts.diagnostics import Diagnostic, SourceRange
 from firefly_weave.contracts.limits import Limits
@@ -261,7 +261,7 @@ def compile_source(
     """
     if not isinstance(catalog, CatalogSnapshot):
         raise TypeError("Complete compilation requires an explicit CatalogSnapshot")
-    with pattern_total(schema_limits), shared_checks():
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
         return _compile(
             source,
             format=format,
@@ -287,7 +287,7 @@ def validate_source(
     contract_limits: SchemaLimits = DEFAULT_CONTRACT_LIMITS,
 ) -> CompileResult:
     """No-catalog partial authoring validation. Always artifact=None, partial=True, ok=False."""
-    with pattern_total(schema_limits), shared_checks():
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
         return _compile(
             source,
             format=format,
@@ -318,7 +318,7 @@ def validate_authoring(
     unknown-resource error. Always artifact=None, partial=True, ok=False; ``validation_ok``
     reflects error-severity findings only. ``validate_source`` and its callers are unchanged.
     """
-    with pattern_total(schema_limits), shared_checks():
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
         return _compile(
             source,
             format=format,

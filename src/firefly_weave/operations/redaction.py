@@ -21,7 +21,7 @@ from typing import Literal, cast
 from pydantic import Field
 
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import OutOfTime, _Budget, _Failure, _measure, _resolve, prepared
+from firefly_weave.compiler.schemas import OutOfTime, TotalLimit, _Budget, _Failure, _measure, _resolve, prepared
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonData, JsonObject, JsonValue
 
@@ -105,8 +105,8 @@ class Classification:
             failure: _Failure | None = None
             try:
                 beside._walk(tuple(self.bundle.documents))
-            except OutOfTime:
-                # Searching again may take less.
+            except (OutOfTime, TotalLimit):
+                # Neither is an answer of the bundle itself.
                 raise
             except _Failure as found:
                 failure = found

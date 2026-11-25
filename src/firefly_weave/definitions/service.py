@@ -489,12 +489,19 @@ class DefinitionService:
             current = rows[0]["revision"] if rows else None
             check_revision(current, expected_revision)
             from firefly_weave.compiler.admission import admit_authoring
-            from firefly_weave.compiler.schemas import _Failure
+            from firefly_weave.compiler.schemas import TotalLimit, _Failure
 
             try:
                 admit_authoring(
-                    document, await repository.snapshot(await self.compiler_capabilities(tx)), incomplete=True
+                    document,
+                    await repository.snapshot(await self.compiler_capabilities(tx)),
+                    incomplete=True,
+                    total=True,
                 )
+            except TotalLimit:
+                raise CatalogError(
+                    422, "WV-DRAFT-CLASSIFICATION", "Draft schemas and bindings exceed the limits of one definition"
+                ) from None
             except _Failure:
                 raise CatalogError(
                     422, "WV-DRAFT-CLASSIFICATION", "Draft contains classified or unclassifiable literals"

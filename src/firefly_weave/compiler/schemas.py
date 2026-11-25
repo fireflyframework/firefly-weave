@@ -75,6 +75,10 @@ _CLASS_SHORTHAND = 12
 _CLASS_TOKEN = re.compile(r"\\(?P<escaped>.)|(?P<named>\[:[^\[\]\\]*:\])|(?P<opened>\[\^?\]?)|\]", re.DOTALL)
 # How far the thread's CPU clock moves at a time: Windows charges a whole tick to the thread that runs at its end.
 _CPU_STEP = 1 / 64 if sys.platform == "win32" else 0.0
+# What preparing a schema counts as in the work of a whole definition, and each of its nodes.
+_SCHEMA_WORK = 50
+_NODE_WORK = 8
+_CHECKS_SPENT = "Schema checks of the whole definition exceeded their limits."
 _TOTAL_SPENT = "Pattern searches of the whole compile exceeded their time budget."
 
 
@@ -317,7 +321,7 @@ type _Nodes = dict[tuple[str, str], dict[str, Any] | bool]
 type _Counts = dict[tuple[str, str], int]
 
 
-def _check_document(root: JsonObject) -> None:
+def _check_document(root: JsonObject, *, trusted: bool) -> None:
     """Check a document against the metaschema; one call checks each distinct document once."""
     shared = _shared.get()
     key = b""
@@ -329,6 +333,9 @@ def _check_document(root: JsonObject) -> None:
                 raise _Failure("INVALID_SCHEMA", known)
             return
     error_path: str | None = None
+    total = _check_total.get()
+    if total is not None and not trusted:
+        total.charge(nodes=_weight(root))
     try:
         Draft202012Validator.check_schema(root)
     except SchemaError as error:
@@ -385,7 +392,7 @@ def _walk_document(
                 for pattern in value:
                     _pattern(pattern, limits, key_path, charge=charge)
         stack.extend(reversed(list(_children(node, path))))
-    _check_document(root)
+    _check_document(root, trusted=trusted)
 
 
 class _TooDeep(Exception):
@@ -504,8 +511,8 @@ class _Bundle:
         self.registry: Registry[Any] | None = None
         self.literals: LiteralWalk | None = None
 
-    def measure(self, schema: JsonObject) -> None:
-        """The schema and the bundle consume one structural budget, including unreachable resources."""
+    def measure(self, schema: JsonObject) -> int:
+        """The nodes of a schema. It and the bundle consume one structural budget, including unreachable resources."""
         limits = self.limits
 
         def measured(value: JsonValue) -> tuple[int, int]:
@@ -518,8 +525,9 @@ class _Bundle:
 
         try:
             nodes, size = measured({"": schema})
+            own = nodes - 1
             if not self.documents:
-                return
+                return own
             if not self.measured:
                 try:
                     self.size = measured(cast(JsonObject, self.documents))
@@ -534,6 +542,7 @@ class _Bundle:
             nodes, size = nodes + self.size[0] - 1, size + self.size[1] - 1
             if nodes > limits.max_schema_nodes or size > limits.max_schema_bytes:
                 raise _Failure("RESOURCE_LIMIT")
+            return own
         except _Failure as failure:
             if failure.code == "INVALID_INSTANCE":
                 raise _Failure("INVALID_SCHEMA") from None
@@ -559,6 +568,8 @@ class _Bundle:
             try:
                 for name, root in self.ordered().items():
                     _walk_document(name, root, self.ordered(), nodes, self.limits, charge, trusted=self.trusted)
+            except TotalLimit:
+                raise
             except _Failure as failure:
                 self.failure = failure
             self.nodes, self.pattern_work, self.walked = nodes, spent, True
@@ -583,6 +594,9 @@ class _Bundle:
             except _TooDeep:
                 pass
         # It is refused, and only expanding both together names the place.
+        total = _check_total.get()
+        if total is not None:
+            total.charge(work=_NODE_WORK * len(self.nodes))
         _Expansion(documents, {**own, **self.nodes}, self.limits, trusted=self.trusted).add(documents)
         raise _Failure("RESOURCE_LIMIT")
 
@@ -652,6 +666,9 @@ def prepared(
     schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
 ) -> tuple[JsonObject, _Bundle]:
     """The schema as it is evaluated, and the prepared bundle beside it."""
+    total = None if trusted else _check_total.get()
+    if total is not None:
+        total.charge(work=_SCHEMA_WORK)
     shared = _shared.get() if bundle else None
     beside = (
         _Bundle(bundle, limits, trusted=trusted) if shared is None else shared.bundle(bundle, limits, trusted=trusted)
@@ -660,7 +677,9 @@ def prepared(
         raise _Failure("INVALID_REF")
     if isinstance(schema.get("$id"), str) and schema["$id"] in bundle:
         raise _Failure("INVALID_REF", "/$id")
-    beside.measure(schema)
+    nodes = beside.measure(schema)
+    if total is not None:
+        total.charge(work=_NODE_WORK * nodes)
     documents = {"": cast(JsonObject, _ordered(schema)), **beside.ordered()}
     own: _Nodes = {}
     work = 0
@@ -687,6 +706,40 @@ def _prepare(
     if isinstance(schema.get("$id"), str):
         resources.append((cast(str, schema["$id"]), resource))
     return schema, beside.registered().with_resources(resources)
+
+
+class TotalLimit(ValueLimit):
+    """The limits that all the schemas and bindings of one definition share."""
+
+
+class _CheckTotal:
+    """What the checks of one compile or one saved draft count together, the same on every machine."""
+
+    def __init__(self, limits: SchemaLimits) -> None:
+        self.limits = limits
+        self.nodes = self.work = 0
+
+    def charge(self, *, nodes: int = 0, work: int = 0) -> None:
+        self.nodes += nodes
+        self.work += work
+        if self.nodes > self.limits.max_compile_schema_nodes or self.work > self.limits.max_compile_schema_work:
+            raise TotalLimit("RESOURCE_LIMIT", message=_CHECKS_SPENT)
+
+
+_check_total: ContextVar[_CheckTotal | None] = ContextVar("weave_check_total", default=None)
+
+
+@contextmanager
+def check_total(limits: SchemaLimits) -> Iterator[None]:
+    """One total of checked nodes and work for every check made inside; inside another one, it is the outer one."""
+    if _check_total.get() is not None:
+        yield
+        return
+    token = _check_total.set(_CheckTotal(limits))
+    try:
+        yield
+    finally:
+        _check_total.reset(token)
 
 
 class OutOfTime(ValueLimit):
@@ -734,13 +787,14 @@ def pattern_total(limits: SchemaLimits) -> Iterator[None]:
 class _Budget:
     """The work and the pattern time of one validation; its pattern time is also charged to the total around it."""
 
-    def __init__(self, limits: SchemaLimits, *, remember: bool = False) -> None:
+    def __init__(self, limits: SchemaLimits, *, remember: bool = False, trusted: bool = False) -> None:
         self.limits = limits
         self.work = 0
         self.patterns: dict[str, regex.Pattern[str]] = {}
         self.costs: dict[str, int] = {}
         self.time = _PatternTime(limits.max_regex_seconds, limits)
         self.total = _total_time.get()
+        self.checks = None if trusted else _check_total.get()
         # What earlier searches answered, so that the next check of the same value does not search again.
         self.answers: dict[tuple[str, str], bool] = {}
         self.remember = remember
@@ -752,6 +806,11 @@ class _Budget:
         return budget
 
     def charge(self, work: int = 1) -> None:
+        self._count(work)
+        if self.checks is not None:
+            self.checks.charge(work=work)
+
+    def _count(self, work: int) -> None:
         self.work += work
         if self.work > self.limits.max_validation_work:
             raise ValueLimit("RESOURCE_LIMIT")
@@ -762,7 +821,7 @@ class _Budget:
 
     def follow(self, walk: LiteralWalk) -> None:
         """Count a walk that was made before: its work and time are part of this check too."""
-        self.charge(walk.work - sum(cost for pattern, cost in walk.patterns.items() if pattern in self.patterns))
+        self._count(walk.work - sum(cost for pattern, cost in walk.patterns.items() if pattern in self.patterns))
         self.time.charge(walk.cpu, walk.elapsed)
         if walk.patterns and self.time.left() <= 0:
             raise self._out_of_time()
@@ -983,7 +1042,7 @@ def _payload(
             depth_limit=limits.max_depth,
         )
         value = _ordered(value)
-        budget = _Budget(limits) if after is None else after.next_check()
+        budget = _Budget(limits, trusted=trusted) if after is None else after.next_check()
         validator = _validator(budget, strict_integer=trusted)(schema, registry=registry, format_checker=_FORMATS)
 
         def errors() -> Iterator[Diagnostic]:
