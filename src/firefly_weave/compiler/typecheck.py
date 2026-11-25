@@ -23,11 +23,13 @@ from typing import Literal, cast
 
 from firefly_weave.compiler.expressions import json_equal
 from firefly_weave.compiler.schema_profile import SCHEMA_ARRAYS, SCHEMA_MAPS, SCHEMA_SINGLE, SchemaLimits
-from firefly_weave.compiler.schemas import ValueLimit, pattern_total, validate_payload
+from firefly_weave.compiler.schemas import ValueLimit, pattern_total, spend, validate_payload
 from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.values import JsonObject, JsonValue
 
 _DEFAULT_LIMITS = SchemaLimits()
+# What comparing two schemas at one place counts as until the clock of the whole definition is read again.
+_CHECK_WORK = 100
 
 Compatibility = Literal["compatible", "incompatible", "unknown"]
 _ANNOTATIONS = {
@@ -79,6 +81,11 @@ class _Containment:
         self.work += 1
         if self.work > self.limits.max_validation_work or depth > self.limits.max_ref_depth:
             raise TypeCheckLimit("Schema containment budget exceeded")
+        try:
+            # Only its time is limited for the whole definition.
+            spend(work=_CHECK_WORK, counted=False)
+        except ValueLimit:
+            raise TypeCheckLimit("Schema containment budget exceeded") from None
         if target is True or target == {} or source is False:
             return "compatible"
         if target is False:

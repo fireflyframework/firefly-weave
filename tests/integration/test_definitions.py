@@ -965,3 +965,33 @@ async def test_a_draft_over_the_limits_is_not_saved_and_a_stored_one_is_read(
         assert (await author[0].get(url + path, headers=headers)).status_code == 200
     listed = await author[0].get(project_url + "/drafts", headers=headers)
     assert [item["document"] for item in listed.json()["items"]] == [document]
+
+
+async def test_a_draft_that_takes_too_long_is_not_saved_and_a_stored_one_is_unavailable_until_it_is_replaced(
+    author, headers, project_url, access_db, monkeypatch
+):
+    from functools import partial
+
+    from firefly_weave.compiler import admission
+    from firefly_weave.compiler.schema_profile import SchemaLimits
+
+    document = {"kind": "Workflow", "x": [{"inputSchema": {}}] * 100}
+    first, second = (f"{project_url}/drafts/{uuid4()}" for _ in range(2))
+    saved = await author[0].put(first, headers=headers, json={"document": document})
+    assert saved.status_code == 201, saved.text
+    monkeypatch.setattr(admission, "SchemaLimits", partial(SchemaLimits, max_compile_cpu_seconds=1e-9))
+    refused = await author[0].put(second, headers=headers, json={"document": document})
+    assert (refused.status_code, refused.json()["code"]) == (422, "WV-DRAFT-CLASSIFICATION")
+    assert "exceed the limits of one definition" in refused.text
+    assert (await author[0].get(second, headers=headers)).status_code == 404
+    for path in ("", "/export"):
+        unavailable = await author[0].get(first + path, headers=headers)
+        assert (unavailable.status_code, unavailable.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+    listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
+    assert [(item["id"], item.get("unavailable")) for item in listed] == [(first.rpartition("/")[2], True)]
+    replaced = await author[0].put(
+        first, headers={**headers, "If-Match": saved.headers["etag"]}, json={"document": {"stage": 1}}
+    )
+    assert replaced.status_code == 200, replaced.text
+    read = await author[0].get(first, headers=headers)
+    assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})

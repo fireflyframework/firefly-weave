@@ -84,6 +84,10 @@ _READ_NODE_WORK = 1
 # How many bytes of a schema count as one unit of work, and what each character of a pattern to compile counts as.
 _WORK_BYTES = 200
 _PATTERN_WORK = 4
+# How much work is done at most between two readings of the clock, and what a node that is checked against the
+# metaschema counts as in it.
+_CLOCK_WORK = 1_000
+_CHECKED_NODE_WORK = 100
 _CHECKS_SPENT = "Schema checks of the whole definition exceeded their limits."
 _TOTAL_SPENT = "Pattern searches of the whole compile exceeded their time budget."
 
@@ -202,9 +206,9 @@ def _pattern(
     path: str,
     *,
     charge: Callable[[int], None] | None = None,
-    total: _CheckTotal | None = None,
+    trusted: bool = False,
 ) -> regex.Pattern[str]:
-    """The compiled pattern. ``charge`` takes what it may expand to, and a ``total`` what compiling it costs."""
+    """The compiled pattern. ``charge`` takes what it may expand to; compiling it is work of the total around it."""
     if len(pattern) > limits.max_pattern_length:
         raise _Failure("RESOURCE_LIMIT", path)
     shared = _shared.get()
@@ -259,8 +263,7 @@ def _pattern(
         index += 1
     if charge is not None:
         charge(expansion_cost)
-    if total is not None:
-        total.charge(work=_PATTERN_WORK * len(pattern))
+    spend(work=_PATTERN_WORK * len(pattern), counted=not trusted)
     try:
         compiled = regex.compile(pattern, regex.ASCII | regex.VERSION0)
     except regex.error:
@@ -360,9 +363,8 @@ def _check_document(root: JsonObject, *, trusted: bool) -> None:
                 raise _Failure("INVALID_SCHEMA", known)
             return
     error_path: str | None = None
-    total = _check_total.get()
-    if total is not None and not trusted:
-        total.charge(nodes=_weight(root))
+    if _check_total.get() is not None:
+        spend(nodes=_weight(root), counted=not trusted)
     try:
         Draft202012Validator.check_schema(root)
     except SchemaError as error:
@@ -385,7 +387,6 @@ def _walk_document(
     *,
     trusted: bool,
 ) -> None:
-    total = None if trusted else _check_total.get()
     stack: list[tuple[object, str]] = [(root, "")]
     while stack:
         node, path = stack.pop()
@@ -415,10 +416,10 @@ def _walk_document(
             if keyword == "x-secret" and type(value) is not bool:
                 raise _Failure("INVALID_SCHEMA", key_path)
             if keyword == "pattern" and isinstance(value, str):
-                _pattern(value, limits, key_path, charge=charge, total=total)
+                _pattern(value, limits, key_path, charge=charge, trusted=trusted)
             if keyword == "patternProperties" and isinstance(value, dict):
                 for pattern in value:
-                    _pattern(pattern, limits, key_path, charge=charge, total=total)
+                    _pattern(pattern, limits, key_path, charge=charge, trusted=trusted)
         stack.extend(reversed(list(_children(node, path))))
     _check_document(root, trusted=trusted)
 
@@ -635,22 +636,17 @@ class _Bundle:
             self.weight -= oldest.weight
 
     def prepare(self, schema: JsonObject) -> Prepared:
-        total = None if self.trusted else _check_total.get()
         if isinstance(schema.get("$id"), str) and schema["$id"] in self.documents:
             raise _Failure("INVALID_REF", "/$id")
         nodes, size = self.measure(schema)
+        spend(work=_READ_NODE_WORK * nodes + size // _WORK_BYTES, counted=not self.trusted)
         shared, key = _shared.get() is not None, b""
         if shared:
-            if total is not None:
-                total.charge(work=_READ_NODE_WORK * nodes + size // _WORK_BYTES)
             key = hashlib.sha256(json.dumps(schema).encode()).digest()
             same = self.same(schema, key)
             if same is not None:
                 return same
-            if total is not None:
-                total.charge(work=(_NODE_WORK - _READ_NODE_WORK) * nodes)
-        elif total is not None:
-            total.charge(work=_NODE_WORK * nodes + size // _WORK_BYTES)
+        spend(work=(_NODE_WORK - _READ_NODE_WORK) * nodes, counted=not self.trusted)
         prepared = Prepared(self, schema, key, size + 64 * nodes)
         try:
             prepared.schema = self._prepared(schema)
@@ -766,9 +762,7 @@ class _Bundle:
             except _TooDeep:
                 pass
         # It is refused, and only expanding both together names the place.
-        total = _check_total.get()
-        if total is not None:
-            total.charge(work=_NODE_WORK * len(self.nodes))
+        spend(work=_NODE_WORK * len(self.nodes), counted=not self.trusted)
         nodes = {**own, **self.nodes}
         _Expansion(documents, nodes, self.limits, trusted=self.trusted).add(("", *self.ordered()))
         raise _Failure("RESOURCE_LIMIT")
@@ -854,9 +848,7 @@ def prepared(
     schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
 ) -> Prepared:
     """The schema as it is evaluated, beside its bundle."""
-    total = None if trusted else _check_total.get()
-    if total is not None:
-        total.charge(work=_SCHEMA_WORK)
+    spend(work=_SCHEMA_WORK, counted=not trusted)
     shared = _shared.get()
     beside = (
         _Bundle(bundle, limits, trusted=trusted) if shared is None else shared.bundle(bundle, limits, trusted=trusted)
@@ -880,37 +872,66 @@ class TotalLimit(ValueLimit):
     """The limits that all the schemas and bindings of one definition share."""
 
 
-class _CheckTotal:
-    """What the checks of one compile or one saved draft count together, the same on every machine."""
+def _cpu() -> float:
+    return time.thread_time()
 
-    def __init__(self, limits: SchemaLimits) -> None:
-        self.limits = limits
+
+class _CheckTotal:
+    """What the checks of one call count together: their work, the same on every machine, and its CPU time.
+
+    Work that isn't ``counted`` only takes time: all of it when what is checked was saved before, and otherwise that of
+    the platform's own contracts.
+    """
+
+    def __init__(self, limits: SchemaLimits, *, counted: bool) -> None:
+        self.limits, self.counted = limits, counted
         self.nodes = self.work = 0
+        self.started, self.unread = _cpu(), 0
         # Whether a check reached a limit, whatever it made of that.
         self.exceeded = False
 
-    def charge(self, *, nodes: int = 0, work: int = 0) -> None:
-        self.nodes += nodes
-        self.work += work
-        if self.nodes > self.limits.max_compile_schema_nodes or self.work > self.limits.max_compile_schema_work:
-            self.exceeded = True
-            raise TotalLimit("RESOURCE_LIMIT", message=_CHECKS_SPENT)
+    def charge(self, *, nodes: int = 0, work: int = 0, counted: bool = True) -> None:
+        if counted and self.counted:
+            self.nodes += nodes
+            self.work += work
+            if self.nodes > self.limits.max_compile_schema_nodes or self.work > self.limits.max_compile_schema_work:
+                raise self._reached()
+        self.unread += work + _CHECKED_NODE_WORK * nodes
+        if self.unread >= _CLOCK_WORK:
+            # Once the time is over, nothing more is done.
+            if _cpu() - self.started > self.limits.max_compile_cpu_seconds:
+                raise self._reached()
+            self.unread = 0
+
+    def _reached(self) -> TotalLimit:
+        self.exceeded = True
+        return TotalLimit("RESOURCE_LIMIT", message=_CHECKS_SPENT)
 
 
 _check_total: ContextVar[_CheckTotal | None] = ContextVar("weave_check_total", default=None)
 
 
 @contextmanager
-def check_total(limits: SchemaLimits) -> Iterator[None]:
-    """One total of checked nodes and work for every check made inside; inside another one, it is the outer one."""
+def check_total(limits: SchemaLimits, *, counted: bool = True) -> Iterator[None]:
+    """One total of nodes, work and CPU time for every check made inside; inside another one, it is the outer one.
+
+    Without ``counted`` it only has the CPU time, for what was saved before.
+    """
     if _check_total.get() is not None:
         yield
         return
-    token = _check_total.set(_CheckTotal(limits))
+    token = _check_total.set(_CheckTotal(limits, counted=counted))
     try:
         yield
     finally:
         _check_total.reset(token)
+
+
+def spend(*, nodes: int = 0, work: int = 0, counted: bool = True) -> None:
+    """Charge the total around a check, if there is one."""
+    total = _check_total.get()
+    if total is not None:
+        total.charge(nodes=nodes, work=work, counted=counted)
 
 
 class OutOfTime(ValueLimit):
@@ -984,7 +1005,7 @@ class _Budget:
         self.costs: dict[str, int] = {}
         self.time = _PatternTime(limits.max_regex_seconds, limits)
         self.total = _total_time.get()
-        self.checks = None if trusted else _check_total.get()
+        self.checks, self.trusted = _check_total.get(), trusted
         # What earlier searches answered, so that the next check of the same value does not search again.
         self.answers: dict[tuple[str, str], _Answer] = {}
         self.remember = remember
@@ -1000,7 +1021,7 @@ class _Budget:
     def charge(self, work: int = 1) -> None:
         self.count(work)
         if self.checks is not None:
-            self.checks.charge(work=work)
+            self.checks.charge(work=work, counted=not self.trusted)
 
     def count(self, work: int) -> None:
         """Count work that is part of this check and that a total has already, or that isn't done again."""
@@ -1038,7 +1059,7 @@ class _Budget:
         compiled = self.patterns.get(pattern)
         if compiled is None:
             before = self.work
-            compiled = _pattern(pattern, self.limits, "", charge=self.charge, total=self.checks)
+            compiled = _pattern(pattern, self.limits, "", charge=self.charge, trusted=self.trusted)
             self.patterns[pattern], self.costs[pattern] = compiled, self.work - before
         answer = self.searched.get((pattern, value))
         if answer is None:

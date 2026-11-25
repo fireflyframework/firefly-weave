@@ -190,7 +190,7 @@ class TestSizeOfASearch:
         assert used.timeouts == []
 
     @pytest.mark.parametrize("value", [0, -1, math.nan, math.inf, -math.inf, True, "1", None])
-    @pytest.mark.parametrize("name", ["max_pattern_search", "max_compile_regex_seconds"])
+    @pytest.mark.parametrize("name", ["max_pattern_search", "max_compile_regex_seconds", "max_compile_cpu_seconds"])
     def test_the_limits_are_positive_numbers(self, name, value):
         with pytest.raises(ValueError, match=name):
             SchemaLimits(**{name: value})

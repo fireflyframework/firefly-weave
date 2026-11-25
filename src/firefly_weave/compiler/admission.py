@@ -17,7 +17,6 @@
 """Secret admission for authoring, including incomplete drafts; no graph execution."""
 
 from collections.abc import Iterator
-from contextlib import nullcontext
 from typing import cast
 
 from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
@@ -124,10 +123,11 @@ def admit_authoring(
 ) -> None:
     """Unresolved declarations are editable; ambiguous payload-bearing bindings are not.
 
-    With a ``total``, the whole definition has the limits of one compile, so a draft over them isn't saved.
+    With a ``total``, the whole definition has the limits of one compile, so a draft over them isn't saved. Without it,
+    as for a saved draft that is read, it only has those of time.
     """
     limits = SchemaLimits()
-    with pattern_total(limits), shared_checks(), check_total(limits) if total else nullcontext():
+    with pattern_total(limits), shared_checks(), check_total(limits, counted=total):
         _admit(document, _Admission(catalog, limits), unresolved_literals=unresolved_literals, incomplete=incomplete)
 
 
@@ -275,8 +275,8 @@ def any_literals(value: JsonValue) -> bool:
 def admit_artifact(executable: JsonObject) -> None:
     """Recheck imported schemas and visible bindings without trusting envelope hashes.
 
-    Each schema and binding has a budget of its own, as when the artifact was compiled, and all of them have no total,
-    so a published artifact keeps loading.
+    Each schema and binding has a budget of its own, as when the artifact was compiled, and all of them have no total of
+    work or time, so a published artifact keeps loading.
     """
     with shared_checks():
         _admit_artifact(executable)

@@ -19,6 +19,7 @@
 import json
 import math
 from bisect import bisect_left
+from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
 from typing import Any
@@ -399,6 +400,123 @@ def test_the_contracts_of_the_platform_do_not_count():
 def test_the_limits_are_positive_whole_numbers(name, value):
     with pytest.raises(ValueError, match=name):
         SchemaLimits(**{name: value})
+
+
+class TestTheTimeOfACall:
+    """The CPU time of a whole call, read while its checks count their work."""
+
+    CATALOG = CatalogSnapshot.from_definitions([load_definition(action({"properties": {"a": {}}}))], tasks=[TASK])
+    STEPS: list[JsonValue] = [
+        *waits([{"title": "a"}, {"enum": [1, 2]}]),
+        {"id": "c", "kind": "action", "uses": "send@1.0.0", "with": {"object": {"a": {"literal": 1}}}},
+    ]
+    DOCUMENT = workflow(STEPS)
+
+    @pytest.fixture
+    def reads(self, monkeypatch) -> list[int]:
+        """The clock is read at every charge. The first number says after how many reads the time is over."""
+        made = [10**9, 0]
+
+        def cpu() -> float:
+            made[1] += 1
+            return 10.5 if made[1] > made[0] else 0.0
+
+        monkeypatch.setattr(schemas, "_cpu", cpu)
+        monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
+        return made
+
+    def sweep(self, reads: list[int], call: Callable[[], object], stopped: Callable[[], object]) -> None:
+        reads[:] = [10**9, 0]
+        call()
+        count = reads[1]
+        assert count > 100
+        # The first read starts the time of the call.
+        for limit in [1, 2, 3, *range(4, count, count // 25 + 1), count - 2, count - 1]:
+            reads[:] = [limit, 0]
+            stopped()
+        for limit in (count, count + 1):
+            reads[:] = [limit, 0]
+            call()
+
+    @pytest.mark.parametrize("total", [True, False])
+    def test_a_draft_that_is_saved_or_read_is_refused_over_it(self, reads, total):
+        def admit() -> None:
+            admit_authoring(self.DOCUMENT, self.CATALOG, incomplete=True, total=total)
+
+        self.sweep(reads, admit, lambda: refused(admit))
+
+    def test_a_compile_is_refused_over_it(self, reads):
+        def compiled() -> CompileResult:
+            return compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG)
+
+        whole = compiled().to_bytes()
+
+        def ok() -> None:
+            assert compiled().to_bytes() == whole
+
+        def stopped() -> None:
+            found = compiled()
+            assert (found.artifact, found.validation_ok) == (None, False)
+            assert ("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE) in {(d.code, d.message) for d in found.diagnostics}
+
+        self.sweep(reads, ok, stopped)
+
+    @pytest.mark.parametrize("check", [validate_source, validate_authoring])
+    def test_a_validation_without_a_catalog_is_refused_over_it(self, reads, check):
+        def ok() -> None:
+            assert check(self.DOCUMENT, format="object").validation_ok
+
+        def stopped() -> None:
+            found = check(self.DOCUMENT, format="object")
+            assert not found.validation_ok
+            assert MESSAGE in {d.message for d in found.diagnostics}
+
+        self.sweep(reads, ok, stopped)
+
+    def test_a_comparison_of_two_schemas_that_compares_nothing_reads_it(self, reads):
+        wide: JsonObject = {"type": "object", "properties": {f"p{i}": {"type": "string"} for i in range(20)}}
+        with schemas.check_total(SchemaLimits(), counted=False):
+            assert check_compatibility(wide, {**wide, "title": "t"}, {}) == "compatible"
+            total = schemas._check_total.get()
+        assert total is not None and (reads[1] > 20, total.work, total.nodes) == (True, 0, 0)
+        reads[:] = [1, 0]
+        with schemas.check_total(SchemaLimits()), pytest.raises(TypeCheckLimit):
+            check_compatibility(wide, {**wide, "title": "t"}, {})
+
+    def test_it_is_not_read_for_what_is_published_or_runs(self, reads):
+        artifact = compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG).artifact
+        assert artifact is not None
+        reads[:] = [0, 0]
+        assert import_artifact(artifact.to_bytes() + b"   ").digest == artifact.digest
+        assert schemas.validate_schema({"title": "a"}, {"b": {}}) == ()
+        assert schemas.validate_payload({"enum": [1]}, 1, {}) == ()
+        assert reads[1] == 0
+
+    def test_it_is_read_before_much_work_was_done(self, monkeypatch):
+        made: list[int] = []
+        monkeypatch.setattr(schemas, "_cpu", lambda: made.append(1) or 0.0)
+        with schemas.check_total(SchemaLimits()):
+            budget, trusted = schemas._Budget(SchemaLimits()), schemas._Budget(SchemaLimits(), trusted=True)
+            for used in (budget, trusted):
+                made.clear()
+                for _ in range(10_000):
+                    used.charge()
+                assert 9 <= len(made) <= 11
+            made.clear()
+            # A document that isn't known yet costs far more than one unit a node.
+            schemas.validate_schema({"required": [f"p{i}" for i in range(100)]}, {})
+            assert made
+
+    def test_nothing_more_is_done_over_it(self, monkeypatch):
+        monkeypatch.setattr(schemas, "_cpu", iter([0.0, *[10.5] * 3]).__next__)
+        with schemas.check_total(SchemaLimits(), counted=False):
+            schemas.spend(work=999)
+            for _ in range(3):
+                refused(lambda: schemas.spend(work=1))
+
+    def test_the_units_and_nodes_of_what_is_read_are_not_limited(self, admitted):
+        admitted(titled(50), total=False, max_compile_schema_nodes=1, max_compile_schema_work=1)
+        refused(lambda: admitted(titled(50), total=False, max_compile_cpu_seconds=1e-9))
 
 
 def test_the_shipped_documents_are_far_below_the_limits(monkeypatch):
