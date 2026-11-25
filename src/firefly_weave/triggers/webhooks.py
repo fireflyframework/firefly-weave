@@ -24,6 +24,9 @@ import time
 from firefly_weave.compiler.parser import parse_value
 from firefly_weave.definitions.models import CatalogError
 
+# A key of only these bytes is no key: HMAC pads a short key with NUL bytes.
+_BLANK_KEY_BYTES = b"\x00 \t\n\r\x0b\x0c"
+
 
 def denied() -> CatalogError:
     return CatalogError(401, "WV-WEBHOOK-AUTH", "Webhook authentication failed")
@@ -33,7 +36,7 @@ def authenticate(
     secret: bytes, raw_body: bytes, headers: dict[str, str], *, tolerance: int, max_body: int = 1048576
 ) -> str:
     """The event of a signed body. The body is read after its signature and its size are checked."""
-    if not secret.strip():
+    if not secret.strip(_BLANK_KEY_BYTES):
         raise denied()
     stamp = headers.get("x-weave-timestamp", "")
     header_event = headers.get("x-weave-event-id")

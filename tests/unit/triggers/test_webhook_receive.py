@@ -141,3 +141,16 @@ async def test_a_blank_secret_authenticates_nothing(receive, parsed, monkeypatch
         webhooks.authenticate(blank.encode(), BODY, headers, tolerance=300)
     assert (refused.value.status, refused.value.code) == (401, "WV-WEBHOOK-AUTH")
     assert parsed == []
+
+
+@pytest.mark.parametrize(
+    "key,signing_key",
+    [(b"\x00", b""), (b"\x00" * 64, b""), (b"\x00 \n", b"\x00 \n")],
+    ids=["NUL signed with no key", "64 NUL signed with no key", "NUL and white space"],
+)
+def test_a_key_of_nul_bytes_and_white_space_authenticates_nothing(parsed, key, signing_key):
+    headers = {name.lower(): value for name, value in signed(BODY, key=signing_key).items()}
+    with pytest.raises(CatalogError) as refused:
+        webhooks.authenticate(key, BODY, headers, tolerance=300)
+    assert (refused.value.status, refused.value.code) == (401, "WV-WEBHOOK-AUTH")
+    assert parsed == []

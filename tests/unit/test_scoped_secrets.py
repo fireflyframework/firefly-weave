@@ -44,6 +44,8 @@ def resolve(request, monkeypatch, tmp_path):
 
     def call(value):
         if request.param == "env":
+            if "\x00" in value:
+                pytest.skip("An environment variable cannot hold a NUL character.")
             monkeypatch.setenv(VARIABLE, value)
             held = secrets(EnvironmentSecretProvider(), VARIABLE)
         elif request.param == "file":
@@ -62,9 +64,17 @@ def resolve(request, monkeypatch, tmp_path):
     return call
 
 
-def test_a_blank_value_is_an_unavailable_secret(resolve):
-    for value in ("", " ", "\n", "\t \r\n"):
-        with pytest.raises(SecretUnavailable):
-            resolve(value)
-    # Every other value is the secret as it is, with the space around it.
-    assert resolve(" key\n").value == " key\n"
+@pytest.mark.parametrize(
+    "value",
+    ["", " ", "\n", "\t \r\n", "\x00", "\x00" * 64, "﻿", "​", "\x00 ﻿​\n"],
+    ids=["empty", "space", "newline", "white space", "NUL", "64 NUL", "BOM", "zero width", "mixed"],
+)
+def test_a_blank_value_is_an_unavailable_secret(resolve, value):
+    # A value is blank unless it has a character that prints and is not white space.
+    with pytest.raises(SecretUnavailable):
+        resolve(value)
+
+
+def test_any_other_value_is_the_secret_as_it_is(resolve):
+    for value in (" key\n", "﻿k​"):
+        assert resolve(value).value == value
