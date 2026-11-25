@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
 from functools import partial, wraps
+from typing import Final
 
 from firefly_weave.compiler.work import abandoned
 from firefly_weave.definitions.models import CatalogError
@@ -42,6 +43,10 @@ _inventory_slots = threading.BoundedSemaphore(INVENTORY_SLOTS)
 # short request such as a claim poll holding a slot does not refuse an operator's command outright. The wait is no
 # longer than a project change waits for the project's operation lock.
 REQUEST_SLOT_WAIT_SECONDS = 0.25
+# The time all the limited pure calls of one request may take together (execute_pure).
+REQUEST_PURE_SECONDS: Final = 30.0
+# Long enough that the SDK lets the refusal stand: sent again by itself, the same request would take as long each time.
+COMPUTED_TOO_LONG_RETRY_SECONDS: Final = 30
 # The requests waiting for each kind of slot, longest first. While any of them waits, a freed slot is handed to the
 # first one and never returned to its semaphore, so a request that arrives later cannot take it ahead of them.
 _waiting: dict[threading.BoundedSemaphore, deque[tuple[asyncio.AbstractEventLoop, asyncio.Future[None]]]] = {}
@@ -50,6 +55,15 @@ _waiting_lock = threading.Lock()
 
 def _capacity_unavailable() -> CatalogError:
     return CatalogError(429, "WV-OPERATION-CAPACITY", "Pure execution capacity unavailable")
+
+
+def _computed_too_long() -> CatalogError:
+    return CatalogError(
+        429,
+        "WV-OPERATION-CAPACITY",
+        "The computation of this request took too long",
+        retry_after=COMPUTED_TOO_LONG_RETRY_SECONDS,
+    )
 
 
 def _free(slots: threading.BoundedSemaphore) -> None:
@@ -139,10 +153,13 @@ class _Lease:
         slots: threading.BoundedSemaphore | None = None,
         admitted: bool = False,
         given_back: Callable[[], None] | None = None,
+        seconds: float | None = None,
     ) -> None:
         self.slots = slots if slots is not None else (_control_slots if control else _work_slots)
         # Called once as the slot is given back, before anybody else can take it.
         self.given_back = given_back
+        # What is left of the time its limited pure calls may take; None: they have no limit.
+        self.seconds = seconds
         if not admitted and not self.slots.acquire(blocking=False):
             raise _capacity_unavailable()
         self.lock = threading.Lock()
@@ -227,7 +244,7 @@ async def debug_execution(*, enabled: bool = True) -> AsyncIterator[None]:
     if not enabled or _debug_lease.get() is not None:
         yield
         return
-    lease = _Lease(False, slots=_debug_slots)
+    lease = _Lease(False, slots=_debug_slots, seconds=REQUEST_PURE_SECONDS)
     token = _debug_lease.set(lease)
     try:
         yield
@@ -332,7 +349,7 @@ async def request_execution(*, control: bool = False) -> AsyncIterator[None]:
     slots = _control_slots if control else _work_slots
     if not await _admitted(slots, REQUEST_SLOT_WAIT_SECONDS):
         raise _capacity_unavailable()
-    lease = _Lease(control, slots=slots, admitted=True)
+    lease = _Lease(control, slots=slots, admitted=True, seconds=REQUEST_PURE_SECONDS)
     token = _request_lease.set(lease)
     try:
         yield
@@ -358,9 +375,19 @@ async def inventory_execution() -> AsyncIterator[None]:
         lease.close()
 
 
-async def execute_pure[Result](call: Callable[[], Result], *, control: bool = False) -> Result:
+async def execute_pure[Result](call: Callable[[], Result], *, control: bool = False, limited: bool = False) -> Result:
+    """Run one pure call in its own thread.
+
+    Inside a request, the ``limited`` calls share REQUEST_PURE_SECONDS; once that is over, the call is abandoned and
+    refused, so the request records nothing. Every call of a debug request is limited so. Background work has no
+    such limit.
+    """
     watched = _watched.get()
-    inherited = _request_lease.get()
+    inherited, debug = _request_lease.get(), _debug_lease.get()
+    timed = debug if debug is not None else inherited if limited else None
+    seconds = None if timed is None else timed.seconds
+    if seconds is not None and seconds <= 0:
+        raise _computed_too_long()
     if inherited is not None:
         lease = inherited
     elif (reserved := _reservation.get()) is not None:
@@ -369,7 +396,6 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
         lease = _Lease(control)
     try:
         lease.enter()
-        debug = _debug_lease.get()
         try:
             if debug is not None:
                 debug.enter()
@@ -418,10 +444,20 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
                 future.cancel()
                 leave()
                 raise
+        loop = asyncio.get_running_loop()
+        began, limit = loop.time(), asyncio.timeout(seconds)
         try:
-            return await asyncio.wrap_future(future)
+            async with limit:
+                return await asyncio.wrap_future(future)
+        except TimeoutError:
+            if limit.expired():
+                raise _computed_too_long() from None
+            # The call's own.
+            raise
         finally:
             left.set()
+            if timed is not None and timed.seconds is not None:
+                timed.seconds -= loop.time() - began
     finally:
         if inherited is None:
             lease.close()

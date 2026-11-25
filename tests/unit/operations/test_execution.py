@@ -618,7 +618,7 @@ async def test_a_held_place_is_taken_on_entry_and_given_back_after_its_last_thre
 @pytest.mark.parametrize("ending", ["its caller is cancelled", "its event loop ends"])
 def test_a_cancelled_call_ends_and_returns_its_slot(ending):
     """The thread learns that its result has nobody left to go to, however the wait ended."""
-    from firefly_weave.compiler.work import ExecutionAbandoned, abandoned, stop_if_abandoned
+    from firefly_weave.compiler.work import ExecutionAbandoned, stop_if_abandoned
     from firefly_weave.operations.execution import ReservedSlots
 
     reservation, entered, finished, ends = ReservedSlots(1), threading.Event(), threading.Event(), []
@@ -650,8 +650,6 @@ def test_a_cancelled_call_ends_and_returns_its_slot(ending):
         asyncio.run(left())
         assert reservation.slots.acquire(timeout=5)
         assert ends == ["abandoned"]
-        # The flag is the thread's own: nothing around the call may ask it.
-        assert abandoned.get() is None
     finally:
         finished.set()
 
@@ -669,5 +667,175 @@ async def test_a_call_somebody_waits_for_is_not_abandoned():
         for _ in range(2):
             asked = await execute_pure(lambda: abandoned.get()(), control=True)
             assert asked is False
+        # Each flag is its own call's: nothing around it can ask it.
+        assert abandoned.get() is None
     finally:
         held.release.set()
+
+
+class Computing:
+    """Pure calls that go on until nobody waits for them, or until the test ends."""
+
+    def __init__(self):
+        self.entered, self.finished = threading.Semaphore(0), threading.Event()
+
+    def __call__(self):
+        from firefly_weave.compiler.work import stop_if_abandoned
+
+        self.entered.release()
+        while not self.finished.wait(0.001):
+            stop_if_abandoned()
+
+    async def started(self, count=1):
+        for _ in range(count):
+            assert await asyncio.to_thread(self.entered.acquire, True, 5)
+
+
+@pytest.fixture
+def computing():
+    call = Computing()
+    yield call
+    call.finished.set()
+
+
+@pytest.fixture
+async def clock():
+    """The event loop's clock, which the test moves."""
+    from test_transport import StoppedClock
+
+    with StoppedClock() as stopped:
+        yield stopped
+
+
+def taking(clock, seconds, result=None):
+    """A pure call that takes ``seconds`` of the stopped clock."""
+
+    def call():
+        clock.now += seconds
+        return result
+
+    return call
+
+
+async def test_two_long_requests_end_and_another_is_admitted(computing, clock):
+    """Both hold a slot until their time is over, then answer 429; the next request takes a slot they gave back."""
+    from json import loads
+
+    from test_transport import request
+
+    from firefly_weave.operations.execution import REQUEST_PURE_SECONDS, WORK_SLOTS
+    from firefly_weave.operations.transport import BodyBoundary
+
+    async def downstream(scope, receive, send):
+        if scope["path"].startswith("/long"):
+            await execute_pure(computing, limited=True)
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    app = BodyBoundary(downstream)
+    long = [asyncio.create_task(request(app, "POST", f"/long/{index}")) for index in range(WORK_SLOTS)]
+    try:
+        await computing.started(WORK_SLOTS)
+        clock.move_to(REQUEST_PURE_SECONDS - 2 * clock.resolution)
+        assert not await clock.turns_until(lambda: any(task.done() for task in long), turns=50)
+        clock.move_to(REQUEST_PURE_SECONDS)
+        assert await clock.turns_until(lambda: all(task.done() for task in long))
+        for task in long:
+            [start, body] = task.result()
+            assert (start["status"], loads(body["body"])["code"]) == (429, "WV-OPERATION-CAPACITY")
+            assert dict(start["headers"])[b"retry-after"] == b"30"
+        # Its wait for a slot doesn't run out on a stopped clock: it ends when a thread gives its slot back.
+        assert (await request(app, "POST", "/short"))[0]["status"] == 200
+    finally:
+        for task in long:
+            task.cancel()
+        await asyncio.gather(*long, return_exceptions=True)
+
+
+async def test_the_calls_of_one_request_share_its_time(computing, clock):
+    """Calls without the limit neither use that time nor end with it, and the next request has its own."""
+    from firefly_weave.operations.execution import request_execution
+
+    async with request_execution():
+        assert await execute_pure(taking(clock, 20, "first"), limited=True) == "first"
+        assert await execute_pure(taking(clock, 100, "unlimited")) == "unlimited"
+        second = asyncio.create_task(execute_pure(computing, limited=True))
+        await computing.started()
+        clock.now += 10 - 2 * clock.resolution
+        assert not await clock.turns_until(second.done, turns=50)
+        clock.now += 2 * clock.resolution
+        assert await clock.turns_until(second.done)
+        with pytest.raises(CatalogError) as refused:
+            await second
+        assert (refused.value.status, refused.value.code) == (429, "WV-OPERATION-CAPACITY")
+        assert refused.value.retry_after == 30
+        # Nothing more is started for it.
+        with pytest.raises(CatalogError) as refused:
+            await execute_pure(lambda: pytest.fail("started"), limited=True)
+        assert refused.value.retry_after == 30
+    async with request_execution():
+        assert await execute_pure(taking(clock, 29, "another"), limited=True) == "another"
+
+
+async def test_a_call_that_times_out_by_itself_is_not_the_requests_limit(clock):
+    from firefly_weave.operations.execution import request_execution
+
+    def slow():
+        raise TimeoutError("its own")
+
+    async with request_execution():
+        with pytest.raises(TimeoutError, match="its own"):
+            await execute_pure(slow, limited=True)
+
+
+BACKGROUND = {
+    "recovery": "firefly_weave.runtime.scheduler:RECOVERY_EXECUTION",
+    "broker": "firefly_weave.triggers.kafka_loop:TURN_EXECUTION",
+    "provider": "firefly_weave.providers.loop:PROVIDER_EXECUTION",
+    "purge": "firefly_weave.runtime.lifecycle:PURGE_EXECUTION",
+    "operations": "firefly_weave.operations.loop:OPERATIONS_EXECUTION",
+    "repair": "firefly_weave.operations.loop:REPAIR_EXECUTION",
+}
+
+
+@pytest.mark.parametrize("work", [*BACKGROUND, "connector", "held", "inventory"])
+async def test_background_work_has_no_request_limit(work, clock):
+    """Also when its task began inside a request whose time is over."""
+    from importlib import import_module
+
+    from firefly_weave.operations.execution import ReservedSlots, inventory_execution, request_execution
+
+    if work in BACKGROUND:
+        module, name = BACKGROUND[work].split(":")
+        execution = getattr(import_module(module), name).execution()
+    elif work == "inventory":
+        execution = inventory_execution()
+    else:
+        execution = ReservedSlots(2, per_owner=1).execution("owner", hold=work == "held")
+    async with request_execution():
+        await execute_pure(taking(clock, 29), limited=True)
+        async with execution:
+            for _ in range(2):
+                assert await execute_pure(taking(clock, 100, "done"), limited=True) == "done"
+    assert await execute_pure(taking(clock, 100, "done"), limited=True) == "done"
+
+
+@pytest.mark.parametrize("request_slot", [False, True])
+async def test_a_debug_command_has_the_request_limit(computing, clock, request_slot):
+    """Every pure call of a debug request counts, also one that isn't a command."""
+    from contextlib import nullcontext
+
+    from firefly_weave.operations import execution
+    from firefly_weave.operations.execution import debug_execution, request_execution
+
+    async with request_execution() if request_slot else nullcontext(), debug_execution():
+        assert await execute_pure(taking(clock, 20, "restored")) == "restored"
+        command = asyncio.create_task(execute_pure(computing))
+        await computing.started()
+        clock.now += 10
+        assert await clock.turns_until(command.done)
+        with pytest.raises(CatalogError) as refused:
+            await command
+        assert (refused.value.code, refused.value.retry_after) == ("WV-OPERATION-CAPACITY", 30)
+    assert await asyncio.to_thread(execution._debug_slots.acquire, True, 5)
+    execution._debug_slots.release()
