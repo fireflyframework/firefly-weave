@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from firefly_weave.access.scheduler import next_scope, tenant_page
 from firefly_weave.definitions.models import CatalogError
-from firefly_weave.operations.execution import ReservedSlots
+from firefly_weave.operations.execution import ReservedSlots, bounded
 from firefly_weave.operations.loop_health import LoopHealth, raise_if_cancelled, stop_task, track
 from firefly_weave.persistence.migrations import check_schema
 from firefly_weave.persistence.uow import UnitOfWork
@@ -138,7 +138,7 @@ class RecoveryLoop:
                         continue
                     # Separate transactions/time budgets reserve recovery even when
                     # starts are backpressured. A tenant gets one environment quantum.
-                    async with asyncio.timeout(budget):
+                    async with bounded(budget):
                         if self.operational():
                             await self.recovery._scan_scheduled(authority, 10)
                         else:
@@ -155,7 +155,7 @@ class RecoveryLoop:
                     scheduled = False
                     continue
                 try:
-                    async with asyncio.timeout(budget):
+                    async with bounded(budget):
                         await self.schedules._scan_scheduled(authority, 10)
                 except Exception as error:
                     raise_if_cancelled(error)

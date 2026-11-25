@@ -28,7 +28,8 @@ from firefly_weave.access.scheduler import _CATALOG_AUTHORITY, _SchedulerScope
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.runtime import RecoveryReport
 from firefly_weave.definitions.models import CatalogError
-from firefly_weave.operations.execution import CONTROL_SLOTS, WORK_SLOTS, execute_pure, request_execution
+from firefly_weave.operations import execution
+from firefly_weave.operations.execution import CONTROL_SLOTS, WORK_SLOTS, execute_pure, request_execution, was_cut
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.kernel import transition_async
 from firefly_weave.runtime.models import RuntimeEvent
@@ -69,11 +70,11 @@ class _View:
 class _Harness:
     """Real loop, recovery quanta and kernel admission; storage and the pure kernel are fakes."""
 
-    def __init__(self, monkeypatch, *, expired=1, deadlines=0, recovery_errors=(), schedule_errors=()):
-        self.tenant = uuid4()
-        self.scope = Scope(tenant_id=self.tenant, project_id=uuid4(), environment_id=uuid4())
-        self.authority = _SchedulerScope(scope=self.scope, issuer=_CATALOG_AUTHORITY)
-        self.expired = [uuid4() for _ in range(expired)]
+    def __init__(self, monkeypatch, *, tenants=1, expired=1, deadlines=0, recovery_errors=(), schedule_errors=()):
+        self.scopes = [Scope(tenant_id=uuid4(), project_id=uuid4(), environment_id=uuid4()) for _ in range(tenants)]
+        self.scope = self.scopes[0]
+        self.tenant = self.scope.tenant_id
+        self.expired = {scope.tenant_id: [uuid4() for _ in range(expired)] for scope in self.scopes}
         self.deadlines = deadlines
         self.transitions, self.persisted, self.schedule_scans = [], [], []
         self.recovery_failures = []
@@ -83,10 +84,10 @@ class _Harness:
 
         class Repository:
             def __init__(self, tx, outbox):
-                pass
+                self.expired = harness.expired[tx.scope.tenant_id]
 
             async def expired_ready(self, limit, *, skip=()):
-                return harness.expired[:limit]
+                return self.expired[:limit]
 
             async def now(self):
                 return datetime.now(UTC)
@@ -95,7 +96,7 @@ class _Harness:
                 harness.persisted.append(event.type)
 
             async def task_status(self, identifier, status, *, at=None):
-                harness.expired.remove(identifier)
+                self.expired.remove(identifier)
 
         def transition(state, event, artifact):
             harness.transitions.append(event.type)
@@ -111,10 +112,11 @@ class _Harness:
         monkeypatch.setattr("firefly_weave.runtime.kernel.transition", transition)
 
         async def tenant_page(engine):
-            return [self.tenant]
+            return [scope.tenant_id for scope in self.scopes]
 
         async def next_scope(uow, tenant):
-            return self.authority
+            [scope] = [scope for scope in self.scopes if scope.tenant_id == tenant]
+            return _SchedulerScope(scope=scope, issuer=_CATALOG_AUTHORITY)
 
         monkeypatch.setattr("firefly_weave.runtime.scheduler.tenant_page", tenant_page)
         monkeypatch.setattr("firefly_weave.runtime.scheduler.next_scope", next_scope)
@@ -124,7 +126,7 @@ class _Harness:
             yield Transaction(session=_Session(scope.tenant_id), scope=scope)
 
         async def lock_task(tx, identifier, *, skip_locked):
-            state = SimpleNamespace(status="waiting", accepted_sequence=3, transactions={})
+            state = SimpleNamespace(status="waiting", accepted_sequence=3, transactions={}, tenant=tx.scope.tenant_id)
             row = {"id": uuid4(), "artifact": {}, "state": state}
             return row, {"status": "ready", "node_id": "approval"}
 
@@ -334,3 +336,43 @@ async def test_tenant_scan_failures_log_error_class_and_code_without_values(monk
         "Tenant schedule scan failed (RuntimeError); traversal will continue",
     ]
     assert "sentinel" not in caplog.text
+
+
+async def test_an_item_cut_at_the_scans_bound_is_put_off_and_the_cycle_still_fails(monkeypatch, caplog):
+    harness = _Harness(monkeypatch)
+    loop, left = asyncio.get_running_loop(), threading.Event()
+
+    def computes(state, event, artifact):
+        # The scan's bound runs out while this computes; the thread sees it in the context it was started with.
+        bound = execution._bound.get()
+        loop.call_soon_threadsafe(bound.reschedule, loop.time())
+        left.wait(10)
+
+    monkeypatch.setattr("firefly_weave.runtime.kernel.transition", computes)
+    try:
+        recovered = await harness.loop.cycle()
+    finally:
+        left.set()
+    assert recovered is False and harness.persisted == []
+    [cut] = [record.getMessage() for record in caplog.records if record.name == "firefly_weave.runtime.run_failures"]
+    assert cut.startswith("Recovery was cut: expired of run ")
+    assert f"in environment {harness.scope.environment_id}" in cut
+    [scan] = [record.getMessage() for record in caplog.records if record.name == SCHEDULER_LOGGER]
+    assert scan == "Tenant recovery scan failed (TimeoutError); traversal will continue"
+
+
+async def test_the_schedule_scan_knows_its_own_bound(monkeypatch):
+    harness, cut = _Harness(monkeypatch), []
+
+    async def schedule_scan(authority, limit):
+        execution._bound.get().reschedule(asyncio.get_running_loop().time())
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cut.append(was_cut())
+
+    monkeypatch.setattr(harness.loop.schedules, "_scan_scheduled", schedule_scan)
+    await harness.loop.cycle()
+    assert cut == [True]
+    # The bound ends with its scan.
+    assert not was_cut()

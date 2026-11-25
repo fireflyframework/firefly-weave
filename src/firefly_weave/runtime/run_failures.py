@@ -20,6 +20,7 @@ import logging
 import os
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from pathlib import Path
 from traceback import walk_tb
 from typing import Final
@@ -30,6 +31,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from firefly_weave.access.authorization import AccessDenied
 from firefly_weave.access.oidc import AuthenticationFailed
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import was_cut, watch_pure
 from firefly_weave.operations.loop_health import raise_if_cancelled
 from firefly_weave.persistence.uow import Transaction, refused_for_now, savepoint
 from firefly_weave.runtime.capacity import RuntimeCapacityError
@@ -118,6 +120,10 @@ class RunFailures:
 
         Without an ``identifier`` the item is the run the work locked. An item that is not a run has a ``name`` for
         the log that leads an operator to its run or trigger.
+
+        An item whose computation had begun when the scan's bound ran out is put off too, so the next scan goes on
+        behind it; the scan still ends. A shutdown, a caller that went away, a wait for a slot, and a bound that runs
+        out before the item computes anything put nothing off.
         """
         info = tx.session.info
         item = [identifier]
@@ -130,20 +136,25 @@ class RunFailures:
                 # Read before the savepoint's end restores the marker.
                 item[0] = identifier or info.get("weave_runtime_candidate")
 
-        error = await savepoint(tx, observed, lambda error: unexpected(error) or refused(error))
-        if error is not None:
-            raise_if_cancelled(error)
+        with watch_pure() as pure:
+            try:
+                error = await savepoint(tx, observed, lambda error: unexpected(error) or refused(error))
+                if error is not None:
+                    raise_if_cancelled(error)
+            except BaseException:
+                found = item[0]
+                if found is not None and pure.begun and not pure.waiting and was_cut():
+                    self._cut(tx, kind, found, name)
+                raise
         found = item[0]
         if found is None:
             if error is not None:
                 raise error
             return result[0]
-        items = self._items.setdefault((tx.scope.environment_id, kind), {})
-        failed, _ = items.pop(found, (0, 0.0))
         if error is None:
+            self._forget(tx, kind, found)
             return result[0]
-        wait = min(LONGEST_WAIT, FIRST_WAIT * 2 ** min(failed, 10))
-        items[found] = (failed + 1, self.clock() + wait)
+        wait = self._put_off(tx, kind, found)
         info[FAILED_ITEMS] = info.get(FAILED_ITEMS, 0) + 1
         for_now = refused(error)
         logging.getLogger(__name__).log(
@@ -158,3 +169,30 @@ class RunFailures:
         )
         tx.record("recovery_failure", f"recovery.{kind}", "rejected" if for_now else "failed")
         return None
+
+    def _forget(self, tx: Transaction, kind: str, item: UUID) -> int:
+        """Drop an item; how many times in a row it failed."""
+        failed, _ = self._items.get((tx.scope.environment_id, kind), {}).pop(item, (0, 0.0))
+        return failed
+
+    def _put_off(self, tx: Transaction, kind: str, item: UUID) -> float:
+        """Leave an item out for twice as long as the last time; that wait, in seconds."""
+        failed = self._forget(tx, kind, item)
+        wait: float = min(LONGEST_WAIT, FIRST_WAIT * 2 ** min(failed, 10))
+        items = self._items.setdefault((tx.scope.environment_id, kind), {})
+        items[item] = (failed + 1, self.clock() + wait)
+        return wait
+
+    def _cut(self, tx: Transaction, kind: str, item: UUID, name: str | None) -> None:
+        wait = self._put_off(tx, kind, item)
+        logging.getLogger(__name__).error(
+            "Recovery was cut: %s of %s in environment %s; the scan tries it again in %d s",
+            kind,
+            name or f"run {item}",
+            tx.scope.environment_id,
+            wait,
+        )
+        if tx.telemetry is not None:
+            # Counted now: the transaction that was cut is undone, and what waits for its commit with it.
+            with suppress(Exception):
+                tx.telemetry.record("recovery_failure", operation=f"recovery.{kind}", status="failed")

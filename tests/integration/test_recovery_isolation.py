@@ -16,7 +16,10 @@
 
 """Recovery works on each item on its own, on real PostgreSQL."""
 
+import asyncio
+import json
 import logging
+import threading
 from typing import Any
 
 import pytest
@@ -26,6 +29,7 @@ from transaction_platform import add, build, reaction, transaction, workflow
 
 from firefly_weave.access.audit import AuditContext
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations import execution
 from firefly_weave.runtime import kernel
 
 pytestmark = pytest.mark.integration
@@ -415,6 +419,140 @@ async def test_a_child_whose_cancel_raises_leaves_the_others(platform, monkeypat
     assert len(broken_child) == 1
     [line] = errors()
     assert f"cancel of run {broken_child[0]} called by run {callers[0].id} " in line
+
+
+class Heavy:
+    """The first item a scan computes takes longer than the scan's bound, at every visit until it is light again."""
+
+    def __init__(self) -> None:
+        self.item: str | None = None
+        self.light = False
+        self.left = threading.Event()
+
+    def reduce(self, state, event, artifact) -> None:
+        item = json.dumps([artifact.digest, state.input, event.data.get("input")], sort_keys=True, default=str)
+        bound = execution._bound.get()
+        if self.light or bound is None or self.item not in {None, item}:
+            return
+        self.item = item
+        # The bound runs out now: this thread read it in the context it was started with.
+        self.loop.call_soon_threadsafe(bound.reschedule, self.loop.time())
+        self.left.wait(30)
+
+    async def visit(self, platform) -> bool:
+        """One bounded scan, as the recovery loop runs it; whether it was cut on the heavy item."""
+        self.loop = asyncio.get_running_loop()
+        self.left.clear()
+        try:
+            async with execution.bounded(60):
+                await platform.scan(1)
+        except TimeoutError:
+            return True
+        finally:
+            self.left.set()
+        return False
+
+
+@pytest.fixture
+def heavy(monkeypatch):
+    found = Heavy()
+    original = kernel.transition
+
+    def transition(state, event, artifact):
+        found.reduce(state, event, artifact)
+        return original(state, event, artifact)
+
+    monkeypatch.setattr(kernel, "transition", transition)
+    yield found
+    found.left.set()
+
+
+async def due_waits(platform) -> str:
+    activation = await platform.publish(workflow("pause", [{"id": "w", "kind": "wait", "durationSeconds": 1}]))
+    for move in ("M-1", "M-2"):
+        await platform.start(activation, move=move)
+    await platform.query("SELECT pg_sleep_until(max(deadline)) FROM run_deadlines WHERE node_id='w'")
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='succeeded'"
+
+
+async def unclaimed_tasks(platform) -> str:
+    activation = await moving(platform)
+    await past_deadline(platform, *[await platform.start(activation, move=move) for move in ("M-1", "M-2")])
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='failed'"
+
+
+async def failed_tasks(platform) -> str:
+    activation = await moving(platform)
+    for move in ("M-1", "M-2"):
+        await failed_task(platform, activation, move)
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='failed'"
+
+
+async def requested_calls(platform) -> str:
+    activation = await calling(platform)
+    for move in ("M-1", "M-2"):
+        await platform.start(activation, move=move)
+    return "SELECT count(*) AS done FROM run_calls WHERE status='started'"
+
+
+async def children_of_ended_callers(platform) -> str:
+    activation = await calling(platform)
+    callers = [await platform.start(activation, move=move) for move in ("M-1", "M-2")]
+    await platform.scan(1)
+    for caller in callers:
+        async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+            await platform.runtime.cancel(
+                tx, caller.id, "stop", actor=platform.actor, scope=platform.scope, context=AuditContext()
+            )
+    return (
+        "SELECT count(*) AS done FROM run_calls c JOIN runs r ON r.id=c.child_run_id "
+        "WHERE r.state->>'status'='cancelled'"
+    )
+
+
+async def platform_event_starts(platform) -> str:
+    for name in ("first", "second"):
+        await platform.bind(await platform.publish(reaction(name)), name=name, events=["transaction.compensated"])
+    activation = await platform.publish(workflow("pair", [transaction(add(), add("other"))]))
+    await platform.start(activation, move="M-1")
+    await platform.complete(await platform.lease("add"))
+    await platform.fail(await platform.lease("other"), "REJECTED", outcome="failed", effect="none")
+    await platform.scan(1)
+    await platform.complete(await platform.lease("add#undo"))
+    return "SELECT count(*) AS done FROM event_trigger_starts WHERE status='started'"
+
+
+@pytest.mark.parametrize(
+    ("kind", "arrange"),
+    [
+        ("deadline", due_waits),
+        ("expired", unclaimed_tasks),
+        ("retry", failed_tasks),
+        ("dispatch", requested_calls),
+        ("cancel", children_of_ended_callers),
+        ("event_start", platform_event_starts),
+    ],
+)
+async def test_the_next_scan_takes_the_item_behind_a_cut_one(platform, heavy, errors, kind, arrange):
+    done = await arrange(platform)
+
+    async def count() -> int:
+        return (await platform.query(done))[0]["done"]
+
+    assert await heavy.visit(platform) and heavy.item is not None
+    assert await count() == 0
+    # The next visit is whole: it opens its transactions, takes the item behind the cut one, and commits.
+    assert not await heavy.visit(platform)
+    assert await count() == 1
+    [line] = errors()
+    assert line.startswith(f"Recovery was cut: {kind} of ")
+    assert f" in environment {platform.scope.environment_id}; the scan tries it again in 5 s" in line
+    # Once its wait ends the item is tried again, and it goes on when its computation ends in time.
+    heavy.light = True
+    platform.clock += 4
+    assert not await heavy.visit(platform) and await count() == 1
+    platform.clock += 1
+    assert not await heavy.visit(platform) and await count() == 2
 
 
 async def test_a_lost_connection_still_ends_the_scan(platform, broken, errors, monkeypatch):
