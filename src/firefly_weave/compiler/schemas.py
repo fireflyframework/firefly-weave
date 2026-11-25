@@ -833,7 +833,7 @@ class _Budget:
         known = self.answers.get((pattern, value))
         if known is not None:
             return known
-        # The work of one search is bounded by its size as well as by its time. A pattern counts at most six times its
+        # A search over the size limit isn't started. A pattern counts at most six times its
         # length, which settles all but the largest searches without reading the pattern.
         size, largest = len(pattern) * len(value), self.limits.max_pattern_search
         if size * _CLASS_SHORTHAND // 2 > largest and _search_size(pattern, value) > largest:

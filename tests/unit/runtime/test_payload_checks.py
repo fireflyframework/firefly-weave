@@ -115,17 +115,32 @@ def platform(monkeypatch, calls, services):
     async def transaction(*_: Any, **__: Any):
         yield SimpleNamespace(scope=SCOPE, session=SimpleNamespace(info={}))
 
+    required: list[tuple[Any, str]] = []
+    loaded: list[Any] = []
+
+    def require(principal: Any, scope: Any, capability: str, context: Any) -> None:
+        calls.append("authorize")
+        required.append((principal, capability))
+
+    async def load_principal(*_: Any, **__: Any) -> Any:
+        # Each read answers a principal of its own, so a check that uses an earlier one shows.
+        calls.append("principal")
+        loaded.append(SimpleNamespace(id=ACTOR.id))
+        return loaded[-1]
+
     pins: dict[str, Any] = {}
     definitions = SimpleNamespace(
-        require=note("authorize"),
+        require=require,
         transaction=transaction,
         outbox=None,
         registry=SimpleNamespace(require_operational=note("operational")),
         runtime_snapshot=later("snapshot", (SimpleNamespace(request=None, connector_execution_pins=pins), artifact())),
         execution_readiness=later("readiness", pins),
     )
-    access = SimpleNamespace(load_principal=later("principal", ACTOR))
-    services.update(access=access, definitions=definitions, registry=definitions.registry)
+    access = SimpleNamespace(load_principal=load_principal)
+    services.update(
+        required=required, loaded=loaded, access=access, definitions=definitions, registry=definitions.registry
+    )
     runtime = runs.RuntimeService(definitions)  # type: ignore[arg-type]
 
     class Replay:
@@ -254,6 +269,14 @@ async def test_a_refused_payload_answers_as_before_and_changes_nothing(path, pla
     assert (refused.value.status, refused.value.code) == (422, REFUSALS[path])
     assert calls == [*BEFORE[path], "check"]
     assert [thread.name for thread in recorded] == ["weave-pure"]
+
+
+async def test_a_signal_needs_its_capability_of_the_principal_as_it_is_after_the_check(platform, services):
+    with pytest.raises(Accepted):
+        await platform["signal"](3)
+    before, after = services["loaded"]
+    assert [capability for _, capability in services["required"]] == ["run.signal"] * 3
+    assert services["required"][1][0] is before and services["required"][2][0] is after
 
 
 @pytest.mark.parametrize(

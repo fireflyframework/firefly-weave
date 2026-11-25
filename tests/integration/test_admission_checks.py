@@ -111,8 +111,12 @@ async def test_a_signals_payload(answered, client, headers, env_url, waiting_run
 
 @pytest.mark.parametrize(
     "change",
-    ["DELETE FROM role_bindings WHERE principal_id=:id", "UPDATE principals SET active=false WHERE id=:id"],
-    ids=["revoked", "disabled"],
+    [
+        "DELETE FROM role_bindings WHERE principal_id=:id",
+        "UPDATE role_bindings SET role='viewer' WHERE principal_id=:id",
+        "UPDATE principals SET active=false WHERE id=:id",
+    ],
+    ids=["revoked", "changed to viewer", "disabled"],
 )
 async def test_a_signals_sender_is_authorized_again_after_the_check(
     answered, author, client, headers, env_url, waiting_run, access_db, change
@@ -128,7 +132,7 @@ async def test_a_signals_sender_is_authorized_again_after_the_check(
         committed,
     )
     assert response.status_code >= 400, response.text
-    if change.startswith("DELETE"):
+    if "role_bindings" in change:
         assert (response.status_code, response.json()["code"]) == (403, "WV-FORBIDDEN")
     async with access_db[1]() as session:
         assert await session.scalar(text("SELECT count(*) FROM signal_receipts")) == 0

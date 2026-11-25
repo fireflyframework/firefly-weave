@@ -356,6 +356,11 @@ class TestTypeCheck:
             pytest.param({"enum": [1, [[[[1]]]]]}, SchemaLimits(max_depth=3), id="depth of a listed value"),
             pytest.param({"const": "a" * 300}, SchemaLimits(max_payload_bytes=200), id="bytes of the value"),
             pytest.param({"const": "a" * 90, "pattern": "a{90}"}, SchemaLimits(max_validation_work=300), id="pattern"),
+            pytest.param(
+                {"const": "a" * 40, "allOf": [{"pattern": "^a{30}"}, {"pattern": "a{30}$"}]},
+                SchemaLimits(max_validation_work=300),
+                id="patterns together",
+            ),
         ],
     )
     def test_a_source_that_does_not_fit_its_structural_limits_stays_unknown(self, source, limits):

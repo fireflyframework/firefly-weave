@@ -206,9 +206,24 @@ def test_a_place_that_is_found_by_expanding_everything_again_counts():
     nested: JsonObject = {"$ref": "a"}
     for _ in range(30):
         nested = {"items": nested}
-    with schemas.shared_checks(), schemas.check_total(SchemaLimits(max_compile_schema_work=2_000)):
-        found = [schemas.validate_schema({**nested, "title": str(i)}, {"a": deep}) for i in range(20)]
-    assert found[0][0].path and found[-1][0].message == MESSAGE
+    # The schema counts about 300, and the 51 nodes of the bundle 408.
+    for work, spent in ((900, False), (600, True)):
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=work)):
+            (found,) = schemas.validate_schema(nested, {"a": deep})
+        assert (found.message == MESSAGE, found.path == "") == (spent, spent)
+
+
+def test_the_work_reaches_its_limit_and_not_past_it():
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=10)):
+        budget = schemas._Budget(SchemaLimits())
+        budget.charge(10)
+        refused(lambda: budget.charge(1))
+
+
+def test_a_total_inside_another_is_the_same_total():
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=100)):
+        found = compile_source(titled(5), format="object", catalog=EMPTY)
+    assert [d.message for d in found.diagnostics] == [MESSAGE]
 
 
 def test_the_contracts_of_the_platform_do_not_count():

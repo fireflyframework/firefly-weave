@@ -286,6 +286,8 @@ def deep(depth: int) -> JsonObject:
 )
 # A cycle of the bundle is reported where it is entered.
 @example([{"$ref": "b"}, {}], {"a": {"$ref": "b"}, "b": {"allOf": [{"$ref": "a"}]}}, SchemaLimits())
+# The name of a schema is not one of the bundle's.
+@example([{"$id": "a"}], {"a": {}}, SchemaLimits())
 @example([{}, {"title": "a"}], {"a": {"default": 1, "x-secret": True}}, SchemaLimits())
 @example([{"title": "a" * 20}, {}], {"a": {"x-secret": 1}, "": {}}, SchemaLimits(max_schema_bytes=100))
 def test_schemas_checked_together_answer_as_each_one_alone(found, bundle, limits):
@@ -359,6 +361,9 @@ def test_a_bundle_that_is_changed_is_prepared_again():
         ]
         bundle["b"] = {}
         assert schemas.validate_schema({"$ref": "b", "default": 1}, bundle) == ()
+        bundle["b"] = {"type": "nonsense"}
+        assert [i.code for i in schemas.validate_schema({}, bundle)] == ["WV-SCHEMA-INVALID_SCHEMA"]
+        bundle["b"] = {}
         # Other limits are another preparation too.
         tiny = SchemaLimits(max_schema_nodes=2)
         assert [i.code for i in schemas.validate_schema({}, bundle, limits=tiny)] == ["WV-SCHEMA-RESOURCE_LIMIT"]
