@@ -30,7 +30,7 @@ from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 from firefly_weave.access.authorization import AccessDenied
 from firefly_weave.contracts.access import Scope
-from firefly_weave.definitions.models import CatalogError
+from firefly_weave.definitions.models import CatalogError, capacity_rejected
 from firefly_weave.operations import execution
 from firefly_weave.operations.execution import ReservedSlots, bounded, execute_pure
 from firefly_weave.operations.telemetry import COUNTERS, attributes
@@ -162,7 +162,7 @@ async def fails():
 
 
 async def works():
-    return 7
+    return await execute_pure(lambda: 7)
 
 
 async def test_the_wait_doubles_to_a_bound_and_a_success_forgets_it():
@@ -280,6 +280,42 @@ async def test_an_item_cut_while_it_computes_waits_longer_each_time_and_a_succes
     await cut(failures, tx, item)
     now[0] += 5
     assert failures.waiting(tx, "deadline") == []
+
+
+async def passes_its_refusal():
+    """Like a dispatch: a call refused for want of capacity is left for the next scan; whether it computed."""
+    try:
+        await execute_pure(lambda: None)
+    except CatalogError as error:
+        if not capacity_rejected(error):
+            raise
+        return False
+    return True
+
+
+async def test_an_item_refused_before_it_computes_keeps_its_wait():
+    # Tried again while the call of its cut is still running, the item's call is refused at once: its owner has one
+    # place. The work lets that pass, but nothing was computed, so the next cut waits twice as long.
+    failures, now = RunFailures(), [0.0]
+    failures.clock = lambda: now[0]
+    tx, item = opened(), uuid4()
+    await cut(failures, tx, item)
+    now[0] += FIRST_WAIT
+    assert failures.waiting(tx, "deadline") == []
+    places, running, release = ReservedSlots(2, per_owner=1), threading.Event(), threading.Event()
+    async with places.execution("tenant"):
+        outliving = asyncio.create_task(execute_pure(lambda: running.set() or release.wait(10)))
+        try:
+            assert await asyncio.to_thread(running.wait, 10)
+            assert await failures.guard(tx, "deadline", item, passes_its_refusal) is False
+        finally:
+            release.set()
+            await outliving
+    await cut(failures, tx, item)
+    start = now[0]
+    while failures.waiting(tx, "deadline"):
+        now[0] += FIRST_WAIT
+    assert now[0] - start == 2 * FIRST_WAIT
 
 
 async def test_a_cut_is_logged_with_its_run_and_counted_once_though_its_transaction_is_undone(caplog):

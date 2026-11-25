@@ -124,6 +124,10 @@ class RunFailures:
         An item whose computation had begun when the scan's bound ran out is put off too, so the next scan goes on
         behind it; the scan still ends. A shutdown, a caller that went away, a wait for a slot, and a bound that runs
         out before the item computes anything put nothing off.
+
+        Only work that computed forgets an item's failures. Work that ends without computing, for instance when its
+        pure call was refused at once because the call of its last cut still runs, keeps them, so the item's next
+        wait is still twice as long.
         """
         info = tx.session.info
         item = [identifier]
@@ -152,7 +156,8 @@ class RunFailures:
                 raise error
             return result[0]
         if error is None:
-            self._forget(tx, kind, found)
+            if pure.begun:
+                self._forget(tx, kind, found)
             return result[0]
         wait = self._put_off(tx, kind, found)
         info[FAILED_ITEMS] = info.get(FAILED_ITEMS, 0) + 1
