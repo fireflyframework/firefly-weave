@@ -449,3 +449,204 @@ async def test_timing_uses_locked_admission_before_delayed_event(
     legacy.evidence["task_receipt"].pop("timing")
     report = replay(artifact, (events[0], legacy))
     assert (report.status, report.last_verified_sequence) == ("incomplete", 1)
+
+
+async def started_elsewhere(services, access_db, provisioned):
+    """A run that waits, in the second provisioned environment."""
+    import json
+
+    from firefly_weave.access.audit import AuditContext
+    from firefly_weave.access.models import Grant
+    from firefly_weave.contracts.catalog import ActivationRequest
+    from firefly_weave.contracts.runtime import StartRunRequest
+    from firefly_weave.definitions.service import DefinitionService
+    from firefly_weave.runtime.service import RuntimeService
+
+    admin, scopes = provisioned
+    scope, access, graph = scopes[1], access_db[2], services(access_db[0])
+    identifier = await access.create_principal(admin, "application")
+    for role in ("developer", "deployer", "operator"):
+        granted = scope.model_copy(update={"environment_id": None}) if role == "developer" else scope
+        await access.grant(admin, identifier, Grant(role=role, scope=granted))
+    actor = await access.load_principal(identifier)
+    document = {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"name": "pause", "version": "1.0.0"},
+        "spec": {
+            "inputSchema": {},
+            "outputSchema": {},
+            "steps": [{"id": "pause", "kind": "wait", "durationSeconds": 3600}],
+            "output": {"literal": None},
+        },
+    }
+    definitions = graph.resolve(DefinitionService)
+    published = await definitions.publish(
+        actor, scope, "Workflow", json.dumps(document), "json", "pause", context=AuditContext()
+    )
+    request = ActivationRequest(
+        scope=scope, version_id=published.id, artifact_digest=published.digest, worker_release_ids={}
+    )
+    activation = await definitions.activate(actor, scope, request, "pause", context=AuditContext())
+    return await graph.resolve(RuntimeService).start(
+        actor, scope, StartRunRequest(activation_id=activation.id, input=None), "run", context=AuditContext()
+    )
+
+
+async def test_one_tenant_replays_once_at_a_time(
+    client, headers, env_url, other_env_url, other_headers, queued_task, services, access_db, provisioned, monkeypatch
+):
+    """A further one is refused before it reads the history; the second environment's go on."""
+    import asyncio
+
+    from sqlalchemy import event
+
+    from firefly_weave.access.models import Grant
+    from firefly_weave.operations.history import HistoryService
+
+    admin, scopes = provisioned
+    theirs = await started_elsewhere(services, access_db, provisioned)
+    async with access_db[1]() as session:
+        other = await session.scalar(text("SELECT principal_id FROM identity_links WHERE subject='1'"))
+    await access_db[2].grant(admin, other, Grant(role="operator", scope=scopes[1]))
+    url, other_url = f"{env_url}/runs/{queued_task.id}", f"{other_env_url}/runs/{theirs.id}"
+    reading, go_on, statements = asyncio.Event(), asyncio.Event(), []
+    original = HistoryService._events
+
+    async def held(self, tx, row, *args, **settings):
+        if row["id"] == queued_task.id and not reading.is_set():
+            reading.set()
+            await go_on.wait()
+        return await original(self, tx, row, *args, **settings)
+
+    monkeypatch.setattr(HistoryService, "_events", held)
+
+    @event.listens_for(access_db[0].kw["bind"].sync_engine.__class__, "before_cursor_execute")
+    def follow(connection, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    try:
+        first = asyncio.create_task(client.get(url + "/replay", headers=headers))
+        async with asyncio.timeout(20):
+            await reading.wait()
+            statements.clear()
+            further = await asyncio.gather(
+                *(client.get(f"{url}/{kind}", headers=headers) for kind in ("replay", "export", "replay"))
+            )
+            assert [(r.status_code, r.json()["code"]) for r in further] == [(429, "WV-OPERATION-CAPACITY")] * 3
+            assert statements
+            assert not any(table in found for found in statements for table in ("run_events", "FROM runs"))
+            # A caller who may not read the run is told that, and takes no place.
+            assert (await client.get(url + "/replay", headers=other_headers)).status_code == 403
+            assert (await client.get(other_url + "/replay", headers=other_headers)).status_code == 200
+            cancelled = await client.post(
+                other_url + "/cancel", headers=other_headers | {"Idempotency-Key": "c"}, json={"reason": "stop"}
+            )
+            assert cancelled.status_code in {200, 201, 202}, cancelled.text
+            go_on.set()
+            assert (await first).status_code == 200
+        assert (await client.get(url + "/replay", headers=headers)).status_code == 200
+    finally:
+        go_on.set()
+        event.remove(access_db[0].kw["bind"].sync_engine.__class__, "before_cursor_execute", follow)
+
+
+async def test_a_replay_leaves_the_event_loop_free(client, headers, env_url, queued_task, monkeypatch):
+    import asyncio
+    import threading
+
+    from firefly_weave.operations import history
+
+    original, computing = history.replay, threading.Event()
+    beats = []
+
+    def slow(artifact, events):
+        computing.set()
+        # It ends when the event loop has run something meanwhile.
+        assert timer.wait(10), "The replay ran on the event loop"
+        return original(artifact, events)
+
+    timer = threading.Event()
+    monkeypatch.setattr(history, "replay", slow)
+
+    async def beating():
+        while not computing.is_set():
+            await asyncio.sleep(0.01)
+        beats.append("beat")
+        timer.set()
+
+    task = asyncio.create_task(beating())
+    answered = await client.get(f"{env_url}/runs/{queued_task.id}/replay", headers=headers)
+    await task
+    assert (answered.status_code, beats) == (200, ["beat"])
+
+
+async def test_a_left_replay_ends(client, headers, env_url, queued_task, monkeypatch):
+    import asyncio
+    import threading
+    import time
+
+    from firefly_weave.compiler.work import ExecutionAbandoned, stop_if_abandoned
+    from firefly_weave.operations import history
+
+    computing, finished, ends, given_up = threading.Event(), threading.Event(), [], time.monotonic() + 20
+
+    def endless(artifact, events):
+        computing.set()
+        try:
+            while not finished.wait(0.001):
+                stop_if_abandoned()
+                assert time.monotonic() < given_up
+        except ExecutionAbandoned:
+            ends.append("abandoned")
+            raise
+
+    with monkeypatch.context() as patched:
+        patched.setattr(history, "replay", endless)
+        task = asyncio.create_task(client.get(f"{env_url}/runs/{queued_task.id}/replay", headers=headers))
+        try:
+            assert await asyncio.to_thread(computing.wait, 10)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            for _ in range(history.REPLAY_EXECUTION.size):
+                assert await asyncio.to_thread(history.REPLAY_EXECUTION.slots.acquire, True, 10)
+        finally:
+            finished.set()
+        for _ in range(history.REPLAY_EXECUTION.size):
+            history.REPLAY_EXECUTION.slots.release()
+    assert ends == ["abandoned"]
+    again = await client.get(f"{env_url}/runs/{queued_task.id}/replay", headers=headers)
+    assert again.status_code == 200, again.text
+
+
+async def test_a_replay_out_of_time_says_so_also_for_part_of_a_history(
+    queued_task, worker_setup, services, access_db, transaction_factory, task_service, worker_ids, monkeypatch
+):
+    from firefly_weave.access.audit import AuditContext
+    from firefly_weave.operations import history
+
+    async with transaction_factory() as tx:
+        lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+        await task_service.complete(tx, lease.proof, uuid4(), 9)
+    service = services(access_db[0]).resolve(history.HistoryService)
+    args = dict(actor=worker_setup[3], scope=worker_setup[4], context=AuditContext())
+    clock = [0.0]
+    monkeypatch.setattr(history, "monotonic", lambda: clock[0])
+    async with transaction_factory() as tx:
+        # The time of a replay begins once its events are read.
+        assert (await service.export(tx, queued_task.id, **args)).replay.status == "consistent"
+        prefix = (await service.export(tx, queued_task.id, 1, **args)).replay
+        assert [d.code for d in prefix.diagnostics] == ["WV-REPLAY-BOUNDED-PREFIX"]
+    original = history.replay
+
+    def slow(artifact, events):
+        clock[0] += history.REPLAY_SECONDS
+        return original(artifact, events)
+
+    monkeypatch.setattr(history, "replay", slow)
+    for limit in (1000, 1):
+        async with transaction_factory() as tx:
+            exported = await service.export(tx, queued_task.id, limit, **args)
+        assert exported.replay.status == "incomplete"
+        assert [(d.code, d.sequence) for d in exported.replay.diagnostics] == [("WV-REPLAY-LIMIT", 1)]
+        assert (exported.replay.last_verified_sequence, len(exported.events)) == (0, min(limit, 2))
