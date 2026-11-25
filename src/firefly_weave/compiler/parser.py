@@ -97,6 +97,9 @@ class Locations(Mapping[str, SourceRange]):
         return self._children
 
     def __getitem__(self, pointer: str) -> SourceRange:
+        if not isinstance(pointer, str):
+            # As in a dict, a key of another type is not there, so ``in`` and ``get`` answer for it.
+            raise KeyError(pointer)
         before, *segments = pointer.split("/")
         number = 0 if self._places and not before else None
         for segment in segments:

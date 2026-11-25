@@ -455,6 +455,15 @@ def test_the_locations_of_a_text_are_made_for_who_reads_them(made, format):
         assert found.get(unknown) is None
 
 
+def test_a_key_that_is_not_text_is_not_a_location():
+    found = parser().parse_source('{"a": [1]}', format="json").locations
+    for key in (None, 0, b"/a", ("/a",)):
+        assert key not in found
+        assert found.get(key) is None
+        with pytest.raises(KeyError):
+            found[key]
+
+
 @pytest.mark.parametrize("format", ["json", "yaml", "object"])
 def test_the_value_alone_is_the_value_of_the_document(made, format):
     value = {f"k{i}": [i, {"x": None}] for i in range(200)}
