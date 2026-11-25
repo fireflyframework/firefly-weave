@@ -23,7 +23,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Failure
+from firefly_weave.compiler.schemas import _Failure, pattern_total
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
 
@@ -94,6 +94,13 @@ def admit_authoring(
     document: JsonObject, catalog: CatalogSnapshot, *, unresolved_literals: bool = True, incomplete: bool = False
 ) -> None:
     """Unresolved declarations are editable; ambiguous payload-bearing bindings are not."""
+    with pattern_total(SchemaLimits()):
+        _admit(document, catalog, unresolved_literals=unresolved_literals, incomplete=incomplete)
+
+
+def _admit(
+    document: JsonObject, catalog: CatalogSnapshot, *, unresolved_literals: bool = True, incomplete: bool = False
+) -> None:
     measure_value(document)
     # Platform schemas resolve here as they do in the analysis; a catalog's own schema under a platform name wins
     # here and is refused by the analysis.
@@ -206,7 +213,11 @@ def any_literals(value: JsonValue) -> bool:
 
 
 def admit_artifact(executable: JsonObject) -> None:
-    """Recheck imported schemas and visible bindings without trusting envelope hashes."""
+    """Recheck imported schemas and visible bindings without trusting envelope hashes.
+
+    Each schema and binding has a budget of its own, as when the artifact was compiled, and all of them have no total,
+    so a published artifact keeps loading.
+    """
     from firefly_weave.compiler.catalog import CatalogResource, FrozenDocument, ResourceKind
 
     resources = {}
@@ -228,11 +239,11 @@ def admit_artifact(executable: JsonObject) -> None:
             # A called workflow is an interface: its steps were admitted when it was published.
             spec = cast(JsonObject, resource.definition.value["spec"])
             interface = {key: spec[key] for key in ("inputSchema", "outputSchema")}
-            admit_authoring({"kind": "Workflow", "spec": interface}, catalog)
+            _admit({"kind": "Workflow", "spec": interface}, catalog)
         else:
-            admit_authoring(resource.definition.value, catalog)
+            _admit(resource.definition.value, catalog)
     if "spec" in executable:
-        admit_authoring({"kind": executable["kind"], "spec": executable["spec"]}, catalog)
+        _admit({"kind": executable["kind"], "spec": executable["spec"]}, catalog)
     graph = executable.get("graph")
     if isinstance(graph, dict):
         schemas = cast(JsonObject, executable["schemas"])
@@ -244,18 +255,18 @@ def admit_artifact(executable: JsonObject) -> None:
                 phase = cast(JsonObject, phase)
                 kind = "Action" if phase["kind"] == "action" else "Workflow"
                 used = next(r for r in resources.values() if r.kind == kind and r.digest == phase["dependency"])
-                admit_authoring({"kind": phase["kind"], "uses": used.reference, "with": phase["with"]}, catalog)
+                _admit({"kind": phase["kind"], "uses": used.reference, "with": phase["with"]}, catalog)
             if node["kind"] == "action":
                 action = next(r for r in resources.values() if r.kind == "Action" and r.digest == node["dependency"])
-                admit_authoring({"kind": "action", "uses": action.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "action", "uses": action.reference, "with": node["with"]}, catalog)
             elif node["kind"] == "decisionTable":
                 table = next(
                     r for r in resources.values() if r.kind == "DecisionTable" and r.digest == node["dependency"]
                 )
-                admit_authoring({"kind": "decisionTable", "uses": table.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "decisionTable", "uses": table.reference, "with": node["with"]}, catalog)
             elif node["kind"] == "callWorkflow":
                 called = next(r for r in resources.values() if r.kind == "Workflow" and r.digest == node["dependency"])
-                admit_authoring({"kind": "callWorkflow", "uses": called.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "callWorkflow", "uses": called.reference, "with": node["with"]}, catalog)
             elif node["kind"] == "end":
                 admit_binding(
                     cast(JsonObject, schemas[cast(str, executable["outputSchema"])]),

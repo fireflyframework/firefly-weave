@@ -49,7 +49,7 @@ class Classification:
         _prepare(schema, bundle, limits)
         self.documents = {"": schema, **bundle}
         self.limits = limits
-        self.budget = _Budget(limits)
+        self.budget = _Budget(limits, remember=True)
 
     def check(self, schema: JsonValue, value: JsonValue, document: str = "", depth: int = 0) -> None:
         self.budget.charge()
@@ -196,14 +196,22 @@ class Classification:
             walk([(root, name)])
 
 
-def classify(
+def classification(
     schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
-) -> None:
+) -> Classification:
+    """What classified ``value``; the budget it used is the one that a payload check of the same value continues."""
     policy = Classification(schema, bundle, limits)
     _measure(
         value, byte_limit=limits.max_payload_bytes, node_limit=limits.max_document_nodes, depth_limit=limits.max_depth
     )
     policy.check(schema, value)
+    return policy
+
+
+def classify(
+    schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
+) -> None:
+    classification(schema, value, bundle, limits=limits)
 
 
 def project(

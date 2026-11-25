@@ -39,6 +39,17 @@ SPDX-License-Identifier: Apache-2.0
   still can't finish, such as one on a long string in a process that is busy
   running Python, is refused as before. A runaway pattern is still refused, with
   the same code and message.
+- Two schema limits are new: the size of one match, which is the length of its
+  pattern times the length of its string (`max_pattern_search`, 67,108,864), and
+  the CPU time of all the matches of one compile (`max_compile_regex_seconds`). A
+  match over the size isn't started; a string of at most 10,922 characters is
+  always within it. One compile, saved draft, or debug request has a budget of
+  one second, and a payload's secret check and schema check share one budget of
+  100 ms. A check that reaches a limit answers `WV-SCHEMA-RESOURCE_LIMIT`, as
+  before, and a type check that reaches one while it checks a value is the error
+  `WV-COMP-RESOURCE_LIMIT`. Published versions load without the budget of a
+  compile. The values that they check have the size limit too, so a large one can
+  be refused.
 
 ### Runs, incidents, and workers
 

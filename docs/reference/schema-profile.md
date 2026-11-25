@@ -201,15 +201,30 @@ counted repetition), so some complex patterns are rejected even though their rea
 cost is lower. Costs add up across a schema's patterns and are charged again when
 a pattern is compiled at run time.
 
-A match that spends more than its limit is refused.
+A match that spends more than its limit is refused. A match isn't started when the
+length of its pattern times the length of its string is more than 67,108,864
+(`max_pattern_search`): the value is refused. In this length, a shorthand such as
+`\d` inside a character class counts as 12 characters. A string of at most 10,922
+characters is always within this limit. So is one of at most 65,536 characters for a
+pattern without such shorthands, and any payload for a pattern of at most 64.
+
+One compile also has a CPU-time budget for all its matches together
+(`max_compile_regex_seconds`, 1 second by default): its schemas, expressions, type
+checks, and action configuration share it, and a refused match counts too. When the
+budget is spent, the checks that still need a match report a limit. Saving a draft,
+starting a debug session, listing the data an expression can read, and comparing two
+schemas outside a compile each have a budget of the same size. Artifacts that are
+already stored load without one, except the called workflows that a debug request
+resolves: they share the budget of the request.
 
 Only the CPU time of the thread that validates counts, so waiting for the
 processor makes a validation slower but doesn't spend its budget. A match that
 stops before it spends its limit is tried again, up to 8 times with twice the time
 each try. Stopped tries aren't charged to the budget. Together, the stopped tries
 of one validation may last 100 times its CPU-time budget (10 seconds by default)
-before it's refused. A payload is checked twice, once for classified secrets and
-once against its schema, and each check has its own budget and its own wait.
+before it's refused, and so may those of one compile. A payload is checked twice, once
+for classified secrets and once against its schema. The two checks share one CPU-time
+budget and one wait, and the second reuses what the first found for property names.
 
 A match holds Python's interpreter lock when the length of its pattern times the
 length of its string is at most 262,144. A larger match lets the other threads of
@@ -291,7 +306,9 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_diagnostics` | 100 | Returned diagnostics, including any overflow marker |
 | `max_pattern_length` | 1,024 | Unicode code points in one pattern |
 | `regex_timeout_seconds` | 0.01 | CPU time of one match |
-| `max_regex_seconds` | 0.1 | CPU time of all matches in one validation |
+| `max_regex_seconds` | 0.1 | CPU time of all matches in one validation; a payload's two checks share it |
+| `max_pattern_search` | 67,108,864 | Length of a pattern times the length of the string that it searches |
+| `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
 
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except

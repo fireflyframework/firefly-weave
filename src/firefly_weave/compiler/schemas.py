@@ -24,6 +24,8 @@ import re
 import sys
 import time
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import Decimal
 from functools import cache
 from typing import Any, cast
@@ -58,23 +60,36 @@ _LOCAL_NAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _FORMATS = FormatChecker(formats=sorted(SUPPORTED_FORMATS))
 # A search that the engine stops before its thread spent the CPU budget is tried again, each time with twice the time.
 _SEARCH_TRIES = 8
-# What the stopped tries of one validation may last together, in seconds for each second of its CPU budget.
+# What the stopped tries of one validation, or of one compile, may last together, in seconds for each second of the CPU
+# budget of a validation.
 _WAIT_PER_CPU_SECOND = 100
 # The largest search, as the length of its pattern times the length of its string, that keeps the interpreter. The
 # slowest one of this size measured keeps it for 44 ms. At a quarter of it, 20 ms, a valid string of 8,000 characters
 # can still use up its tries beside two threads busy in Python, as a larger search can at this size.
 _HELD_SEARCH = 262_144
+# How many characters a shorthand such as \d or [:alpha:] in a character class counts as in the size of a search.
+_CLASS_SHORTHAND = 12
+_CLASS_TOKEN = re.compile(r"\\(?P<escaped>.)|(?P<named>\[:[^\[\]\\]*:\])|(?P<opened>\[\^?\]?)|\]", re.DOTALL)
 # How far the thread's CPU clock moves at a time: Windows charges a whole tick to the thread that runs at its end.
 _CPU_STEP = 1 / 64 if sys.platform == "win32" else 0.0
+_TOTAL_SPENT = "Pattern searches of the whole compile exceeded their time budget."
 
 
 class _Failure(Exception):
-    def __init__(self, code: str, path: str = "") -> None:
+    def __init__(self, code: str, path: str = "", *, message: str | None = None) -> None:
         self.code = code
         self.path = path
+        self.message = message
 
 
-def _issue(code: str, path: str = "") -> Diagnostic:
+class ValueLimit(_Failure):
+    """A limit that the check of a value reached: the size or the time of its pattern searches, or its work.
+
+    Every other limit is one that the schemas or the value don't fit, whatever their check would do.
+    """
+
+
+def _issue(code: str, path: str = "", message: str | None = None) -> Diagnostic:
     messages = {
         "SECRET_VALUE": "Classified secret values cannot enter durable orchestration.",
         "INVALID_FORMAT": "Value does not satisfy the declared format.",
@@ -89,7 +104,15 @@ def _issue(code: str, path: str = "") -> Diagnostic:
         "RESOURCE_LIMIT": "Schema or payload validation resource budget exceeded.",
         "DIAGNOSTICS_TRUNCATED": "Additional validation diagnostics were omitted.",
     }
-    return Diagnostic(code=f"WV-SCHEMA-{code}", severity="error", stage="schema", message=messages[code], path=path)
+    return Diagnostic(
+        code=f"WV-SCHEMA-{code}", severity="error", stage="schema", message=message or messages[code], path=path
+    )
+
+
+def _failed(error: Exception, *, located: bool = True) -> Diagnostic:
+    if not isinstance(error, _Failure):
+        return _issue("RESOURCE_LIMIT")
+    return _issue(error.code, error.path if located else "", error.message)
 
 
 def _measure(value: object, *, byte_limit: int, node_limit: int, depth_limit: int) -> int:
@@ -213,6 +236,23 @@ def _pattern(
         return regex.compile(pattern, regex.ASCII | regex.VERSION0)
     except regex.error:
         raise _Failure("INVALID_SCHEMA", path) from None
+
+
+def _search_size(pattern: str, value: str) -> int:
+    """The length of a pattern times the length of the string it searches, as the size limit counts them."""
+    length, in_class = len(pattern), False
+    for token in _CLASS_TOKEN.finditer(pattern):
+        escaped, opened = token["escaped"], token["opened"]
+        if token["named"] is not None:
+            length += _CLASS_SHORTHAND if in_class else 0
+        elif opened is not None:
+            # A class begins with its first bracket, also before a "]"; inside one, another "[" is a character.
+            in_class = not in_class or not opened.endswith("]")
+        elif escaped is None:
+            in_class = False
+        elif in_class and escaped in "dDsSwW":
+            length += _CLASS_SHORTHAND - len(token[0])
+    return length * len(value)
 
 
 def _children(schema: dict[str, Any], path: str) -> Iterator[tuple[object, str]]:
@@ -404,36 +444,100 @@ def _prepare(
     return schema, registry
 
 
+class _PatternTime:
+    """What pattern searches spent and waited together: those of one validation, or of every check under one total."""
+
+    def __init__(self, seconds: float, limits: SchemaLimits) -> None:
+        self.seconds = seconds
+        self.longest_wait = limits.max_regex_seconds * _WAIT_PER_CPU_SECOND
+        self.spent = self.cpu = self.elapsed = self.waited = 0.0
+
+    def left(self) -> float:
+        return self.seconds - self.spent if self.waited < self.longest_wait else 0.0
+
+    def charge(self, cpu: float, elapsed: float) -> None:
+        self.cpu += cpu
+        self.elapsed += elapsed
+        # A stepped clock shows nothing of most small searches and a whole step of a few, so only the sums tell what
+        # all of them spent. Two steps are left out, because the sum can be off by about that much.
+        self.spent = min(self.cpu - 2 * _CPU_STEP, self.elapsed)
+
+
+_total_time: ContextVar[_PatternTime | None] = ContextVar("weave_pattern_total", default=None)
+
+
+@contextmanager
+def pattern_total(limits: SchemaLimits) -> Iterator[None]:
+    """One total of pattern time for every check made inside, such as those of one compile.
+
+    A total inside another one is the outer one, so a compile keeps one total whatever its checks call.
+    """
+    if _total_time.get() is not None:
+        yield
+        return
+    token = _total_time.set(_PatternTime(limits.max_compile_regex_seconds, limits))
+    try:
+        yield
+    finally:
+        _total_time.reset(token)
+
+
 class _Budget:
-    def __init__(self, limits: SchemaLimits) -> None:
+    """The work and the pattern time of one validation; its pattern time is also charged to the total around it."""
+
+    def __init__(self, limits: SchemaLimits, *, remember: bool = False) -> None:
         self.limits = limits
         self.work = 0
-        self.regex_seconds = self.regex_cpu = self.regex_elapsed = 0.0
-        self.regex_waited = 0.0
         self.patterns: dict[str, regex.Pattern[str]] = {}
+        self.time = _PatternTime(limits.max_regex_seconds, limits)
+        self.total = _total_time.get()
+        # What earlier searches answered, so that the next check of the same value does not search again.
+        self.answers: dict[tuple[str, str], bool] = {}
+        self.remember = remember
+
+    def next_check(self) -> _Budget:
+        """The budget of another check of the same value: work of its own, the same pattern time and known answers."""
+        budget = _Budget(self.limits)
+        budget.time, budget.answers = self.time, self.answers
+        return budget
 
     def charge(self, work: int = 1) -> None:
         self.work += work
         if self.work > self.limits.max_validation_work:
-            raise _Failure("RESOURCE_LIMIT")
+            raise ValueLimit("RESOURCE_LIMIT")
 
     def search(self, pattern: str, value: str) -> bool:
         self.charge()
+        known = self.answers.get((pattern, value))
+        if known is not None:
+            return known
+        # The work of one search is bounded by its size as well as by its time. A pattern counts at most six times its
+        # length, which settles all but the largest searches without reading the pattern.
+        size, largest = len(pattern) * len(value), self.limits.max_pattern_search
+        if size * _CLASS_SHORTHAND // 2 > largest and _search_size(pattern, value) > largest:
+            raise ValueLimit("RESOURCE_LIMIT")
         compiled = self.patterns.get(pattern)
         if compiled is None:
             compiled = _pattern(pattern, self.limits, "", charge=self.charge)
             self.patterns[pattern] = compiled
-        allowed = min(self.limits.regex_timeout_seconds, self.limits.max_regex_seconds - self.regex_seconds)
+        found = self._run(compiled, size, value)
+        if self.remember:
+            self.answers[pattern, value] = found
+        return found
+
+    def _run(self, compiled: regex.Pattern[str], size: int, value: str) -> bool:
+        times = [self.time] if self.total is None else [self.time, self.total]
+        allowed = min(self.limits.regex_timeout_seconds, *(each.left() for each in times))
         # The engine takes a negative timeout as none.
         if allowed <= 0:
-            raise _Failure("RESOURCE_LIMIT")
+            raise self._out_of_time()
         # The engine's timeout only interrupts a search. It counts elapsed time on Windows, and elsewhere the CPU time
         # of every thread in the process, so on a busy machine it also stops searches that spent almost nothing. The
         # answer depends on the CPU time of this thread alone, and a try that was stopped early is never charged.
         # The engine would also let other threads run every few hundred steps of a search, and wait for all of them each
         # time, so a small search keeps the interpreter instead. A larger one lets them run, because the engine can go
         # through a long string without letting them.
-        concurrent = None if len(pattern) * len(value) > _HELD_SEARCH else False
+        concurrent = None if size > _HELD_SEARCH else False
         for attempt in range(_SEARCH_TRIES):
             started, cpu_started = time.perf_counter(), time.thread_time()
             try:
@@ -444,20 +548,21 @@ class _Budget:
                 found = None
             cpu, elapsed = time.thread_time() - cpu_started, time.perf_counter() - started
             # One thread never spends more CPU time than passes, whatever a stepped clock says.
-            spent = min(cpu, elapsed)
-            if spent - _CPU_STEP >= allowed:
-                break
-            if found is not None:
-                self.regex_cpu += cpu
-                self.regex_elapsed += elapsed
-                # A stepped clock shows nothing of most small searches and a whole step of a few, so only the sums tell
-                # what all of them spent. Two steps are left out, because the sum can be off by about that much.
-                self.regex_seconds = min(self.regex_cpu - 2 * _CPU_STEP, self.regex_elapsed)
+            refused = min(cpu, elapsed) - _CPU_STEP >= allowed
+            for each in times:
+                if refused or found is not None:
+                    each.charge(cpu, elapsed)
+                else:
+                    each.waited += elapsed
+            if found is not None and not refused:
                 return found
-            self.regex_waited += elapsed
-            if self.regex_waited >= self.limits.max_regex_seconds * _WAIT_PER_CPU_SECOND:
+            if refused or any(each.waited >= each.longest_wait for each in times):
                 break
-        raise _Failure("RESOURCE_LIMIT")
+        raise self._out_of_time()
+
+    def _out_of_time(self) -> ValueLimit:
+        spent = self.total is not None and self.total.left() <= 0
+        return ValueLimit("RESOURCE_LIMIT", message=_TOTAL_SPENT if spent else None)
 
 
 def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:
@@ -591,12 +696,19 @@ def validate_schema(
 
         Classification(schema, bundle, limits).literals()
     except (_Failure, RecursionError) as error:
-        return (_issue(error.code, error.path),) if isinstance(error, _Failure) else (_issue("RESOURCE_LIMIT"),)
+        return (_failed(error),)
     return ()
 
 
 def _payload(
-    schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
+    schema: JsonObject,
+    value: JsonValue,
+    bundle: dict[str, JsonObject],
+    limits: SchemaLimits,
+    *,
+    trusted: bool = False,
+    after: _Budget | None = None,
+    raising: tuple[type[_Failure], ...] = (),
 ) -> tuple[Diagnostic, ...]:
     try:
         schema, registry = _prepare(schema, bundle, limits, trusted=trusted)
@@ -607,23 +719,24 @@ def _payload(
             depth_limit=limits.max_depth,
         )
         value = _ordered(value)
-        validator = _validator(_Budget(limits), strict_integer=trusted)(
-            schema, registry=registry, format_checker=_FORMATS
-        )
+        budget = _Budget(limits) if after is None else after.next_check()
+        validator = _validator(budget, strict_integer=trusted)(schema, registry=registry, format_checker=_FORMATS)
 
         def errors() -> Iterator[Diagnostic]:
             try:
                 for error in validator.iter_errors(value):
                     code = "INVALID_FORMAT" if error.validator == "format" else "INVALID_INSTANCE"
                     yield _issue(code, _safe_path(error.absolute_path, error.absolute_schema_path))
+            except raising:
+                raise
             except _Failure as failure:
-                yield _issue(failure.code)
+                yield _failed(failure, located=False)
 
         return _collect(errors(), limits)
-    except _Failure as failure:
-        return (_issue(failure.code, failure.path),)
-    except (RecursionError, ArithmeticError):
-        return (_issue("RESOURCE_LIMIT"),)
+    except raising:
+        raise
+    except (_Failure, RecursionError, ArithmeticError) as error:
+        return (_failed(error),)
 
 
 def payload_issues(
@@ -659,15 +772,20 @@ def validate_payload(
     *,
     limits: SchemaLimits = _DEFAULT_LIMITS,
     credential_references: bool = False,
+    raising: tuple[type[_Failure], ...] = (),
 ) -> tuple[Diagnostic, ...]:
+    """What ``schema`` says of ``value``: its issues, but a failure of a ``raising`` type is raised instead."""
+    classified: _Budget | None = None
     if not credential_references:
-        from firefly_weave.operations.redaction import classify
+        from firefly_weave.operations.redaction import classification
 
         try:
-            classify(schema, value, bundle, limits=limits)
+            classified = classification(schema, value, bundle, limits=limits).budget
+        except raising:
+            raise
         except (_Failure, RecursionError, ArithmeticError) as error:
-            return (_issue(error.code if isinstance(error, _Failure) else "RESOURCE_LIMIT"),)
-    return _payload(schema, value, bundle, limits)
+            return (_failed(error, located=False),)
+    return _payload(schema, value, bundle, limits, after=classified, raising=raising)
 
 
 @cache

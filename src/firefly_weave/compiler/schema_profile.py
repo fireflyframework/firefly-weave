@@ -103,6 +103,9 @@ class SchemaLimits:
     max_pattern_length: int = 1024
     regex_timeout_seconds: float = 0.01
     max_regex_seconds: float = 0.1
+    # The length of a pattern times the length of the string that it searches; a shorthand in a class counts as 12.
+    max_pattern_search: int = 67_108_864
+    max_compile_regex_seconds: float = 1.0
 
     def __post_init__(self) -> None:
         for name, value in vars(self).items():

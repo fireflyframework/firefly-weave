@@ -82,7 +82,12 @@ from firefly_weave.compiler.parser import ParsedSource
 from firefly_weave.compiler.platform_catalog import platform_references, platform_schema, platform_schema_digests
 from firefly_weave.compiler.platform_events import check_event_trigger, platform_view
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
-from firefly_weave.compiler.schemas import validate_contract_payload, validate_payload, validate_schema
+from firefly_weave.compiler.schemas import (
+    pattern_total,
+    validate_contract_payload,
+    validate_payload,
+    validate_schema,
+)
 from firefly_weave.compiler.source_map import pointer_child
 from firefly_weave.compiler.step_errors import (
     ERROR_MESSAGES,
@@ -1932,7 +1937,8 @@ def analyze_scope(source: ParsedSource, path: str, catalog: CatalogSnapshot | No
         capture=path,
     )
     try:
-        analyzer.run()
+        with pattern_total(_DEFAULT_SCHEMA_LIMITS):
+            analyzer.run()
     except (ExpressionFailure, RecursionError):
         # A budget failure later in the document keeps the scope already captured.
         return analyzer.captured
