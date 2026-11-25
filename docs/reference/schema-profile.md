@@ -310,13 +310,27 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_pattern_search` | 67,108,864 | Length of a pattern times the length of the string that it searches |
 | `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
 | `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
-| `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile: 50 for each prepared schema, 8 for each of its nodes, and the validation work that its checks do |
+| `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile |
+| `max_compile_cpu_seconds` | 10.0 | CPU time of one compile, read while it checks its schemas and bindings |
 
-The last two also apply to a saved draft, and count the same on every machine. Weave's
-own contracts don't count. A compile over one of them reports
-`WV-SCHEMA-RESOURCE_LIMIT`, and a draft over one answers HTTP 422
-`WV-DRAFT-CLASSIFICATION`. Stored artifacts load without them, and a stored draft over
-them can still be read, listed, and exported.
+The last three also apply to a saved draft. The nodes and the work count the same on
+every machine, and the CPU time limits what they don't count. The work counts:
+
+- 50 each time that a schema is checked or bound to;
+- 8 for each node of a schema that the compile hasn't checked yet, 1 for each node of
+  another schema with the same content, and 1 for every 200 bytes of either;
+- 4 for each character of a pattern, the first time that it is compiled;
+- the validation work that the checks do.
+
+Weave's own contracts don't count, but a schema that Weave provides to workflows, such
+as `weave.platform-event-v1`, does.
+
+A compile over one of these limits is refused and reports `WV-SCHEMA-RESOURCE_LIMIT`; a
+type check that reaches it also reports `WV-COMP-RESOURCE_LIMIT`. A draft over one
+answers HTTP 422 `WV-DRAFT-CLASSIFICATION`. Stored artifacts load without them. A stored
+draft over the nodes or the work can still be read, listed, and exported. A stored draft
+that takes more than the CPU time is unavailable, with HTTP 409 `WV-LEGACY-UNAVAILABLE`,
+until a smaller revision replaces it.
 
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except
