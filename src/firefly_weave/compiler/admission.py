@@ -161,6 +161,25 @@ def _admit(
                 return
             raise
 
+    def action(uses: JsonValue, bound: JsonValue) -> None:
+        """Admit what a step gives to its action, by the action's own schema and by the one of what implements it."""
+        spec = known.spec("Action", uses) or {}
+        binding(spec.get("inputSchema"), bound)
+        implementation = spec.get("implementation", {})
+        secondary = None
+        if isinstance(implementation, dict) and implementation.get("kind") == "worker":
+            reference = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
+            task = known.definition("TaskCapability", reference)
+            secondary = task.get("inputSchema") if task else None
+        elif isinstance(implementation, dict) and implementation.get("kind") == "connector":
+            connector = known.definition("Connector", implementation.get("uses", ""))
+            if connector:
+                actions = cast(JsonObject, cast(JsonObject, connector["spec"])["actions"])
+                descriptor = actions.get(str(implementation.get("action", "")))
+                if isinstance(descriptor, dict):
+                    secondary = descriptor.get("inputSchema")
+        binding(secondary, bound)
+
     def walk(value: JsonValue) -> None:
         if isinstance(value, list):
             for item in value:
@@ -181,24 +200,10 @@ def _admit(
                         fields[name] = value[name]
                 if isinstance(profile, dict):
                     fields["profile"] = {"literal": profile}
-                walk({"kind": "action", "uses": value.get("uses"), "with": {"object": fields}})
+                # Its fields are walked above, so the action that it calls is only bound.
+                action(value.get("uses"), {"object": fields})
             if value.get("kind") == "action" and "with" in value:
-                spec = known.spec("Action", value.get("uses", "")) or {}
-                binding(spec.get("inputSchema"), value["with"])
-                implementation = spec.get("implementation", {})
-                secondary = None
-                if isinstance(implementation, dict) and implementation.get("kind") == "worker":
-                    reference = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
-                    task = known.definition("TaskCapability", reference)
-                    secondary = task.get("inputSchema") if task else None
-                elif isinstance(implementation, dict) and implementation.get("kind") == "connector":
-                    connector = known.definition("Connector", implementation.get("uses", ""))
-                    if connector:
-                        actions = cast(JsonObject, cast(JsonObject, connector["spec"])["actions"])
-                        descriptor = actions.get(str(implementation.get("action", "")))
-                        if isinstance(descriptor, dict):
-                            secondary = descriptor.get("inputSchema")
-                binding(secondary, value["with"])
+                action(value.get("uses", ""), value["with"])
             if value.get("kind") == "decisionTable" and "with" in value:
                 spec = known.spec("DecisionTable", value.get("uses", "")) or {}
                 binding(spec.get("inputSchema"), value["with"])
