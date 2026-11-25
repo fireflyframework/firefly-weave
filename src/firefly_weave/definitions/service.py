@@ -779,7 +779,7 @@ class DefinitionService:
             if collection == "drafts":
                 rows = await repository.rows(
                     "SELECT id,revision,document FROM draft_revisions WHERE tenant_id=:tenant AND "
-                    "project_id=:project AND id=:id ORDER BY revision DESC",
+                    "project_id=:project AND id=:id ORDER BY revision DESC" + ("" if export else " LIMIT 1"),
                     id=identifier,
                 )
                 from firefly_weave.compiler.admission import admit_authoring
@@ -875,17 +875,22 @@ class DefinitionService:
                 sql, kind=collection, environment=scope.environment_id, cursor=cursor, limit=limit + 1
             )
             items = []
+            snapshot: CatalogSnapshot | None = None
+            if collection == "drafts" and rows:
+                try:
+                    snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
+                except ValueError:
+                    # Without a catalog no draft can be classified, so each one is listed as unavailable.
+                    snapshot = None
             for row in rows[:limit]:
                 if collection == "drafts":
                     from firefly_weave.compiler.admission import admit_authoring
                     from firefly_weave.compiler.schemas import _Failure
 
                     try:
-                        admit_authoring(
-                            row["document"],
-                            await repository.snapshot(await self.compiler_capabilities(tx)),
-                            incomplete=True,
-                        )
+                        if snapshot is None:
+                            raise ValueError("The catalog is unavailable")
+                        admit_authoring(row["document"], snapshot, incomplete=True)
                         items.append(Draft.model_validate(row).model_dump(mode="json"))
                     except (_Failure, ValueError):
                         items.append(

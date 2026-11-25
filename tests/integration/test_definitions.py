@@ -854,3 +854,114 @@ async def test_shared_retirement_rollback_and_replay_authorization(
             )
             == 0
         )
+
+
+REFUSED = {"spec": {"outputSchema": {"x-secret": True}, "output": {"literal": "a"}}}
+
+
+async def store_revision(access_db, scope, identifier, revision, document):
+    """A revision that an earlier platform stored, with whatever its document holds."""
+    async with access_db[1].begin() as session:
+        await session.execute(
+            text("INSERT INTO draft_revisions VALUES(:id,:tenant,:project,:revision,cast(:document AS jsonb))"),
+            {
+                "id": identifier,
+                "tenant": scope.tenant_id,
+                "project": scope.project_id,
+                "revision": revision,
+                "document": json.dumps(document),
+            },
+        )
+
+
+@pytest.fixture
+def work(monkeypatch):
+    """The catalogs that a request builds, and the documents it admits."""
+    from firefly_weave.compiler import admission
+    from firefly_weave.definitions.repository import DefinitionRepository
+
+    catalogs, admitted = [], []
+    snapshot, admit = DefinitionRepository.snapshot, admission.admit_authoring
+
+    async def build(self, capabilities):
+        catalogs.append(capabilities)
+        return await snapshot(self, capabilities)
+
+    def check(document, *args, **options):
+        admitted.append(document)
+        return admit(document, *args, **options)
+
+    monkeypatch.setattr(DefinitionRepository, "snapshot", build)
+    monkeypatch.setattr(admission, "admit_authoring", check)
+    return catalogs, admitted
+
+
+async def test_a_page_of_drafts_builds_one_catalog(author, headers, project_url, access_db, work):
+    for index in range(3):
+        url = f"{project_url}/drafts/{uuid4()}"
+        saved = await author[0].put(url, headers=headers, json={"document": {"stage": index}})
+        assert saved.status_code == 201, saved.text
+    unreadable = uuid4()
+    await store_revision(access_db, author[2], unreadable, 1, REFUSED)
+    work[0].clear(), work[1].clear()
+    listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
+    assert (len(work[0]), len(work[1])) == (1, 4)
+    assert [item["id"] for item in listed if item.get("unavailable")] == [str(unreadable)]
+    assert sorted(item["document"]["stage"] for item in listed if "document" in item) == [0, 1, 2]
+
+
+async def test_drafts_are_listed_as_unavailable_without_a_catalog(author, headers, project_url, monkeypatch):
+    from firefly_weave.definitions.repository import DefinitionRepository
+
+    identifier = uuid4()
+    saved = await author[0].put(f"{project_url}/drafts/{identifier}", headers=headers, json={"document": {}})
+    assert saved.status_code == 201, saved.text
+
+    async def unreadable(self, capabilities):
+        raise ValueError("Catalog schema identity mismatch")
+
+    monkeypatch.setattr(DefinitionRepository, "snapshot", unreadable)
+    listed = await author[0].get(project_url + "/drafts", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [(item["id"], item["unavailable"]) for item in listed.json()["items"]] == [(str(identifier), True)]
+
+
+async def test_a_draft_is_read_by_its_newest_revision_and_exported_by_all(
+    author, headers, project_url, access_db, work
+):
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    await store_revision(access_db, author[2], identifier, 1, REFUSED)
+    unreadable = await author[0].get(url, headers=headers)
+    assert (unreadable.status_code, unreadable.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+    for revision in (2, 3):
+        await store_revision(access_db, author[2], identifier, revision, {"stage": revision})
+    work[0].clear(), work[1].clear()
+    read = await author[0].get(url, headers=headers)
+    assert (read.status_code, read.json()["revision"], read.json()["document"]) == (200, 3, {"stage": 3})
+    assert (len(work[0]), work[1]) == (1, [{"stage": 3}])
+    exported = await author[0].get(url + "/export", headers=headers)
+    assert (exported.status_code, exported.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+
+
+async def test_a_draft_over_the_limits_is_not_saved_and_a_stored_one_is_read(
+    author, headers, project_url, access_db, monkeypatch
+):
+    from functools import partial
+
+    from firefly_weave.compiler import admission
+    from firefly_weave.compiler.schema_profile import SchemaLimits
+
+    monkeypatch.setattr(admission, "SchemaLimits", partial(SchemaLimits, max_compile_schema_work=1_000))
+    document = {"kind": "Workflow", "x": [{"inputSchema": {}}] * 100}
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    refused = await author[0].put(url, headers=headers, json={"document": document})
+    assert (refused.status_code, refused.json()["code"]) == (422, "WV-DRAFT-CLASSIFICATION")
+    assert "exceed the limits of one definition" in refused.text
+    assert (await author[0].get(url, headers=headers)).status_code == 404
+    await store_revision(access_db, author[2], identifier, 1, document)
+    for path in ("", "/export"):
+        assert (await author[0].get(url + path, headers=headers)).status_code == 200
+    listed = await author[0].get(project_url + "/drafts", headers=headers)
+    assert [item["document"] for item in listed.json()["items"]] == [document]
