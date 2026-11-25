@@ -18,6 +18,7 @@
 
 import json
 from datetime import datetime
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
@@ -49,6 +50,7 @@ from firefly_weave.contracts.runtime import (
 from firefly_weave.contracts.values import JsonValue
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.service import DefinitionService
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.fact_positions import RunPosition
 from firefly_weave.operations.fact_reads import FactReadRepository, unavailable
 from firefly_weave.operations.facts import RunStartFacts
@@ -249,7 +251,7 @@ class RuntimeService:
                 )
                 if pins != activation.connector_execution_pins:
                     raise ValueError("Connector execution pins changed")
-                validate(ir, ir.schemas[ir.input_schema], request.input)
+                await execute_pure(partial(validate, ir, ir.schemas[ir.input_schema], request.input))
             except (ValueError, ExpressionFailure) as error:
                 raise CatalogError(
                     422, "WV-RUNTIME-INPUT", "Unsupported artifact, readiness or invalid run input"
