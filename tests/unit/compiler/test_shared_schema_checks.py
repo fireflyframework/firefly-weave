@@ -691,8 +691,22 @@ class TestPatternTime:
         assert refused[True] and refused[False]
 
     @pytest.mark.parametrize("first", range(len(SHARING)))
-    def test_the_total_never_has_more_time_than_with_each_schema_alone(self, searches, first):
+    def test_a_stepped_clock_refuses_no_more_than_with_each_schema_alone(self, searches, monkeypatch, first):
+        monkeypatch.setattr(schemas, "_CPU_STEP", 1 / 1024)
         found = [*self.SHARING[first:], *self.SHARING[:first]]
+        for seconds in (37, 38, 39, 57, 58, 59, 60, 61, 97, 98, 99, 118):
+            limits = SchemaLimits(max_regex_seconds=seconds / 1024)
+            alone = [classified(lambda s=s, li=limits: Plain(s, self.BUNDLE, li)) for s in found]
+            with schemas.shared_checks():
+                together = [classified(lambda s=s, li=limits: Classification(s, self.BUNDLE, li)) for s in found]
+            assert [
+                each for each in zip(alone, together, strict=True) if isinstance(each[0], int) and each[0] != each[1]
+            ] == []
+
+    @pytest.mark.parametrize("count", [1, len(SHARING)])
+    @pytest.mark.parametrize("first", range(len(SHARING)))
+    def test_the_total_never_has_more_time_than_with_each_schema_alone(self, searches, first, count):
+        found = [*self.SHARING[first:], *self.SHARING[:first]][:count]
 
         def least(make: Callable[[JsonObject, SchemaLimits], Classification]) -> int:
             """The least total that all of them fit, in 1/1024 s."""

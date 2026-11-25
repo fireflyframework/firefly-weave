@@ -1054,7 +1054,8 @@ class _Budget:
             self.time.charge(
                 walk.cpu - sum(answer.cpu for answer in known), walk.elapsed - sum(answer.elapsed for answer in known)
             )
-            if self.time.left() <= 0:
+            # A search is refused by what is left before it, so the last one may take a step more.
+            if self.time.left() <= -_CPU_STEP:
                 raise self._out_of_time()
         if walk.failure is not None:
             raise _again(walk.failure)
