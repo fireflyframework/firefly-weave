@@ -610,7 +610,7 @@ class TestTheTimeOfACall:
         now = [0.0]
         monkeypatch.setattr(schemas, "_cpu", lambda: now[0])
         monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
-        with schemas.check_total(SchemaLimits()):
+        with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=10)):
             for _ in range(5):
                 with schemas.timed():
                     now[0] += 1
@@ -657,8 +657,22 @@ class TestTheTimeOfACall:
             schemas.validate_schema({"required": [f"p{i}" for i in range(100)]}, {})
             assert made
 
+    @pytest.mark.parametrize(("seconds", "saved"), [(15.0, True), (19.9, True), (20.1, False)])
+    def test_a_draft_has_twenty_seconds_by_default(self, monkeypatch, seconds, saved):
+        # The clock is read at every charge, and the checks seem to have spent ``seconds`` since they started.
+        reads = iter([0.0])
+        monkeypatch.setattr(schemas, "_cpu", lambda: next(reads, seconds))
+        monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
+        try:
+            admit_authoring(self.DOCUMENT, self.CATALOG, incomplete=True, total=True)
+        except schemas.TotalLimit:
+            assert not saved
+        else:
+            assert saved
+
     def test_nothing_more_is_done_over_it(self, monkeypatch):
-        monkeypatch.setattr(schemas, "_cpu", iter([0.0, *[10.5] * 4]).__next__)
+        over = SchemaLimits().max_compile_cpu_seconds + 0.5
+        monkeypatch.setattr(schemas, "_cpu", iter([0.0, *[over] * 4]).__next__)
         with schemas.check_total(SchemaLimits(), counted=False), schemas.timed():
             schemas.spend(work=999)
             for _ in range(3):

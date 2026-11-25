@@ -315,7 +315,7 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
 | `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
 | `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile |
-| `max_compile_cpu_seconds` | 10.0 | CPU time that one compile spends checking its schemas and bindings |
+| `max_compile_cpu_seconds` | 20.0 | CPU time that one compile spends checking its schemas and bindings |
 
 The last three also apply to a saved draft. The nodes and the work count the same on
 every machine, and the CPU time limits what they don't count. The work counts:
