@@ -44,7 +44,7 @@ from firefly_weave.compiler.schema_profile import DIALECT, SCHEMA_ARRAYS, SCHEMA
 from firefly_weave.compiler.schemas import validate_schema
 from firefly_weave.connectors.packages import PackageMetadata
 from firefly_weave.contracts.definitions import ConnectorDefinition, ContractModel, ResourceName, SemVer
-from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation
+from firefly_weave.contracts.diagnostics import MAX_PATH_CHARACTERS, Diagnostic, RelatedLocation, bounded_path
 from firefly_weave.contracts.http_profiles import (
     AuthProfile,
     HttpOperation,
@@ -318,7 +318,10 @@ def _credential_url(value: str) -> bool:
 
 
 def sanitize_import_diagnostic(diagnostic: Diagnostic) -> Diagnostic:
-    """Mask unsafe pointer tokens on every import error channel, retaining source ranges."""
+    """Mask unsafe pointer tokens on every import error channel, retaining source ranges.
+
+    A copy of a diagnostic is not validated again, so its paths are bounded here as a new one's are.
+    """
 
     def safe(path: str) -> str:
         if len(path) > 16384:
@@ -336,14 +339,17 @@ def sanitize_import_diagnostic(diagnostic: Diagnostic) -> Diagnostic:
                 tokens[index] = "*"
         return "/".join(tokens)
 
+    edit = diagnostic.suggested_edit
+    edit_path = safe(edit.path) if edit is not None else ""
     return diagnostic.model_copy(
         update={
-            "path": safe(diagnostic.path),
-            "related": [related.model_copy(update={"path": safe(related.path)}) for related in diagnostic.related],
-            "suggested_edit": diagnostic.suggested_edit.model_copy(
-                update={"path": safe(diagnostic.suggested_edit.path)}
-            )
-            if diagnostic.suggested_edit is not None
+            "path": bounded_path(safe(diagnostic.path)),
+            "related": [
+                related.model_copy(update={"path": bounded_path(safe(related.path))}) for related in diagnostic.related
+            ],
+            # An edit can't apply to a place above its own.
+            "suggested_edit": edit.model_copy(update={"path": edit_path})
+            if edit is not None and len(edit_path) <= MAX_PATH_CHARACTERS
             else None,
         }
     )
