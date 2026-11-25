@@ -24,7 +24,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Budget, _Failure, check_total, pattern_total, shared_checks
+from firefly_weave.compiler.schemas import Documents, _Budget, _Failure, check_total, pattern_total, shared_checks
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
 
@@ -138,7 +138,9 @@ class _Admission:
         self.catalog, self.limits = catalog, limits
         # Platform schemas resolve here as they do in the analysis; a catalog's own schema under a platform name wins
         # here and is refused by the analysis.
-        self.bundle = platform_schema_bundle() | {name: value.value for name, value in catalog.schemas.items()}
+        self.bundle = Documents(
+            platform_schema_bundle() | {name: value.value for name, value in catalog.schemas.items()}
+        )
         self.definitions: dict[tuple[ResourceKind, str], JsonObject | None] = {}
 
     def definition(self, kind: ResourceKind, reference: JsonValue) -> JsonObject | None:
@@ -293,7 +295,7 @@ def _admit_artifact(executable: JsonObject) -> None:
         resources[(resource.kind, resource.reference)] = resource
     catalog = CatalogSnapshot(resources, {})
     known = _Admission(catalog, SchemaLimits())
-    bundle = {name: value.value for name, value in catalog.schemas.items()}
+    bundle = Documents({name: value.value for name, value in catalog.schemas.items()})
     for value in cast(JsonObject, executable["schemas"]).values():
         Classification(cast(JsonObject, value), bundle, known.limits).literals()
     for resource in catalog.resources.values():

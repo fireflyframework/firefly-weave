@@ -20,6 +20,7 @@ The tests compare what a call shares between its schemas with this.
 """
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any, cast
 
 from jsonschema import Draft202012Validator
@@ -185,6 +186,7 @@ def classified(schema: JsonObject, bundle: dict[str, JsonObject], limits: Schema
     policy = object.__new__(Classification)
     policy.schema = schema
     policy.documents = {"": schema, **bundle}
+    policy.targets, policy.bundle = {}, SimpleNamespace(targets={})
     policy.limits = limits
     policy.budget = _Budget(limits, remember=True)
     return policy

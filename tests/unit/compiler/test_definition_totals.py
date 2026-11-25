@@ -18,6 +18,8 @@
 
 import json
 import math
+from bisect import bisect_left
+from copy import deepcopy
 from functools import partial
 from typing import Any
 
@@ -80,30 +82,67 @@ def test_the_schemas_of_the_catalog_count_once(admitted):
     refused(lambda: admitted(titled(5), catalog, max_compile_schema_nodes=nodes - 1))
 
 
-def test_every_schema_of_a_draft_counts_also_a_repeated_one(admitted):
-    def empty(count: int) -> JsonObject:
-        return {"kind": "Workflow", "x": [{"inputSchema": {}}] * count}
+def work(admitted, document: JsonObject, catalog: CatalogSnapshot = EMPTY) -> int:
+    """The least total that a draft fits."""
 
-    # 50 for a schema and 8 for its node, the few steps of its own walk, and the bundle's walk once.
-    least = next(work for work in range(1, 5_000) if not fails(admitted, empty(1), work))
-    each = next(work for work in range(1, 5_000) if not fails(admitted, empty(2), work)) - least
-    assert 58 < each < 80
-    admitted(empty(10), max_compile_schema_work=least + 9 * each)
-    refused(lambda: admitted(empty(10), max_compile_schema_work=least + 9 * each - 1))
-
-
-def fails(admitted, document: JsonObject, work: int) -> bool:
-    try:
-        admitted(document, max_compile_schema_work=work)
-    except schemas.TotalLimit:
+    def fit(limit: int) -> bool:
+        try:
+            admitted(document, catalog, max_compile_schema_work=limit)
+        except schemas.TotalLimit:
+            return False
         return True
-    return False
+
+    return bisect_left(range(1_000_000), True, key=lambda limit: fit(limit + 1)) + 1
 
 
-def test_the_nodes_of_a_repeated_schema_count_as_work(admitted):
-    large: JsonObject = {"required": [f"p{i}" for i in range(200)]}
-    admitted(workflow(waits([large] * 5)), max_compile_schema_work=5 * 8 * 202 + 2_000)
-    refused(lambda: admitted(workflow(waits([large] * 5)), max_compile_schema_work=5 * 8 * 202))
+def inputs(*found: JsonObject) -> JsonObject:
+    return {"kind": "Workflow", "x": [{"inputSchema": schema} for schema in found]}
+
+
+class TestWhatASchemaCounts:
+    def test_one_that_is_checked_again_counts_fifty(self, admitted):
+        schema: JsonObject = {"required": [f"p{i}" for i in range(200)], "description": "d" * 10_000}
+        once = work(admitted, inputs(schema))
+        assert work(admitted, inputs(*[schema] * 10)) - once == 9 * 50
+
+    def test_another_one_with_the_same_content_is_read(self, admitted):
+        schema: JsonObject = {"required": [f"p{i}" for i in range(200)]}
+        once = work(admitted, inputs(schema))
+        # 202 nodes, and 1,304 bytes.
+        assert work(admitted, inputs(*(deepcopy(schema) for _ in range(10)))) - once == 9 * (50 + 202 + 6)
+        assert work(admitted, inputs(*({} for _ in range(10)))) - work(admitted, inputs({})) == 9 * 51
+
+    def test_a_new_one_is_prepared(self, admitted):
+        def named(title: str) -> JsonObject:
+            return {"required": [f"p{i}" for i in range(200)], "title": title}
+
+        both = work(admitted, inputs(named("a"), named("b")))
+        # 203 nodes, and 1,416 bytes; its literals are walked in a few steps.
+        assert 0 < both - work(admitted, inputs(named("a"))) - (50 + 8 * 203 + 7) < 20
+
+    def test_its_bytes_count(self, admitted):
+        short, long = ({"title": "t" * count} for count in (1_000, 201_000))
+        assert work(admitted, inputs(long)) - work(admitted, inputs(short)) == 1_000
+
+    def test_each_character_of_a_pattern_to_compile_counts_once(self, admitted):
+        short, long = ({"pattern": "a" * count} for count in (200, 1_000))
+        more = 4 * 800 + 800 // 200
+        assert work(admitted, inputs(long)) - work(admitted, inputs(short)) == more
+        named = work(admitted, inputs(long, {**short, "title": "t"})) - work(admitted, inputs(long))
+        same = work(admitted, inputs(long, {**long, "title": "t"})) - work(admitted, inputs(long))
+        assert named - same == 4 * 200 - 800 // 200
+        key: JsonObject = {"patternProperties": {"a" * 1_000: {}}, "properties": {"n": {}}}
+        # It is compiled once for its check and its search, which counts its length as before.
+        assert 5_000 < work(admitted, inputs(key)) - work(admitted, inputs({"properties": {"n": {}}})) < 5_200
+
+    def test_the_schema_that_steps_bind_to_is_prepared_once(self, admitted):
+        target: JsonObject = {"required": [f"p{i}" for i in range(200)]}
+        catalog = CatalogSnapshot.from_definitions([load_definition(action(target))], tasks=[TASK])
+        call: JsonObject = {"kind": "action", "uses": "send@1.0.0", "with": {"object": {"a": {"literal": 1}}}}
+        one, many = (work(admitted, {"kind": "Workflow", "x": [call] * count}, catalog) for count in (1, 10))
+        assert one > 8 * 202
+        # The schemas of the action and of its task, and the few steps of both checks.
+        assert 9 * 100 < many - one < 9 * 120
 
 
 def test_the_checks_of_bindings_count_together(admitted):
@@ -119,16 +158,6 @@ def test_the_checks_of_bindings_count_together(admitted):
     admitted(many, max_compile_schema_work=80_000)
 
 
-def test_the_bindings_of_steps_count_with_the_schemas_they_bind_to(admitted):
-    catalog = CatalogSnapshot.from_definitions(
-        [load_definition(action({"required": [f"p{i}" for i in range(200)]}))], tasks=[TASK]
-    )
-    call = {"kind": "action", "uses": "send@1.0.0", "with": {"object": {"a": {"literal": 1}}}}
-    document = workflow([{**call, "id": f"c{i}"} for i in range(5)])
-    refused(lambda: admitted(document, catalog, max_compile_schema_work=5 * 8 * 202))
-    admitted(document, catalog, max_compile_schema_work=5 * 8 * 202 + 3_000)
-
-
 def test_unresolved_references_count_too(admitted):
     refused(
         lambda: admitted(
@@ -139,7 +168,7 @@ def test_unresolved_references_count_too(admitted):
 
 def test_the_default_limits_refuse_many_schemas_and_admit_the_most_steps(admitted):
     admitted(titled(1_000))
-    refused(lambda: admitted({"kind": "Workflow", "x": [{"inputSchema": {}}] * 35_000}))
+    refused(lambda: admitted({"kind": "Workflow", "x": [{"inputSchema": {}}] * 41_000}))
     many = {f"p{i}": {"title": f"t{i}"} for i in range(4_000)}
     wide: list[JsonObject] = [{"properties": many}, {"properties": many, "title": "b"}, {"items": {"properties": many}}]
     admitted(workflow(waits(wide[:2])))
@@ -220,7 +249,7 @@ class TestACompileOverATotalIsRefused:
             return compile_source(document, format="object", schema_limits=limits, **compiling)
 
         with schemas.check_total(SchemaLimits()):
-            whole = compiled(SchemaLimits())
+            whole = compiled(SchemaLimits(**{name: 10_000_000}))
             total = schemas._check_total.get()
         assert whole.ok and total is not None
         need = total.nodes if name == "max_compile_schema_nodes" else total.work

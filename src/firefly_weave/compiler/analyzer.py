@@ -83,6 +83,7 @@ from firefly_weave.compiler.platform_catalog import platform_references, platfor
 from firefly_weave.compiler.platform_events import check_event_trigger, platform_view
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
 from firefly_weave.compiler.schemas import (
+    Documents,
     pattern_total,
     shared_checks,
     total_issue,
@@ -345,7 +346,7 @@ class _Analyzer:
         self.guards: list[RuntimeGuard] = []
         self.resolved: dict[tuple[ResourceKind, str], CatalogResource] = {}
         self.checked: dict[tuple[ResourceKind, str], bool] = {}
-        self.bundle = {key: item.value for key, item in catalog.schemas.items()}
+        self.bundle: dict[str, JsonObject] = Documents({key: item.value for key, item in catalog.schemas.items()})
         # Platform schema names already refused because the catalog brought its own schema under them.
         self.refused_schemas: set[str] = set()
         self.ids: dict[str, str] = {}

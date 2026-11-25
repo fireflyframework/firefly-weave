@@ -16,6 +16,7 @@
 
 """What one admission or compile shares between its schemas changes no answer, and each document is checked once."""
 
+import copy
 import json
 import runpy
 from bisect import bisect_left
@@ -24,6 +25,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 import regex
@@ -38,6 +40,7 @@ from firefly_weave.compiler.api import compile_source, import_artifact, validate
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.platform_catalog import platform_event_view
 from firefly_weave.compiler.schema_profile import SchemaLimits
+from firefly_weave.compiler.typecheck import check_compatibility
 from firefly_weave.contracts.definitions import load_definition
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations import redaction
@@ -202,6 +205,193 @@ class TestEachDocumentIsCheckedOnce:
                 assert schemas.validate_schema({"title": str(i)}, bundle) == ()
         assert walked.count(("a", "b")) == 1
         assert walked.count(("",)) == 5
+
+
+def again(value: JsonValue) -> JsonValue:
+    """Another object with the same content."""
+    return json.loads(json.dumps(value))
+
+
+class TestEachSchemaIsPreparedOnce:
+    @pytest.fixture
+    def prepared(self, monkeypatch) -> Counter[str]:
+        """How often each schema was prepared."""
+        found: Counter[str] = Counter()
+        real = schemas._walk_document
+
+        def walk(name: str, root: JsonObject, *call: Any, **more: Any) -> None:
+            if not name:
+                found[text_of(root)] += 1
+            real(name, root, *call, **more)
+
+        monkeypatch.setattr(schemas, "_walk_document", walk)
+        return found
+
+    @pytest.fixture
+    def compiled(self, monkeypatch) -> Counter[str]:
+        """How often each pattern was compiled."""
+        found: Counter[str] = Counter()
+        real = regex.compile
+
+        def count(pattern: str, *call: Any) -> regex.Pattern[str]:
+            found[pattern] += 1
+            return real(pattern, *call)
+
+        monkeypatch.setattr(schemas.regex, "compile", count)
+        return found
+
+    def calls(self, count: int) -> list[JsonValue]:
+        call: JsonObject = {"kind": "action", "uses": "send@1.0.0", "with": {"object": {"a": {"literal": 1}}}}
+        return [{**call, "id": f"c{i}"} for i in range(count)]
+
+    def test_the_schema_that_many_steps_bind_to(self, prepared):
+        target: JsonObject = {"properties": {"a": {"type": "integer"}}}
+        catalog = CatalogSnapshot.from_definitions(
+            [load_definition(action(target))], tasks=[{**TASK, "inputSchema": target}]
+        )
+        admit_authoring(workflow(self.calls(50)), catalog, incomplete=True)
+        assert prepared[text_of(target)] == 1
+
+    def test_the_same_schema_of_many_steps(self, prepared, monkeypatch):
+        walked: list[object] = []
+        real = Classification._walk
+        monkeypatch.setattr(Classification, "_walk", lambda *call: walked.append(call[1]) or real(*call))
+        document = again(workflow(waits([{"title": "a"}] * 50)))
+        admit_authoring(document, EMPTY, incomplete=True)
+        assert prepared == Counter([text_of({"title": "a"}), text_of({"type": "object"}), "{}"])
+        assert walked.count(("",)) == 3
+
+    def test_the_two_schemas_of_a_comparison_of_many_values(self, prepared):
+        source: JsonObject = {"enum": [f"v{i}" for i in range(50)]}
+        with schemas.shared_checks():
+            assert check_compatibility(source, {"type": "string", "minLength": 2}, {"a": {}}) == "compatible"
+        assert set(prepared.values()) == {1}
+        assert len(prepared) == 2
+
+    def test_a_schema_that_fails_fails_again(self, prepared):
+        bad: JsonObject = {"properties": {"a": {"madeUp": 1}}}
+        bundle: dict[str, JsonObject] = {"b": {}}
+        with schemas.shared_checks():
+            found = [schemas.validate_schema(value, bundle) for value in (bad, bad, again(bad))]
+        assert {(issue.code, issue.path) for (issue,) in found} == {
+            ("WV-SCHEMA-UNSUPPORTED_KEYWORD", "/properties/a/madeUp")
+        }
+        assert prepared[text_of(bad)] == 1
+
+    def test_a_literal_that_fails_fails_again(self):
+        secret: JsonObject = {"default": 1, "x-secret": True}
+        bundle: dict[str, JsonObject] = {"b": {}}
+        with schemas.shared_checks():
+            found = [schemas.validate_schema(value, bundle) for value in (secret, secret, again(secret))]
+        assert [[issue.code for issue in issues] for issues in found] == [["WV-SCHEMA-SECRET_VALUE"]] * 3
+
+    def test_other_limits_and_the_contracts_of_the_platform_are_prepared_apart(self):
+        bundle = schemas.Documents({"a": {"properties": {"x": {}, "y": {}}}})
+        tiny = SchemaLimits(max_schema_nodes=3)
+        choice: JsonObject = {"discriminator": {"propertyName": "kind"}}
+        with schemas.shared_checks():
+            for _ in range(2):
+                assert schemas.validate_schema({}, bundle) == ()
+                assert [i.code for i in schemas.validate_schema({}, bundle, limits=tiny)] == [
+                    "WV-SCHEMA-RESOURCE_LIMIT"
+                ]
+                assert [i.code for i in schemas._payload(choice, 1, bundle, SchemaLimits())] == [
+                    "WV-SCHEMA-UNSUPPORTED_KEYWORD"
+                ]
+                assert schemas._payload(choice, 1, bundle, SchemaLimits(), trusted=True) == ()
+
+    def test_each_pattern_is_compiled_once(self, compiled):
+        patterns: list[JsonValue] = [{"pattern": f"^{i}a"} for i in range(9)]
+        target: JsonObject = {"allOf": patterns, "patternProperties": {"^x": {}}}
+        catalog = CatalogSnapshot.from_definitions([load_definition(action(target))], tasks=[TASK])
+        document = workflow([*self.calls(5), *waits([{"allOf": patterns, "title": "b"}])])
+        admit_authoring(document, catalog, incomplete=True)
+        assert set(compiled.values()) == {1}
+        assert {"^x", *(f"^{i}a" for i in range(9))} <= set(compiled)
+
+    def test_a_pattern_answers_by_its_limits(self):
+        with schemas.shared_checks():
+            for limit in (3, 4, 3):
+                found = schemas.validate_schema({"pattern": "abcd"}, {}, limits=SchemaLimits(max_pattern_length=limit))
+                assert bool(found) == (limit == 3)
+            for limit in (12, 1_000, 12):
+                found = schemas.validate_schema(
+                    {"pattern": "a{20}"}, {}, limits=SchemaLimits(max_validation_work=limit)
+                )
+                assert bool(found) == (limit == 12)
+
+    def test_the_documents_of_a_bundle_are_read_once(self):
+        reads: list[str] = []
+
+        class Read(schemas.Documents):
+            def __iter__(self) -> Iterator[str]:
+                reads.append("iter")
+                return super().__iter__()
+
+            def keys(self) -> Any:
+                reads.append("keys")
+                return super().keys()
+
+            def items(self) -> Any:
+                reads.append("items")
+                return super().items()
+
+            def values(self) -> Any:
+                reads.append("values")
+                return super().values()
+
+        bundle = Read({f"s{i}": {} for i in range(50)})
+        target: JsonObject = {"properties": {"a": {"$ref": "s1"}}}
+        counts = []
+        with schemas.shared_checks():
+            for i in range(20):
+                assert schemas.validate_schema({"title": str(i), "$ref": "s0"}, bundle) == ()
+                redaction.classify(target, {"a": 1}, bundle)
+                counts.append(len(reads))
+        assert len(set(counts)) == 1
+
+    def test_a_document_joins_a_bundle_and_none_is_replaced_or_removed(self):
+        bundle = schemas.Documents({"a": {}})
+        with schemas.shared_checks():
+            assert [i.code for i in schemas.validate_schema({"$ref": "b"}, bundle)] == ["WV-SCHEMA-INVALID_REF"]
+            bundle["b"] = {"type": "nonsense"}
+            assert [i.code for i in schemas.validate_schema({"$ref": "b"}, bundle)] == ["WV-SCHEMA-INVALID_SCHEMA"]
+        with pytest.raises(ValueError):
+            bundle["a"] = {"title": "b"}
+        changes: list[Callable[[], object]] = [
+            lambda: bundle.__delitem__("a"),
+            lambda: bundle.__ior__({"a": {}}),
+            bundle.clear,
+            lambda: bundle.pop("a"),
+            bundle.popitem,
+            lambda: bundle.setdefault("a", {}),
+            lambda: bundle.update({"a": {}}),
+        ]
+        for change in changes:
+            with pytest.raises(TypeError):
+                change()
+        assert bundle == {"a": {}, "b": {"type": "nonsense"}} == copy.deepcopy(bundle)
+
+    def test_what_a_call_keeps_is_bounded(self, prepared, monkeypatch):
+        def weigh(bundle: schemas._Bundle) -> int:
+            assert len(bundle.identities) == len(bundle.prepared)
+            assert bundle.weight == sum(kept.weight for kept in bundle.prepared.values())
+            return bundle.weight
+
+        monkeypatch.setattr(schemas._Bundle, "KEPT", 1_000)
+        bundle = schemas.Documents({"a": {}})
+        first: JsonObject = {"title": "first"}
+        with schemas.shared_checks():
+            for i in range(50):
+                assert schemas.validate_schema({"title": str(i)}, bundle) == ()
+                assert schemas.validate_schema(again(first), bundle) == ()
+            (kept,) = schemas._shared.get().bundles.values()
+            assert 0 < weigh(kept) <= 1_000
+            # What is used is kept.
+            assert prepared[text_of(first)] == 1
+            assert schemas.validate_schema({"title": "0"}, bundle) == ()
+        assert prepared[text_of({"title": "0"})] == 2
+        assert prepared[text_of({"title": "49"})] == 1
 
 
 # Names, patterns and values that few enough schemas share for their checks to meet.
