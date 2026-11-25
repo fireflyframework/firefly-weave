@@ -21,7 +21,7 @@ import re
 from array import array
 from functools import cached_property
 
-from firefly_weave.contracts.diagnostics import SourceRange
+from firefly_weave.contracts.diagnostics import MAX_PATH_CHARACTERS, SourceRange, bounded_path
 
 
 def pointer_segment(key: str) -> str:
@@ -43,6 +43,25 @@ def pointer_text(place: Place) -> str:
         place, segment = place
         segments.append(pointer_child("", segment))
     return place + "".join(reversed(segments))
+
+
+def bounded_pointer(place: Place) -> str:
+    """What ``bounded_path`` makes of the pointer of a place, without a text longer than that."""
+    segments: list[str] = []
+    while not isinstance(place, str):
+        place, segment = place
+        segments.append(segment)
+    path = bounded_path(place)
+    if len(path) < len(place):
+        return path
+    for segment in reversed(segments):
+        if len(path) + len(segment) >= MAX_PATH_CHARACTERS:
+            return path
+        child = pointer_child(path, segment)
+        if len(child) > MAX_PATH_CHARACTERS:
+            return path
+        path = child
+    return path
 
 
 class SourceMap:

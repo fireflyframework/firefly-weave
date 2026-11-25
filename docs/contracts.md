@@ -521,11 +521,11 @@ Every problem the compiler reports is a **diagnostic** with these fields:
 | `severity` | `error`, `warning`, or `info` |
 | `stage` | `parse`, `schema`, `resolution`, `semantic`, `lowering`, or `evaluation` |
 | `message` | Safe, plain-language explanation; never contains submitted values |
-| `path` | JSON Pointer into the parsed definition, such as `/spec/output` |
+| `path` | JSON Pointer into the parsed definition, such as `/spec/output`; at most 1,024 characters, and a longer one names the nearest place above it |
 | `source` | Optional source range: optional `file`, required 1-based `line` and `column`, optional paired `endLine` and `endColumn` (the end never precedes the start) |
-| `related` | Other locations, each with `path`, optional `source`, and optional `message` |
+| `related` | Other locations, each with `path` (bounded the same way), optional `source`, and optional `message` |
 | `hint` | Optional next step |
-| `suggestedEdit` | Optional `{path, value}` fix; since 0.1.0a7, Studio's **Apply suggested edit** applies it |
+| `suggestedEdit` | Optional `{path, value}` fix, left out where its `path` would be longer than 1,024 characters; since 0.1.0a7, Studio's **Apply suggested edit** applies it |
 
 The compiler sorts, truncates, maps sources, and redacts diagnostics; the models
 only define their shape. When the parser stops early, its result keeps the capped

@@ -39,7 +39,7 @@ from yaml.events import (
     SequenceStartEvent,
 )
 
-from firefly_weave.compiler.source_map import Place, SourceMap, pointer_segment, pointer_text
+from firefly_weave.compiler.source_map import Place, SourceMap, bounded_pointer, pointer_segment, pointer_text
 from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
@@ -172,19 +172,18 @@ class _Context:
         if len(self.diagnostics) >= self.limits.max_diagnostics:
             self.omitted_count += 1
             return
+        path = bounded_pointer(place)
         self.diagnostics.append(
             Diagnostic(
                 code=f"WV-PARSE-{code}",
                 severity="error",
                 stage="parse",
                 message=message,
-                path=pointer_text(place),
+                path=path,
                 source=self.range(span),
                 related=[]
                 if first is None
-                else [
-                    RelatedLocation(path=pointer_text(place), source=self.range(first), message="First key occurrence.")
-                ],
+                else [RelatedLocation(path=path, source=self.range(first), message="First key occurrence.")],
             )
         )
 
