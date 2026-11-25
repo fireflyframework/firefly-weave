@@ -128,3 +128,16 @@ async def test_a_signed_body_within_the_limit_of_its_route_is_parsed_once(receiv
     with pytest.raises(CatalogError) as refused:
         await receive(b"[]", signed(b"[]"))
     assert (refused.value.status, refused.value.code) == (401, "WV-WEBHOOK-AUTH")
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\n", "\t \r\n"])
+async def test_a_blank_secret_authenticates_nothing(receive, parsed, monkeypatch, blank):
+    monkeypatch.setenv(SECRET, blank)
+    with pytest.raises(CatalogError) as refused:
+        await receive(BODY, signed(BODY, key=blank.encode()))
+    assert (refused.value.status, refused.value.code) == (401, "WV-WEBHOOK-AUTH")
+    headers = {name.lower(): value for name, value in signed(BODY, key=blank.encode()).items()}
+    with pytest.raises(CatalogError) as refused:
+        webhooks.authenticate(blank.encode(), BODY, headers, tolerance=300)
+    assert (refused.value.status, refused.value.code) == (401, "WV-WEBHOOK-AUTH")
+    assert parsed == []

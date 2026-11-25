@@ -158,7 +158,8 @@ the error never echoes a secret value; see
 **The `env` secret provider reads only variables named
 `WEAVE_CONNECTION_SECRET_*`.** A grant's `locator` names that variable. With the
 `file` provider, the `locator` is a relative path under `WEAVE_SECRET_ROOT`; each
-file holds one value of at most 64 KiB. An integration connection references the
+file holds one value of at most 64 KiB. A value that is empty or only white space
+counts as missing: nothing resolves it. An integration connection references the
 handle, never the value; see [Give integrations their secrets](identity-and-secrets.md#give-integrations-their-secrets).
 
 The `Settings` model also has scheduler poll, database timeout, and shutdown

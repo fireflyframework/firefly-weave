@@ -278,8 +278,8 @@ fails is `failed`, and a write is `unknown`: it may have taken effect.
 | Code | Cause |
 | --- | --- |
 | `HTTP_PROFILE_CONFIG` | The operation or connection configuration is outside the profile, or the action and side effect disagree; always `not_started` |
-| `HTTP_PROFILE_AUTH` | The secret slots differ from the authentication kind, or a credential value is empty, too long, or has invalid characters |
-| `HTTP_PROFILE_INPUT` | The run input fails the Action's input schema or the parameter rules, the resulting URL exceeds 16 KiB, or another check fails before the request is sent, such as current authority or a credential grant |
+| `HTTP_PROFILE_AUTH` | The secret slots differ from the authentication kind, or a credential value is too long or has invalid characters |
+| `HTTP_PROFILE_INPUT` | The run input fails the Action's input schema or the parameter rules, the resulting URL exceeds 16 KiB, or another check fails before the request is sent, such as current authority, a credential grant, or a blank credential value |
 | `HTTP_PROFILE_LIMIT` | The headers, the whole request, or the response exceed their byte limits, or the response used an unsupported content encoding |
 | `HTTP_PROFILE_TIMEOUT` | The Action deadline passed |
 | `HTTP_PROFILE_UNAVAILABLE` | The connection to the destination could not be opened; always `not_started` |

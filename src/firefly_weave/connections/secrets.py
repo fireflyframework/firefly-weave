@@ -125,6 +125,11 @@ class ScopedSecrets:
         self.check(scope, handle)
         grant = self._grants[(scope, handle)]
         try:
-            return self._providers[grant.provider].resolve(grant.locator)
+            secret = self._providers[grant.provider].resolve(grant.locator)
+            blank = not secret.value.strip()
         except Exception:
             raise SecretUnavailable() from None
+        if blank:
+            # A blank value is no credential.
+            raise SecretUnavailable()
+        return secret

@@ -33,6 +33,8 @@ def authenticate(
     secret: bytes, raw_body: bytes, headers: dict[str, str], *, tolerance: int, max_body: int = 1048576
 ) -> str:
     """The event of a signed body. The body is read after its signature and its size are checked."""
+    if not secret.strip():
+        raise denied()
     stamp = headers.get("x-weave-timestamp", "")
     header_event = headers.get("x-weave-event-id")
     signature = headers.get("x-weave-signature", "")
