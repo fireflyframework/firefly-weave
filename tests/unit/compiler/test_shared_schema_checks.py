@@ -316,11 +316,42 @@ class TestEachSchemaIsPreparedOnce:
             for limit in (3, 4, 3):
                 found = schemas.validate_schema({"pattern": "abcd"}, {}, limits=SchemaLimits(max_pattern_length=limit))
                 assert bool(found) == (limit == 3)
-            for limit in (12, 1_000, 12):
+            for title, limit in (("a", 12), ("b", 1_000), ("c", 12)):
                 found = schemas.validate_schema(
-                    {"pattern": "a{20}"}, {}, limits=SchemaLimits(max_validation_work=limit)
+                    {"pattern": "a{20}", "title": title}, {}, limits=SchemaLimits(max_validation_work=limit)
                 )
-                assert bool(found) == (limit == 12)
+                assert [(i.code, i.path) for i in found] == [("WV-SCHEMA-RESOURCE_LIMIT", "/pattern")] * (limit == 12)
+
+    @pytest.mark.parametrize("marked", [0, 1])
+    def test_the_same_reference_of_two_schemas_leads_to_each_one(self, marked):
+        pair: list[JsonObject] = [
+            {"allOf": [{"$ref": "#/$defs/x"}], "$defs": {"x": {"title": str(i)}}, "default": 1} for i in range(2)
+        ]
+        pair[marked]["$defs"] = {"x": {"x-secret": True}}
+        bundle: dict[str, JsonObject] = {"b": {}}
+        with schemas.shared_checks():
+            found = [[issue.code for issue in schemas.validate_schema(each, bundle)] for each in pair]
+            assert [bool(issues) for issues in found] == [marked == 0, marked == 1]
+            for each, refused in zip(pair, found, strict=True):
+                if refused:
+                    with pytest.raises(schemas._Failure, match="SECRET_VALUE"):
+                        redaction.classify(each, 1, bundle)
+                else:
+                    redaction.classify(each, 1, bundle)
+
+    def test_a_bundle_that_is_refused_is_expanded_once(self, monkeypatch):
+        expanded: list[tuple[str, ...]] = []
+        real = schemas._Expansion.add
+        monkeypatch.setattr(
+            schemas._Expansion, "add", lambda self, names: expanded.append(tuple(names)) or real(self, names)
+        )
+        bundle: dict[str, JsonObject] = {"a": {"$ref": "b"}, "b": {"$ref": "a"}}
+        with schemas.shared_checks():
+            for i in range(5):
+                (found,) = schemas.validate_schema({"title": str(i)}, bundle)
+                assert (found.code, found.path) == ("WV-SCHEMA-RECURSIVE_REF", "")
+        # Each schema is expanded with it, to name the place.
+        assert Counter(expanded) == Counter({("a", "b"): 1, ("", "a", "b"): 5})
 
     def test_the_documents_of_a_bundle_are_read_once(self):
         reads: list[str] = []
@@ -351,6 +382,31 @@ class TestEachSchemaIsPreparedOnce:
                 redaction.classify(target, {"a": 1}, bundle)
                 counts.append(len(reads))
         assert len(set(counts)) == 1
+
+    def test_a_bundle_over_the_limits_is_measured_once(self, monkeypatch):
+        measured: list[set[str]] = []
+        real = schemas._measure
+        monkeypatch.setattr(
+            schemas, "_measure", lambda value, **limits: measured.append(set(value)) or real(value, **limits)
+        )
+        bundle: dict[str, JsonObject] = {"a": {"properties": {f"p{i}": {} for i in range(30)}}}
+        limits = SchemaLimits(max_schema_nodes=20)
+        with schemas.shared_checks():
+            for i in range(5):
+                (found,) = schemas.validate_schema({"title": str(i)}, bundle, limits=limits)
+                assert found.code == "WV-SCHEMA-RESOURCE_LIMIT"
+        assert measured.count({"a"}) == 1
+        assert measured.count({""}) == 5
+        assert len(measured) == 6
+
+    @pytest.mark.parametrize("nodes", [4, 5, 6, 7, 30])
+    def test_a_value_of_a_bundle_that_is_no_json_answers_by_what_comes_first(self, nodes):
+        bundle: dict[str, JsonObject] = {"a": {"title": "a", "default": 2**60, "enum": [1]}}
+        limits = SchemaLimits(max_schema_nodes=nodes)
+        found: list[JsonObject] = [{}, {"title": "a"}]
+        expected = [classified(lambda s=s: Plain(s, bundle, limits)) for s in found]
+        with schemas.shared_checks():
+            assert [classified(lambda s=s: Classification(s, bundle, limits)) for s in found] == expected
 
     def test_a_document_joins_a_bundle_and_none_is_replaced_or_removed(self):
         bundle = schemas.Documents({"a": {}})
