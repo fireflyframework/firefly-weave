@@ -17,7 +17,6 @@
 """Actual unfinished work, cancellation, and independent control reservation."""
 
 import asyncio
-import json
 import threading
 
 import pytest
@@ -619,7 +618,7 @@ async def test_a_held_place_is_taken_on_entry_and_given_back_after_its_last_thre
 @pytest.mark.parametrize("ending", ["its caller is cancelled", "its event loop ends"])
 def test_a_cancelled_call_ends_and_returns_its_slot(ending):
     """The thread learns that its result has nobody left to go to, however the wait ended."""
-    from firefly_weave.compiler.work import ExecutionAbandoned, abandoned, stop_if_abandoned
+    from firefly_weave.compiler.work import ExecutionAbandoned, stop_if_abandoned
     from firefly_weave.operations.execution import ReservedSlots
 
     reservation, entered, finished, ends = ReservedSlots(1), threading.Event(), threading.Event(), []
@@ -651,8 +650,6 @@ def test_a_cancelled_call_ends_and_returns_its_slot(ending):
         asyncio.run(left())
         assert reservation.slots.acquire(timeout=5)
         assert ends == ["abandoned"]
-        # The flag is the thread's own: nothing around the call may ask it.
-        assert abandoned.get() is None
     finally:
         finished.set()
 
@@ -670,6 +667,8 @@ async def test_a_call_somebody_waits_for_is_not_abandoned():
         for _ in range(2):
             asked = await execute_pure(lambda: abandoned.get()(), control=True)
             assert asked is False
+        # Each flag is its own call's: nothing around it can ask it.
+        assert abandoned.get() is None
     finally:
         held.release.set()
 
@@ -720,6 +719,8 @@ def taking(clock, seconds, result=None):
 
 async def test_two_long_requests_end_and_another_is_admitted(computing, clock):
     """Both hold a slot until their time is over, then answer 429; the next request takes a slot they gave back."""
+    from json import loads
+
     from test_transport import request
 
     from firefly_weave.operations.execution import REQUEST_PURE_SECONDS, WORK_SLOTS
@@ -741,7 +742,7 @@ async def test_two_long_requests_end_and_another_is_admitted(computing, clock):
         assert await clock.turns_until(lambda: all(task.done() for task in long))
         for task in long:
             [start, body] = task.result()
-            assert (start["status"], json.loads(body["body"])["code"]) == (429, "WV-OPERATION-CAPACITY")
+            assert (start["status"], loads(body["body"])["code"]) == (429, "WV-OPERATION-CAPACITY")
             assert dict(start["headers"])[b"retry-after"] == b"30"
         # Its wait for a slot doesn't run out on a stopped clock: it ends when a thread gives its slot back.
         assert (await request(app, "POST", "/short"))[0]["status"] == 200
@@ -821,7 +822,7 @@ async def test_background_work_has_no_request_limit(work, clock):
 
 @pytest.mark.parametrize("request_slot", [False, True])
 async def test_a_debug_command_has_the_request_limit(computing, clock, request_slot):
-    """Each pure call of a debug request has it, and they share it: one debug request never keeps the only slot."""
+    """Every pure call of a debug request counts, also one that isn't a command."""
     from contextlib import nullcontext
 
     from firefly_weave.operations import execution

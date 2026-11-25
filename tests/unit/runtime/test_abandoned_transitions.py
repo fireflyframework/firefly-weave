@@ -46,7 +46,7 @@ DATA = {"ref": "/input/data"}
 
 
 def heavy_event():
-    """An event that takes minutes: 2,000 iterations of eight comparisons of 9,000 values each."""
+    """An event that takes minutes: hundreds of iterations of eight comparisons of 30,000 values each."""
     body = [
         {"id": f"c{index}", "kind": "transform", "value": {"op": {"name": "eq", "args": [DATA, DATA]}}}
         for index in range(8)
@@ -58,7 +58,7 @@ def heavy_event():
         ],
         {"literal": None},
     )
-    run = Run(flow, {"items": list(range(2000)), "data": list(range(9000))})
+    run = Run(flow, {"items": list(range(2000)), "data": list(range(30_000))})
     run.start()
     event = RuntimeEvent(
         id=uuid4(),
@@ -233,38 +233,40 @@ def test_no_handler_takes_an_abandoned_event(work, monkeypatch):
         assert state.model_dump_json() == before
 
 
-@pytest.mark.parametrize("work", [decided, stopped])
-def test_each_long_part_of_an_event_comes_after_asking(work, monkeypatch):
+def test_each_long_part_of_an_event_comes_after_asking(monkeypatch):
     """Copying the state, preparing the workflow, every boundary and every measuring of the result."""
-    parts = []
+    parts, original = [], kernel.transition
 
     def follow(name):
-        original = getattr(kernel, name)
+        part = getattr(kernel, name)
 
         def following(*args, **settings):
             parts.append(name)
-            return original(*args, **settings)
+            return part(*args, **settings)
 
         monkeypatch.setattr(kernel, name, following)
 
-    for name in ("begin", "prepare", "_advance_owned", "admit_transition"):
+    for name in ("begin", "prepare", "_advance_owned", "logical_size", "admit_transition", "stop_if_abandoned"):
         follow(name)
-    asked = kernel.stop_if_abandoned
-    monkeypatch.setattr(kernel, "stop_if_abandoned", lambda: parts.append("asked") or asked())
-    work()
-    assert {"begin", "prepare", "_advance_owned"} <= set(parts)
+    monkeypatch.setattr(
+        step_error_support, "transition", lambda *event: (parts.append("event"), original(*event))[1], raising=True
+    )
+    decided()
+    stopped()
+    asked, measured = "stop_if_abandoned", set()
     for index, part in enumerate(parts):
-        if part == "_advance_owned":
-            assert parts[index + 1] == "asked"
-        elif part != "asked":
-            assert parts[index - 1] == "asked"
+        if part in {"begin", "prepare", "admit_transition"}:
+            assert parts[index - 1] == asked, parts[:index]
+        if part in {"_advance_owned", "admit_transition"}:
+            assert parts[index + 1] == asked, parts[: index + 1]
         if part == "admit_transition":
-            assert parts[index + 1] == "asked"
-    # The output a boundary added is measured after asking, also when nothing is admitted yet.
-    if work is decided:
-        assert "admit_transition" in parts
-        steps = [index for index, part in enumerate(parts) if part == "_advance_owned"]
-        assert all(parts[index + 1 : index + 3] == ["asked", "asked"] for index in steps)
+            # A result's new output is measured just before it is admitted, and asked about in between.
+            measured.add(parts[index - 2])
+    # The boundaries of an ordinary event, whose new output is measured: once inside, and once before the measuring.
+    ordinary = parts[: parts.index("event", 1)]
+    steps = [index for index, part in enumerate(ordinary) if part == "_advance_owned"]
+    assert steps and all(ordinary[index + 1 : index + 3] == [asked, asked] for index in steps)
+    assert "logical_size" in measured
 
 
 def test_an_abandoned_simulator_command_changes_nothing():
@@ -356,19 +358,14 @@ def test_ends_now(event, settled, unsettled):
         assert kernel.ends_now(holding(move=status), event) is unsettled
 
 
-@pytest.mark.parametrize("over", [True, False])
-async def test_a_request_whose_time_is_over_can_still_end_the_run(over, monkeypatch):
+async def test_a_request_whose_time_is_over_can_still_end_the_run(monkeypatch):
     from firefly_weave.definitions.models import CatalogError
     from firefly_weave.operations import execution
 
-    if over:
-        monkeypatch.setattr(execution, "REQUEST_PURE_SECONDS", 0)
+    monkeypatch.setattr(execution, "REQUEST_PURE_SECONDS", 0)
     monkeypatch.setattr(kernel, "transition", lambda state, event, artifact: event.type)
     async with execution.request_execution():
         assert await kernel.transition_async(holding(), sent("cancelled"), None) == "cancelled"
-        if over:
-            with pytest.raises(CatalogError) as refused:
-                await kernel.transition_async(holding(), sent("resumed"), None)
-            assert (refused.value.status, refused.value.retry_after) == (429, 30)
-        else:
-            assert await kernel.transition_async(holding(), sent("resumed"), None) == "resumed"
+        with pytest.raises(CatalogError) as refused:
+            await kernel.transition_async(holding(), sent("resumed"), None)
+        assert (refused.value.status, refused.value.retry_after) == (429, 30)

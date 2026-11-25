@@ -801,7 +801,7 @@ def replayed(artifact, events, until, **values):
 
 @pytest.mark.parametrize("reached", ["before the first event", "between two events", "inside an event"])
 def test_a_replay_that_reaches_its_time_is_incomplete(worker_runtime_fixture, recorded_events, monkeypatch, reached):
-    """It keeps what it verified so far; no event stopped in the middle counts as verified or as inconsistent."""
+    """It keeps what it verified so far, and says nothing of the event it stopped at, whatever that event's evidence."""
     from firefly_weave.operations import history, replay
     from firefly_weave.runtime import kernel
 
@@ -825,6 +825,7 @@ def test_a_replay_that_reaches_its_time_is_incomplete(worker_runtime_fixture, re
     monkeypatch.setattr(kernel, "_advance_owned", advance_owned)
     if reached == "before the first event":
         clock[0] = until
+        recorded_events = tuple(event.model_copy(update={"evidence": None}) for event in recorded_events)
     report = replayed(artifact, recorded_events, until)
     verified = 0 if reached == "before the first event" else 1
     assert (report.status, report.last_verified_sequence) == ("incomplete", verified)

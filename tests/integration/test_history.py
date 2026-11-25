@@ -551,6 +551,28 @@ async def test_one_tenant_replays_once_at_a_time(
         event.remove(access_db[0].kw["bind"].sync_engine.__class__, "before_cursor_execute", follow)
 
 
+async def test_a_replay_beyond_the_places_is_refused_without_waiting(
+    client, headers, env_url, queued_task, monkeypatch
+):
+    from firefly_weave.operations import execution, history
+
+    admitted, waited = execution._admitted, []
+
+    async def waiting(slots, seconds):
+        waited.append(slots)
+        return await admitted(slots, seconds)
+
+    monkeypatch.setattr(execution, "_admitted", waiting)
+    url = f"{env_url}/runs/{queued_task.id}/replay"
+    places = history.REPLAY_EXECUTION
+    async with places.execution("one", hold=True), places.execution("another", hold=True):
+        refused = await client.get(url, headers=headers)
+        assert (refused.status_code, refused.json()["code"]) == (429, "WV-OPERATION-CAPACITY")
+    assert (await client.get(url, headers=headers)).status_code == 200
+    # Only the requests' own slots are waited for.
+    assert waited and places.slots not in waited
+
+
 async def test_a_replay_leaves_the_event_loop_free(client, headers, env_url, queued_task, monkeypatch):
     import asyncio
     import threading
