@@ -275,6 +275,9 @@ class TestEachSchemaIsPreparedOnce:
         bundle: dict[str, JsonObject] = {"b": {}}
         with schemas.shared_checks():
             found = [schemas.validate_schema(value, bundle) for value in (bad, bad, again(bad))]
+            (kept,) = schemas._shared.get().bundles.values()
+            # Nothing of the check that failed is kept with its answer.
+            assert [each.failure.__traceback__ for each in kept.prepared.values()] == [None]
         assert {(issue.code, issue.path) for (issue,) in found} == {
             ("WV-SCHEMA-UNSUPPORTED_KEYWORD", "/properties/a/madeUp")
         }
@@ -285,6 +288,8 @@ class TestEachSchemaIsPreparedOnce:
         bundle: dict[str, JsonObject] = {"b": {}}
         with schemas.shared_checks():
             found = [schemas.validate_schema(value, bundle) for value in (secret, secret, again(secret))]
+            (kept,) = schemas._shared.get().bundles.values()
+            assert [each.literals.__traceback__ for each in kept.prepared.values()] == [None]
         assert [[issue.code for issue in issues] for issues in found] == [["WV-SCHEMA-SECRET_VALUE"]] * 3
 
     def test_other_limits_and_the_contracts_of_the_platform_are_prepared_apart(self):
@@ -310,6 +315,38 @@ class TestEachSchemaIsPreparedOnce:
         admit_authoring(document, catalog, incomplete=True)
         assert set(compiled.values()) == {1}
         assert {"^x", *(f"^{i}a" for i in range(9))} <= set(compiled)
+
+    def test_many_bindings_to_a_few_actions_with_many_patterns(self, compiled, prepared):
+        targets: list[JsonObject] = [
+            {"allOf": [{"pattern": f"{a}x{i}" + "(?:[a-z]|b)" * 20} for i in range(12)]} for a in range(7)
+        ]
+        definitions = []
+        for number, target in enumerate(targets):
+            value = action(target)
+            value["metadata"]["name"] = f"send{number}"
+            definitions.append(load_definition(value))
+        catalog = CatalogSnapshot.from_definitions(definitions, tasks=[TASK])
+        compiled.clear()
+        steps: list[JsonValue] = [
+            {"kind": "action", "uses": f"send{i % 7}@1.0.0", "with": {"literal": 1}} for i in range(84)
+        ]
+        admit_authoring({"kind": "Workflow", "x": steps}, catalog, incomplete=True, total=True)
+        assert [compiled[each["pattern"]] for target in targets for each in target["allOf"]] == [1] * 84
+        assert [prepared[text_of(target)] for target in targets] == [1] * 7
+
+    def test_many_bindings_to_an_action_with_a_long_description(self, prepared):
+        target: JsonObject = {"description": "é" * 460_000}
+        catalog = CatalogSnapshot.from_definitions([load_definition(action(target))], tasks=[TASK])
+        step: JsonObject = {"kind": "action", "uses": "send@1.0.0", "with": {"literal": 1}}
+        admit_authoring({"kind": "Workflow", "x": [step] * 6_000}, catalog, incomplete=True, total=True)
+        assert prepared[text_of(target)] == 1
+
+    def test_what_a_reference_leads_to_in_a_bundle_is_a_schema(self):
+        bundle: dict[str, JsonObject] = {"a": {"const": {"type": "integer"}, "items": {"title": "i"}}}
+        with schemas.shared_checks():
+            assert schemas.validate_schema({"$ref": "a#/items"}, bundle) == ()
+            found = [schemas.validate_schema({"$ref": ref}, bundle) for ref in ("a#/const", "a#/nothere", "a#/const/x")]
+        assert [(issue.code, issue.path) for (issue,) in found] == [("WV-SCHEMA-INVALID_REF", "/$ref")] * 3
 
     def test_a_pattern_answers_by_its_limits(self):
         with schemas.shared_checks():

@@ -131,7 +131,7 @@ class Classification:
             # Neither is an answer of the schema itself.
             raise
         except _Failure as failure:
-            self.prepared.literals = failure
+            self.prepared.literals = _again(failure)
             raise
         self.prepared.literals = self.budget.work - before
 

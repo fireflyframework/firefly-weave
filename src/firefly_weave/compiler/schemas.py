@@ -666,7 +666,7 @@ class _Bundle:
         except TotalLimit:
             raise
         except _Failure as failure:
-            prepared.failure = failure
+            prepared.failure = _again(failure)
         if shared:
             self.keep(prepared)
         return prepared
