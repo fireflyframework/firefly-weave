@@ -311,14 +311,14 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
 | `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
 | `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile |
-| `max_compile_cpu_seconds` | 10.0 | CPU time of one compile, read while it checks its schemas and bindings |
+| `max_compile_cpu_seconds` | 10.0 | CPU time that one compile spends checking its schemas and bindings |
 
 The last three also apply to a saved draft. The nodes and the work count the same on
 every machine, and the CPU time limits what they don't count. The work counts:
 
-- 50 each time that a schema is checked or bound to;
-- 8 for each node of a schema that the compile hasn't checked yet, 1 for each node of
-  another schema with the same content, and 1 for every 200 bytes of either;
+- 10 each time that a schema is checked or bound to;
+- 40, and 8 for each node, of a schema that the compile hasn't checked yet, 1 for each
+  node of another schema with the same content, and 1 for every 200 bytes of either;
 - 4 for each character of a pattern, the first time that it is compiled;
 - the validation work that the checks do.
 

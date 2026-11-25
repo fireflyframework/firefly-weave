@@ -76,9 +76,10 @@ _CLASS_SHORTHAND = 12
 _CLASS_TOKEN = re.compile(r"\\(?P<escaped>.)|(?P<named>\[:[^\[\]\\]*:\])|(?P<opened>\[\^?\]?)|\]", re.DOTALL)
 # How far the thread's CPU clock moves at a time: Windows charges a whole tick to the thread that runs at its end.
 _CPU_STEP = 1 / 64 if sys.platform == "win32" else 0.0
-# What a schema counts as in the work of a whole definition, and each of its nodes: those of a new one are prepared, and
-# those of another one with the same content are only read.
-_SCHEMA_WORK = 50
+# What a schema counts as in the work of a whole definition each time that it is checked, what a new one counts more,
+# and each of its nodes: those of a new one are prepared, and those of another one with the same content only read.
+_SCHEMA_WORK = 10
+_NEW_SCHEMA_WORK = 40
 _NODE_WORK = 8
 _READ_NODE_WORK = 1
 # How many bytes of a schema count as one unit of work, and what each character of a pattern to compile counts as.
@@ -659,7 +660,7 @@ class _Bundle:
             same = self.same(schema, key)
             if same is not None:
                 return same
-        spend(work=(_NODE_WORK - _READ_NODE_WORK) * nodes, counted=not self.trusted)
+        spend(work=_NEW_SCHEMA_WORK + (_NODE_WORK - _READ_NODE_WORK) * nodes, counted=not self.trusted)
         prepared = Prepared(self, schema, key, size + 64 * nodes)
         try:
             prepared.schema = self._prepared(schema)
@@ -890,7 +891,7 @@ def _cpu() -> float:
 
 
 class _CheckTotal:
-    """What the checks of one call count together: their work, the same on every machine, and its CPU time.
+    """What the checks of one call count together: their work, the same on every machine, and their CPU time.
 
     Work that isn't ``counted`` only takes time: all of it when what is checked was saved before, and otherwise that of
     the platform's own contracts.
@@ -899,7 +900,9 @@ class _CheckTotal:
     def __init__(self, limits: SchemaLimits, *, counted: bool) -> None:
         self.limits, self.counted = limits, counted
         self.nodes = self.work = 0
-        self.started, self.unread = _cpu(), 0
+        # The time of the checks that ended, when the running one started, and the work since the clock was read.
+        self.spent, self.unread = 0.0, 0
+        self.started: float | None = None
         # Whether a check reached a limit, whatever it made of that.
         self.exceeded = False
 
@@ -912,9 +915,12 @@ class _CheckTotal:
         self.unread += work + _CHECKED_NODE_WORK * nodes
         if self.unread >= _CLOCK_WORK:
             # Once the time is over, nothing more is done.
-            if _cpu() - self.started > self.limits.max_compile_cpu_seconds:
+            if self.seconds() > self.limits.max_compile_cpu_seconds:
                 raise self._reached()
             self.unread = 0
+
+    def seconds(self) -> float:
+        return self.spent if self.started is None else self.spent + _cpu() - self.started
 
     def _reached(self) -> TotalLimit:
         self.exceeded = True
@@ -938,6 +944,20 @@ def check_total(limits: SchemaLimits, *, counted: bool = True) -> Iterator[None]
         yield
     finally:
         _check_total.reset(token)
+
+
+@contextmanager
+def timed() -> Iterator[None]:
+    """A check whose CPU time is part of the total around it, with that of the checks inside it."""
+    total = _check_total.get()
+    if total is None or total.started is not None:
+        yield
+        return
+    total.started = _cpu()
+    try:
+        yield
+    finally:
+        total.spent, total.started = total.seconds(), None
 
 
 def spend(*, nodes: int = 0, work: int = 0, counted: bool = True) -> None:
@@ -1257,6 +1277,7 @@ def _collect(errors: Iterable[Diagnostic], limits: SchemaLimits) -> tuple[Diagno
     )
 
 
+@timed()
 def validate_schema(
     schema: JsonObject, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
 ) -> tuple[Diagnostic, ...]:
@@ -1312,6 +1333,7 @@ def _payload(
         return (_failed(error),)
 
 
+@timed()
 def payload_issues(
     schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
 ) -> list[tuple[str, str]] | None:
@@ -1342,6 +1364,7 @@ def payload_issues(
         return None
 
 
+@timed()
 def validate_payload(
     schema: JsonObject,
     value: JsonValue,
@@ -1377,6 +1400,7 @@ def contract_schema(name: str) -> JsonObject:
     return cast(JsonObject, json.loads(_contract_schema_texts()[name]))
 
 
+@timed()
 def validate_contract_payload(
     name: str, value: JsonValue, *, limits: SchemaLimits = DEFAULT_CONTRACT_LIMITS
 ) -> tuple[Diagnostic, ...]:

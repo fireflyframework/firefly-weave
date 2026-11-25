@@ -23,7 +23,7 @@ from typing import Literal, cast
 
 from firefly_weave.compiler.expressions import json_equal
 from firefly_weave.compiler.schema_profile import SCHEMA_ARRAYS, SCHEMA_MAPS, SCHEMA_SINGLE, SchemaLimits
-from firefly_weave.compiler.schemas import ValueLimit, pattern_total, spend, validate_payload
+from firefly_weave.compiler.schemas import ValueLimit, pattern_total, spend, timed, validate_payload
 from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.values import JsonObject, JsonValue
 
@@ -194,6 +194,7 @@ class _Containment:
         return _all(outcomes)
 
 
+@timed()
 def check_compatibility(
     source: JsonObject,
     target: JsonObject,

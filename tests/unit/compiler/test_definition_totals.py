@@ -101,17 +101,17 @@ def inputs(*found: JsonObject) -> JsonObject:
 
 
 class TestWhatASchemaCounts:
-    def test_one_that_is_checked_again_counts_fifty(self, admitted):
+    def test_one_that_is_checked_again_counts_ten(self, admitted):
         schema: JsonObject = {"required": [f"p{i}" for i in range(200)], "description": "d" * 10_000}
         once = work(admitted, inputs(schema))
-        assert work(admitted, inputs(*[schema] * 10)) - once == 9 * 50
+        assert work(admitted, inputs(*[schema] * 10)) - once == 9 * 10
 
     def test_another_one_with_the_same_content_is_read(self, admitted):
         schema: JsonObject = {"required": [f"p{i}" for i in range(200)]}
         once = work(admitted, inputs(schema))
         # 202 nodes, and 1,304 bytes.
-        assert work(admitted, inputs(*(deepcopy(schema) for _ in range(10)))) - once == 9 * (50 + 202 + 6)
-        assert work(admitted, inputs(*({} for _ in range(10)))) - work(admitted, inputs({})) == 9 * 51
+        assert work(admitted, inputs(*(deepcopy(schema) for _ in range(10)))) - once == 9 * (10 + 202 + 6)
+        assert work(admitted, inputs(*({} for _ in range(10)))) - work(admitted, inputs({})) == 9 * 11
 
     def test_a_new_one_is_prepared(self, admitted):
         def named(title: str) -> JsonObject:
@@ -143,7 +143,7 @@ class TestWhatASchemaCounts:
         one, many = (work(admitted, {"kind": "Workflow", "x": [call] * count}, catalog) for count in (1, 10))
         assert one > 8 * 202
         # The schemas of the action and of its task, and the few steps of both checks.
-        assert 9 * 100 < many - one < 9 * 120
+        assert 9 * 20 < many - one < 9 * 40
 
 
 def test_the_checks_of_bindings_count_together(admitted):
@@ -162,14 +162,14 @@ def test_the_checks_of_bindings_count_together(admitted):
 def test_unresolved_references_count_too(admitted):
     refused(
         lambda: admitted(
-            {"kind": "Workflow", "x": [{"inputSchema": {"$ref": "nothere"}}] * 50}, max_compile_schema_work=50 * 50
+            {"kind": "Workflow", "x": [{"inputSchema": {"$ref": "nothere"}}] * 50}, max_compile_schema_work=50 * 10
         )
     )
 
 
-def test_the_default_limits_refuse_many_schemas_and_admit_the_most_steps(admitted):
+def test_the_default_limits_refuse_large_schemas_and_admit_the_most_steps(admitted):
     admitted(titled(1_000))
-    refused(lambda: admitted({"kind": "Workflow", "x": [{"inputSchema": {}}] * 41_000}))
+    admitted({"kind": "Workflow", "x": [{"inputSchema": {}}] * 45_000})
     many = {f"p{i}": {"title": f"t{i}"} for i in range(4_000)}
     wide: list[JsonObject] = [{"properties": many}, {"properties": many, "title": "b"}, {"items": {"properties": many}}]
     admitted(workflow(waits(wide[:2])))
@@ -403,7 +403,7 @@ def test_the_limits_are_positive_whole_numbers(name, value):
 
 
 class TestTheTimeOfACall:
-    """The CPU time of a whole call, read while its checks count their work."""
+    """The CPU time of all the checks of a call, read while they count their work."""
 
     CATALOG = CatalogSnapshot.from_definitions([load_definition(action({"properties": {"a": {}}}))], tasks=[TASK])
     STEPS: list[JsonValue] = [
@@ -413,89 +413,146 @@ class TestTheTimeOfACall:
     DOCUMENT = workflow(STEPS)
 
     @pytest.fixture
-    def reads(self, monkeypatch) -> list[int]:
-        """The clock is read at every charge. The first number says after how many reads the time is over."""
-        made = [10**9, 0]
+    def clock(self, monkeypatch) -> list[int]:
+        """The clock is read at every charge, and each time it is read a second has passed."""
+        reads = [0]
 
         def cpu() -> float:
-            made[1] += 1
-            return 10.5 if made[1] > made[0] else 0.0
+            reads[0] += 1
+            return float(reads[0])
 
         monkeypatch.setattr(schemas, "_cpu", cpu)
         monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
-        return made
+        return reads
 
-    def sweep(self, reads: list[int], call: Callable[[], object], stopped: Callable[[], object]) -> None:
-        reads[:] = [10**9, 0]
-        call()
-        count = reads[1]
-        assert count > 100
-        # The first read starts the time of the call.
-        for limit in [1, 2, 3, *range(4, count, count // 25 + 1), count - 2, count - 1]:
-            reads[:] = [limit, 0]
-            stopped()
-        for limit in (count, count + 1):
-            reads[:] = [limit, 0]
-            call()
+    def sweep(self, clock: list[int], call: Callable[[SchemaLimits], bool]) -> None:
+        """A call is refused under every limit that it reaches; ``call`` says whether it passed, and checks how."""
+
+        def limited(seconds: float) -> bool:
+            clock[0] = 0
+            return call(SchemaLimits(max_compile_cpu_seconds=seconds))
+
+        assert limited(1e9)
+        most = clock[0]
+        assert most > 100
+        assert limited(most)
+        passed = [limited(seconds) for seconds in (0.5, 1, *range(2, most, most // 25 + 1))]
+        # Once enough time passes, more does too.
+        assert passed == sorted(passed)
+        assert passed.count(False) > 10
 
     @pytest.mark.parametrize("total", [True, False])
-    def test_a_draft_that_is_saved_or_read_is_refused_over_it(self, reads, total):
-        def admit() -> None:
-            admit_authoring(self.DOCUMENT, self.CATALOG, incomplete=True, total=total)
+    def test_a_draft_that_is_saved_or_read_is_refused_over_it(self, clock, admitted, total):
+        def admit(limits: SchemaLimits) -> bool:
+            seconds = limits.max_compile_cpu_seconds
+            try:
+                admitted(self.DOCUMENT, self.CATALOG, total=total, max_compile_cpu_seconds=seconds)
+            except schemas.TotalLimit as failure:
+                assert (failure.code, failure.path, failure.message) == ("RESOURCE_LIMIT", "", MESSAGE)
+                return False
+            return True
 
-        self.sweep(reads, admit, lambda: refused(admit))
+        self.sweep(clock, admit)
 
-    def test_a_compile_is_refused_over_it(self, reads):
-        def compiled() -> CompileResult:
-            return compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG)
+    def test_a_compile_is_refused_over_it(self, clock):
+        limits = SchemaLimits(max_compile_cpu_seconds=1e9)
+        whole = compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG, schema_limits=limits).to_bytes()
 
-        whole = compiled().to_bytes()
+        def compiled(limits: SchemaLimits) -> bool:
+            found = compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG, schema_limits=limits)
+            if found.ok:
+                assert found.to_bytes() == whole
+            else:
+                assert (found.artifact, found.validation_ok) == (None, False)
+                assert ("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE) in {(d.code, d.message) for d in found.diagnostics}
+            return found.ok
 
-        def ok() -> None:
-            assert compiled().to_bytes() == whole
-
-        def stopped() -> None:
-            found = compiled()
-            assert (found.artifact, found.validation_ok) == (None, False)
-            assert ("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE) in {(d.code, d.message) for d in found.diagnostics}
-
-        self.sweep(reads, ok, stopped)
+        self.sweep(clock, compiled)
 
     @pytest.mark.parametrize("check", [validate_source, validate_authoring])
-    def test_a_validation_without_a_catalog_is_refused_over_it(self, reads, check):
-        def ok() -> None:
-            assert check(self.DOCUMENT, format="object").validation_ok
+    def test_a_validation_without_a_catalog_is_refused_over_it(self, clock, check):
+        def validated(limits: SchemaLimits) -> bool:
+            found = check(self.DOCUMENT, format="object", schema_limits=limits)
+            assert found.validation_ok or MESSAGE in {d.message for d in found.diagnostics}
+            return found.validation_ok
 
-        def stopped() -> None:
-            found = check(self.DOCUMENT, format="object")
-            assert not found.validation_ok
-            assert MESSAGE in {d.message for d in found.diagnostics}
+        self.sweep(clock, validated)
 
-        self.sweep(reads, ok, stopped)
+    def test_what_a_compile_does_outside_its_checks_takes_none(self, monkeypatch):
+        now = [0.0]
+        monkeypatch.setattr(schemas, "_cpu", lambda: now[0])
 
-    def test_a_comparison_of_two_schemas_that_compares_nothing_reads_it(self, reads):
+        def later(call: Any) -> Any:
+            def slow(*args: Any, **options: Any) -> Any:
+                assert schemas._check_total.get().started is None
+                now[0] += 100
+                return call(*args, **options)
+
+            return slow
+
+        monkeypatch.setattr(analyzer._Analyzer, "expression", later(analyzer._Analyzer.expression))
+        assert compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG).ok
+        assert now[0] > 100
+
+    @pytest.mark.parametrize(
+        "check",
+        [
+            lambda: schemas.validate_schema({"title": "a"}, {}),
+            lambda: schemas.validate_payload({"type": "string"}, 1, {}),
+            lambda: schemas.payload_issues({"type": "string"}, 1, {}),
+            lambda: schemas.validate_contract_payload("workflow", {}),
+            lambda: check_compatibility({"type": "string"}, {"type": "integer"}, {}),
+            lambda: admit_authoring({"kind": "Workflow"}, EMPTY),
+        ],
+    )
+    def test_each_check_takes_its_time(self, clock, check):
+        with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=1e9)):
+            for _ in range(2):
+                before = schemas._check_total.get().spent
+                check()
+                assert schemas._check_total.get().spent > before
+                assert schemas._check_total.get().started is None
+
+    def test_the_checks_of_a_call_share_it(self, monkeypatch):
+        now = [0.0]
+        monkeypatch.setattr(schemas, "_cpu", lambda: now[0])
+        monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
+        with schemas.check_total(SchemaLimits()):
+            for _ in range(5):
+                with schemas.timed():
+                    now[0] += 1
+                    with schemas.timed():
+                        schemas.spend(work=1)
+                        now[0] += 1
+                now[0] += 100
+            with schemas.timed():
+                schemas.spend(work=1)
+                now[0] += 0.5
+                refused(lambda: schemas.spend(work=1))
+
+    def test_a_comparison_of_two_schemas_that_compares_nothing_reads_it(self, clock):
         wide: JsonObject = {"type": "object", "properties": {f"p{i}": {"type": "string"} for i in range(20)}}
-        with schemas.check_total(SchemaLimits(), counted=False):
+        with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=1e9), counted=False):
             assert check_compatibility(wide, {**wide, "title": "t"}, {}) == "compatible"
             total = schemas._check_total.get()
-        assert total is not None and (reads[1] > 20, total.work, total.nodes) == (True, 0, 0)
-        reads[:] = [1, 0]
-        with schemas.check_total(SchemaLimits()), pytest.raises(TypeCheckLimit):
+        assert total is not None and (clock[0] > 20, total.work, total.nodes) == (True, 0, 0)
+        with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=5)), pytest.raises(TypeCheckLimit):
             check_compatibility(wide, {**wide, "title": "t"}, {})
 
-    def test_it_is_not_read_for_what_is_published_or_runs(self, reads):
-        artifact = compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG).artifact
+    def test_it_is_not_read_for_what_is_published_or_runs(self, clock):
+        limits = SchemaLimits(max_compile_cpu_seconds=1e9)
+        artifact = compile_source(self.DOCUMENT, format="object", catalog=self.CATALOG, schema_limits=limits).artifact
         assert artifact is not None
-        reads[:] = [0, 0]
+        clock[0] = 0
         assert import_artifact(artifact.to_bytes() + b"   ").digest == artifact.digest
         assert schemas.validate_schema({"title": "a"}, {"b": {}}) == ()
         assert schemas.validate_payload({"enum": [1]}, 1, {}) == ()
-        assert reads[1] == 0
+        assert clock[0] == 0
 
     def test_it_is_read_before_much_work_was_done(self, monkeypatch):
         made: list[int] = []
         monkeypatch.setattr(schemas, "_cpu", lambda: made.append(1) or 0.0)
-        with schemas.check_total(SchemaLimits()):
+        with schemas.check_total(SchemaLimits()), schemas.timed():
             budget, trusted = schemas._Budget(SchemaLimits()), schemas._Budget(SchemaLimits(), trusted=True)
             for used in (budget, trusted):
                 made.clear()
@@ -508,8 +565,8 @@ class TestTheTimeOfACall:
             assert made
 
     def test_nothing_more_is_done_over_it(self, monkeypatch):
-        monkeypatch.setattr(schemas, "_cpu", iter([0.0, *[10.5] * 3]).__next__)
-        with schemas.check_total(SchemaLimits(), counted=False):
+        monkeypatch.setattr(schemas, "_cpu", iter([0.0, *[10.5] * 4]).__next__)
+        with schemas.check_total(SchemaLimits(), counted=False), schemas.timed():
             schemas.spend(work=999)
             for _ in range(3):
                 refused(lambda: schemas.spend(work=1))

@@ -110,7 +110,7 @@ class SchemaLimits:
     # work of all its schemas and bindings.
     max_compile_schema_nodes: int = 20_000
     max_compile_schema_work: int = 2_000_000
-    # The CPU time of one compile, or of one saved or read draft, while its schemas and bindings are checked.
+    # The CPU time that one compile, or one saved or read draft, has for the checks of its schemas and bindings.
     max_compile_cpu_seconds: float = 10.0
 
     def __post_init__(self) -> None:

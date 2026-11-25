@@ -23,7 +23,15 @@ from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import Documents, _Budget, _Failure, check_total, pattern_total, shared_checks
+from firefly_weave.compiler.schemas import (
+    Documents,
+    _Budget,
+    _Failure,
+    check_total,
+    pattern_total,
+    shared_checks,
+    timed,
+)
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
 
@@ -127,7 +135,7 @@ def admit_authoring(
     as for a saved draft that is read, it only has those of time.
     """
     limits = SchemaLimits()
-    with pattern_total(limits), shared_checks(), check_total(limits, counted=total):
+    with pattern_total(limits), shared_checks(), check_total(limits, counted=total), timed():
         _admit(document, _Admission(catalog, limits), unresolved_literals=unresolved_literals, incomplete=incomplete)
 
 
