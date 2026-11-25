@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import create_async_engine
 from transaction_platform import add, build, reaction, transaction, workflow
 
 from firefly_weave.access.audit import AuditContext
@@ -553,6 +554,67 @@ async def test_the_next_scan_takes_the_item_behind_a_cut_one(platform, heavy, er
     assert not await heavy.visit(platform) and await count() == 1
     platform.clock += 1
     assert not await heavy.visit(platform) and await count() == 2
+
+
+async def test_a_call_that_outlives_its_scan_counts_for_its_own_tenant(
+    platform, services, access_db, provisioned, scheduler_url, monkeypatch
+):
+    from firefly_weave.access.models import Grant
+    from firefly_weave.persistence.uow import UnitOfWork
+    from firefly_weave.runtime import scheduler
+    from firefly_weave.settings import Settings
+    from firefly_weave.triggers.scheduler import Scheduler
+
+    access = access_db[2]
+    other = type(platform)(**{**vars(platform), "scope": provisioned[1][1]})
+    for role in ("developer", "deployer", "operator", "viewer"):
+        scope = other.scope.model_copy(update={"environment_id": None}) if role == "developer" else other.scope
+        await access.grant(provisioned[0], platform.actor.id, Grant(role=role, scope=scope))
+    other.actor = platform.actor = await access.load_principal(platform.actor.id)
+    pause = workflow("pause", [{"id": "w", "kind": "wait", "durationSeconds": 1}])
+    activation, others = await platform.publish(pause), await other.publish(pause)
+
+    async def due(tenant, of, move):
+        run = await tenant.start(of, move=move)
+        await platform.query("SELECT pg_sleep_until(max(deadline)) FROM run_deadlines WHERE node_id='w'")
+        return run
+
+    async def status(run):
+        return (await platform.state(run.id))["status"]
+
+    entered, release, loop = [], threading.Event(), asyncio.get_running_loop()
+    original = kernel.transition
+
+    def transition(state, event, artifact):
+        if event.type == "wait_elapsed" and state.input["moveId"] == "M-1" and not release.is_set():
+            # It goes on after the scan's bound ran out, and no slot comes back before it ends.
+            entered.append(event.id)
+            bound = execution._bound.get()
+            loop.call_soon_threadsafe(bound.reschedule, loop.time())
+            release.wait(60)
+        return original(state, event, artifact)
+
+    monkeypatch.setattr(kernel, "transition", transition)
+    engine = create_async_engine(scheduler_url, hide_parameters=True)
+    recovery = scheduler.RecoveryLoop(
+        Settings(scheduler_enabled=False, database_url=access_db[3].render_as_string(hide_password=False)),
+        UnitOfWork(access_db[0]),
+        platform.recovery,
+        services(access_db[0]).resolve(Scheduler),
+    )
+    recovery.engine = engine
+    try:
+        mine = await due(platform, activation, "M-1")
+        for move in ("M-2", "M-3", "M-4"):
+            theirs = await due(other, others, move)
+            platform.clock += 600
+            await recovery.cycle()
+            assert (await status(theirs), await status(mine)) == ("succeeded", "waiting")
+            # Its call still runs, and it got no second slot.
+            assert len(entered) == 1
+    finally:
+        release.set()
+        await engine.dispose()
 
 
 async def test_a_lost_connection_still_ends_the_scan(platform, broken, errors, monkeypatch):

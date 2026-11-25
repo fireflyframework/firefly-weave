@@ -34,9 +34,11 @@ from firefly_weave.runtime.recovery import RecoveryService
 from firefly_weave.settings import Settings
 from firefly_weave.triggers.scheduler import Scheduler
 
-# Requests can hold every work and control slot. A recovery cycle runs one pure call at a time;
-# the spare slot absorbs a call that outlived its cancelled quantum, as the work pool did.
-RECOVERY_EXECUTION = ReservedSlots(2)
+# Requests can hold every work and control slot. A recovery cycle runs one pure call at a time; a call that outlived
+# its scan keeps its slot until it ends, and each tenant has one slot at most.
+RECOVERY_EXECUTION = ReservedSlots(3, per_owner=1)
+# How long a call waits for a slot, within its scan's time.
+SLOT_WAIT = 2.0
 
 
 def failure_cause(error: Exception) -> str:
@@ -126,11 +128,11 @@ class RecoveryLoop:
     async def _traverse(self) -> tuple[bool, bool]:
         assert self.engine is not None
         recovered = scheduled = True
-        async with RECOVERY_EXECUTION.execution():
-            budget = min(self.settings.database_timeout_seconds, 5.0)
-            async with asyncio.timeout(budget):
-                tenants = await tenant_page(self.engine)
-            for tenant in tenants:
+        budget = min(self.settings.database_timeout_seconds, 5.0)
+        async with asyncio.timeout(budget):
+            tenants = await tenant_page(self.engine)
+        for tenant in tenants:
+            async with RECOVERY_EXECUTION.execution(tenant, wait=SLOT_WAIT):
                 try:
                     async with asyncio.timeout(budget):
                         authority = await next_scope(self.uow, tenant)

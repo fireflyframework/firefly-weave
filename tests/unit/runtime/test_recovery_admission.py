@@ -269,6 +269,7 @@ async def test_recovery_tolerates_one_call_that_outlived_its_cancelled_quantum(m
 
 async def test_recovery_quanta_are_refused_while_orphaned_calls_hold_the_whole_reservation(monkeypatch, caplog):
     caplog.set_level(logging.ERROR, logger=SCHEDULER_LOGGER)
+    monkeypatch.setattr("firefly_weave.runtime.scheduler.SLOT_WAIT", 0.01)
     harness = _Harness(monkeypatch)
     release, quanta = await orphaned_recovery_calls(RECOVERY_EXECUTION.size)
     try:
@@ -277,7 +278,7 @@ async def test_recovery_quanta_are_refused_while_orphaned_calls_hold_the_whole_r
         release.set()
         await asyncio.gather(*quanta, return_exceptions=True)
 
-    # The bound holds: no third recovery thread starts, and the refusal is named.
+    # The bound holds: no further recovery thread starts, and the refusal is named.
     [failure] = harness.recovery_failures
     assert (failure.status, failure.code) == (429, "WV-OPERATION-CAPACITY")
     assert [record.getMessage() for record in caplog.records] == [
@@ -376,3 +377,86 @@ async def test_the_schedule_scan_knows_its_own_bound(monkeypatch):
     assert cut == [True]
     # The bound ends with its scan.
     assert not was_cut()
+
+
+class _Outlives:
+    """The first tenant's computations, which outlive the scan's bound: their thread goes on until it is released."""
+
+    def __init__(self, monkeypatch, tenant):
+        self.entered, self.release = 0, threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def transition(state, event, artifact):
+            if state.tenant == tenant and not self.release.is_set():
+                self.entered += 1
+                bound = execution._bound.get()
+                loop.call_soon_threadsafe(bound.reschedule, loop.time())
+                self.release.wait(10)
+            return SimpleNamespace(state=state)
+
+        monkeypatch.setattr("firefly_weave.runtime.kernel.transition", transition)
+
+
+async def test_a_tenants_running_call_refuses_only_that_tenant(monkeypatch, caplog):
+    caplog.set_level(logging.ERROR, logger=SCHEDULER_LOGGER)
+    harness = _Harness(monkeypatch, tenants=2)
+    first, second = (scope.tenant_id for scope in harness.scopes)
+    outlives = _Outlives(monkeypatch, first)
+    try:
+        for _ in range(3):
+            # The second tenant has new work in each cycle, and it ends in that cycle.
+            harness.expired[second] = [uuid4()]
+            assert await harness.loop.cycle() is False
+            assert harness.expired[second] == []
+            # The first tenant's call still runs; it gets no second slot.
+            assert outlives.entered == 1 and len(harness.expired[first]) == 1
+    finally:
+        outlives.release.set()
+    assert [record.getMessage() for record in caplog.records if record.name == SCHEDULER_LOGGER] == [
+        f"Tenant recovery scan failed ({cause}); traversal will continue"
+        for cause in ["TimeoutError"] + ["CatalogError WV-OPERATION-CAPACITY"] * 2
+    ]
+    # Once its call has ended, the tenant goes on.
+    async with asyncio.timeout(2):
+        while harness.expired[first]:
+            await harness.loop.cycle()
+            await asyncio.sleep(0)
+
+
+async def test_the_wait_for_a_slot_is_inside_the_tenants_time(monkeypatch, caplog):
+    harness = _Harness(monkeypatch)
+    release, quanta = await orphaned_recovery_calls(RECOVERY_EXECUTION.size)
+    admitted = execution._admitted
+    loop = asyncio.get_running_loop()
+
+    async def waits(slots, seconds):
+        # The tenant's time runs out while its call waits for a slot.
+        execution._bound.get().reschedule(loop.time())
+        return await admitted(slots, seconds)
+
+    monkeypatch.setattr(execution, "_admitted", waits)
+    try:
+        assert await harness.loop.cycle() is False
+    finally:
+        release.set()
+        await asyncio.gather(*quanta, return_exceptions=True)
+    # A wait for a slot is nobody's own work: nothing was put off.
+    assert [record.getMessage() for record in caplog.records] == [
+        "Tenant recovery scan failed (TimeoutError); traversal will continue"
+    ]
+    assert harness.transitions == []
+
+
+async def test_a_cycle_holds_no_owner_after_it_ends(monkeypatch):
+    harness, held = _Harness(monkeypatch, expired=3), []
+
+    def transition(state, event, artifact):
+        held.append(dict(RECOVERY_EXECUTION._places))
+        return SimpleNamespace(state=state)
+
+    monkeypatch.setattr("firefly_weave.runtime.kernel.transition", transition)
+    assert await harness.loop.cycle() is True
+    assert held == [{harness.tenant: 1}] * 3
+    assert RECOVERY_EXECUTION._places == {}
+    # What runs after the cycle is no recovery work.
+    assert execution._reservation.get() is None
