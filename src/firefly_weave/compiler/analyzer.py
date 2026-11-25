@@ -84,6 +84,7 @@ from firefly_weave.compiler.platform_events import check_event_trigger, platform
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
 from firefly_weave.compiler.schemas import (
     pattern_total,
+    shared_checks,
     validate_contract_payload,
     validate_payload,
     validate_schema,
@@ -1937,7 +1938,7 @@ def analyze_scope(source: ParsedSource, path: str, catalog: CatalogSnapshot | No
         capture=path,
     )
     try:
-        with pattern_total(_DEFAULT_SCHEMA_LIMITS):
+        with pattern_total(_DEFAULT_SCHEMA_LIMITS), shared_checks():
             analyzer.run()
     except (ExpressionFailure, RecursionError):
         # A budget failure later in the document keeps the scope already captured.

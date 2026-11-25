@@ -18,14 +18,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import sys
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import cache
 from typing import Any, cast
@@ -115,8 +118,8 @@ def _failed(error: Exception, *, located: bool = True) -> Diagnostic:
     return _issue(error.code, error.path if located else "", error.message)
 
 
-def _measure(value: object, *, byte_limit: int, node_limit: int, depth_limit: int) -> int:
-    """Count compact UTF-8 JSON before serializing; reject Python cycles and unsafe scalars."""
+def _measure(value: object, *, byte_limit: int, node_limit: int, depth_limit: int) -> tuple[int, int]:
+    """The nodes and the compact UTF-8 bytes of JSON, before serializing it; reject cycles and unsafe scalars."""
     nodes = size = 0
     active: set[int] = set()
 
@@ -180,7 +183,7 @@ def _measure(value: object, *, byte_limit: int, node_limit: int, depth_limit: in
             raise _Failure("INVALID_INSTANCE")
 
     walk(value, 0)
-    return nodes
+    return nodes, size
 
 
 def _pattern(
@@ -310,138 +313,384 @@ def _ordered(value: JsonValue) -> JsonValue:
     return value
 
 
-def _prepare(
-    schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
-) -> tuple[JsonObject, Registry[Any]]:
-    documents = {"": schema, **bundle}
-    if "" in bundle or any(not _local_name(name) for name in bundle):
-        raise _Failure("INVALID_REF")
-    if isinstance(schema.get("$id"), str) and schema["$id"] in bundle:
-        raise _Failure("INVALID_REF", "/$id")
-    # A single bundle consumes one structural budget, including unreachable resources.
+type _Nodes = dict[tuple[str, str], dict[str, Any] | bool]
+type _Counts = dict[tuple[str, str], int]
+
+
+def _check_document(root: JsonObject) -> None:
+    """Check a document against the metaschema; one call checks each distinct document once."""
+    shared = _shared.get()
+    key = b""
+    if shared is not None:
+        key = hashlib.sha256(json.dumps(root).encode()).digest()
+        if key in shared.checked:
+            known = shared.checked[key]
+            if known is not None:
+                raise _Failure("INVALID_SCHEMA", known)
+            return
+    error_path: str | None = None
     try:
-        _measure(
-            documents,
-            byte_limit=limits.max_schema_bytes,
-            node_limit=limits.max_schema_nodes,
-            depth_limit=limits.max_schema_depth,
-        )
-    except _Failure as failure:
-        if failure.code == "INVALID_INSTANCE":
-            raise _Failure("INVALID_SCHEMA") from None
-        raise
-    documents = {name: cast(JsonObject, _ordered(root)) for name, root in sorted(documents.items())}
-    nodes: dict[tuple[str, str], dict[str, Any] | bool] = {}
-    pattern_work = 0
+        Draft202012Validator.check_schema(root)
+    except SchemaError as error:
+        error_path = ""
+        for segment in error.absolute_path:
+            error_path = pointer_child(error_path, str(segment))
+    if shared is not None:
+        shared.checked[key] = error_path
+    if error_path is not None:
+        raise _Failure("INVALID_SCHEMA", error_path)
 
-    def charge_pattern(work: int) -> None:
-        nonlocal pattern_work
-        pattern_work += work
-        if pattern_work > limits.max_validation_work:
-            raise _Failure("RESOURCE_LIMIT")
 
-    for name, root in documents.items():
-        stack: list[tuple[object, str]] = [(root, "")]
-        while stack:
-            node, path = stack.pop()
-            if type(node) is bool:
-                nodes[name, path] = node
-                continue
-            if not isinstance(node, dict):
-                raise _Failure("INVALID_SCHEMA", path)
+def _walk_document(
+    name: str,
+    root: JsonObject,
+    documents: dict[str, JsonObject],
+    nodes: _Nodes,
+    limits: SchemaLimits,
+    charge: Callable[[int], None],
+    *,
+    trusted: bool,
+) -> None:
+    stack: list[tuple[object, str]] = [(root, "")]
+    while stack:
+        node, path = stack.pop()
+        if type(node) is bool:
             nodes[name, path] = node
-            for keyword, value in node.items():
-                key_path = pointer_child(path, keyword)
-                if keyword not in SUPPORTED_KEYWORDS and not (trusted and keyword == "discriminator"):
-                    raise _Failure("UNSUPPORTED_KEYWORD", key_path)
-                if keyword == "$schema" and value != DIALECT:
-                    raise _Failure("UNSUPPORTED_DIALECT", key_path)
-                if keyword == "$id" and (
-                    path or not isinstance(value, str) or not _local_name(value) or (name and value != name)
-                ):
-                    raise _Failure("INVALID_REF", key_path)
-                if keyword == "format" and (not isinstance(value, str) or value not in SUPPORTED_FORMATS):
-                    raise _Failure("UNSUPPORTED_FORMAT", key_path)
-                if keyword == "$ref":
-                    try:
-                        _resolve(value, name, documents)
-                    except _Failure:
-                        raise _Failure("INVALID_REF", key_path) from None
-                if keyword == "x-secret" and type(value) is not bool:
-                    raise _Failure("INVALID_SCHEMA", key_path)
-                if keyword == "pattern" and isinstance(value, str):
-                    _pattern(value, limits, key_path, charge=charge_pattern)
-                if keyword == "patternProperties" and isinstance(value, dict):
-                    for pattern in value:
-                        _pattern(pattern, limits, key_path, charge=charge_pattern)
-            stack.extend(reversed(list(_children(node, path))))
-        try:
-            Draft202012Validator.check_schema(root)
-        except SchemaError as error:
-            error_path = ""
-            for segment in error.absolute_path:
-                error_path = pointer_child(error_path, str(segment))
-            raise _Failure("INVALID_SCHEMA", error_path) from None
-    active: set[tuple[str, str]] = set()
-    weights: dict[tuple[str, str], int] = {}
-    heights: dict[tuple[str, str], int] = {}
+            continue
+        if not isinstance(node, dict):
+            raise _Failure("INVALID_SCHEMA", path)
+        nodes[name, path] = node
+        for keyword, value in node.items():
+            key_path = pointer_child(path, keyword)
+            if keyword not in SUPPORTED_KEYWORDS and not (trusted and keyword == "discriminator"):
+                raise _Failure("UNSUPPORTED_KEYWORD", key_path)
+            if keyword == "$schema" and value != DIALECT:
+                raise _Failure("UNSUPPORTED_DIALECT", key_path)
+            if keyword == "$id" and (
+                path or not isinstance(value, str) or not _local_name(value) or (name and value != name)
+            ):
+                raise _Failure("INVALID_REF", key_path)
+            if keyword == "format" and (not isinstance(value, str) or value not in SUPPORTED_FORMATS):
+                raise _Failure("UNSUPPORTED_FORMAT", key_path)
+            if keyword == "$ref":
+                try:
+                    _resolve(value, name, documents)
+                except _Failure:
+                    raise _Failure("INVALID_REF", key_path) from None
+            if keyword == "x-secret" and type(value) is not bool:
+                raise _Failure("INVALID_SCHEMA", key_path)
+            if keyword == "pattern" and isinstance(value, str):
+                _pattern(value, limits, key_path, charge=charge)
+            if keyword == "patternProperties" and isinstance(value, dict):
+                for pattern in value:
+                    _pattern(pattern, limits, key_path, charge=charge)
+        stack.extend(reversed(list(_children(node, path))))
+    _check_document(root)
 
-    def expansion(name: str, path: str, node: object, depth: int) -> int:
+
+class _TooDeep(Exception):
+    """A part that was expanded before doesn't fit under the depth of a reference to it."""
+
+
+class _Expansion:
+    """The schema nodes that documents reach by their children and references, and how deep they go.
+
+    It continues the one it is given, without changing it.
+    """
+
+    def __init__(
+        self,
+        documents: dict[str, JsonObject],
+        nodes: _Nodes,
+        limits: SchemaLimits,
+        *,
+        trusted: bool,
+        after: _Expansion | None = None,
+    ) -> None:
+        self.documents, self.nodes, self.limits, self.trusted = documents, nodes, limits, trusted
+        self.after = after
+        self.active: set[tuple[str, str]] = set()
+        self.weights: _Counts = {}
+        self.heights: _Counts = {}
+        self.total: int = 0 if after is None else after.total
+
+    def height(self, identity: tuple[str, str]) -> int:
+        if identity in self.heights or self.after is None:
+            return self.heights.get(identity, 0)
+        return self.after.heights.get(identity, 0)
+
+    def known(self, identity: tuple[str, str]) -> bool:
+        return identity in self.nodes or (self.after is not None and identity in self.after.nodes)
+
+    def add(self, names: Iterable[str]) -> None:
+        for name in names:
+            self.total += self.visit(name, "", self.documents[name], 0)
+            if self.total > self.limits.max_expansion_nodes:
+                raise _Failure("RESOURCE_LIMIT")
+
+    def visit(self, name: str, path: str, node: object, depth: int) -> int:
         identity = name, path
-        if identity in active:
-            if trusted:
+        if identity in self.active:
+            if self.trusted:
                 return 0
             raise _Failure("RECURSIVE_REF", path)
-        if depth > limits.max_ref_depth:
+        if depth > self.limits.max_ref_depth:
             raise _Failure("RESOURCE_LIMIT", path)
-        if identity in weights:
-            if depth + heights[identity] > limits.max_ref_depth:
+        if identity in self.weights:
+            if depth + self.heights[identity] > self.limits.max_ref_depth:
                 raise _Failure("RESOURCE_LIMIT", path)
-            return weights[identity]
-        active.add(identity)
+            return self.weights[identity]
+        if self.after is not None and identity in self.after.weights:
+            if depth + self.after.heights[identity] > self.limits.max_ref_depth:
+                raise _TooDeep
+            return self.after.weights[identity]
+        self.active.add(identity)
         count = 1
         height = 0
         if isinstance(node, dict):
             for child, child_path in _children(node, path):
-                count += expansion(name, child_path, child, depth + 1)
-                height = max(height, 1 + heights.get((name, child_path), 0))
-                if count > limits.max_expansion_nodes:
+                count += self.visit(name, child_path, child, depth + 1)
+                height = max(height, 1 + self.height((name, child_path)))
+                if count > self.limits.max_expansion_nodes:
                     raise _Failure("RESOURCE_LIMIT", path)
             if "$ref" in node:
                 try:
-                    target_name, target_path, target = _resolve(node["$ref"], name, documents)
+                    target_name, target_path, target = _resolve(node["$ref"], name, self.documents)
                 except _Failure:
                     raise _Failure("INVALID_REF", pointer_child(path, "$ref")) from None
-                if (target_name, target_path) not in nodes:
+                if not self.known((target_name, target_path)):
                     raise _Failure("INVALID_REF", pointer_child(path, "$ref"))
-                count += expansion(target_name, target_path, target, depth + 1)
-                height = max(height, 1 + heights.get((target_name, target_path), 0))
-        active.remove(identity)
-        if count > limits.max_expansion_nodes:
+                count += self.visit(target_name, target_path, target, depth + 1)
+                height = max(height, 1 + self.height((target_name, target_path)))
+        self.active.remove(identity)
+        if count > self.limits.max_expansion_nodes:
             raise _Failure("RESOURCE_LIMIT", path)
-        weights[identity] = count
-        heights[identity] = height
+        self.weights[identity] = count
+        self.heights[identity] = height
         return count
 
-    total = 0
-    for name, root in documents.items():
-        total += expansion(name, "", root, 0)
-        if total > limits.max_expansion_nodes:
+
+def _again(failure: _Failure) -> _Failure:
+    return type(failure)(failure.code, failure.path, message=failure.message)
+
+
+@dataclass
+class LiteralWalk:
+    """What the walk of a bundle's literals spent, for every check that has the bundle beside its own schema."""
+
+    work: int
+    # What compiling each of its patterns cost: a check that compiled one already doesn't pay for it again.
+    patterns: dict[str, int]
+    cpu: float
+    elapsed: float
+    failure: _Failure | None
+
+
+class _Bundle:
+    """The documents beside a schema, each part prepared the first time that a schema gets that far."""
+
+    def __init__(self, documents: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool) -> None:
+        self.documents = dict(documents)
+        self.limits, self.trusted = limits, trusted
+        self.named = "" not in documents and all(_local_name(name) for name in documents)
+        self.size: tuple[int, int] | None = None
+        self.measured = False
+        self._ordered: dict[str, JsonObject] | None = None
+        self.nodes: _Nodes = {}
+        self.pattern_work = 0
+        self.walked = False
+        self.failure: _Failure | None = None
+        self.expansion: _Expansion | None = None
+        self.registry: Registry[Any] | None = None
+        self.literals: LiteralWalk | None = None
+
+    def measure(self, schema: JsonObject) -> None:
+        """The schema and the bundle consume one structural budget, including unreachable resources."""
+        limits = self.limits
+
+        def measured(value: JsonValue) -> tuple[int, int]:
+            return _measure(
+                value,
+                byte_limit=limits.max_schema_bytes,
+                node_limit=limits.max_schema_nodes,
+                depth_limit=limits.max_schema_depth,
+            )
+
+        try:
+            nodes, size = measured({"": schema})
+            if not self.documents:
+                return
+            if not self.measured:
+                try:
+                    self.size = measured(cast(JsonObject, self.documents))
+                except _Failure:
+                    self.size = None
+                self.measured = True
+            if self.size is None:
+                # Both together don't fit either, and which rule they break first depends on the schema.
+                measured({"": schema, **self.documents})
+                raise _Failure("RESOURCE_LIMIT")
+            # One object holds both, with a comma between them.
+            nodes, size = nodes + self.size[0] - 1, size + self.size[1] - 1
+            if nodes > limits.max_schema_nodes or size > limits.max_schema_bytes:
+                raise _Failure("RESOURCE_LIMIT")
+        except _Failure as failure:
+            if failure.code == "INVALID_INSTANCE":
+                raise _Failure("INVALID_SCHEMA") from None
+            raise
+
+    def ordered(self) -> dict[str, JsonObject]:
+        if self._ordered is None:
+            self._ordered = {name: cast(JsonObject, _ordered(root)) for name, root in sorted(self.documents.items())}
+        return self._ordered
+
+    def walk(self, work: int) -> None:
+        """Walk and check the documents after a schema whose patterns cost ``work``."""
+        if not self.walked:
+            nodes: _Nodes = {}
+            spent = 0
+
+            def charge(amount: int) -> None:
+                nonlocal spent
+                spent += amount
+                if spent > self.limits.max_validation_work:
+                    raise _Failure("RESOURCE_LIMIT")
+
+            try:
+                for name, root in self.ordered().items():
+                    _walk_document(name, root, self.ordered(), nodes, self.limits, charge, trusted=self.trusted)
+            except _Failure as failure:
+                self.failure = failure
+            self.nodes, self.pattern_work, self.walked = nodes, spent, True
+        if work + self.pattern_work > self.limits.max_validation_work:
             raise _Failure("RESOURCE_LIMIT")
+        if self.failure is not None:
+            raise _again(self.failure)
+
+    def expand(self, documents: dict[str, JsonObject], own: _Nodes) -> None:
+        """Expand a schema and the bundle, whose own expansion is kept."""
+        if self.expansion is None:
+            expansion = _Expansion(self.ordered(), self.nodes, self.limits, trusted=self.trusted)
+            try:
+                expansion.add(self.ordered())
+                self.expansion = expansion
+            except _Failure:
+                pass
+        if self.expansion is not None:
+            try:
+                _Expansion(documents, own, self.limits, trusted=self.trusted, after=self.expansion).add([""])
+                return
+            except _TooDeep:
+                pass
+        # It is refused, and only expanding both together names the place.
+        _Expansion(documents, {**own, **self.nodes}, self.limits, trusted=self.trusted).add(documents)
+        raise _Failure("RESOURCE_LIMIT")
+
+    def registered(self) -> Registry[Any]:
+        if self.registry is None:
+            _without_dialect(self.nodes)
+            self.registry = Registry(retrieve=_no_remote).with_resources(  # type: ignore[call-arg]
+                [
+                    (name, Resource.from_contents(root, default_specification=DRAFT202012))
+                    for name, root in self.ordered().items()
+                ]
+            )
+        return self.registry
+
+
+def _without_dialect(nodes: _Nodes) -> None:
     # Explicit dialect annotations make jsonschema.evolve choose the stock validator.
     # Strip validated annotations only from our owned schema nodes before evaluation.
     for node in nodes.values():
         if isinstance(node, dict):
             node.pop("$schema", None)
-    schema = documents[""]
-    resources = [
-        (name, Resource.from_contents(root, default_specification=DRAFT202012)) for name, root in documents.items()
-    ]
-    root_id = schema.get("$id")
-    if isinstance(root_id, str):
-        resources.append((root_id, Resource.from_contents(schema, default_specification=DRAFT202012)))
-    registry = Registry(retrieve=_no_remote).with_resources(resources)  # type: ignore[call-arg]
-    return schema, registry
+
+
+class _Shared:
+    """What one admission or compile already prepared; nothing of it outlives the call."""
+
+    # A compile has the bundle of its admission and its own, which the platform's schemas may join.
+    BUNDLES = 4
+
+    def __init__(self) -> None:
+        # The path at which each document, by its content, breaks the metaschema, or None.
+        self.checked: dict[bytes, str | None] = {}
+        self.bundles: OrderedDict[object, _Bundle] = OrderedDict()
+
+    def bundle(self, documents: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool) -> _Bundle:
+        # A kept bundle holds its documents, so no other document can have the identity of one of them.
+        key = trusted, limits, tuple((name, id(document)) for name, document in documents.items())
+        found = self.bundles.get(key)
+        if found is None:
+            found = self.bundles[key] = _Bundle(documents, limits, trusted=trusted)
+            if len(self.bundles) > self.BUNDLES:
+                self.bundles.popitem(last=False)
+        self.bundles.move_to_end(key)
+        return found
+
+
+_shared: ContextVar[_Shared | None] = ContextVar("weave_shared_checks", default=None)
+
+
+@contextmanager
+def shared_checks() -> Iterator[None]:
+    """Prepare a bundle once, and check each document once, for every check made inside.
+
+    The documents must not change meanwhile; a bundle may get others. Inside another one, it is the outer one.
+    """
+    if _shared.get() is not None:
+        yield
+        return
+    token = _shared.set(_Shared())
+    try:
+        yield
+    finally:
+        _shared.reset(token)
+
+
+def prepared(
+    schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
+) -> tuple[JsonObject, _Bundle]:
+    """The schema as it is evaluated, and the prepared bundle beside it."""
+    shared = _shared.get() if bundle else None
+    beside = (
+        _Bundle(bundle, limits, trusted=trusted) if shared is None else shared.bundle(bundle, limits, trusted=trusted)
+    )
+    if not beside.named:
+        raise _Failure("INVALID_REF")
+    if isinstance(schema.get("$id"), str) and schema["$id"] in bundle:
+        raise _Failure("INVALID_REF", "/$id")
+    beside.measure(schema)
+    documents = {"": cast(JsonObject, _ordered(schema)), **beside.ordered()}
+    own: _Nodes = {}
+    work = 0
+
+    def charge(amount: int) -> None:
+        nonlocal work
+        work += amount
+        if work > limits.max_validation_work:
+            raise _Failure("RESOURCE_LIMIT")
+
+    _walk_document("", documents[""], documents, own, limits, charge, trusted=trusted)
+    beside.walk(work)
+    beside.expand(documents, own)
+    _without_dialect(own)
+    return documents[""], beside
+
+
+def _prepare(
+    schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool = False
+) -> tuple[JsonObject, Registry[Any]]:
+    schema, beside = prepared(schema, bundle, limits, trusted=trusted)
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    resources = [("", resource)]
+    if isinstance(schema.get("$id"), str):
+        resources.append((cast(str, schema["$id"]), resource))
+    return schema, beside.registered().with_resources(resources)
+
+
+class OutOfTime(ValueLimit):
+    """The pattern time that was left, which another try may have more of."""
 
 
 class _PatternTime:
@@ -489,6 +738,7 @@ class _Budget:
         self.limits = limits
         self.work = 0
         self.patterns: dict[str, regex.Pattern[str]] = {}
+        self.costs: dict[str, int] = {}
         self.time = _PatternTime(limits.max_regex_seconds, limits)
         self.total = _total_time.get()
         # What earlier searches answered, so that the next check of the same value does not search again.
@@ -506,6 +756,19 @@ class _Budget:
         if self.work > self.limits.max_validation_work:
             raise ValueLimit("RESOURCE_LIMIT")
 
+    def walked(self, failure: _Failure | None) -> LiteralWalk:
+        """What this budget spent, for the checks that ``follow`` it."""
+        return LiteralWalk(self.work, dict(self.costs), self.time.cpu, self.time.elapsed, failure)
+
+    def follow(self, walk: LiteralWalk) -> None:
+        """Count a walk that was made before: its work and time are part of this check too."""
+        self.charge(walk.work - sum(cost for pattern, cost in walk.patterns.items() if pattern in self.patterns))
+        self.time.charge(walk.cpu, walk.elapsed)
+        if walk.patterns and self.time.left() <= 0:
+            raise self._out_of_time()
+        if walk.failure is not None:
+            raise _again(walk.failure)
+
     def search(self, pattern: str, value: str) -> bool:
         self.charge()
         known = self.answers.get((pattern, value))
@@ -518,8 +781,9 @@ class _Budget:
             raise ValueLimit("RESOURCE_LIMIT")
         compiled = self.patterns.get(pattern)
         if compiled is None:
+            before = self.work
             compiled = _pattern(pattern, self.limits, "", charge=self.charge)
-            self.patterns[pattern] = compiled
+            self.patterns[pattern], self.costs[pattern] = compiled, self.work - before
         found = self._run(compiled, size, value)
         if self.remember:
             self.answers[pattern, value] = found
@@ -560,9 +824,9 @@ class _Budget:
                 break
         raise self._out_of_time()
 
-    def _out_of_time(self) -> ValueLimit:
+    def _out_of_time(self) -> OutOfTime:
         spent = self.total is not None and self.total.left() <= 0
-        return ValueLimit("RESOURCE_LIMIT", message=_TOTAL_SPENT if spent else None)
+        return OutOfTime("RESOURCE_LIMIT", message=_TOTAL_SPENT if spent else None)
 
 
 def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:

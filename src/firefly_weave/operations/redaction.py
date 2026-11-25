@@ -21,7 +21,7 @@ from typing import Literal, cast
 from pydantic import Field
 
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Budget, _Failure, _measure, _prepare, _resolve
+from firefly_weave.compiler.schemas import OutOfTime, _Budget, _Failure, _measure, _resolve, prepared
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonData, JsonObject, JsonValue
 
@@ -46,7 +46,7 @@ class Classification:
     """Union of all possible schema branches; no applicability guesses or remote refs."""
 
     def __init__(self, schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits) -> None:
-        _prepare(schema, bundle, limits)
+        _, self.bundle = prepared(schema, bundle, limits)
         self.documents = {"": schema, **bundle}
         self.limits = limits
         self.budget = _Budget(limits, remember=True)
@@ -94,6 +94,26 @@ class Classification:
                 self.check(schema.get("contains", True), item, document, depth + 1)
 
     def literals(self) -> None:
+        self._walk(("",))
+        if not self.bundle.documents:
+            return
+        # The bundle never refers to the schema, so one walk of it answers for every schema beside it.
+        if self.bundle.literals is None:
+            beside = object.__new__(Classification)
+            beside.documents, beside.limits = self.bundle.documents, self.limits
+            beside.budget = _Budget(self.limits, remember=True)
+            failure: _Failure | None = None
+            try:
+                beside._walk(tuple(self.bundle.documents))
+            except OutOfTime:
+                # Searching again may take less.
+                raise
+            except _Failure as found:
+                failure = found
+            self.bundle.literals = beside.budget.walked(failure)
+        self.budget.follow(self.bundle.literals)
+
+    def _walk(self, names: tuple[str, ...]) -> None:
         type Location = tuple[JsonObject, str]
 
         def mapping(node: JsonObject, key: str) -> JsonObject:
@@ -192,8 +212,8 @@ class Classification:
                     add(children, node.get("contains", True), document)
                 walk(children, marked, depth + 1)
 
-        for name, root in self.documents.items():
-            walk([(root, name)])
+        for name in names:
+            walk([(self.documents[name], name)])
 
 
 def classification(

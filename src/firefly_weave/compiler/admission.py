@@ -19,11 +19,11 @@
 from collections.abc import Iterator
 from typing import cast
 
-from firefly_weave.compiler.catalog import CatalogSnapshot
+from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Failure, pattern_total
+from firefly_weave.compiler.schemas import _Failure, pattern_total, shared_checks
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
 
@@ -94,17 +94,37 @@ def admit_authoring(
     document: JsonObject, catalog: CatalogSnapshot, *, unresolved_literals: bool = True, incomplete: bool = False
 ) -> None:
     """Unresolved declarations are editable; ambiguous payload-bearing bindings are not."""
-    with pattern_total(SchemaLimits()):
-        _admit(document, catalog, unresolved_literals=unresolved_literals, incomplete=incomplete)
+    with pattern_total(SchemaLimits()), shared_checks():
+        _admit(document, _Admission(catalog), unresolved_literals=unresolved_literals, incomplete=incomplete)
+
+
+class _Admission:
+    """A catalog as admission reads it: its schemas with the platform's, and each definition once."""
+
+    def __init__(self, catalog: CatalogSnapshot) -> None:
+        self.catalog = catalog
+        # Platform schemas resolve here as they do in the analysis; a catalog's own schema under a platform name wins
+        # here and is refused by the analysis.
+        self.bundle = platform_schema_bundle() | {name: value.value for name, value in catalog.schemas.items()}
+        self.definitions: dict[tuple[ResourceKind, str], JsonObject | None] = {}
+
+    def definition(self, kind: ResourceKind, reference: JsonValue) -> JsonObject | None:
+        key = kind, str(reference)
+        if key not in self.definitions:
+            resource = self.catalog.resolve(*key)
+            self.definitions[key] = resource.definition.value if resource else None
+        return self.definitions[key]
+
+    def spec(self, kind: ResourceKind, reference: JsonValue) -> JsonObject | None:
+        definition = self.definition(kind, reference)
+        return None if definition is None else cast(JsonObject, definition.get("spec", {}))
 
 
 def _admit(
-    document: JsonObject, catalog: CatalogSnapshot, *, unresolved_literals: bool = True, incomplete: bool = False
+    document: JsonObject, known: _Admission, *, unresolved_literals: bool = True, incomplete: bool = False
 ) -> None:
     measure_value(document)
-    # Platform schemas resolve here as they do in the analysis; a catalog's own schema under a platform name wins
-    # here and is refused by the analysis.
-    bundle = platform_schema_bundle() | {name: value.value for name, value in catalog.schemas.items()}
+    bundle = known.bundle
 
     def schema(value: JsonValue) -> None:
         if not isinstance(value, dict):
@@ -153,30 +173,27 @@ def _admit(
                     fields["profile"] = {"literal": profile}
                 walk({"kind": "action", "uses": value.get("uses"), "with": {"object": fields}})
             if value.get("kind") == "action" and "with" in value:
-                resource = catalog.resolve("Action", str(value.get("uses", "")))
-                spec = cast(JsonObject, resource.definition.value.get("spec", {})) if resource else {}
+                spec = known.spec("Action", value.get("uses", "")) or {}
                 binding(spec.get("inputSchema"), value["with"])
                 implementation = spec.get("implementation", {})
                 secondary = None
                 if isinstance(implementation, dict) and implementation.get("kind") == "worker":
                     reference = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
-                    task = catalog.resolve("TaskCapability", reference)
-                    secondary = task.definition.value.get("inputSchema") if task else None
+                    task = known.definition("TaskCapability", reference)
+                    secondary = task.get("inputSchema") if task else None
                 elif isinstance(implementation, dict) and implementation.get("kind") == "connector":
-                    connector = catalog.resolve("Connector", str(implementation.get("uses", "")))
+                    connector = known.definition("Connector", implementation.get("uses", ""))
                     if connector:
-                        actions = cast(JsonObject, cast(JsonObject, connector.definition.value["spec"])["actions"])
+                        actions = cast(JsonObject, cast(JsonObject, connector["spec"])["actions"])
                         descriptor = actions.get(str(implementation.get("action", "")))
                         if isinstance(descriptor, dict):
                             secondary = descriptor.get("inputSchema")
                 binding(secondary, value["with"])
             if value.get("kind") == "decisionTable" and "with" in value:
-                resource = catalog.resolve("DecisionTable", str(value.get("uses", "")))
-                spec = cast(JsonObject, resource.definition.value.get("spec", {})) if resource else {}
+                spec = known.spec("DecisionTable", value.get("uses", "")) or {}
                 binding(spec.get("inputSchema"), value["with"])
             if value.get("kind") == "callWorkflow" and "with" in value:
-                resource = catalog.resolve("Workflow", str(value.get("uses", "")))
-                spec = cast(JsonObject, resource.definition.value.get("spec", {})) if resource else {}
+                spec = known.spec("Workflow", value.get("uses", "")) or {}
                 binding(spec.get("inputSchema"), value["with"])
             if value.get("kind") == "DecisionTable" and isinstance(value.get("spec"), dict):
                 spec = cast(JsonObject, value["spec"])
@@ -194,11 +211,14 @@ def _admit(
             if "output" in value and "outputSchema" in value:
                 binding(value["outputSchema"], value["output"])
             if value.get("kind") == "connector" and "config" in value:
-                resource = catalog.resolve("Connector", str(value.get("uses", "")))
-                spec = cast(JsonObject, resource.definition.value.get("spec", {})) if resource else {}
-                actions = cast(JsonObject, spec.get("actions", {}))
+                connector_spec = known.spec("Connector", value.get("uses", ""))
+                actions = cast(JsonObject, (connector_spec or {}).get("actions", {}))
                 descriptor = actions.get(str(value.get("action", "")), {})
-                target = descriptor.get("configSchema", {}) if isinstance(descriptor, dict) and resource else None
+                target = (
+                    descriptor.get("configSchema", {})
+                    if isinstance(descriptor, dict) and connector_spec is not None
+                    else None
+                )
                 binding(target, {"literal": value["config"]})
 
     walk(document)
@@ -218,7 +238,12 @@ def admit_artifact(executable: JsonObject) -> None:
     Each schema and binding has a budget of its own, as when the artifact was compiled, and all of them have no total,
     so a published artifact keeps loading.
     """
-    from firefly_weave.compiler.catalog import CatalogResource, FrozenDocument, ResourceKind
+    with shared_checks():
+        _admit_artifact(executable)
+
+
+def _admit_artifact(executable: JsonObject) -> None:
+    from firefly_weave.compiler.catalog import CatalogResource, FrozenDocument
 
     resources = {}
     for dependency in cast(list[JsonObject], executable["dependencies"]):
@@ -229,6 +254,7 @@ def admit_artifact(executable: JsonObject) -> None:
         )
         resources[(resource.kind, resource.reference)] = resource
     catalog = CatalogSnapshot(resources, {})
+    known = _Admission(catalog)
     bundle = {name: value.value for name, value in catalog.schemas.items()}
     for value in cast(JsonObject, executable["schemas"]).values():
         Classification(cast(JsonObject, value), bundle, SchemaLimits()).literals()
@@ -239,11 +265,11 @@ def admit_artifact(executable: JsonObject) -> None:
             # A called workflow is an interface: its steps were admitted when it was published.
             spec = cast(JsonObject, resource.definition.value["spec"])
             interface = {key: spec[key] for key in ("inputSchema", "outputSchema")}
-            _admit({"kind": "Workflow", "spec": interface}, catalog)
+            _admit({"kind": "Workflow", "spec": interface}, known)
         else:
-            _admit(resource.definition.value, catalog)
+            _admit(resource.definition.value, known)
     if "spec" in executable:
-        _admit({"kind": executable["kind"], "spec": executable["spec"]}, catalog)
+        _admit({"kind": executable["kind"], "spec": executable["spec"]}, known)
     graph = executable.get("graph")
     if isinstance(graph, dict):
         schemas = cast(JsonObject, executable["schemas"])
@@ -255,18 +281,18 @@ def admit_artifact(executable: JsonObject) -> None:
                 phase = cast(JsonObject, phase)
                 kind = "Action" if phase["kind"] == "action" else "Workflow"
                 used = next(r for r in resources.values() if r.kind == kind and r.digest == phase["dependency"])
-                _admit({"kind": phase["kind"], "uses": used.reference, "with": phase["with"]}, catalog)
+                _admit({"kind": phase["kind"], "uses": used.reference, "with": phase["with"]}, known)
             if node["kind"] == "action":
                 action = next(r for r in resources.values() if r.kind == "Action" and r.digest == node["dependency"])
-                _admit({"kind": "action", "uses": action.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "action", "uses": action.reference, "with": node["with"]}, known)
             elif node["kind"] == "decisionTable":
                 table = next(
                     r for r in resources.values() if r.kind == "DecisionTable" and r.digest == node["dependency"]
                 )
-                _admit({"kind": "decisionTable", "uses": table.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "decisionTable", "uses": table.reference, "with": node["with"]}, known)
             elif node["kind"] == "callWorkflow":
                 called = next(r for r in resources.values() if r.kind == "Workflow" and r.digest == node["dependency"])
-                _admit({"kind": "callWorkflow", "uses": called.reference, "with": node["with"]}, catalog)
+                _admit({"kind": "callWorkflow", "uses": called.reference, "with": node["with"]}, known)
             elif node["kind"] == "end":
                 admit_binding(
                     cast(JsonObject, schemas[cast(str, executable["outputSchema"])]),
