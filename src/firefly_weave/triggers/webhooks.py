@@ -21,7 +21,7 @@ import hmac
 import re
 import time
 
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.definitions.models import CatalogError
 
 
@@ -41,7 +41,7 @@ def authenticate(secret: bytes, raw_body: bytes, headers: dict[str, str], *, tol
     if not hmac.compare_digest(signature, expected):
         raise denied()
     try:
-        envelope = parse_source(raw_body, format="json").value
+        envelope = parse_value(raw_body, format="json")
     except (ValueError, UnicodeError, RecursionError):
         raise denied() from None
     event = envelope.get("eventId")

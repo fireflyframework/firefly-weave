@@ -453,3 +453,55 @@ def test_the_locations_of_a_text_are_made_for_who_reads_them(made, format):
     for unknown in ("/a/b", "/a~1b/~key", "/a~1b/~0key/2", "/a~1b/~0key/0/x", "a", "a~1b", "//", "/é/"):
         assert unknown not in found
         assert found.get(unknown) is None
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "object"])
+def test_the_value_alone_is_the_value_of_the_document(made, format):
+    value = {f"k{i}": [i, {"x": None}] for i in range(200)}
+    assert parser().parse_value(source_of(value, format), format=format) == value
+    assert made == {"pointers": 0, "ranges": 0}
+
+
+@pytest.mark.parametrize(
+    "format,source",
+    [
+        ("json", '{"a": {"b": 1, "b": 2}}'),
+        ("json", '{"a": [1, 2,]}'),
+        ("json", '{"a/b": [0, {"~": tru}]}'),
+        ("json", '{"a": 9007199254740993}'),
+        ("json", '{"a": "\\ud83d"}'),
+        ("json", "[1]"),
+        ("json", '{"a":' * 33 + "1" + "}" * 33),
+        ("json", b"\xff"),
+        ("yaml", "a: {b: 1, b: 2}"),
+        ("yaml", "a: &x 1\nb: *x\n"),
+        ("yaml", "a: !foo 1\n"),
+        ("yaml", "a: 1\n---\nb: 2\n"),
+        ("object", {"a": [{1: "x"}]}),
+        ("object", {"a": [math.nan]}),
+    ],
+)
+def test_the_value_alone_is_refused_as_the_document_is(format, source):
+    module = parser()
+    refused = []
+    for parse in (module.parse_source, module.parse_value):
+        with pytest.raises(module.ParseFailure) as caught:
+            parse(source, format=format, filename="f")
+        refused.append([(issue.code, issue.path) for issue in caught.value.diagnostics])
+    assert refused[0] == refused[1]
+
+
+def test_the_value_alone_is_bounded_by_the_limits():
+    module = parser()
+    for limits in (Limits(max_document_nodes=3), Limits(max_depth=1), Limits(max_source_bytes=10)):
+        with pytest.raises(module.ParseFailure):
+            module.parse_value(b'{"a": [1, 2, 3]}', format="json", limits=limits)
+
+
+@pytest.mark.parametrize("format", ["json", "object"])
+@pytest.mark.parametrize("value", [{"k": [0] * 10_000}, {f"key{i}": 0 for i in range(10_000)}], ids=["items", "keys"])
+def test_the_value_alone_takes_the_memory_of_the_value(value, format):
+    source = source_of(value, format)
+    text = len(source) if format == "json" else 0
+    # The text and its copy, the list or the dictionary, and its keys.
+    assert peak(lambda: parser().parse_value(source, format=format)) < 3 * text + peak(lambda: dict(value)) + 600_000

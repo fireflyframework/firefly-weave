@@ -29,7 +29,7 @@ from pyfly.client.exceptions import ResponseTooLargeException, UnsupportedConten
 from pyfly.client.ports.outbound import BoundedHttpClientPort
 from pyfly.container import service
 
-from firefly_weave.compiler.parser import ParseFailure, parse_source
+from firefly_weave.compiler.parser import ParseFailure, parse_value
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connections.machine_tokens import MachineProfile, MachineToken, MachineTokenService
 from firefly_weave.connectors.credential_output import contains_sensitive
@@ -209,12 +209,12 @@ class HttpProfileConnector:
                     if content_type != "application/json" or not response.content:
                         raise failure("OUTPUT")
                     try:
-                        parsed = parse_source(b'{"body":' + response.content + b"}", format="json")
+                        parsed = parse_value(b'{"body":' + response.content + b"}", format="json")
                     except ParseFailure:
                         raise failure("OUTPUT") from None
-                    if set(parsed.value) != {"body"}:
+                    if set(parsed) != {"body"}:
                         raise failure("OUTPUT")
-                    result = {"status": response.status_code, "body": parsed.value["body"]}
+                    result = {"status": response.status_code, "body": parsed["body"]}
                 if _sensitive(result, secrets, token):
                     raise failure("SENSITIVE")
                 if validate_payload(invocation.output_schema, result, invocation.schema_bundle):

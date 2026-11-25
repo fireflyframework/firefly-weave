@@ -150,9 +150,10 @@ class ParseFailure(ValueError):
 
 
 class _Context:
-    def __init__(self, limits: Limits, source_map: SourceMap | None = None) -> None:
+    def __init__(self, limits: Limits, source_map: SourceMap | None = None, *, locate: bool = True) -> None:
         self.limits = limits
         self.source_map = source_map
+        self.locate = locate
         self.places: list[Place] = []
         # A source that is no text has places and no locations.
         self.locations = Locations(source_map, self.places if source_map is not None else [])
@@ -195,14 +196,20 @@ class _Context:
         raise ParseFailure(tuple(self.diagnostics), omitted_count=self.omitted_count)
 
     def visit(self, place: Place, depth: int, span: _Span | None = None) -> int:
-        """Enter a node; the number of a text's one in its locations."""
+        """Enter a node; the number of a text's one in its locations, to leave it with."""
         self.nodes += 1
         if self.nodes > self.limits.max_document_nodes:
             self.fail("NODE_LIMIT", "Source node budget exceeded.", place, span)
         if depth > self.limits.max_depth:
             self.fail("DEPTH_LIMIT", "Source nesting budget exceeded.", place, span)
+        if not self.locate:
+            return -1
         self.places.append(place)
         return -1 if span is None else self.locations.add(span)
+
+    def leave(self, number: int, end: int) -> None:
+        if number >= 0:
+            self.locations.end(number, end)
 
     def scalar(self, value: object, place: Place, span: _Span | None = None) -> JsonValue:
         valid = value is None or type(value) is bool
@@ -216,7 +223,7 @@ class _Context:
             self.fail("VALUE", "Value is outside the interoperable JSON domain.", place, span)
         return cast(JsonValue, value)
 
-    def duplicate(self, place: Place, span: _Span, first: _Span) -> None:
+    def duplicate(self, place: Place, span: _Span, first: _Span | None) -> None:
         self.issue("DUPLICATE_KEY", "Duplicate object key.", place, span, first)
 
 
@@ -276,9 +283,9 @@ class _JsonParser:
                     key = self.string(place)
                     child: Place = place, key
                     key_span = key_start, self.index
-                    if key in keys:
-                        self.context.duplicate(child, key_span, keys[key])
-                    else:
+                    if key in result:
+                        self.context.duplicate(child, key_span, keys.get(key))
+                    elif self.context.locate:
                         keys[key] = key_span
                     self.whitespace()
                     if self.index >= len(self.text) or self.text[self.index] != ":":
@@ -330,7 +337,7 @@ class _JsonParser:
                 except ValueError:
                     self.context.fail("VALUE", "Invalid JSON number.", place, (start, self.index))
                 result = self.context.scalar(result, place, (start, self.index))
-        self.context.locations.end(number, self.index)
+        self.context.leave(number, self.index)
         return result
 
     def parse(self) -> JsonValue:
@@ -400,7 +407,7 @@ def _parse_yaml(text: str, context: _Context) -> JsonValue:
             if isinstance(event, AliasEvent):
                 context.fail("ALIAS", "YAML aliases are not allowed.", place, span)
             if isinstance(event, (MappingEndEvent, SequenceEndEvent)):
-                context.locations.end(stack.pop().number, event.end_mark.index)
+                context.leave(stack.pop().number, event.end_mark.index)
                 continue
             if not isinstance(event, (ScalarEvent, MappingStartEvent, SequenceStartEvent)):
                 continue
@@ -417,9 +424,9 @@ def _parse_yaml(text: str, context: _Context) -> JsonValue:
                 place = parent.place, key
                 if key == "<<":
                     context.fail("MERGE_KEY", "YAML merge keys are not allowed.", place, span)
-                if key in parent.keys:
-                    context.duplicate(place, span, parent.keys[key])
-                else:
+                if key in parent.value:
+                    context.duplicate(place, span, parent.keys.get(key))
+                elif context.locate:
                     parent.keys[key] = span
                 parent.key = key
                 continue
@@ -519,11 +526,37 @@ def parse_source(
     filename: str | None = None,
     limits: Limits = _DEFAULT_LIMITS,
 ) -> ParsedSource:
-    context = _Context(limits)
+    value, context, digest = _parse(source, format, filename, limits, locate=True)
+    return ParsedSource(value, context.locations, digest, context.places)
+
+
+def parse_value(
+    source: str | bytes | JsonObject,
+    *,
+    format: Literal["yaml", "json", "object"],
+    filename: str | None = None,
+    limits: Limits = _DEFAULT_LIMITS,
+) -> JsonObject:
+    """The value of a document, checked as ``parse_source`` checks it, for who reads nothing else of it.
+
+    It keeps no place of any node and no digest. A failure names its place, without the first of two equal keys.
+    """
+    return _parse(source, format, filename, limits, locate=False)[0]
+
+
+def _parse(
+    source: str | bytes | JsonObject,
+    format: Literal["yaml", "json", "object"],
+    filename: str | None,
+    limits: Limits,
+    *,
+    locate: bool,
+) -> tuple[JsonObject, _Context, str]:
+    context = _Context(limits, locate=locate)
     if format == "object":
         try:
             value = _parse_object(source, context)
-            digest = hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+            digest = hashlib.sha256(rfc8785.dumps(value)).hexdigest() if locate else ""
         except RecursionError:
             context.fail("DEPTH_LIMIT", "Source nesting exceeds parser capacity.")
     else:
@@ -549,7 +582,7 @@ def parse_source(
                     context.fail("SOURCE_LIMIT", "Source byte budget exceeded.")
             text = source
             raw = source.encode("utf-8")
-        context = _Context(limits, SourceMap(text, filename, yaml_line_breaks=format == "yaml"))
+        context = _Context(limits, SourceMap(text, filename, yaml_line_breaks=format == "yaml"), locate=locate)
         if text.startswith("\ufeff"):
             context.fail("BOM", "UTF-8 BOM is not allowed.", "", (0, 1))
         try:
@@ -559,7 +592,7 @@ def parse_source(
         if not isinstance(parsed, dict):
             context.fail("ROOT", "Source root must be an object.", "", context.locations.root)
         value = parsed
-        digest = hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest() if locate else ""
     if context.diagnostics:
         raise ParseFailure(tuple(context.diagnostics), omitted_count=context.omitted_count)
-    return ParsedSource(value, context.locations, digest, context.places)
+    return value, context, digest

@@ -33,7 +33,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot, FrozenDocument
 from firefly_weave.compiler.expressions import ExpressionFailure, measure_value
 from firefly_weave.compiler.ir import ArtifactEnvelope, require_supported_ir
 from firefly_weave.compiler.lowering import DEFAULT_ARTIFACT_LIMITS, ArtifactLimits, ConstructionBudget, lower
-from firefly_weave.compiler.parser import ParseFailure, parse_source
+from firefly_weave.compiler.parser import ParseFailure, parse_source, parse_value
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
 from firefly_weave.contracts import language_features
 from firefly_weave.contracts.diagnostics import Diagnostic, SourceRange
@@ -54,7 +54,7 @@ class CompiledArtifact:
     def __post_init__(self) -> None:
         if type(self._canonical) is not bytes or len(self._canonical) > self._limits.max_bytes:
             raise ValueError("Artifact storage budget exceeded")
-        value = parse_source(self._canonical, format="json", limits=self._limits.value_limits()).value
+        value = parse_value(self._canonical, format="json", limits=self._limits.value_limits())
         ArtifactEnvelope.model_validate(value)
         if canonical_bytes(value) != self._canonical:
             raise ValueError("Artifact storage must be canonical")
@@ -447,9 +447,7 @@ def _plain_json(value: object, limits: ArtifactLimits) -> bool:
 def _verified_artifact(
     source: str | bytes | JsonObject, limits: ArtifactLimits, features: Collection[str] | None
 ) -> CompiledArtifact:
-    value = parse_source(
-        source, format="object" if isinstance(source, dict) else "json", limits=limits.value_limits()
-    ).value
+    value = parse_value(source, format="object" if isinstance(source, dict) else "json", limits=limits.value_limits())
     require_supported_ir(value.get("executable"), features)
     ArtifactEnvelope.model_validate(value)
     from firefly_weave.compiler.admission import admit_artifact
