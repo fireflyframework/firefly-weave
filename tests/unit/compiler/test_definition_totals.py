@@ -19,19 +19,29 @@
 import json
 import math
 from functools import partial
+from typing import Any
 
 import pytest
+import regex
+import test_action_config_hook
 from test_shared_schema_checks import DOCUMENTS, EMPTY, TASK, action, answers, titled, waits, workflow
 
-from firefly_weave.compiler import admission, schemas
+from firefly_weave.compiler import admission, analyzer, schemas
 from firefly_weave.compiler.admission import admit_authoring
-from firefly_weave.compiler.api import compile_source, import_artifact, validate_authoring, validate_source
+from firefly_weave.compiler.api import (
+    CompileResult,
+    compile_source,
+    import_artifact,
+    validate_authoring,
+    validate_source,
+)
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.platform_catalog import platform_event_view
 from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.compiler.typecheck import TypeCheckLimit, check_compatibility
 from firefly_weave.contracts.definitions import load_definition
-from firefly_weave.contracts.values import JsonObject
+from firefly_weave.contracts.limits import Limits
+from firefly_weave.contracts.values import JsonObject, JsonValue
 
 MESSAGE = "Schema checks of the whole definition exceeded their limits."
 PLATFORM_NODES = schemas._weight(platform_event_view())
@@ -179,6 +189,130 @@ class TestOneCompile:
 
     def test_the_most_steps_compile(self):
         assert self.compiled(titled(1_000)).ok
+
+
+class TestACompileOverATotalIsRefused:
+    """Whatever the check that reached a total made of it."""
+
+    OUTPUT: JsonObject = {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}},
+        "required": ["a"],
+        "additionalProperties": False,
+    }
+
+    def catalog(self) -> CatalogSnapshot:
+        called = action({})
+        called["spec"]["outputSchema"] = self.OUTPUT
+        return CatalogSnapshot.from_definitions(
+            [load_definition(called)], tasks=[{**TASK, "outputSchema": self.OUTPUT}]
+        )
+
+    def document(self, output: JsonValue, steps: int = 0) -> JsonObject:
+        """A step whose error path answers a value that the compile compares with the step's own output."""
+        path: JsonObject = {"steps": [], "output": {"literal": output}}
+        call: JsonObject = {"id": "c", "kind": "action", "uses": "send@1.0.0", "with": {"object": {}}}
+        read: JsonObject = {"id": "t", "kind": "transform", "value": {"ref": "/steps/c/output"}}
+        return workflow([*waits([{}] * steps), {**call, "onError": "errorOutput", "errorPath": path}, read])
+
+    def every_total(self, document: JsonObject, name: str, **compiling: Any) -> None:
+        def compiled(limits: SchemaLimits) -> CompileResult:
+            return compile_source(document, format="object", schema_limits=limits, **compiling)
+
+        with schemas.check_total(SchemaLimits()):
+            whole = compiled(SchemaLimits())
+            total = schemas._check_total.get()
+        assert whole.ok and total is not None
+        need = total.nodes if name == "max_compile_schema_nodes" else total.work
+        for limit in [*range(1, need, 331), *range(max(1, need - 700), need, 23), need - 1, need, need + 1]:
+            found = compiled(SchemaLimits(**{name: limit}))
+            assert found.ok == (limit >= need), limit
+            if found.ok:
+                assert found.to_bytes() == whole.to_bytes()
+            else:
+                assert (found.artifact, found.error_count > 0) == (None, True)
+                assert ("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE) in {(d.code, d.message) for d in found.diagnostics}
+
+    @pytest.mark.parametrize("name", ["max_compile_schema_nodes", "max_compile_schema_work"])
+    def test_at_every_total(self, name):
+        self.every_total(self.document({"a": 1}), name, catalog=self.catalog())
+
+    def test_at_the_parameters_of_a_connector(self):
+        document = test_action_config_hook.action(
+            spec__inputSchema__properties__path__properties__petId={"type": "string", "enum": ["a", "b", "c"]}
+        )
+        self.every_total(
+            document,
+            "max_compile_schema_work",
+            catalog=test_action_config_hook.catalog(),
+            action_validators=test_action_config_hook.VALIDATORS,
+        )
+
+    def test_at_the_time_of_its_patterns(self, monkeypatch):
+        # Only the comparison with the error path's answer searches this name.
+        output: JsonObject = {"type": "object", "properties": {}, "patternProperties": {"^x": {"type": "integer"}}}
+        monkeypatch.setattr(self.__class__, "OUTPUT", output)
+        clock = [0.0]
+
+        class Engine:
+            def __init__(self, compiled: regex.Pattern[str]) -> None:
+                self.compiled = compiled
+
+            def search(self, value: str, *, timeout: float, concurrent: bool | None) -> object:
+                clock[0] += 1 / 1024 if value == "x1" else 0
+                return self.compiled.search(value)
+
+        class Clocks:
+            thread_time = perf_counter = staticmethod(lambda: clock[0])
+
+        real = schemas._pattern
+        monkeypatch.setattr(schemas, "time", Clocks)
+        monkeypatch.setattr(schemas, "_pattern", lambda *call, **more: Engine(real(*call, **more)))
+        monkeypatch.setattr(schemas, "_CPU_STEP", 0.0)
+        document, catalog = self.document({"x1": 1}), self.catalog()
+        limits = [SchemaLimits(max_compile_regex_seconds=seconds / 1024) for seconds in range(1, 8)]
+        found = [compile_source(document, format="object", catalog=catalog, schema_limits=each) for each in limits]
+        assert not found[0].ok and found[-1].ok
+        for each in found:
+            if each.ok:
+                assert each.to_bytes() == found[-1].to_bytes()
+            else:
+                message = "Pattern searches of the whole compile exceeded their time budget."
+                assert message in {d.message for d in each.diagnostics}
+
+    @pytest.mark.parametrize("check", [validate_source, validate_authoring])
+    def test_also_without_a_catalog(self, check, monkeypatch):
+        def spend(*_: object, **__: object) -> tuple[()]:
+            total = schemas._check_total.get()
+            assert total is not None
+            with pytest.raises(schemas.TotalLimit):
+                total.charge(work=10_000_000)
+            return ()
+
+        monkeypatch.setattr(analyzer, "validate_schema", spend)
+        found = check(titled(1), format="object")
+        assert [(d.code, d.path, d.message) for d in found.diagnostics if d.severity == "error"] == [
+            ("WV-SCHEMA-RESOURCE_LIMIT", "", MESSAGE)
+        ]
+        assert (found.validation_ok, found.error_count) == (False, 1)
+
+    def test_also_beside_as_many_issues_as_are_reported(self, monkeypatch):
+        def spend(*_: object, **__: object) -> tuple[()]:
+            total = schemas._check_total.get()
+            assert total is not None
+            with pytest.raises(schemas.TotalLimit):
+                total.charge(work=10_000_000)
+            return ()
+
+        monkeypatch.setattr(analyzer, "validate_schema", spend)
+        document = workflow(
+            [{"id": "a", "kind": "action", "uses": f"none{i}@1.0.0", "with": {"literal": 1}} for i in range(5)]
+        )
+        found = compile_source(document, format="object", catalog=EMPTY, limits=Limits(max_diagnostics=3))
+        assert len(found.diagnostics) == 3
+        assert found.diagnostics[0].message == MESSAGE
+        assert found.diagnostics[-1].code == "WV-COMP-DIAGNOSTICS_TRUNCATED"
+        assert (found.artifact, found.validation_ok) == (None, False)
 
 
 def test_a_type_check_that_reaches_a_total_ends():

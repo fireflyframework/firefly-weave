@@ -731,11 +731,14 @@ class _CheckTotal:
     def __init__(self, limits: SchemaLimits) -> None:
         self.limits = limits
         self.nodes = self.work = 0
+        # Whether a check reached a limit, whatever it made of that.
+        self.exceeded = False
 
     def charge(self, *, nodes: int = 0, work: int = 0) -> None:
         self.nodes += nodes
         self.work += work
         if self.nodes > self.limits.max_compile_schema_nodes or self.work > self.limits.max_compile_schema_work:
+            self.exceeded = True
             raise TotalLimit("RESOURCE_LIMIT", message=_CHECKS_SPENT)
 
 
@@ -766,6 +769,8 @@ class _PatternTime:
         self.seconds = seconds
         self.longest_wait = limits.max_regex_seconds * _WAIT_PER_CPU_SECOND
         self.spent = self.cpu = self.elapsed = self.waited = 0.0
+        # Whether a check was refused for it, whatever it made of that.
+        self.exceeded = False
 
     def left(self) -> float:
         return self.seconds - self.spent if self.waited < self.longest_wait else 0.0
@@ -795,6 +800,16 @@ def pattern_total(limits: SchemaLimits) -> Iterator[None]:
         yield
     finally:
         _total_time.reset(token)
+
+
+def total_issue() -> Diagnostic | None:
+    """The issue of a total that a check inside it reached, also when that check answered without one."""
+    checks, searches = _check_total.get(), _total_time.get()
+    if checks is not None and checks.exceeded:
+        return _issue("RESOURCE_LIMIT", message=_CHECKS_SPENT)
+    if searches is not None and searches.exceeded:
+        return _issue("RESOURCE_LIMIT", message=_TOTAL_SPENT)
+    return None
 
 
 class _Budget:
@@ -912,7 +927,9 @@ class _Budget:
         raise self._out_of_time()
 
     def _out_of_time(self) -> OutOfTime:
-        spent = self.total is not None and self.total.left() <= 0
+        spent = False
+        if self.total is not None and self.total.left() <= 0:
+            spent = self.total.exceeded = True
         return OutOfTime("RESOURCE_LIMIT", message=_TOTAL_SPENT if spent else None)
 
 

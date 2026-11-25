@@ -85,6 +85,7 @@ from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, Schem
 from firefly_weave.compiler.schemas import (
     pattern_total,
     shared_checks,
+    total_issue,
     validate_contract_payload,
     validate_payload,
     validate_schema,
@@ -1701,6 +1702,20 @@ class _Analyzer:
                 break
         self.issue("LOOP_BUDGET", location, message=_message("LOOP_BUDGET", limit=limit), edit=edit)
 
+    def refuse_over_a_total(self) -> None:
+        """Refuse a compile that reached one of its totals, also where a check took that for an answer.
+
+        Its analysis isn't the one that a larger total would give. The issue comes first, so others are omitted for it.
+        """
+        issue = total_issue()
+        if issue is None or any(issue.message == reported.message for reported in self.issues):
+            return
+        self.error_count += 1
+        self.issues.insert(0, issue)
+        if len(self.issues) > self.limits.max_diagnostics:
+            self.issues.pop()
+            self.omitted_count += 1
+
     def settle_pending(self) -> None:
         """Catalog-pending notes are the lowest priority: they only fill capacity that findings left.
 
@@ -1734,6 +1749,7 @@ class _Analyzer:
         if definition is not None:
             self.refuse_reserved_schemas()
         self.settle_pending()
+        self.refuse_over_a_total()
         issues = list(self.issues)
         if self.omitted_count:
             if len(issues) < self.limits.max_diagnostics:
