@@ -318,7 +318,7 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_compile_cpu_seconds` | 20.0 | CPU time that one compile spends checking its schemas and bindings |
 
 The last three also apply to a saved draft. The nodes and the work count the same on
-every machine, and the CPU time limits what they don't count. The work counts:
+every machine, and the CPU time limits all these checks. The work counts:
 
 - 10 each time that a schema is checked or bound to;
 - 40, and 8 for each node, of a schema that the compile hasn't checked yet, 1 for each
