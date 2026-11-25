@@ -198,6 +198,12 @@ def _compile(
             schema_truncated=analysis.schema_truncated,
         )
     try:
+        # A source map holds the pointer of every place: where those alone are too large, none of it is made.
+        characters = 0
+        for path in parsed.locations:
+            characters += len(path)
+            if characters > artifact_limits.max_bytes:
+                raise ValueError("Source map storage budget exceeded")
         executable = lower(analysis, limits=artifact_limits)
         budget = ConstructionBudget(artifact_limits)
         budget.charge(executable)
