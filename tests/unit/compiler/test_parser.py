@@ -364,7 +364,7 @@ def test_a_place_of_a_long_document_is_named_in_full():
 
 
 @pytest.mark.parametrize("format", ["json", "yaml", "object"])
-def test_the_memory_of_a_document_does_not_grow_with_the_names_above_its_nodes(format):
+def test_a_document_keeps_each_place_once(format):
     def peak(name: str) -> int:
         value = {name: {f"p{i}": i for i in range(500)}}
         texts = {
