@@ -82,9 +82,13 @@ _SCHEMA_WORK = 10
 _NEW_SCHEMA_WORK = 40
 _NODE_WORK = 8
 _READ_NODE_WORK = 1
-# How many bytes of a schema count as one unit of work, and what each character of a pattern to compile counts as.
+# How many bytes of a schema count as one unit of work. Compiling a pattern counts 60 and 4 for each of its characters,
+# and each search that the engine runs counts 4 more than one that is already known: a short pattern takes about 16 µs
+# to compile, a long one about 1 µs a character, and a search about 4 µs with its clocks.
 _WORK_BYTES = 200
+_COMPILE_WORK = 60
 _PATTERN_WORK = 4
+_SEARCH_WORK = 4
 # How much work is done at most between two readings of the clock, and what a node that is checked against the
 # metaschema counts as in it.
 _CLOCK_WORK = 1_000
@@ -264,15 +268,14 @@ def _pattern(
         index += 1
     if charge is not None:
         charge(expansion_cost)
-    spend(work=_PATTERN_WORK * len(pattern), counted=not trusted)
+    work = _COMPILE_WORK + _PATTERN_WORK * len(pattern)
+    spend(work=work, counted=not trusted)
     try:
         compiled = regex.compile(pattern, regex.ASCII | regex.VERSION0)
     except regex.error:
         raise _Failure("INVALID_SCHEMA", pointer_text(place)) from None
     if shared is not None:
-        shared.patterns[key] = _Pattern(compiled, expansion_cost)
-        if len(shared.patterns) > shared.PATTERNS:
-            shared.patterns.popitem(last=False)
+        shared.keep(key, _Pattern(compiled, expansion_cost, work))
     return compiled
 
 
@@ -802,10 +805,11 @@ def _without_dialect(nodes: _Nodes) -> None:
 
 
 class _Pattern(NamedTuple):
-    """A compiled pattern, and what it may expand to."""
+    """A compiled pattern, what it may expand to, and the work of compiling it."""
 
     compiled: regex.Pattern[str]
     cost: int
+    work: int
 
 
 class _Shared:
@@ -814,13 +818,24 @@ class _Shared:
     # A compile has the bundle of its admission and its own, which the platform's schemas may join, and none of the
     # platform's contracts has one.
     BUNDLES = 8
-    PATTERNS = 1_024
+    # The work of compiling the patterns that a call keeps. A compiled pattern holds about 16 to 20 bytes for each unit
+    # of it, so they hold about 20 MB at most.
+    PATTERNS = 1_000_000
 
     def __init__(self) -> None:
         self.patterns: OrderedDict[tuple[str, int, int], _Pattern] = OrderedDict()
+        self.pattern_work = 0
         # The path at which each document, by its content, breaks the metaschema, or None.
         self.checked: dict[bytes, str | None] = {}
         self.bundles: OrderedDict[object, _Bundle] = OrderedDict()
+
+    def keep(self, key: tuple[str, int, int], pattern: _Pattern) -> None:
+        """Keep a compiled pattern, and let the oldest ones go while those kept cost more than ``PATTERNS``."""
+        self.patterns[key] = pattern
+        self.pattern_work += pattern.work
+        while self.pattern_work > self.PATTERNS:
+            _, oldest = self.patterns.popitem(last=False)
+            self.pattern_work -= oldest.work
 
     def bundle(self, documents: dict[str, JsonObject], limits: SchemaLimits, *, trusted: bool) -> _Bundle:
         # A kept bundle holds its documents, so no other object can have the identity of one of them.
@@ -1108,6 +1123,9 @@ class _Budget:
         # The engine takes a negative timeout as none.
         if allowed <= 0:
             raise self._out_of_time()
+        # Only the total counts it: what the search itself does is part of the work of this check already.
+        if self.checks is not None:
+            self.checks.charge(work=_SEARCH_WORK, counted=not self.trusted)
         # The engine's timeout only interrupts a search. It counts elapsed time on Windows, and elsewhere the CPU time
         # of every thread in the process, so on a busy machine it also stops searches that spent almost nothing. The
         # answer depends on the CPU time of this thread alone, and a try that was stopped early is never charged.

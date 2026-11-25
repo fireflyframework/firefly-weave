@@ -319,7 +319,11 @@ every machine, and the CPU time limits what they don't count. The work counts:
 - 10 each time that a schema is checked or bound to;
 - 40, and 8 for each node, of a schema that the compile hasn't checked yet, 1 for each
   node of another schema with the same content, and 1 for every 200 bytes of either;
-- 4 for each character of a pattern, the first time that it is compiled;
+- 60, and 4 for each character, each time that a pattern is compiled. One compile or
+  draft keeps the patterns that it compiled up to 1,000,000 of this work, so it compiles
+  most patterns once;
+- 4 for each search that the regex engine runs, beside the validation work that it is
+  part of;
 - the validation work that the checks do.
 
 Weave's own contracts don't count, but a schema that Weave provides to workflows, such

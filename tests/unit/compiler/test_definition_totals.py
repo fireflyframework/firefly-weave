@@ -131,7 +131,7 @@ class TestWhatASchemaCounts:
         assert work(admitted, inputs(long)) - work(admitted, inputs(short)) == more
         named = work(admitted, inputs(long, {**short, "title": "t"})) - work(admitted, inputs(long))
         same = work(admitted, inputs(long, {**long, "title": "t"})) - work(admitted, inputs(long))
-        assert named - same == 4 * 200 - 800 // 200
+        assert named - same == 60 + 4 * 200 - 800 // 200
         key: JsonObject = {"patternProperties": {"a" * 1_000: {}}, "properties": {"n": {}}}
         # It is compiled once for its check and its search, which counts its length as before.
         assert 5_000 < work(admitted, inputs(key)) - work(admitted, inputs({"properties": {"n": {}}})) < 5_200
@@ -144,6 +144,65 @@ class TestWhatASchemaCounts:
         assert one > 8 * 202
         # The schemas of the action and of its task, and the few steps of both checks.
         assert 9 * 20 < many - one < 9 * 40
+
+
+class TestWhatAPatternCounts:
+    """Compiling a pattern and running a search take time that the length of the pattern doesn't show."""
+
+    def test_its_compile_and_each_search_that_the_engine_runs_count_more(self):
+        with schemas.check_total(SchemaLimits()):
+            total = schemas._check_total.get()
+            assert total is not None
+            budget = schemas._Budget(SchemaLimits(), remember=True)
+            assert budget.search("a", "k") is False
+            # The search and what "a" may expand to count one each, its compile 60 and 4 a character, the engine 4.
+            assert total.work == 1 + 1 + 60 + 4 + 4
+            assert budget.search("a", "a") is True
+            assert total.work == 70 + 1 + 4
+            # A search that this check already made isn't run again.
+            assert budget.search("a", "k") is False
+            assert total.work == 75 + 1
+
+    def test_a_call_compiles_each_of_more_than_a_thousand_short_patterns_once(self):
+        limits = SchemaLimits()
+        patterns = [chr(0x4E00 + index) for index in range(1_100)]
+        with schemas.shared_checks(), schemas.check_total(limits):
+            total = schemas._check_total.get()
+            assert total is not None
+            for pattern in patterns:
+                schemas._pattern(pattern, limits, "")
+            assert total.work == 1_100 * 64
+            for pattern in patterns:
+                schemas._pattern(pattern, limits, "")
+            assert total.work == 1_100 * 64
+
+    def test_a_call_keeps_the_patterns_that_fit_what_compiling_them_costs(self, monkeypatch):
+        limits = SchemaLimits()
+        monkeypatch.setattr(schemas._Shared, "PATTERNS", 5 * 64)
+
+        def compiled(count: int) -> int:
+            """What compiling ``count`` short patterns twice in turn counts."""
+            with schemas.shared_checks(), schemas.check_total(limits):
+                total = schemas._check_total.get()
+                assert total is not None
+                for _ in range(2):
+                    for index in range(count):
+                        schemas._pattern(chr(0x4E00 + index), limits, "")
+                return total.work
+
+        assert compiled(5) == 5 * 64
+        # The oldest is let go each time, so each one is compiled again.
+        assert compiled(6) == 2 * 6 * 64
+
+    def test_many_short_patterns_over_many_bindings_reach_the_work(self, admitted):
+        def table(rules: int) -> JsonObject:
+            output: JsonObject = {"patternProperties": {chr(0x4E00 + index): True for index in range(1_000)}}
+            found = [{"output": {"literal": {"k": rule}}} for rule in range(rules)]
+            return {"kind": "DecisionTable", "spec": {"outputSchema": output, "hitPolicy": "first", "rules": found}}
+
+        # Each rule searches its name with every pattern; the time of the call doesn't decide.
+        admitted(table(4), max_compile_schema_work=200_000, max_compile_cpu_seconds=10**9)
+        refused(lambda: admitted(table(40), max_compile_schema_work=200_000, max_compile_cpu_seconds=10**9))
 
 
 def test_the_checks_of_bindings_count_together(admitted):
