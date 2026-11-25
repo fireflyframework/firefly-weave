@@ -27,6 +27,19 @@ def pointer_child(parent: str, key: str) -> str:
     return f"{parent}/{escaped}"
 
 
+# A JSON pointer: its text, or the place of the parent and the last segment. What visits many nodes keeps their places,
+# because the texts of all of them repeat the names above each one.
+type Place = tuple[Place, str] | str
+
+
+def pointer_text(place: Place) -> str:
+    segments: list[str] = []
+    while not isinstance(place, str):
+        place, segment = place
+        segments.append(pointer_child("", segment))
+    return place + "".join(reversed(segments))
+
+
 class SourceMap:
     def __init__(self, text: str, filename: str | None, *, yaml_line_breaks: bool = False) -> None:
         self.filename = filename

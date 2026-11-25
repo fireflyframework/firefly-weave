@@ -54,7 +54,7 @@ from firefly_weave.compiler.schema_profile import (
     SUPPORTED_KEYWORDS,
     SchemaLimits,
 )
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.schema_export import contract_models, export_schemas
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
@@ -203,14 +203,14 @@ def _measure(value: object, *, byte_limit: int, node_limit: int, depth_limit: in
 def _pattern(
     pattern: str,
     limits: SchemaLimits,
-    path: str,
+    place: Place,
     *,
     charge: Callable[[int], None] | None = None,
     trusted: bool = False,
 ) -> regex.Pattern[str]:
     """The compiled pattern. ``charge`` takes what it may expand to; compiling it is work of the total around it."""
     if len(pattern) > limits.max_pattern_length:
-        raise _Failure("RESOURCE_LIMIT", path)
+        raise _Failure("RESOURCE_LIMIT", pointer_text(place))
     shared = _shared.get()
     key = pattern, limits.max_pattern_length, limits.max_validation_work
     if shared is not None and key in shared.patterns:
@@ -228,10 +228,10 @@ def _pattern(
         if char == "\\":
             index += 1
             if index == len(pattern):
-                raise _Failure("INVALID_SCHEMA", path)
+                raise _Failure("INVALID_SCHEMA", pointer_text(place))
             escaped = pattern[index]
             if escaped.isalnum() and escaped not in "dDsSwWbBnrtfv":
-                raise _Failure("UNSUPPORTED_PATTERN", path)
+                raise _Failure("UNSUPPORTED_PATTERN", pointer_text(place))
         elif char == "[":
             in_class = True
         elif char == "]":
@@ -241,12 +241,12 @@ def _pattern(
         elif char == "{":
             quantifier = re.match(r"\{([0-9]+)(?:,([0-9]*))?\}", pattern[index:])
             if quantifier is None:
-                raise _Failure("UNSUPPORTED_PATTERN", path)
+                raise _Failure("UNSUPPORTED_PATTERN", pointer_text(place))
             if any(int(count) > limits.max_validation_work for count in quantifier.groups() if count):
-                raise _Failure("RESOURCE_LIMIT", path)
+                raise _Failure("RESOURCE_LIMIT", pointer_text(place))
             expansion_cost *= max(1, *(int(count) for count in quantifier.groups() if count))
             if expansion_cost > limits.max_validation_work:
-                raise _Failure("RESOURCE_LIMIT", path)
+                raise _Failure("RESOURCE_LIMIT", pointer_text(place))
             index += len(quantifier.group()) - 1
         elif (
             char == "}"
@@ -259,7 +259,7 @@ def _pattern(
                 and pattern[index - 1] in "*+?}"
             )
         ):
-            raise _Failure("UNSUPPORTED_PATTERN", path)
+            raise _Failure("UNSUPPORTED_PATTERN", pointer_text(place))
         index += 1
     if charge is not None:
         charge(expansion_cost)
@@ -267,7 +267,7 @@ def _pattern(
     try:
         compiled = regex.compile(pattern, regex.ASCII | regex.VERSION0)
     except regex.error:
-        raise _Failure("INVALID_SCHEMA", path) from None
+        raise _Failure("INVALID_SCHEMA", pointer_text(place)) from None
     if shared is not None:
         shared.patterns[key] = _Pattern(compiled, expansion_cost)
         if len(shared.patterns) > shared.PATTERNS:
@@ -292,17 +292,23 @@ def _search_size(pattern: str, value: str) -> int:
     return length * len(value)
 
 
-def _children(schema: dict[str, Any], path: str) -> Iterator[tuple[object, str]]:
+# A node by the object that holds it and its key there, or by the name of the document it is the root of.
+type _Identity = tuple[int, str | int] | tuple[None, str]
+
+
+def _children(schema: dict[str, Any], place: Place) -> Iterator[tuple[object, _Identity, Place]]:
+    """The schemas directly under a schema, each with its identity and its place."""
     for keyword, value in schema.items():
-        child_path = pointer_child(path, keyword)
         if keyword in SCHEMA_MAPS and isinstance(value, dict):
+            within = place, keyword
             for name, child in value.items():
-                yield child, pointer_child(child_path, name)
+                yield child, (id(value), name), (within, name)
         elif keyword in SCHEMA_ARRAYS and isinstance(value, list):
+            within = place, keyword
             for index, child in enumerate(value):
-                yield child, pointer_child(child_path, str(index))
+                yield child, (id(value), index), (within, str(index))
         elif keyword in SCHEMA_SINGLE:
-            yield value, child_path
+            yield value, (id(schema), keyword), (place, keyword)
 
 
 def _local_name(name: str) -> bool:
@@ -310,6 +316,12 @@ def _local_name(name: str) -> bool:
 
 
 def _resolve(ref: object, document: str, documents: Mapping[str, JsonObject]) -> tuple[str, str, object]:
+    """The document, the place and the schema that a reference leads to."""
+    name, fragment, target, _ = _located(ref, document, documents)
+    return name, fragment, target
+
+
+def _located(ref: object, document: str, documents: Mapping[str, JsonObject]) -> tuple[str, str, object, _Identity]:
     if not isinstance(ref, str) or ref.count("#") > 1:
         raise _Failure("INVALID_REF")
     name, _, fragment = ref.partition("#")
@@ -319,19 +331,20 @@ def _resolve(ref: object, document: str, documents: Mapping[str, JsonObject]) ->
     if target_document not in documents or (fragment and not fragment.startswith("/")):
         raise _Failure("INVALID_REF")
     target: object = documents[target_document]
+    identity: _Identity = None, target_document
     for part in fragment.split("/")[1:] if fragment else []:
         if re.search(r"~(?![01])", part) or "%" in part:
             raise _Failure("INVALID_REF")
         key = part.replace("~1", "/").replace("~0", "~")
         if isinstance(target, dict) and key in target:
-            target = target[key]
+            identity, target = (id(target), key), target[key]
         elif isinstance(target, list) and re.fullmatch(r"0|[1-9][0-9]*", key) and int(key) < len(target):
-            target = target[int(key)]
+            identity, target = (id(target), int(key)), target[int(key)]
         else:
             raise _Failure("INVALID_REF")
     if type(target) not in {dict, bool}:
         raise _Failure("INVALID_REF")
-    return target_document, fragment, target
+    return target_document, fragment, target, identity
 
 
 def _no_remote(uri: str) -> Resource[Any]:
@@ -347,8 +360,9 @@ def _ordered(value: JsonValue) -> JsonValue:
     return value
 
 
-type _Nodes = dict[tuple[str, str], dict[str, Any] | bool]
-type _Counts = dict[tuple[str, str], int]
+# The objects that hold the nodes live as long as these.
+type _Nodes = dict[_Identity, dict[str, Any] | bool]
+type _Counts = dict[_Identity, int]
 
 
 def _check_document(root: JsonObject, *, trusted: bool) -> None:
@@ -387,40 +401,40 @@ def _walk_document(
     *,
     trusted: bool,
 ) -> None:
-    stack: list[tuple[object, str]] = [(root, "")]
+    stack: list[tuple[object, _Identity, Place]] = [(root, (None, name), "")]
     while stack:
-        node, path = stack.pop()
+        node, identity, place = stack.pop()
         if type(node) is bool:
-            nodes[name, path] = node
+            nodes[identity] = node
             continue
         if not isinstance(node, dict):
-            raise _Failure("INVALID_SCHEMA", path)
-        nodes[name, path] = node
+            raise _Failure("INVALID_SCHEMA", pointer_text(place))
+        nodes[identity] = node
         for keyword, value in node.items():
-            key_path = pointer_child(path, keyword)
+            at = place, keyword
             if keyword not in SUPPORTED_KEYWORDS and not (trusted and keyword == "discriminator"):
-                raise _Failure("UNSUPPORTED_KEYWORD", key_path)
+                raise _Failure("UNSUPPORTED_KEYWORD", pointer_text(at))
             if keyword == "$schema" and value != DIALECT:
-                raise _Failure("UNSUPPORTED_DIALECT", key_path)
+                raise _Failure("UNSUPPORTED_DIALECT", pointer_text(at))
             if keyword == "$id" and (
-                path or not isinstance(value, str) or not _local_name(value) or (name and value != name)
+                place or not isinstance(value, str) or not _local_name(value) or (name and value != name)
             ):
-                raise _Failure("INVALID_REF", key_path)
+                raise _Failure("INVALID_REF", pointer_text(at))
             if keyword == "format" and (not isinstance(value, str) or value not in SUPPORTED_FORMATS):
-                raise _Failure("UNSUPPORTED_FORMAT", key_path)
+                raise _Failure("UNSUPPORTED_FORMAT", pointer_text(at))
             if keyword == "$ref":
                 try:
                     _resolve(value, name, documents)
                 except _Failure:
-                    raise _Failure("INVALID_REF", key_path) from None
+                    raise _Failure("INVALID_REF", pointer_text(at)) from None
             if keyword == "x-secret" and type(value) is not bool:
-                raise _Failure("INVALID_SCHEMA", key_path)
+                raise _Failure("INVALID_SCHEMA", pointer_text(at))
             if keyword == "pattern" and isinstance(value, str):
-                _pattern(value, limits, key_path, charge=charge, trusted=trusted)
+                _pattern(value, limits, at, charge=charge, trusted=trusted)
             if keyword == "patternProperties" and isinstance(value, dict):
                 for pattern in value:
-                    _pattern(pattern, limits, key_path, charge=charge, trusted=trusted)
-        stack.extend(reversed(list(_children(node, path))))
+                    _pattern(pattern, limits, at, charge=charge, trusted=trusted)
+        stack.extend(reversed(list(_children(node, place))))
     _check_document(root, trusted=trusted)
 
 
@@ -445,36 +459,35 @@ class _Expansion:
     ) -> None:
         self.documents, self.nodes, self.limits, self.trusted = documents, nodes, limits, trusted
         self.after = after
-        self.active: set[tuple[str, str]] = set()
+        self.active: set[_Identity] = set()
         self.weights: _Counts = {}
         self.heights: _Counts = {}
         self.total: int = 0 if after is None else after.total
 
-    def height(self, identity: tuple[str, str]) -> int:
+    def height(self, identity: _Identity) -> int:
         if identity in self.heights or self.after is None:
             return self.heights.get(identity, 0)
         return self.after.heights.get(identity, 0)
 
-    def known(self, identity: tuple[str, str]) -> bool:
+    def known(self, identity: _Identity) -> bool:
         return identity in self.nodes or (self.after is not None and identity in self.after.nodes)
 
     def add(self, names: Iterable[str]) -> None:
         for name in names:
-            self.total += self.visit(name, "", self.documents[name], 0)
+            self.total += self.visit(name, "", (None, name), self.documents[name], 0)
             if self.total > self.limits.max_expansion_nodes:
                 raise _Failure("RESOURCE_LIMIT")
 
-    def visit(self, name: str, path: str, node: object, depth: int) -> int:
-        identity = name, path
+    def visit(self, name: str, place: Place, identity: _Identity, node: object, depth: int) -> int:
         if identity in self.active:
             if self.trusted:
                 return 0
-            raise _Failure("RECURSIVE_REF", path)
+            raise _Failure("RECURSIVE_REF", pointer_text(place))
         if depth > self.limits.max_ref_depth:
-            raise _Failure("RESOURCE_LIMIT", path)
+            raise _Failure("RESOURCE_LIMIT", pointer_text(place))
         if identity in self.weights:
             if depth + self.heights[identity] > self.limits.max_ref_depth:
-                raise _Failure("RESOURCE_LIMIT", path)
+                raise _Failure("RESOURCE_LIMIT", pointer_text(place))
             return self.weights[identity]
         if self.after is not None and identity in self.after.weights:
             if depth + self.after.heights[identity] > self.limits.max_ref_depth:
@@ -484,23 +497,23 @@ class _Expansion:
         count = 1
         height = 0
         if isinstance(node, dict):
-            for child, child_path in _children(node, path):
-                count += self.visit(name, child_path, child, depth + 1)
-                height = max(height, 1 + self.height((name, child_path)))
+            for child, child_identity, child_place in _children(node, place):
+                count += self.visit(name, child_place, child_identity, child, depth + 1)
+                height = max(height, 1 + self.height(child_identity))
                 if count > self.limits.max_expansion_nodes:
-                    raise _Failure("RESOURCE_LIMIT", path)
+                    raise _Failure("RESOURCE_LIMIT", pointer_text(place))
             if "$ref" in node:
                 try:
-                    target_name, target_path, target = _resolve(node["$ref"], name, self.documents)
+                    target_name, target_place, target, target_identity = _located(node["$ref"], name, self.documents)
                 except _Failure:
-                    raise _Failure("INVALID_REF", pointer_child(path, "$ref")) from None
-                if not self.known((target_name, target_path)):
-                    raise _Failure("INVALID_REF", pointer_child(path, "$ref"))
-                count += self.visit(target_name, target_path, target, depth + 1)
-                height = max(height, 1 + self.height((target_name, target_path)))
+                    raise _Failure("INVALID_REF", pointer_text((place, "$ref"))) from None
+                if not self.known(target_identity):
+                    raise _Failure("INVALID_REF", pointer_text((place, "$ref")))
+                count += self.visit(target_name, target_place, target_identity, target, depth + 1)
+                height = max(height, 1 + self.height(target_identity))
         self.active.remove(identity)
         if count > self.limits.max_expansion_nodes:
-            raise _Failure("RESOURCE_LIMIT", path)
+            raise _Failure("RESOURCE_LIMIT", pointer_text(place))
         self.weights[identity] = count
         self.heights[identity] = height
         return count

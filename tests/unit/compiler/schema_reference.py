@@ -29,10 +29,17 @@ from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
 from firefly_weave.compiler.admission import contains_literal
-from firefly_weave.compiler.schema_profile import DIALECT, SUPPORTED_FORMATS, SUPPORTED_KEYWORDS, SchemaLimits
+from firefly_weave.compiler.schema_profile import (
+    DIALECT,
+    SCHEMA_ARRAYS,
+    SCHEMA_MAPS,
+    SCHEMA_SINGLE,
+    SUPPORTED_FORMATS,
+    SUPPORTED_KEYWORDS,
+    SchemaLimits,
+)
 from firefly_weave.compiler.schemas import (
     _Budget,
-    _children,
     _Failure,
     _local_name,
     _measure,
@@ -44,6 +51,19 @@ from firefly_weave.compiler.schemas import (
 from firefly_weave.compiler.source_map import pointer_child
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
+
+
+def _children(schema: dict[str, Any], path: str) -> Iterator[tuple[object, str]]:
+    for keyword, value in schema.items():
+        child_path = pointer_child(path, keyword)
+        if keyword in SCHEMA_MAPS and isinstance(value, dict):
+            for name, child in value.items():
+                yield child, pointer_child(child_path, name)
+        elif keyword in SCHEMA_ARRAYS and isinstance(value, list):
+            for index, child in enumerate(value):
+                yield child, pointer_child(child_path, str(index))
+        elif keyword in SCHEMA_SINGLE:
+            yield value, child_path
 
 
 def prepare(

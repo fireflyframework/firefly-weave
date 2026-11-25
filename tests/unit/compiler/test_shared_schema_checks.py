@@ -17,8 +17,10 @@
 """What one admission or compile shares between its schemas changes no answer, and each document is checked once."""
 
 import copy
+import gc
 import json
 import runpy
+import tracemalloc
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -38,7 +40,7 @@ from firefly_weave.compiler import admission, schemas
 from firefly_weave.compiler.admission import admit_authoring
 from firefly_weave.compiler.api import compile_source, import_artifact, validate_authoring, validate_source
 from firefly_weave.compiler.catalog import CatalogSnapshot
-from firefly_weave.compiler.platform_catalog import platform_event_view
+from firefly_weave.compiler.platform_catalog import platform_event_view, platform_references
 from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.compiler.typecheck import check_compatibility
 from firefly_weave.contracts.definitions import load_definition
@@ -392,6 +394,53 @@ class TestEachSchemaIsPreparedOnce:
             assert schemas.validate_schema({"title": "0"}, bundle) == ()
         assert prepared[text_of({"title": "0"})] == 2
         assert prepared[text_of({"title": "49"})] == 1
+
+
+class TestTheMemoryOfAWalk:
+    """Where a node is costs the same however long the names above it are."""
+
+    NAME = "n" * 20_000
+
+    def wide(self, leaf: JsonObject) -> JsonObject:
+        return {"properties": {self.NAME: {"properties": {f"p{i}": copy.copy(leaf) for i in range(500)}}}}
+
+    def peak(self, call: Callable[[], object]) -> int:
+        """The most memory that a call has at a time, in bytes."""
+        call()
+        gc.collect()
+        tracemalloc.start()
+        try:
+            call()
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    @pytest.mark.parametrize("leaf", [{}, {"items": {"allOf": [{}]}}, {"$ref": "#/$defs/d"}])
+    def test_a_schema(self, leaf):
+        schema: JsonObject = {**self.wide(leaf), "$defs": {"d": {}}}
+        assert schemas.validate_schema(schema, {}) == ()
+        assert self.peak(lambda: schemas.validate_schema(schema, {})) < 3_000_000
+
+    def test_a_schema_that_is_reached_by_a_reference(self):
+        bundle: dict[str, JsonObject] = {"a": self.wide({"items": {}})}
+        schema: JsonObject = {"$ref": f"a#/properties/{self.NAME}"}
+        assert schemas.validate_schema(schema, bundle) == ()
+        assert self.peak(lambda: schemas.validate_schema(schema, bundle)) < 4_000_000
+
+    def test_a_payload(self):
+        schema = self.wide({"type": "integer"})
+        assert self.peak(lambda: schemas.validate_payload(schema, {}, {})) < 3_000_000
+
+    def test_the_references_to_the_platform(self):
+        schema = self.wide({"items": {"$ref": f"{PLATFORM}#/properties/data"}})
+        assert platform_references(schema) == {PLATFORM: f"/properties/{self.NAME}/properties/p0/items/$ref"}
+        assert self.peak(lambda: platform_references(schema)) < 1_000_000
+
+    def test_a_place_is_named_in_full(self):
+        bad = self.wide({})
+        bad["properties"][self.NAME]["properties"]["~a/b"] = {"items": {"madeUp": 1}}
+        (found,) = schemas.validate_schema(bad, {})
+        assert found.path == f"/properties/{self.NAME}/properties/~0a~1b/items/madeUp"
 
 
 # Names, patterns and values that few enough schemas share for their checks to meet.
