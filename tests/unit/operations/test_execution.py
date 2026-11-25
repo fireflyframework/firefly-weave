@@ -403,3 +403,271 @@ async def test_a_slot_freed_on_a_pure_execution_thread_passes_over_a_request_tha
     finally:
         release.set()
         await ended(tasks, holders)
+
+
+class Held:
+    """A pure call that stays running until it is released."""
+
+    def __init__(self):
+        self.entered, self.release = threading.Event(), threading.Event()
+
+    def __call__(self):
+        self.entered.set()
+        return self.release.wait(10)
+
+    async def started(self):
+        assert await asyncio.to_thread(self.entered.wait, 5)
+
+
+async def eventually(admission):
+    """A released thread gives its slot back just after its call returned."""
+    async with asyncio.timeout(5):
+        while True:
+            try:
+                return await admission()
+            except CatalogError:
+                await asyncio.sleep(0.01)
+
+
+async def test_an_item_cut_by_its_bound_knows_it():
+    """Neither a shutdown nor any other timeout is the item's own bound."""
+    from firefly_weave.operations.execution import bounded, was_cut
+
+    seen = {}
+
+    async def item(name):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            seen[name] = was_cut()
+            raise
+
+    async def shut_down():
+        async with bounded(30):
+            await item("a shutdown")
+
+    with pytest.raises(TimeoutError):
+        async with bounded(0.01):
+            await item("its bound")
+    task = asyncio.create_task(shut_down())
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.01), bounded(30):
+            await item("another timeout")
+    async with bounded(30):
+        with pytest.raises(TimeoutError):
+            async with bounded(0.01):
+                await item("the nearest bound")
+        # The bound that ran out has ended, and the one around it hasn't run out.
+        assert not was_cut()
+    assert seen == {"its bound": True, "a shutdown": False, "another timeout": False, "the nearest bound": True}
+    assert not was_cut()
+
+
+async def test_a_watched_pure_call_says_whether_it_began():
+    """Work stopped while it waits for a slot has begun nothing and says that it waited; a refused call doesn't."""
+    from firefly_weave.operations.execution import ReservedSlots, watch_pure
+
+    reservation, held, watched, inside = ReservedSlots(1), Held(), [], []
+
+    def state(pure):
+        return pure.begun, pure.waiting
+
+    async def holder():
+        async with reservation.execution():
+            await execute_pure(held)
+
+    async def item():
+        with watch_pure() as pure:
+            watched.append(pure)
+            assert state(pure) == (False, False)
+            async with reservation.execution(wait=30):
+                with watch_pure() as nested:
+                    await execute_pure(lambda: inside.append((state(pure), state(nested))))
+            assert state(pure) == state(nested) == (True, False)
+
+    tasks = [asyncio.create_task(holder())]
+    try:
+        async with asyncio.timeout(10):
+            await held.started()
+            for _ in range(2):
+                tasks.append(asyncio.create_task(item()))
+                await waiting(tasks[-1])
+            assert [state(pure) for pure in watched] == [(False, True), (False, True)]
+            with watch_pure() as refused, pytest.raises(CatalogError, match="capacity"):
+                async with reservation.execution(wait=0.01):
+                    await execute_pure(lambda: "never")
+            assert state(refused) == (False, False)
+            tasks[1].cancel()
+            await asyncio.gather(tasks[1], return_exceptions=True)
+            held.release.set()
+            await tasks[2]
+    finally:
+        held.release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert inside == [((True, False), (True, False))]
+    assert [state(pure) for pure in watched] == [(False, True), (True, False)]
+
+
+async def test_an_owner_at_its_limit_is_refused_and_another_owner_is_admitted():
+    """A call that outlived its caller still counts for its owner, and only for it."""
+    from firefly_weave.operations.execution import ReservedSlots
+
+    reservation, held = ReservedSlots(3, per_owner=1), Held()
+
+    async def call(owner, work=lambda: "admitted", **options):
+        async with reservation.execution(owner, **options):
+            return await execute_pure(work)
+
+    task = asyncio.create_task(call("one", held))
+    try:
+        await held.started()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        async with asyncio.timeout(5):
+            # Two slots are free, and no time to wait changes whose limit it is.
+            for hold in (False, True):
+                with pytest.raises(CatalogError, match="capacity") as refused:
+                    await call("one", wait=30, hold=hold)
+                assert (refused.value.status, refused.value.code) == (429, "WV-OPERATION-CAPACITY")
+            assert await call("another") == await call("another") == "admitted"
+            assert await call(None) == "admitted"
+    finally:
+        held.release.set()
+        await asyncio.gather(task, return_exceptions=True)
+    assert await eventually(lambda: call("one")) == "admitted"
+    assert await call("one") == "admitted"
+
+
+async def test_a_full_reservation_is_waited_for_in_order():
+    """A waiter that leaves, or whose wait runs out, keeps neither a slot nor its owner's place."""
+    from firefly_weave.operations.execution import ReservedSlots
+
+    reservation, held, order = ReservedSlots(1, per_owner=1), Held(), []
+
+    async def call(owner, wait, work=None):
+        async with reservation.execution(owner, wait=wait):
+            return await execute_pure(work or (lambda: order.append(owner)))
+
+    tasks = [asyncio.create_task(call("holder", 0.0, held))]
+    try:
+        async with asyncio.timeout(10):
+            await held.started()
+            for owner in ("left", "first", "second"):
+                tasks.append(asyncio.create_task(call(owner, 30)))
+                await waiting(tasks[-1])
+            tasks[1].cancel()
+            await asyncio.gather(tasks[1], return_exceptions=True)
+            with pytest.raises(CatalogError, match="capacity"):
+                await call("late", 0.01)
+            with pytest.raises(CatalogError, match="capacity"):
+                await call("in no hurry", 0.0)
+            # Both may wait again: neither has a place left over.
+            for owner in ("left", "late"):
+                tasks.append(asyncio.create_task(call(owner, 30)))
+                await waiting(tasks[-1])
+            held.release.set()
+            await asyncio.gather(*(task for task in tasks if task is not tasks[1]))
+    finally:
+        held.release.set()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    assert order == ["first", "second", "left", "late"]
+    for owner in ("holder", "left", "late"):
+        await eventually(lambda owner=owner: call(owner, 0.0))
+    assert reservation.slots._value == 1
+
+
+async def test_a_held_place_is_taken_on_entry_and_given_back_after_its_last_thread():
+    from firefly_weave.operations.execution import ReservedSlots, request_execution
+
+    reservation, held = ReservedSlots(2, per_owner=1), Held()
+
+    async def hold(owner, work=lambda: "held"):
+        async with reservation.execution(owner, hold=True):
+            return await execute_pure(work)
+
+    async with request_execution(control=True), reservation.execution("one", hold=True):
+        # Nothing has been computed, and both the owner's place and the slot are already taken.
+        with pytest.raises(CatalogError, match="capacity"):
+            await hold("one")
+        async with reservation.execution("another", hold=True):
+            with pytest.raises(CatalogError, match="capacity"):
+                await hold("a third")
+            assert await execute_pure(lambda: "another") == "another"
+        assert await hold("a third") == "held"
+        assert await execute_pure(lambda: "once") == "once"
+        assert await execute_pure(lambda: "again") == "again"
+    assert await hold("one") == "held"
+    task = asyncio.create_task(hold("one", held))
+    try:
+        await held.started()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        with pytest.raises(CatalogError, match="capacity"):
+            await hold("one")
+        assert await hold("another") == "held"
+    finally:
+        held.release.set()
+        await asyncio.gather(task, return_exceptions=True)
+    assert await eventually(lambda: hold("one")) == "held"
+    assert reservation.slots._value == 2
+
+
+@pytest.mark.parametrize("ending", ["its caller is cancelled", "its event loop ends"])
+def test_a_cancelled_call_ends_and_returns_its_slot(ending):
+    """The thread learns that its result has nobody left to go to, however the wait ended."""
+    from firefly_weave.compiler.work import ExecutionAbandoned, abandoned, stop_if_abandoned
+    from firefly_weave.operations.execution import ReservedSlots
+
+    reservation, entered, finished, ends = ReservedSlots(1), threading.Event(), threading.Event(), []
+
+    def computes():
+        stop_if_abandoned()
+        entered.set()
+        try:
+            # It gives up by itself so that the test can't leave a thread behind.
+            while not finished.wait(0.001):
+                stop_if_abandoned()
+        except ExecutionAbandoned:
+            ends.append("abandoned")
+            raise
+
+    async def call():
+        async with reservation.execution():
+            await execute_pure(computes)
+
+    async def left():
+        task = asyncio.create_task(call())
+        assert await asyncio.to_thread(entered.wait, 5)
+        if ending == "its caller is cancelled":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    try:
+        asyncio.run(left())
+        assert reservation.slots.acquire(timeout=5)
+        assert ends == ["abandoned"]
+        # The flag is the thread's own: nothing around the call may ask it.
+        assert abandoned.get() is None
+    finally:
+        finished.set()
+
+
+async def test_a_call_somebody_waits_for_is_not_abandoned():
+    """Neither another call that was left, nor one that ended, ends the next one."""
+    from firefly_weave.compiler.work import abandoned
+
+    held = Held()
+    task = asyncio.create_task(execute_pure(held))
+    try:
+        await held.started()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        for _ in range(2):
+            asked = await execute_pure(lambda: abandoned.get()(), control=True)
+            assert asked is False
+    finally:
+        held.release.set()
