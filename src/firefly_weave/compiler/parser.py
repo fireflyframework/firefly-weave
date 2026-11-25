@@ -22,6 +22,8 @@ import hashlib
 import json
 import math
 import re
+from array import array
+from collections.abc import ItemsView, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NoReturn, cast
 
@@ -37,7 +39,7 @@ from yaml.events import (
     SequenceStartEvent,
 )
 
-from firefly_weave.compiler.source_map import SourceMap, pointer_child
+from firefly_weave.compiler.source_map import Place, SourceMap, pointer_child, pointer_text
 from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
@@ -48,12 +50,99 @@ _TAG_PREFIX = "tag:yaml.org,2002:"
 _ALLOWED_TAGS = {_TAG_PREFIX + name for name in ("str", "null", "bool", "int", "float", "map", "seq")}
 
 
+# From where to where something is in the text, in characters.
+type _Span = tuple[int, int]
+
+
+@dataclass
+class _Branch:
+    """A node of a text, and those directly in it by their escaped segments."""
+
+    number: int
+    children: dict[str, _Branch] = field(default_factory=dict)
+
+
+class Locations(Mapping[str, SourceRange]):
+    """Where each node of a text is, by its pointer.
+
+    The text of a pointer is only made for who asks for it: those of all nodes repeat the names above each one.
+    """
+
+    def __init__(self, source_map: SourceMap | None, places: list[Place]) -> None:
+        self._source_map, self._places = source_map, places
+        self._starts, self._ends = array("Q"), array("Q")
+        self._root: _Branch | None = None
+
+    def add(self, span: _Span) -> int:
+        """The number of the last place, which ends where ``end`` says once it was read."""
+        self._starts.append(span[0])
+        self._ends.append(span[1])
+        return len(self._starts) - 1
+
+    def end(self, number: int, end: int) -> None:
+        self._ends[number] = end
+
+    @property
+    def root(self) -> _Span | None:
+        return (self._starts[0], self._ends[0]) if self._starts else None
+
+    def _range(self, number: int) -> SourceRange:
+        assert self._source_map is not None
+        return self._source_map.span(self._starts[number], self._ends[number])
+
+    def _tree(self) -> _Branch | None:
+        if self._root is None:
+            branches: dict[int, _Branch] = {}
+            # A node is read before those in it, and these hold its place.
+            for number, place in enumerate(self._places[: len(self)]):
+                branches[id(place)] = branch = _Branch(number)
+                if isinstance(place, str):
+                    self._root = branch
+                else:
+                    parent, segment = place
+                    branches[id(parent)].children[pointer_child("", segment)[1:]] = branch
+        return self._root
+
+    def __getitem__(self, pointer: str) -> SourceRange:
+        branch = self._tree()
+        before, *segments = pointer.split("/")
+        for segment in segments:
+            branch = branch.children.get(segment) if branch is not None else None
+        if branch is None or before:
+            raise KeyError(pointer)
+        return self._range(branch.number)
+
+    def __iter__(self) -> Iterator[str]:
+        return map(pointer_text, self._places[: len(self)])
+
+    def __len__(self) -> int:
+        return len(self._starts)
+
+    def items(self) -> ItemsView[str, SourceRange]:
+        return _Items(self)
+
+
+class _Items(ItemsView[str, SourceRange]):
+    """Every pointer and range, one at a time and without looking each one up."""
+
+    def __init__(self, locations: Locations) -> None:
+        super().__init__(locations)
+        self._locations = locations
+
+    def __iter__(self) -> Iterator[tuple[str, SourceRange]]:
+        return ((pointer, self._locations._range(number)) for number, pointer in enumerate(self._locations))
+
+
 @dataclass(frozen=True)
 class ParsedSource:
     value: JsonObject
-    locations: dict[str, SourceRange]
+    locations: Locations
     source_hash: str
-    pointers: frozenset[str]
+    places: list[Place] = field(repr=False)
+
+    @property
+    def pointers(self) -> frozenset[str]:
+        return frozenset(map(pointer_text, self.places))
 
 
 class ParseFailure(ValueError):
@@ -71,8 +160,8 @@ class _Context:
     def __init__(self, limits: Limits, source_map: SourceMap | None = None) -> None:
         self.limits = limits
         self.source_map = source_map
-        self.locations: dict[str, SourceRange] = {}
-        self.pointers: set[str] = set()
+        self.places: list[Place] = []
+        self.locations = Locations(source_map, self.places)
         self.diagnostics: list[Diagnostic] = []
         self.nodes = 0
         self.omitted_count = 0
@@ -81,9 +170,9 @@ class _Context:
         self,
         code: str,
         message: str,
-        path: str = "",
-        source: SourceRange | None = None,
-        related: list[RelatedLocation] | None = None,
+        place: Place = "",
+        span: _Span | None = None,
+        first: _Span | None = None,
     ) -> None:
         if len(self.diagnostics) >= self.limits.max_diagnostics:
             self.omitted_count += 1
@@ -94,27 +183,34 @@ class _Context:
                 severity="error",
                 stage="parse",
                 message=message,
-                path=path,
-                source=source,
-                related=related or [],
+                path=pointer_text(place),
+                source=self.range(span),
+                related=[]
+                if first is None
+                else [
+                    RelatedLocation(path=pointer_text(place), source=self.range(first), message="First key occurrence.")
+                ],
             )
         )
 
-    def fail(self, code: str, message: str, path: str = "", source: SourceRange | None = None) -> NoReturn:
-        self.issue(code, message, path, source)
+    def range(self, span: _Span | None) -> SourceRange | None:
+        return None if span is None or self.source_map is None else self.source_map.span(*span)
+
+    def fail(self, code: str, message: str, place: Place = "", span: _Span | None = None) -> NoReturn:
+        self.issue(code, message, place, span)
         raise ParseFailure(tuple(self.diagnostics), omitted_count=self.omitted_count)
 
-    def visit(self, path: str, depth: int, source: SourceRange | None = None) -> None:
+    def visit(self, place: Place, depth: int, span: _Span | None = None) -> int:
+        """Enter a node; the number of a text's one in its locations."""
         self.nodes += 1
         if self.nodes > self.limits.max_document_nodes:
-            self.fail("NODE_LIMIT", "Source node budget exceeded.", path, source)
+            self.fail("NODE_LIMIT", "Source node budget exceeded.", place, span)
         if depth > self.limits.max_depth:
-            self.fail("DEPTH_LIMIT", "Source nesting budget exceeded.", path, source)
-        self.pointers.add(path)
-        if source is not None:
-            self.locations[path] = source
+            self.fail("DEPTH_LIMIT", "Source nesting budget exceeded.", place, span)
+        self.places.append(place)
+        return -1 if span is None else self.locations.add(span)
 
-    def scalar(self, value: object, path: str, source: SourceRange | None = None) -> JsonValue:
+    def scalar(self, value: object, place: Place, span: _Span | None = None) -> JsonValue:
         valid = value is None or type(value) is bool
         if type(value) is str:
             valid = not any(0xD800 <= ord(char) <= 0xDFFF for char in value)
@@ -123,34 +219,27 @@ class _Context:
         elif type(value) is float:
             valid = math.isfinite(value)
         if not valid:
-            self.fail("VALUE", "Value is outside the interoperable JSON domain.", path, source)
+            self.fail("VALUE", "Value is outside the interoperable JSON domain.", place, span)
         return cast(JsonValue, value)
 
-    def duplicate(self, path: str, source: SourceRange, first: SourceRange) -> None:
-        self.issue(
-            "DUPLICATE_KEY",
-            "Duplicate object key.",
-            path,
-            source,
-            [RelatedLocation(path=path, source=first, message="First key occurrence.")],
-        )
+    def duplicate(self, place: Place, span: _Span, first: _Span) -> None:
+        self.issue("DUPLICATE_KEY", "Duplicate object key.", place, span, first)
 
 
 class _JsonParser:
-    def __init__(self, text: str, context: _Context, source_map: SourceMap) -> None:
+    def __init__(self, text: str, context: _Context) -> None:
         self.text = text
         self.context = context
-        self.source_map = source_map
         self.index = 0
 
     def whitespace(self) -> None:
         while self.index < len(self.text) and self.text[self.index] in " \t\r\n":
             self.index += 1
 
-    def syntax(self, path: str) -> NoReturn:
-        self.context.fail("SYNTAX", "Invalid JSON syntax.", path, self.source_map.span(self.index, self.index))
+    def syntax(self, place: Place) -> NoReturn:
+        self.context.fail("SYNTAX", "Invalid JSON syntax.", place, (self.index, self.index))
 
-    def string(self, path: str) -> str:
+    def string(self, place: Place) -> str:
         start = self.index
         self.index += 1
         while self.index < len(self.text):
@@ -160,26 +249,26 @@ class _JsonParser:
                 try:
                     value = json.loads(self.text[start : self.index])
                 except ValueError:
-                    self.syntax(path)
-                return cast(str, self.context.scalar(value, path, self.source_map.span(start, self.index)))
+                    self.syntax(place)
+                return cast(str, self.context.scalar(value, place, (start, self.index)))
             if char == "\\":
                 self.index += 1
             elif ord(char) < 32:
-                self.syntax(path)
-        self.syntax(path)
+                self.syntax(place)
+        self.syntax(place)
 
-    def value(self, path: str, depth: int) -> JsonValue:
+    def value(self, place: Place, depth: int) -> JsonValue:
         self.whitespace()
         start = self.index
         if start >= len(self.text):
-            self.syntax(path)
+            self.syntax(place)
         char = self.text[start]
         container = char in "{["
-        self.context.visit(path, depth + int(container), self.source_map.span(start, start))
+        number = self.context.visit(place, depth + int(container), (start, start))
         result: JsonValue
         if char == "{":
             result = {}
-            keys: dict[str, SourceRange] = {}
+            keys: dict[str, _Span] = {}
             self.index += 1
             self.whitespace()
             if self.index < len(self.text) and self.text[self.index] == "}":
@@ -189,10 +278,10 @@ class _JsonParser:
                     self.whitespace()
                     key_start = self.index
                     if self.index >= len(self.text) or self.text[self.index] != '"':
-                        self.syntax(path)
-                    key = self.string(path)
-                    child = pointer_child(path, key)
-                    key_span = self.source_map.span(key_start, self.index)
+                        self.syntax(place)
+                    key = self.string(place)
+                    child: Place = place, key
+                    key_span = key_start, self.index
                     if key in keys:
                         self.context.duplicate(child, key_span, keys[key])
                     else:
@@ -204,13 +293,13 @@ class _JsonParser:
                     result[key] = self.value(child, depth + 1)
                     self.whitespace()
                     if self.index >= len(self.text):
-                        self.syntax(path)
+                        self.syntax(place)
                     delimiter = self.text[self.index]
                     self.index += 1
                     if delimiter == "}":
                         break
                     if delimiter != ",":
-                        self.syntax(path)
+                        self.syntax(place)
         elif char == "[":
             result = []
             self.index += 1
@@ -219,18 +308,18 @@ class _JsonParser:
                 self.index += 1
             else:
                 while True:
-                    result.append(self.value(pointer_child(path, str(len(result))), depth + 1))
+                    result.append(self.value((place, str(len(result))), depth + 1))
                     self.whitespace()
                     if self.index >= len(self.text):
-                        self.syntax(path)
+                        self.syntax(place)
                     delimiter = self.text[self.index]
                     self.index += 1
                     if delimiter == "]":
                         break
                     if delimiter != ",":
-                        self.syntax(path)
+                        self.syntax(place)
         elif char == '"':
-            result = self.string(path)
+            result = self.string(place)
         else:
             token = next((token for token in ("null", "true", "false") if self.text.startswith(token, start)), None)
             if token is not None:
@@ -239,15 +328,15 @@ class _JsonParser:
             else:
                 match = _NUMBER.match(self.text, start)
                 if match is None:
-                    self.syntax(path)
+                    self.syntax(place)
                 self.index = match.end()
-                number = match.group()
+                digits = match.group()
                 try:
-                    result = float(number) if any(char in number for char in ".eE") else int(number)
+                    result = float(digits) if any(char in digits for char in ".eE") else int(digits)
                 except ValueError:
-                    self.context.fail("VALUE", "Invalid JSON number.", path, self.source_map.span(start, self.index))
-                result = self.context.scalar(result, path, self.source_map.span(start, self.index))
-        self.context.locations[path] = self.source_map.span(start, self.index)
+                    self.context.fail("VALUE", "Invalid JSON number.", place, (start, self.index))
+                result = self.context.scalar(result, place, (start, self.index))
+        self.context.locations.end(number, self.index)
         return result
 
     def parse(self) -> JsonValue:
@@ -261,21 +350,21 @@ class _JsonParser:
 @dataclass
 class _YamlFrame:
     value: dict[str, JsonValue] | list[JsonValue]
-    path: str
-    start: int
+    place: Place
+    number: int
     key: str | None = None
-    keys: dict[str, SourceRange] = field(default_factory=dict)
+    keys: dict[str, _Span] = field(default_factory=dict)
 
 
-def _yaml_scalar(event: ScalarEvent, context: _Context, path: str, span: SourceRange) -> JsonValue:
+def _yaml_scalar(event: ScalarEvent, context: _Context, place: Place, span: _Span) -> JsonValue:
     value = event.value
     tag = event.tag
     if tag in {_TAG_PREFIX + "map", _TAG_PREFIX + "seq"}:
-        context.fail("TAG", "Invalid scalar tag.", path, span)
+        context.fail("TAG", "Invalid scalar tag.", place, span)
     if tag == _TAG_PREFIX + "str" or (tag is None and event.style is not None):
-        return context.scalar(value, path, span)
+        return context.scalar(value, place, span)
     if value.lower() in {".nan", ".inf", "+.inf", "-.inf"}:
-        context.fail("VALUE", "Nonfinite numbers are not permitted.", path, span)
+        context.fail("VALUE", "Nonfinite numbers are not permitted.", place, span)
     result: JsonValue = value
     if value == "null" or (value == "" and tag in {None, _TAG_PREFIX + "null"}):
         result = None
@@ -285,7 +374,7 @@ def _yaml_scalar(event: ScalarEvent, context: _Context, path: str, span: SourceR
         try:
             result = float(value) if any(char in value for char in ".eE") else int(value)
         except ValueError:
-            context.fail("VALUE", "Invalid JSON number.", path, span)
+            context.fail("VALUE", "Invalid JSON number.", place, span)
     expected = {
         _TAG_PREFIX + "null": type(None),
         _TAG_PREFIX + "bool": bool,
@@ -293,71 +382,68 @@ def _yaml_scalar(event: ScalarEvent, context: _Context, path: str, span: SourceR
         _TAG_PREFIX + "float": float,
     }
     if tag in expected and type(result) is not expected[tag]:
-        context.fail("VALUE", "Explicit scalar tag is incompatible with its JSON value.", path, span)
-    return context.scalar(result, path, span)
+        context.fail("VALUE", "Explicit scalar tag is incompatible with its JSON value.", place, span)
+    return context.scalar(result, place, span)
 
 
-def _parse_yaml(text: str, context: _Context, source_map: SourceMap) -> JsonValue:
+def _parse_yaml(text: str, context: _Context) -> JsonValue:
     stack: list[_YamlFrame] = []
     root: JsonValue = None
     documents = 0
     try:
         for event in yaml.parse(text):
             assert event.start_mark is not None and event.end_mark is not None
-            span = source_map.span(event.start_mark.index, event.end_mark.index)
+            span = event.start_mark.index, event.end_mark.index
             parent = stack[-1] if stack else None
-            path = ""
+            place: Place = ""
             if parent is not None:
-                path = pointer_child(
-                    parent.path, str(len(parent.value)) if isinstance(parent.value, list) else parent.key or ""
-                )
+                place = parent.place, str(len(parent.value)) if isinstance(parent.value, list) else parent.key or ""
             if isinstance(event, DocumentStartEvent):
                 documents += 1
                 if documents > 1:
                     context.fail("EXTRA_DOCUMENT", "Only one YAML document is allowed.", "", span)
                 continue
             if isinstance(event, AliasEvent):
-                context.fail("ALIAS", "YAML aliases are not allowed.", path, span)
+                context.fail("ALIAS", "YAML aliases are not allowed.", place, span)
             if isinstance(event, (MappingEndEvent, SequenceEndEvent)):
-                frame = stack.pop()
-                context.locations[frame.path] = source_map.span(frame.start, event.end_mark.index)
+                context.locations.end(stack.pop().number, event.end_mark.index)
                 continue
             if not isinstance(event, (ScalarEvent, MappingStartEvent, SequenceStartEvent)):
                 continue
             if event.tag is not None and event.tag not in _ALLOWED_TAGS:
-                context.fail("TAG", "Custom YAML tags are not allowed.", path, span)
+                context.fail("TAG", "Custom YAML tags are not allowed.", place, span)
             is_key = parent is not None and isinstance(parent.value, dict) and parent.key is None
             if is_key:
                 assert parent is not None
                 if not isinstance(event, ScalarEvent):
-                    context.fail("NON_STRING_KEY", "Object keys must be strings.", parent.path, span)
-                key = _yaml_scalar(event, context, parent.path, span)
+                    context.fail("NON_STRING_KEY", "Object keys must be strings.", parent.place, span)
+                key = _yaml_scalar(event, context, parent.place, span)
                 if type(key) is not str:
-                    context.fail("NON_STRING_KEY", "Object keys must be strings.", parent.path, span)
-                path = pointer_child(parent.path, key)
+                    context.fail("NON_STRING_KEY", "Object keys must be strings.", parent.place, span)
+                place = parent.place, key
                 if key == "<<":
-                    context.fail("MERGE_KEY", "YAML merge keys are not allowed.", path, span)
+                    context.fail("MERGE_KEY", "YAML merge keys are not allowed.", place, span)
                 if key in parent.keys:
-                    context.duplicate(path, span, parent.keys[key])
+                    context.duplicate(place, span, parent.keys[key])
                 else:
                     parent.keys[key] = span
                 parent.key = key
                 continue
             container = isinstance(event, (MappingStartEvent, SequenceStartEvent))
-            context.visit(path, len(stack) + int(container), span)
+            number = context.visit(place, len(stack) + int(container), span)
             value: JsonValue
             if isinstance(event, MappingStartEvent):
                 if event.tag not in {None, _TAG_PREFIX + "map"}:
-                    context.fail("TAG", "Invalid mapping tag.", path, span)
+                    context.fail("TAG", "Invalid mapping tag.", place, span)
                 value = {}
             elif isinstance(event, SequenceStartEvent):
                 if event.tag not in {None, _TAG_PREFIX + "seq"}:
-                    context.fail("TAG", "Invalid sequence tag.", path, span)
+                    context.fail("TAG", "Invalid sequence tag.", place, span)
                 value = []
             else:
                 if event.tag in {_TAG_PREFIX + "map", _TAG_PREFIX + "seq"}:
-                    context.fail("TAG", "Invalid scalar tag.", path, span)
-                value = _yaml_scalar(event, context, path, span)
+                    context.fail("TAG", "Invalid scalar tag.", place, span)
+                value = _yaml_scalar(event, context, place, span)
             if parent is None:
                 root = value
             elif isinstance(parent.value, list):
@@ -367,11 +453,10 @@ def _parse_yaml(text: str, context: _Context, source_map: SourceMap) -> JsonValu
                 parent.value[parent.key] = value
                 parent.key = None
             if isinstance(value, (dict, list)):
-                stack.append(_YamlFrame(value, path, event.start_mark.index))
+                stack.append(_YamlFrame(value, place, number))
     except yaml.MarkedYAMLError as error:
         mark = error.problem_mark or error.context_mark
-        location = source_map.span(mark.index, mark.index) if mark is not None else None
-        context.fail("SYNTAX", "Invalid YAML syntax.", "", location)
+        context.fail("SYNTAX", "Invalid YAML syntax.", "", (mark.index, mark.index) if mark is not None else None)
     except yaml.YAMLError:
         context.fail("SYNTAX", "Invalid YAML syntax.")
     return root
@@ -389,12 +474,12 @@ def _parse_object(source: object, context: _Context) -> JsonObject:
         if size > context.limits.max_source_bytes:
             context.fail("SOURCE_LIMIT", "Source byte budget exceeded.")
 
-    def string_size(value: str, path: str) -> None:
+    def string_size(value: str, place: Place) -> None:
         add_size(2)
         for char in value:
             code = ord(char)
             if 0xD800 <= code <= 0xDFFF:
-                context.fail("VALUE", "Value is outside the interoperable JSON domain.", path)
+                context.fail("VALUE", "Value is outside the interoperable JSON domain.", place)
             if char in {'"', "\\", "\b", "\f", "\n", "\r", "\t"}:
                 add_size(2)
             elif code < 32:
@@ -402,31 +487,31 @@ def _parse_object(source: object, context: _Context) -> JsonObject:
             else:
                 add_size(1 if code < 0x80 else 2 if code < 0x800 else 3 if code < 0x10000 else 4)
 
-    def walk(value: object, path: str, depth: int) -> None:
+    def walk(value: object, place: Place, depth: int) -> None:
         container = type(value) in {dict, list}
-        context.visit(path, depth + int(container))
+        context.visit(place, depth + int(container))
         if not container:
             if type(value) is str:
-                string_size(value, path)
+                string_size(value, place)
             else:
-                context.scalar(value, path)
+                context.scalar(value, place)
                 add_size(len(json.dumps(value)))
             return
         if id(value) in active:
-            context.fail("CYCLE", "Object source contains a cycle.", path)
+            context.fail("CYCLE", "Object source contains a cycle.", place)
         active.add(id(value))
         add_size(2)
         if isinstance(value, dict):
             for index, (key, item) in enumerate(value.items()):
                 if type(key) is not str:
-                    context.fail("NON_STRING_KEY", "Object keys must be strings.", path)
+                    context.fail("NON_STRING_KEY", "Object keys must be strings.", place)
                 add_size(1 + int(index > 0))
-                string_size(key, path)
-                walk(item, pointer_child(path, key), depth + 1)
+                string_size(key, place)
+                walk(item, (place, key), depth + 1)
         elif isinstance(value, list):
             for index, item in enumerate(value):
                 add_size(int(index > 0))
-                walk(item, pointer_child(path, str(index)), depth + 1)
+                walk(item, (place, str(index)), depth + 1)
         active.remove(id(value))
 
     walk(source, "", 0)
@@ -470,22 +555,17 @@ def parse_source(
                     context.fail("SOURCE_LIMIT", "Source byte budget exceeded.")
             text = source
             raw = source.encode("utf-8")
-        source_map = SourceMap(text, filename, yaml_line_breaks=format == "yaml")
-        context.source_map = source_map
+        context = _Context(limits, SourceMap(text, filename, yaml_line_breaks=format == "yaml"))
         if text.startswith("\ufeff"):
-            context.fail("BOM", "UTF-8 BOM is not allowed.", "", source_map.span(0, 1))
+            context.fail("BOM", "UTF-8 BOM is not allowed.", "", (0, 1))
         try:
-            parsed = (
-                _parse_yaml(text, context, source_map)
-                if format == "yaml"
-                else _JsonParser(text, context, source_map).parse()
-            )
+            parsed = _parse_yaml(text, context) if format == "yaml" else _JsonParser(text, context).parse()
         except RecursionError:
             context.fail("DEPTH_LIMIT", "Source nesting exceeds parser capacity.")
         if not isinstance(parsed, dict):
-            context.fail("ROOT", "Source root must be an object.", "", context.locations.get(""))
+            context.fail("ROOT", "Source root must be an object.", "", context.locations.root)
         value = parsed
         digest = hashlib.sha256(raw).hexdigest()
     if context.diagnostics:
         raise ParseFailure(tuple(context.diagnostics), omitted_count=context.omitted_count)
-    return ParsedSource(value, context.locations, digest, frozenset(context.pointers))
+    return ParsedSource(value, context.locations, digest, context.places)
