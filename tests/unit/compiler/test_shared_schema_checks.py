@@ -18,12 +18,15 @@
 
 import json
 import runpy
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 
 import pytest
+import regex
 import schema_reference
 import yaml
 from hypothesis import HealthCheck, example, given, settings
@@ -382,20 +385,26 @@ class TestPatternTime:
 
     @pytest.fixture
     def searches(self, monkeypatch) -> list[str]:
-        """Every search costs 1 ms of CPU."""
+        """Every search of the pattern ^x costs 1/1024 s of CPU, and no other one costs anything."""
         made: list[str] = []
         clock = [0.0]
+        real = schemas._pattern
 
         class Engine:
-            def search(self, value: str, *, timeout: float, concurrent: bool | None) -> None:
-                clock[0] += 0.001
-                made.append(value)
+            def __init__(self, compiled: regex.Pattern[str]) -> None:
+                self.compiled = compiled
+
+            def search(self, value: str, *, timeout: float, concurrent: bool | None) -> object:
+                if self.compiled.pattern == "^x":
+                    clock[0] += 1 / 1024
+                    made.append(value)
+                return self.compiled.search(value)
 
         class Clocks:
             thread_time = perf_counter = staticmethod(lambda: clock[0])
 
         monkeypatch.setattr(schemas, "time", Clocks)
-        monkeypatch.setattr(schemas, "_pattern", lambda *_, **__: Engine())
+        monkeypatch.setattr(schemas, "_pattern", lambda *call, **more: Engine(real(*call, **more)))
         monkeypatch.setattr(schemas, "_CPU_STEP", 0.0)
         return made
 
@@ -417,6 +426,55 @@ class TestPatternTime:
             for _ in range(2):
                 assert schemas.validate_schema({}, self.BUNDLE, limits=limits)
         assert len(searches) > 60
+
+    # What a schema searches for itself: names of the bundle by a reference, names that it has too, and others.
+    SHARING: list[JsonObject] = [
+        {"title": "first"},
+        {"$ref": "a"},
+        {"properties": {"p": {"$ref": "a"}, "q": {"$ref": "a"}}},
+        {"allOf": [{"$ref": "a"}], "properties": {"n1": {}, "y": {}}, "patternProperties": {"^x": {}}},
+        {"properties": {f"n{i}": {} for i in range(40)}, "patternProperties": {"^x": {}}},
+        {"$ref": "a"},
+    ]
+
+    @pytest.mark.parametrize("first", range(len(SHARING)))
+    def test_a_search_that_a_schema_and_its_bundle_share_counts_once(self, searches, first):
+        found = [*self.SHARING[first:], *self.SHARING[:first]]
+        refused = Counter[bool]()
+        # 60 searches of the bundle, 1 of a name of its own and 40 of names that both have.
+        for seconds in (40, 41, 59, 60, 61, 62, 63, 99, 100, 101, 120, 121):
+            limits = SchemaLimits(max_regex_seconds=seconds / 1024)
+            expected = [classified(lambda s=s, li=limits: Plain(s, self.BUNDLE, li)) for s in found]
+            with schemas.shared_checks():
+                together = [classified(lambda s=s, li=limits: Classification(s, self.BUNDLE, li)) for s in found]
+            assert together == expected, seconds
+            refused.update(not isinstance(answer, int) for answer in expected)
+        assert refused[True] and refused[False]
+
+    @pytest.mark.parametrize("first", range(len(SHARING)))
+    def test_the_total_never_has_more_time_than_with_each_schema_alone(self, searches, first):
+        found = [*self.SHARING[first:], *self.SHARING[:first]]
+
+        def least(make: Callable[[JsonObject, SchemaLimits], Classification]) -> int:
+            """The least total that all of them fit, in 1/1024 s."""
+
+            def fit(seconds: int) -> bool:
+                limits = SchemaLimits(max_compile_regex_seconds=(seconds + 1) / 1024, max_regex_seconds=1)
+                with schemas.pattern_total(limits), schemas.shared_checks():
+                    return all(isinstance(classified(partial(make, schema, limits)), int) for schema in found)
+
+            return bisect_left(range(1_000), True, key=fit) + 1
+
+        alone = least(lambda s, limits: Plain(s, self.BUNDLE, limits))
+        assert least(lambda s, limits: Classification(s, self.BUNDLE, limits)) <= alone
+
+    def test_a_reference_to_the_catalog_compiles_and_its_artifact_loads(self, searches):
+        catalog = CatalogSnapshot.from_definitions([], schema_bundle={"shared": self.BUNDLE["a"]})
+        document = workflow(waits([{}]), inputSchema={"$ref": "shared"})
+        admit_authoring(document, catalog, incomplete=True)
+        artifact = compile_source(document, format="object", catalog=catalog).artifact
+        assert artifact is not None
+        assert import_artifact(artifact.to_bytes() + b" ").digest == artifact.digest
 
 
 def documents() -> list[tuple[str, JsonObject]]:

@@ -101,7 +101,7 @@ class Classification:
         if self.bundle.literals is None:
             beside = object.__new__(Classification)
             beside.documents, beside.limits = self.bundle.documents, self.limits
-            beside.budget = _Budget(self.limits, remember=True)
+            beside.budget = _Budget(self.limits, remember=True, searched=self.budget.answers)
             failure: _Failure | None = None
             try:
                 beside._walk(tuple(self.bundle.documents))

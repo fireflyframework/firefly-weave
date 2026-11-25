@@ -25,13 +25,14 @@ import re
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cache
-from typing import Any, cast
+from types import MappingProxyType
+from typing import Any, NamedTuple, cast
 
 import regex
 import rfc8785
@@ -481,6 +482,14 @@ def _again(failure: _Failure) -> _Failure:
     return type(failure)(failure.code, failure.path, message=failure.message)
 
 
+class _Answer(NamedTuple):
+    """What a search found, and the time that it was charged."""
+
+    found: bool
+    cpu: float
+    elapsed: float
+
+
 @dataclass
 class LiteralWalk:
     """What the walk of a bundle's literals spent, for every check that has the bundle beside its own schema."""
@@ -488,9 +497,13 @@ class LiteralWalk:
     work: int
     # What compiling each of its patterns cost: a check that compiled one already doesn't pay for it again.
     patterns: dict[str, int]
-    cpu: float
-    elapsed: float
+    # The same for its searches.
+    answers: dict[tuple[str, str], _Answer]
     failure: _Failure | None
+
+    def __post_init__(self) -> None:
+        self.cpu = sum(answer.cpu for answer in self.answers.values())
+        self.elapsed = sum(answer.elapsed for answer in self.answers.values())
 
 
 class _Bundle:
@@ -787,7 +800,14 @@ def pattern_total(limits: SchemaLimits) -> Iterator[None]:
 class _Budget:
     """The work and the pattern time of one validation; its pattern time is also charged to the total around it."""
 
-    def __init__(self, limits: SchemaLimits, *, remember: bool = False, trusted: bool = False) -> None:
+    def __init__(
+        self,
+        limits: SchemaLimits,
+        *,
+        remember: bool = False,
+        trusted: bool = False,
+        searched: Mapping[tuple[str, str], _Answer] = MappingProxyType({}),
+    ) -> None:
         self.limits = limits
         self.work = 0
         self.patterns: dict[str, regex.Pattern[str]] = {}
@@ -796,8 +816,10 @@ class _Budget:
         self.total = _total_time.get()
         self.checks = None if trusted else _check_total.get()
         # What earlier searches answered, so that the next check of the same value does not search again.
-        self.answers: dict[tuple[str, str], bool] = {}
+        self.answers: dict[tuple[str, str], _Answer] = {}
         self.remember = remember
+        # Searches that another check made: they aren't made, and paid for, again.
+        self.searched = searched
 
     def next_check(self) -> _Budget:
         """The budget of another check of the same value: work of its own, the same pattern time and known answers."""
@@ -817,14 +839,18 @@ class _Budget:
 
     def walked(self, failure: _Failure | None) -> LiteralWalk:
         """What this budget spent, for the checks that ``follow`` it."""
-        return LiteralWalk(self.work, dict(self.costs), self.time.cpu, self.time.elapsed, failure)
+        return LiteralWalk(self.work, dict(self.costs), dict(self.answers), failure)
 
     def follow(self, walk: LiteralWalk) -> None:
-        """Count a walk that was made before: its work and time are part of this check too."""
-        self._count(walk.work - sum(cost for pattern, cost in walk.patterns.items() if pattern in self.patterns))
-        self.time.charge(walk.cpu, walk.elapsed)
-        if walk.patterns and self.time.left() <= 0:
-            raise self._out_of_time()
+        """Count a walk that was made before: its work and time are part of this check too, as far as they are new."""
+        self._count(walk.work - sum(walk.patterns.get(pattern, 0) for pattern in self.patterns))
+        known = [walk.answers[search] for search in self.answers if search in walk.answers]
+        if len(known) < len(walk.answers):
+            self.time.charge(
+                walk.cpu - sum(answer.cpu for answer in known), walk.elapsed - sum(answer.elapsed for answer in known)
+            )
+            if self.time.left() <= 0:
+                raise self._out_of_time()
         if walk.failure is not None:
             raise _again(walk.failure)
 
@@ -832,7 +858,7 @@ class _Budget:
         self.charge()
         known = self.answers.get((pattern, value))
         if known is not None:
-            return known
+            return known.found
         # A search over the size limit isn't started. A pattern counts at most six times its
         # length, which settles all but the largest searches without reading the pattern.
         size, largest = len(pattern) * len(value), self.limits.max_pattern_search
@@ -843,12 +869,14 @@ class _Budget:
             before = self.work
             compiled = _pattern(pattern, self.limits, "", charge=self.charge)
             self.patterns[pattern], self.costs[pattern] = compiled, self.work - before
-        found = self._run(compiled, size, value)
+        answer = self.searched.get((pattern, value))
+        if answer is None:
+            answer = self._run(compiled, size, value)
         if self.remember:
-            self.answers[pattern, value] = found
-        return found
+            self.answers[pattern, value] = answer
+        return answer.found
 
-    def _run(self, compiled: regex.Pattern[str], size: int, value: str) -> bool:
+    def _run(self, compiled: regex.Pattern[str], size: int, value: str) -> _Answer:
         times = [self.time] if self.total is None else [self.time, self.total]
         allowed = min(self.limits.regex_timeout_seconds, *(each.left() for each in times))
         # The engine takes a negative timeout as none.
@@ -878,7 +906,7 @@ class _Budget:
                 else:
                     each.waited += elapsed
             if found is not None and not refused:
-                return found
+                return _Answer(found, cpu, elapsed)
             if refused or any(each.waited >= each.longest_wait for each in times):
                 break
         raise self._out_of_time()
