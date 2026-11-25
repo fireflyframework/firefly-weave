@@ -307,6 +307,36 @@ class TestEachSchemaIsPreparedOnce:
                 ]
                 assert schemas._payload(choice, 1, bundle, SchemaLimits(), trusted=True) == ()
 
+    def test_what_evaluates_payloads_is_made_once(self, monkeypatch):
+        schemas.contract_schema("workflow")
+        made: list[object] = []
+        real = schemas.validators.extend
+        monkeypatch.setattr(schemas.validators, "extend", lambda *call, **more: made.append(1) or real(*call, **more))
+        schemas._validator.cache_clear()
+        for value in ("a", 1, "a" * 200):
+            schemas.validate_payload({"type": "string", "pattern": "^a"}, value, {})
+            schemas.payload_issues({"type": "string", "pattern": "^a"}, value, {})
+            schemas.validate_contract_payload("workflow", value)
+        assert len(made) == 2
+
+    def test_each_payload_has_a_budget_of_its_own(self):
+        schema: JsonObject = {"items": {"type": "integer"}}
+        limits = SchemaLimits(max_validation_work=200)
+        answers = [schemas.validate_payload(schema, [1] * count, {}, limits=limits) for count in (5, 150, 5, 150, 5)]
+        assert [[issue.code for issue in each] for each in answers] == [
+            [],
+            ["WV-SCHEMA-RESOURCE_LIMIT"],
+            [],
+            ["WV-SCHEMA-RESOURCE_LIMIT"],
+            [],
+        ]
+        assert schemas.payload_issues(schema, [1] * 150, {}, limits=limits) is None
+        assert schemas.payload_issues(schema, ["a"] * 40, {}, limits=limits) == [
+            (f"/{i}", "type") for i in sorted(range(32), key=str)
+        ]
+        with pytest.raises(LookupError):
+            schemas._evaluated.get()
+
     def test_each_pattern_is_compiled_once(self, compiled):
         patterns: list[JsonValue] = [{"pattern": f"^{i}a"} for i in range(9)]
         target: JsonObject = {"allOf": patterns, "patternProperties": {"^x": {}}}

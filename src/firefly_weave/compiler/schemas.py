@@ -1124,13 +1124,21 @@ class _Budget:
         return OutOfTime("RESOURCE_LIMIT", message=_TOTAL_SPENT if spent else None)
 
 
-def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:
+# The budget of the payload that is evaluated.
+_evaluated: ContextVar[_Budget] = ContextVar("weave_evaluated_payload")
+
+
+@cache
+def _validator(*, strict_integer: bool) -> Any:
+    """What evaluates payloads, each with the budget of its own evaluation."""
+
     def pattern(validator: Any, value: str, instance: Any, schema: Any) -> Iterator[ValidationError]:
-        if isinstance(instance, str) and not budget.search(value, instance):
+        if isinstance(instance, str) and not _evaluated.get().search(value, instance):
             yield ValidationError("Pattern constraint failed.")
 
     def pattern_properties(validator: Any, value: Any, instance: Any, schema: Any) -> Iterator[ValidationError]:
         if isinstance(instance, dict):
+            budget = _evaluated.get()
             for pattern, subschema in value.items():
                 for key, item in instance.items():
                     if budget.search(pattern, key):
@@ -1140,6 +1148,7 @@ def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:
         if isinstance(instance, dict):
             properties = schema.get("properties", {})
             patterns = schema.get("patternProperties", {})
+            budget = _evaluated.get()
             for key, item in instance.items():
                 budget.charge()
                 if key in properties or any(budget.search(pattern, key) for pattern in patterns):
@@ -1153,7 +1162,7 @@ def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:
         if value and isinstance(instance, list):
             seen: set[bytes] = set()
             for item in instance:
-                budget.charge(_weight(item))
+                _evaluated.get().charge(_weight(item))
                 canonical = rfc8785.dumps(item)
                 if canonical in seen:
                     yield ValidationError("Unique item constraint failed.")
@@ -1184,6 +1193,7 @@ def _validator(budget: _Budget, *, strict_integer: bool = False) -> Any:
                 work += len(instance)
             if keyword in {"enum", "const"}:
                 work += _weight(instance) * (len(value) if keyword == "enum" else 1) + _weight(value)
+            budget = _evaluated.get()
             budget.charge(work)
             for error in function(validator, value, instance, schema):
                 budget.charge()
@@ -1279,7 +1289,7 @@ def _payload(
         )
         value = _ordered(value)
         budget = _Budget(limits, trusted=trusted) if after is None else after.next_check()
-        validator = _validator(budget, strict_integer=trusted)(schema, registry=registry, format_checker=_FORMATS)
+        validator = _validator(strict_integer=trusted)(schema, registry=registry, format_checker=_FORMATS)
 
         def errors() -> Iterator[Diagnostic]:
             try:
@@ -1291,7 +1301,11 @@ def _payload(
             except _Failure as failure:
                 yield _failed(failure, located=False)
 
-        return _collect(errors(), limits)
+        token = _evaluated.set(budget)
+        try:
+            return _collect(errors(), limits)
+        finally:
+            _evaluated.reset(token)
     except raising:
         raise
     except (_Failure, RecursionError, ArithmeticError) as error:
@@ -1313,12 +1327,16 @@ def payload_issues(
             node_limit=limits.max_document_nodes,
             depth_limit=limits.max_depth,
         )
-        validator = _validator(_Budget(limits))(prepared, registry=registry, format_checker=_FORMATS)
+        validator = _validator(strict_integer=False)(prepared, registry=registry, format_checker=_FORMATS)
         found: list[tuple[str, str]] = []
-        for error in validator.iter_errors(_ordered(value)):
-            found.append((_safe_path(error.absolute_path, error.absolute_schema_path), str(error.validator)))
-            if len(found) >= 32:
-                break
+        token = _evaluated.set(_Budget(limits))
+        try:
+            for error in validator.iter_errors(_ordered(value)):
+                found.append((_safe_path(error.absolute_path, error.absolute_schema_path), str(error.validator)))
+                if len(found) >= 32:
+                    break
+        finally:
+            _evaluated.reset(token)
         return sorted(set(found))
     except (_Failure, RecursionError, ArithmeticError):
         return None
