@@ -54,6 +54,7 @@ from firefly_weave.compiler.ir import (
     WorkflowIR,
 )
 from firefly_weave.compiler.schemas import validate_payload
+from firefly_weave.compiler.work import stop_if_abandoned
 from firefly_weave.contracts.agent_conversations import CONVERSATION_KEY_LENGTH, conversation_key_hash
 from firefly_weave.contracts.agent_turns import TurnOutput
 from firefly_weave.contracts.ai import AI_ERRORS
@@ -537,6 +538,7 @@ def begin(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact | Non
 
 
 def transition(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact | None) -> Transition:
+    """Reduce one event. A caller that left ends it between its parts, without a result (stop_if_abandoned)."""
     # A run whose transactions still hold work ends only after they settle: its stop is ordinary work.
     # A cancel that skips undoing force-ends the run's transactions and stops it: it is terminal control too.
     skipping = event.type == "cancelled" and event.data.get("skip_undo") is True
@@ -546,7 +548,9 @@ def transition(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact 
         token = capacity_failures.set(None)
         try:
             size = logical_size(state, TERMINAL_STATE_BYTES)
+            stop_if_abandoned()
             cursor = begin(state, event, artifact)
+            stop_if_abandoned()
             prepared = prepare(artifact) if artifact is not None and not state.unavailable else None
             cursor = _advance_owned(cursor, prepared)
             if (
@@ -565,8 +569,10 @@ def transition(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact 
         finally:
             capacity_failures.reset(token)
     logical_size(state, STATE_BYTES)
+    stop_if_abandoned()
     cursor = begin(state, event, artifact)
     reductions = unadmitted = output_bytes = measured = 0
+    stop_if_abandoned()
     prepared = prepare(artifact) if artifact is not None and not state.unavailable else None
     # The event's steps and commands, and each loop's elements and outputs, only grow while it is reduced.
     growing = GrowingContainers()
@@ -586,12 +592,15 @@ def transition(state: RunState, event: RuntimeEvent, artifact: CompiledArtifact 
             # Admission walks the whole transition, so it is amortized: at the final checkpoint, and earlier once
             # enough reductions or new step output have accumulated. Only where a capacity error surfaces can move.
             unadmitted += 1
+            stop_if_abandoned()
             changes = cursor.result.steps
             for change in changes[measured:]:
                 output_bytes += logical_size(change.output, TRANSITION_BYTES)
             measured = len(changes)
             if cursor.done or unadmitted >= ADMISSION_REDUCTIONS or output_bytes >= ADMISSION_OUTPUT_BYTES:
+                stop_if_abandoned()
                 admit_transition(cursor.result)
+                stop_if_abandoned()
                 unadmitted = output_bytes = 0
     finally:
         growing_containers.reset(tracking)
@@ -623,6 +632,7 @@ def _advance_owned(
     Production owns its entire drain. Simulator commands copy their entry checkpoint
     before entering here, so failures can restore it without per-boundary deep copies.
     """
+    stop_if_abandoned()
     if cursor.done:
         raise KernelError("WV-RUNTIME-CURSOR-DONE")
     state, event = cursor.origin, cursor.event
