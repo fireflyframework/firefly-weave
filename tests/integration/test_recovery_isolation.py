@@ -339,6 +339,24 @@ async def test_a_called_run_whose_start_raises_leaves_the_calls_behind_it(platfo
     assert f"dispatch of call {call['id']} of run {bad.id} " in line
 
 
+async def test_an_undo_call_of_a_capacity_blocked_run_goes_out(platform):
+    body = [add(by_call=True), {"id": "pause", "kind": "wait", "durationSeconds": 600}]
+    moving = await platform.publish(
+        workflow("move", [transaction(*body)]), **{"reverse-target-addition": platform.reverse.id}
+    )
+    undone = await platform.start(moving, move="M-1")
+    await platform.complete(await platform.lease("add"))
+    async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+        await platform.runtime.cancel(
+            tx, undone.id, "stop", actor=platform.actor, scope=platform.scope, context=AuditContext()
+        )
+    waiting = await platform.start(await calling(platform), move="M-2")
+    for run in (undone, waiting):
+        await platform.execute("UPDATE runtime_capacity_blocks SET active=true WHERE run_id=:run", run=run.id)
+    await platform.scan(2)
+    assert (await call_status(platform, undone), await call_status(platform, waiting)) == ("started", "requested")
+
+
 async def test_a_platform_event_whose_start_raises_leaves_the_starts_behind_it(platform, monkeypatch, errors):
     for name in ("first", "second"):
         await platform.bind(await platform.publish(reaction(name)), name=name, events=["transaction.compensated"])
