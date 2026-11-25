@@ -48,6 +48,7 @@ from firefly_weave.contracts.public import (
     DecisionEvaluationRequest,
     DraftRetirement,
     DraftView,
+    UnavailableDraft,
     UnsupportedResource,
 )
 from firefly_weave.contracts.values import JsonObject
@@ -59,6 +60,7 @@ from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.operations.ai_policy import APIAIPolicy
 from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.outbox import OutboxService
+from firefly_weave.operations.redaction import Omission
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction, UnitOfWork
 
@@ -783,12 +785,21 @@ class DefinitionService:
                     id=identifier,
                 )
                 from firefly_weave.compiler.admission import admit_authoring
-                from firefly_weave.compiler.schemas import _Failure
+                from firefly_weave.compiler.schemas import TotalLimit, _Failure
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
+                readable = []
                 try:
-                    for row in rows:
-                        admit_authoring(row["document"], snapshot, incomplete=True)
+                    for index, row in enumerate(rows):
+                        try:
+                            admit_authoring(row["document"], snapshot, incomplete=True)
+                        except TotalLimit:
+                            # A newer revision replaced one that takes more than the CPU time of a draft: an export
+                            # leaves that one out.
+                            if index == 0:
+                                raise
+                            continue
+                        readable.append(row)
                 except (_Failure, ValueError):
                     raise CatalogError(
                         409,
@@ -796,6 +807,7 @@ class DefinitionService:
                         "Legacy draft evidence is unavailable",
                         result={
                             "id": str(identifier),
+                            "revision": rows[0]["revision"],
                             "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
                         },
                     ) from None
@@ -811,7 +823,7 @@ class DefinitionService:
                             "retirement_revision": retired[0]["revision"] if retired else None,
                         }
                     ).model_dump(mode="json")
-                    for row in rows
+                    for row in readable
                 ]
             elif collection == "activations" and scope.environment_id is not None:
                 rows = await repository.rows(
@@ -894,11 +906,11 @@ class DefinitionService:
                         items.append(Draft.model_validate(row).model_dump(mode="json"))
                     except (_Failure, ValueError):
                         items.append(
-                            {
-                                "id": str(row["id"]),
-                                "unavailable": True,
-                                "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
-                            }
+                            UnavailableDraft(
+                                id=row["id"],
+                                revision=row["revision"],
+                                omissions=[Omission(path="/document", reason="classification_unavailable")],
+                            ).model_dump(mode="json")
                         )
                 elif collection == "activations":
                     items.append(row["payload"])

@@ -116,6 +116,12 @@ class UnavailableResource(ContractModel):
     omissions: list[Omission]
 
 
+class UnavailableDraft(UnavailableResource):
+    """A draft whose newest revision can't be read; a save that names its ``revision`` replaces it."""
+
+    revision: int = Field(ge=1)
+
+
 class UnsupportedResource(ContractModel):
     """A catalog version whose IR version or language features this platform does not run.
 

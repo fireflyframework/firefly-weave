@@ -987,14 +987,22 @@ async def test_a_draft_that_takes_too_long_is_not_saved_and_a_stored_one_is_unav
     for path in ("", "/export"):
         unavailable = await author[0].get(first + path, headers=headers)
         assert (unavailable.status_code, unavailable.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+        # Its revision lets an author who has no ETag replace it.
+        assert unavailable.json()["result"]["revision"] == 1
     listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
-    assert [(item["id"], item.get("unavailable")) for item in listed] == [(first.rpartition("/")[2], True)]
-    replaced = await author[0].put(
-        first, headers={**headers, "If-Match": saved.headers["etag"]}, json={"document": {"stage": 1}}
-    )
+    assert [(item["id"], item.get("unavailable"), item["revision"]) for item in listed] == [
+        (first.rpartition("/")[2], True, 1)
+    ]
+    replaced = await author[0].put(first, headers={**headers, "If-Match": '"1"'}, json={"document": {"stage": 1}})
     assert replaced.status_code == 200, replaced.text
     read = await author[0].get(first, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})
+    # The export leaves out the older revision that still takes too long.
+    exported = await author[0].get(first + "/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    assert [(revision["revision"], revision["document"]) for revision in exported.json()["revisions"]] == [
+        (2, {"stage": 1})
+    ]
 
 
 async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_unavailable(
