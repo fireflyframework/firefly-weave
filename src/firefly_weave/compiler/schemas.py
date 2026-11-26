@@ -74,9 +74,11 @@ _WAIT_PER_CPU_SECOND = 100
 # can still use up its tries beside two threads busy in Python, as a larger search can at this size.
 _HELD_SEARCH = 262_144
 # In a check of Weave's own contracts, a search with one of their patterns that keeps the interpreter counts one unit
-# of the work of its validation for each 64 of its size, and its time decides nothing. The slowest one measured took
-# about 8 ns for each part of its size: 0.5 µs a unit, and 2 ms at most. One that lasts a second is a fault.
-_OWN_SEARCH_SIZE = 64
+# of the work of its validation for each 16 of its size, and its time decides nothing. The slowest one measured, of a
+# JSON pointer that repeats an escape, takes about 20 ns for each part of its size, as its time grows with the square
+# of its length: 0.3 µs a unit, and 5 ms at most. A unit of an ordinary check of the contracts takes about 1 µs. One
+# that lasts a second is a fault.
+_OWN_SEARCH_SIZE = 16
 _OWN_SEARCH_SECONDS = 1.0
 # How many characters a shorthand such as \d or [:alpha:] in a character class counts as in the size of a search.
 _CLASS_SHORTHAND = 12

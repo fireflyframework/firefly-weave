@@ -380,8 +380,23 @@ class TestASearchInACheckOfWeavesOwnContracts:
             budget.search(NAME, value)
             return budget.work
 
-        # 28 characters × 1,000 is a size of 28,000, which counts 437; × 10 is 280, which counts 4.
-        assert work("a" * 1_000) - work("a" * 10) == 433
+        # 28 characters × 1,000 is a size of 28,000, which counts 1,750; × 10 is 280, which counts 17.
+        assert work("a" * 1_000) - work("a" * 10) == 1_733
+
+    def test_the_slowest_search_known_takes_less_than_a_microsecond_for_each_unit_it_counts(self):
+        # The engine takes a time that grows with the square of the length of a JSON pointer that repeats "~0" and
+        # ends in "~": at the largest size searched without a time limit, it is the slowest search of the contracts.
+        pointer = "^(?:/(?:[^~/]|~[01])*)*$"
+        value = "/" + "~0" * ((schemas._HELD_SEARCH // len(pointer) - 2) // 2) + "~"
+        assert pointer in schemas._contract_patterns() and len(pointer) * len(value) <= schemas._HELD_SEARCH
+        work, started = 0, time.thread_time()
+        # A quarter of a second, so that a clock that moves by whole ticks, as on Windows, decides little.
+        while (spent := time.thread_time() - started) < 0.25:
+            budget = schemas._Budget(SchemaLimits(), trusted=True)
+            assert not budget.search(pointer, value)
+            work += budget.work
+        # About 0.3 µs here; a unit of an ordinary check of the contracts takes about 1 µs.
+        assert spent / work < 1e-6
 
     def test_each_value_is_searched_once(self, monkeypatch):
         pairs: list[tuple[str, str]] = []
