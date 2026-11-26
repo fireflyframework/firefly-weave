@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -383,20 +384,60 @@ class TestASearchInACheckOfWeavesOwnContracts:
         # 28 characters × 1,000 is a size of 28,000, which counts 1,750; × 10 is 280, which counts 17.
         assert work("a" * 1_000) - work("a" * 10) == 1_733
 
-    def test_the_slowest_search_known_takes_less_than_a_microsecond_for_each_unit_it_counts(self):
+    def test_the_slowest_search_known_takes_under_half_the_cpu_of_an_ordinary_check_for_each_unit(self, monkeypatch):
         # The engine takes a time that grows with the square of the length of a JSON pointer that repeats "~0" and
         # ends in "~": at the largest size searched without a time limit, it is the slowest search of the contracts.
         pointer = "^(?:/(?:[^~/]|~[01])*)*$"
         value = "/" + "~0" * ((schemas._HELD_SEARCH // len(pointer) - 2) // 2) + "~"
         assert pointer in schemas._contract_patterns() and len(pointer) * len(value) <= schemas._HELD_SEARCH
-        work, started = 0, time.thread_time()
-        # A quarter of a second, so that a clock that moves by whole ticks, as on Windows, decides little.
-        while (spent := time.thread_time() - started) < 0.25:
-            budget = schemas._Budget(SchemaLimits(), trusted=True)
+        alone = schemas._Budget
+
+        def slowest() -> int:
+            budget = alone(SchemaLimits(), trusted=True)
             assert not budget.search(pointer, value)
-            work += budget.work
-        # About 0.3 µs here; a unit of an ordinary check of the contracts takes about 1 µs.
-        assert spent / work < 1e-6
+            return budget.work
+
+        # A unit takes a different time on each machine, so the slowest search is compared with an ordinary check of
+        # the contracts on the same one: a workflow of 250 steps that each make an object of nine values.
+        document = contract()
+        document["spec"]["steps"] = [  # type: ignore[index]
+            {
+                "id": f"s{index}",
+                "kind": "transform",
+                "value": {"object": {f"v{key}": {"literal": key} for key in range(9)}},
+            }
+            for index in range(250)
+        ]
+        made: list[schemas._Budget] = []
+
+        class Counted(schemas._Budget):
+            def __init__(self, *args: Any, **options: Any) -> None:
+                super().__init__(*args, **options)
+                made.append(self)
+
+        monkeypatch.setattr(schemas, "_Budget", Counted)
+
+        def ordinary() -> int:
+            made.clear()
+            assert schemas.validate_contract_payload("definition", document) == ()
+            return sum(budget.work for budget in made)
+
+        # The first check also compiles the schema of the contract.
+        ordinary()
+        # They take turns of the same length, so that a thread moved to a slower core counts in both, until each has a
+        # quarter of a second, so that a clock that moves by whole ticks, as on Windows, decides little.
+        spent, work = [0.0, 0.0], [0, 0]
+        while min(spent) < 0.25:
+            started = time.thread_time()
+            work[0] += ordinary()
+            spent[0] += (turn := time.thread_time() - started)
+            started = time.thread_time()
+            while (taken := time.thread_time() - started) < turn:
+                work[1] += slowest()
+            spent[1] += taken
+        ratio = (spent[1] / work[1]) / (spent[0] / work[0])
+        # About 0.3 on fast and slow cores here, and 1 to 1.5 when such a search counted a unit for each 64 of its size.
+        assert ratio < 0.5
 
     def test_each_value_is_searched_once(self, monkeypatch):
         pairs: list[tuple[str, str]] = []
