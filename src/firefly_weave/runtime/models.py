@@ -20,7 +20,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, ConfigDict, Field
+from pydantic import AwareDatetime, ConfigDict, Field, PrivateAttr
 
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.agent_conversations import ConversationKeyHash, ConversationWorkflow
@@ -169,6 +169,9 @@ class TransactionRecord(ContractModel):
     # How a person said a transaction in doubt ended when they marked it reconciled.
     reconciled_as: Literal["completed", "compensated"] | None = Field(default=None, exclude_if=lambda v: v is None)
     participants: list[ParticipantRecord] = Field(default_factory=list)
+    # Body steps that failed for good while the step that can't be undone was in flight, under the second rules: its
+    # result decides whether they are stuck, or go back with the rest.
+    failed_beside: list[IncidentState] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Body steps that wait for every reservation to be confirmed.
     resume: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Changes since the projection was written; persisted with the state.
@@ -270,6 +273,8 @@ class RunState(ContractModel):
     # The run's ID, recorded at start for workflows whose undo steps name operation keys.
     run_id: UUID | None = Field(default=None, exclude_if=lambda v: v is None)
     transactions: dict[str, TransactionRecord] = Field(default_factory=dict, exclude_if=lambda v: not v)
+    # The rules the run's transactions follow: a run stored before the second rules has no field and keeps the first.
+    transaction_rules: Literal[1, 2] = Field(default=1, exclude_if=lambda v: v == 1)
     # Steps a barrier stopped in the middle of an event; they continue when it lifts.
     parked: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     ending: RunEnding | None = Field(default=None, exclude_if=lambda v: v is None)
@@ -398,3 +403,16 @@ class Transition(ContractModel):
         default_factory=list
     )
     steps: list[StepChange] = Field(default_factory=list)
+    # Never stored, measured, digested or read back: a transition's bytes say only what its state and commands hold.
+    _released: dict[str, TransactionRecord] = PrivateAttr(default_factory=dict)
+
+    @property
+    def released(self) -> dict[str, TransactionRecord]:
+        """The final record of each transaction this transition released from its state with the loop iteration that
+        held it, by instance key. Whoever persists or shows a transition reads them here: they are nowhere else."""
+        return self._released
+
+    def transaction(self, key: str) -> TransactionRecord:
+        """The record of a transaction this transition changed: the state's, or the final one it released."""
+        held = self.state.transactions.get(key)
+        return self._released[key] if held is None else held
