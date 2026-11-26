@@ -339,7 +339,8 @@ answers HTTP 422 `WV-DRAFT-CLASSIFICATION`. Stored artifacts load without them. 
 draft over the nodes or the work can still be read, listed, and exported. A stored draft
 that takes more than the CPU time is unavailable, with HTTP 409 `WV-LEGACY-UNAVAILABLE`,
 until a smaller revision replaces it. The 409 answer and the list name the revision to
-replace, and an export leaves out the older revisions that take more than the CPU time.
+replace. An export marks each older revision that can't be read, such as one over the
+CPU time, as unavailable.
 
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except

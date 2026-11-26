@@ -712,9 +712,10 @@ current grants, and the latest revision.
 - A draft whose newest revision can't be read is listed with `unavailable:
   true` and its `revision`, and reading or exporting it answers HTTP 409
   `WV-LEGACY-UNAVAILABLE` whose `result` has the same `revision`. A save with
-  `If-Match: "<revision>"` replaces it. An export leaves out an older revision
-  that takes more than the CPU time of a draft
-  ([schema limits](schema-profile.md#limits)).
+  `If-Match: "<revision>"` replaces it. An export still answers HTTP 200 when an
+  older revision can't be read, such as one over the CPU time of a draft
+  ([schema limits](schema-profile.md#limits)): it lists that revision with
+  `unavailable: true`, its `revision`, and `omissions`.
 
 **Studio documents.** A draft also keeps two documents beside its workflow:
 `drafts/{identifier}/studio/canvas` (notes, trigger choices and the recipes of

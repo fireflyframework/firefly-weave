@@ -117,7 +117,8 @@ class UnavailableResource(ContractModel):
 
 
 class UnavailableDraft(UnavailableResource):
-    """A draft whose newest revision can't be read; a save that names its ``revision`` replaces it."""
+    """A revision of a draft that can't be read: in a list its newest one, which a save that names its ``revision``
+    replaces, and in an export any older one."""
 
     revision: int = Field(ge=1)
 
@@ -148,7 +149,7 @@ class DraftRetirement(ContractModel):
 
 
 class DraftExport(ContractModel):
-    revisions: list[DraftView]
+    revisions: list[DraftView | UnavailableDraft]
 
 
 class VersionView(PublishedVersion):

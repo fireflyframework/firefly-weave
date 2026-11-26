@@ -940,8 +940,22 @@ async def test_a_draft_is_read_by_its_newest_revision_and_exported_by_all(
     read = await author[0].get(url, headers=headers)
     assert (read.status_code, read.json()["revision"], read.json()["document"]) == (200, 3, {"stage": 3})
     assert (len(work[0]), work[1]) == (1, [{"stage": 3}])
+    # The export marks the older revision that can't be read as unavailable.
     exported = await author[0].get(url + "/export", headers=headers)
-    assert (exported.status_code, exported.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
+    assert exported.status_code == 200, exported.text
+    revisions = exported.json()["revisions"]
+    assert [(revision["revision"], revision["document"]) for revision in revisions[:2]] == [
+        (3, {"stage": 3}),
+        (2, {"stage": 2}),
+    ]
+    assert revisions[2:] == [
+        {
+            "id": str(identifier),
+            "revision": 1,
+            "unavailable": True,
+            "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
+        }
+    ]
 
 
 async def test_a_draft_over_the_limits_is_not_saved_and_a_stored_one_is_read(
@@ -997,15 +1011,16 @@ async def test_a_draft_that_takes_too_long_is_not_saved_and_a_stored_one_is_unav
     assert replaced.status_code == 200, replaced.text
     read = await author[0].get(first, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})
-    # The export leaves out the older revision that still takes too long.
+    # The export marks the older revision that still takes too long as unavailable.
     exported = await author[0].get(first + "/export", headers=headers)
     assert exported.status_code == 200, exported.text
-    assert [(revision["revision"], revision["document"]) for revision in exported.json()["revisions"]] == [
-        (2, {"stage": 1})
-    ]
+    assert [
+        (revision["revision"], revision.get("document"), revision.get("unavailable"))
+        for revision in exported.json()["revisions"]
+    ] == [(2, {"stage": 1}, None), (1, None, True)]
 
 
-async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_unavailable(
+async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_unavailable_until_it_is_replaced(
     author, headers, project_url, access_db
 ):
     deep = {"kind": "Workflow", "x": [{"inputSchema": {"pattern": "(?:" * 250 + "a" + ")" * 250}}]}
@@ -1019,3 +1034,11 @@ async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_
         assert (unavailable.status_code, unavailable.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE")
     listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
     assert [(item["id"], item.get("unavailable")) for item in listed] == [(str(identifier), True)]
+    replaced = await author[0].put(url, headers={**headers, "If-Match": '"1"'}, json={"document": {"stage": 1}})
+    assert replaced.status_code == 200, replaced.text
+    exported = await author[0].get(url + "/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    assert [(revision["revision"], revision.get("unavailable")) for revision in exported.json()["revisions"]] == [
+        (2, None),
+        (1, True),
+    ]

@@ -229,6 +229,30 @@ async def test_debug_sdk_consumes_session_envelope_not_inner_view():
     assert session.id == identifier and session.revision == 1 and session.view.status == "running"
 
 
+async def test_sdk_reads_an_export_that_marks_an_older_revision_unavailable():
+    from firefly_weave.contracts.public import DraftView, UnavailableDraft
+
+    identifier = uuid4()
+    omissions = [{"path": "/document", "reason": "classification_unavailable"}]
+    exported = {
+        "revisions": [
+            {"id": str(identifier), "revision": 2, "document": {"stage": 2}, "retired": False},
+            {"id": str(identifier), "revision": 1, "unavailable": True, "omissions": omissions},
+        ]
+    }
+    async with client_type()(
+        "https://api.example",
+        lambda: "access",
+        Scope(tenant_id=uuid4(), project_id=uuid4()),
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=exported)),
+    ) as sdk:
+        found = await sdk.export_draft(identifier)
+    assert [(type(revision), revision.revision) for revision in found.revisions] == [
+        (DraftView, 2),
+        (UnavailableDraft, 1),
+    ]
+
+
 def test_compiler_response_rejects_contradictory_flags():
     wire = importlib.import_module("firefly_weave.contracts.public")
     value = json.loads(compile_source(SOURCE, format="yaml", catalog=CatalogSnapshot.empty()).to_bytes())

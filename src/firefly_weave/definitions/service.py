@@ -785,21 +785,20 @@ class DefinitionService:
                     id=identifier,
                 )
                 from firefly_weave.compiler.admission import admit_authoring
-                from firefly_weave.compiler.schemas import TotalLimit, _Failure
+                from firefly_weave.compiler.schemas import _Failure
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
-                readable = []
+                unavailable: set[int] = set()
                 try:
                     for index, row in enumerate(rows):
                         try:
                             admit_authoring(row["document"], snapshot, incomplete=True)
-                        except TotalLimit:
-                            # A newer revision replaced one that takes more than the CPU time of a draft: an export
-                            # leaves that one out.
+                        except _Failure:
+                            # A newer revision replaced one that can't be read, such as one over the CPU time of a
+                            # draft: an export marks that one unavailable.
                             if index == 0:
                                 raise
-                            continue
-                        readable.append(row)
+                            unavailable.add(row["revision"])
                 except (_Failure, ValueError):
                     raise CatalogError(
                         409,
@@ -816,14 +815,20 @@ class DefinitionService:
                     id=identifier,
                 )
                 values = [
-                    DraftView.model_validate(
+                    UnavailableDraft(
+                        id=row["id"],
+                        revision=row["revision"],
+                        omissions=[Omission(path="/document", reason="classification_unavailable")],
+                    ).model_dump(mode="json")
+                    if row["revision"] in unavailable
+                    else DraftView.model_validate(
                         {
                             **row,
                             "retired": bool(retired),
                             "retirement_revision": retired[0]["revision"] if retired else None,
                         }
                     ).model_dump(mode="json")
-                    for row in readable
+                    for row in rows
                 ]
             elif collection == "activations" and scope.environment_id is not None:
                 rows = await repository.rows(
