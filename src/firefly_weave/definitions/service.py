@@ -793,9 +793,10 @@ class DefinitionService:
                     for index, row in enumerate(rows):
                         try:
                             admit_authoring(row["document"], snapshot, incomplete=True)
-                        except _Failure:
+                        except (_Failure, ValueError):
                             # A newer revision replaced one that can't be read, such as one over the CPU time of a
-                            # draft: an export marks that one unavailable.
+                            # draft or one nested deeper than a value may: an export marks that one unavailable, as
+                            # the list of drafts does.
                             if index == 0:
                                 raise
                             unavailable.add(row["revision"])

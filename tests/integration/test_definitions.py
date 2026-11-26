@@ -1042,3 +1042,28 @@ async def test_a_draft_with_a_pattern_too_deep_is_not_saved_and_a_stored_one_is_
         (2, None),
         (1, True),
     ]
+
+
+def nested(depth: int) -> dict[str, object]:
+    """A document whose objects nest ``depth`` levels deep."""
+    document: dict[str, object] = {"stage": 0}
+    for _ in range(depth):
+        document = {"a": document}
+    return document
+
+
+async def test_an_export_marks_an_older_revision_nested_too_deep_as_unavailable(
+    author, headers, project_url, access_db
+):
+    # Deeper than the 32 levels a value may nest, which an earlier platform may have stored.
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    await store_revision(access_db, author[2], identifier, 1, nested(40))
+    replaced = await author[0].put(url, headers={**headers, "If-Match": '"1"'}, json={"document": {"stage": 1}})
+    assert replaced.status_code == 200, replaced.text
+    exported = await author[0].get(url + "/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    assert [(revision["revision"], revision.get("unavailable")) for revision in exported.json()["revisions"]] == [
+        (2, None),
+        (1, True),
+    ]
