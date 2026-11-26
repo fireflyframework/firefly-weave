@@ -209,8 +209,8 @@ A match that spends more than its limit is refused. A match isn't started when t
 length of its pattern times the length of its string is more than 67,108,864
 (`max_pattern_search`): the value is refused. In this length, a shorthand such as
 `\d` inside a character class counts as 12 characters. A string of at most 10,922
-characters is always within this limit. So is one of at most 65,536 characters for a
-pattern without such shorthands, and any payload for a pattern of at most 64.
+characters is always within this limit. For a pattern without such shorthands, a string
+of at most 65,536 characters is within it too, and for a pattern of at most 64, any payload.
 
 One compile also has a CPU-time budget for all its matches together
 (`max_compile_regex_seconds`, 1 second by default): its schemas, expressions, type
@@ -326,8 +326,8 @@ every machine, and the CPU time limits all these checks. The work counts:
 - 60, and 4 for each character, each time that a pattern is compiled. One compile or
   draft keeps the patterns that it compiled up to 1,000,000 of this work, so it compiles
   most patterns once;
-- 4 for each search that the regex engine runs, beside the validation work that it is
-  part of;
+- 4 for each search that the regular-expression engine runs, beside the validation work
+  that it is part of;
 - the validation work that the checks do.
 
 Weave's own contracts don't count, but a schema that Weave provides to workflows, such
