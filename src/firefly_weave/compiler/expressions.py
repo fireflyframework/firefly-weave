@@ -118,11 +118,14 @@ def measure_value(
     path: str = "",
     context: bool = False,
     work: _ValueWork | None = None,
+    parts: Callable[[object], tuple[int, int] | None] | None = None,
 ) -> int:
     """Bound exact compact JSON bytes before copying, with cycle/domain checks.
 
     Contexts may hold many historical payloads. Their aggregate node/depth budget
     applies, but bytes are bounded per scalar and on every selected/output value.
+    ``parts`` gives the ``value_shape`` of a container of a context that was measured before: it isn't walked again,
+    and its bytes aren't in the size returned.
     """
     size = 0
     nodes = 0
@@ -139,7 +142,13 @@ def measure_value(
         if nodes > limits.max_document_nodes:
             raise ExpressionFailure("RESOURCE_LIMIT", path)
         kind = type(item)
-        if kind is dict or kind is list:
+        shape = None if parts is None or (kind is not dict and kind is not list) else parts(item)
+        if shape is not None:
+            # Its nodes count, and its containers nest down to this depth and its height.
+            nodes += shape[0] - 1
+            if nodes > limits.max_document_nodes or depth + shape[1] > limits.max_depth:
+                raise ExpressionFailure("RESOURCE_LIMIT", path)
+        elif kind is dict or kind is list:
             if id(item) in active:
                 raise ExpressionFailure("INVALID_JSON", path)
             if depth + 1 > limits.max_depth:

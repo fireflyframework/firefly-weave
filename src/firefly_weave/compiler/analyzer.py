@@ -58,7 +58,7 @@ from firefly_weave.compiler.decision_tables import (
     expression_roots,
     validate_decision_expressions,
 )
-from firefly_weave.compiler.expression_types import InferredType, infer_expression
+from firefly_weave.compiler.expression_types import InferredType, SchemaShapes, infer_expression
 from firefly_weave.compiler.expressions import (
     COLLECTION_COMPARISONS,
     TEXT_OPERATORS,
@@ -84,6 +84,7 @@ from firefly_weave.compiler.platform_events import check_event_trigger, platform
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
 from firefly_weave.compiler.schemas import (
     Documents,
+    TotalLimit,
     pattern_total,
     shared_checks,
     total_issue,
@@ -355,6 +356,10 @@ class _Analyzer:
         self.input_schema: JsonObject = {}
         # The input schema inference last read, and what it reads in its place (see ``input_view``).
         self.read_input: tuple[JsonObject, JsonObject] | None = None
+        # The schemas that inferences read, such as the outputs of steps, each measured once.
+        self.shapes = SchemaShapes()
+        for platform in (STEP_ERROR_SCHEMA, PARTICIPANT_SCHEMA, TRANSACTION_SCHEMA):
+            self.shapes.keep(platform)
         self.connections: JsonObject = {}
         self.llm_profiles: JsonObject = {}
         self.kind: Literal["Workflow", "Action", "Connector", "DecisionTable"] | None = None
@@ -796,11 +801,14 @@ class _Analyzer:
                         requested.add(segments[1])
             stack.extend(child for child, _ in _children(node, ""))
         context: dict[str, JsonObject] = {}
+        keep = self.shapes.keep
         if include_input:
-            context["input"] = self.input_view()
+            context["input"] = keep(self.input_view())
         if include_steps:
             entries: dict[str, JsonValue] = {
-                key: self.binding(key, schema) for key, schema in visible.items() if include_all or key in requested
+                key: self.binding(key, keep(schema))
+                for key, schema in visible.items()
+                if include_all or key in requested
             }
             for key in self.error_owners:
                 # Inside its own error path a step has failed: its error is always there, and it has no output.
@@ -808,13 +816,15 @@ class _Analyzer:
                     entries[key] = _object({"error": STEP_ERROR_SCHEMA})
             context["steps"] = _object(entries)
         if include_loops and self.loops:
-            context["item"] = self.loops[-1].item
+            context["item"] = keep(self.loops[-1].item)
             context["index"] = self.loops[-1].index
             context["loops"] = loops_schema(self.loops)
         if include_undo and self.undo is not None:
             context["participant"] = PARTICIPANT_SCHEMA
             context["transaction"] = TRANSACTION_SCHEMA
-        return infer_expression(expression, context, limits=self.limits, schema_limits=self.schema_limits)
+        return infer_expression(
+            expression, context, limits=self.limits, schema_limits=self.schema_limits, shapes=self.shapes
+        )
 
     def reference_documents(
         self, segments: tuple[str, ...], visible: dict[str, JsonObject]
@@ -915,6 +925,9 @@ class _Analyzer:
             if target is not None:
                 self.compatibility(result.schema, target, path, quiet=self.reads_pending(expression))
             return result.schema
+        except TotalLimit:
+            # The compile reached the work of its total: it reports that once, and this expression stays unknown.
+            return {}
         except ExpressionFailure as failure:
             self.add(
                 Diagnostic(

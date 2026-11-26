@@ -314,7 +314,7 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_pattern_search` | 67,108,864 | Length of a pattern times the length of the string that it searches |
 | `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
 | `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
-| `max_compile_schema_work` | 2,000,000 | Work of all schemas and bindings in one compile |
+| `max_compile_schema_work` | 2,000,000 | Work of all schemas, bindings, and expression types in one compile |
 | `max_compile_cpu_seconds` | 20.0 | CPU time that one compile spends checking its schemas and bindings |
 
 The last three also apply to a saved draft. The nodes and the work count the same on
@@ -328,7 +328,11 @@ every machine, and the CPU time limits all these checks. The work counts:
   most patterns once;
 - 4 for each search that the regular-expression engine runs, beside the validation work
   that it is part of;
-- the validation work that the checks do.
+- the validation work that the checks do;
+- 1 for each node that the type of an expression reads or makes, such as the outputs of
+  all the steps that `/steps` reads. The schema of each step's output is measured once
+  per compile, so an expression that reads one step counts the same however many steps
+  the workflow has.
 
 Weave's own contracts don't count, but a schema that Weave provides to workflows, such
 as `weave.platform-event-v1`, does.

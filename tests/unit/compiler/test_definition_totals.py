@@ -102,12 +102,18 @@ def inputs(*found: JsonObject) -> JsonObject:
     return {"kind": "Workflow", "x": [{"inputSchema": schema} for schema in found]}
 
 
-# An action that takes and answers eight strings.
-SENT: JsonObject = {"type": "object", "properties": {f"p{k}": {"type": "string"} for k in range(8)}}
-CALLED = CatalogSnapshot.from_definitions(
-    [load_definition({**action(SENT), "spec": {**action(SENT)["spec"], "outputSchema": SENT}})],
-    tasks=[{**TASK, "inputSchema": SENT, "outputSchema": SENT}],
-)
+def called(sent: JsonObject) -> CatalogSnapshot:
+    """A catalog with an action that takes and answers ``sent``."""
+    return CatalogSnapshot.from_definitions(
+        [load_definition({**action(sent), "spec": {**action(sent)["spec"], "outputSchema": sent}})],
+        tasks=[{**TASK, "inputSchema": sent, "outputSchema": sent}],
+    )
+
+
+# An action that takes and answers eight strings, and one that takes and answers sixty, as a request of an API does.
+CALLED = called({"type": "object", "properties": {f"p{k}": {"type": "string"} for k in range(8)}})
+FIELD: JsonObject = {"type": "string", "maxLength": 100, "description": "A field of the request."}
+WIDE = called({"type": "object", "properties": {f"p{k}": FIELD for k in range(60)}, "additionalProperties": False})
 
 
 def calls(count: int, fields: int = 8) -> list[JsonValue]:
@@ -524,6 +530,49 @@ class TestACompileOverATotalIsRefused:
         assert found.diagnostics[0].message == MESSAGE
         assert found.diagnostics[-1].code == "WV-COMP-DIAGNOSTICS_TRUNCATED"
         assert (found.artifact, found.validation_ok) == (None, False)
+
+
+def transforms(steps: int, references: int) -> JsonObject:
+    """Steps that each read all the steps before them ``references`` times."""
+    found: list[JsonValue] = [{"id": "t0", "kind": "transform", "value": {"literal": "t0"}}]
+    found += [
+        {"id": f"t{index}", "kind": "transform", "value": {"array": [{"ref": "/steps"}] * references}}
+        for index in range(1, steps)
+    ]
+    return workflow(found)
+
+
+class TestTheInferenceOfACompile:
+    """What the type of each expression reads and makes counts in the work of its compile."""
+
+    def work(self, document: JsonObject) -> int:
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=10**9, max_compile_cpu_seconds=10**6)):
+            compile_source(document, format="object", catalog=EMPTY)
+            total = schemas._check_total.get()
+            assert total is not None
+            return total.work
+
+    def test_it_tells_an_ordinary_draft_from_one_that_infers_too_much(self):
+        # 1,000 calls with 8 references each, and 160 with 60 each, to the answer of the call before.
+        for document in (workflow(calls(1_000)), workflow(calls(160, 60))):
+            assert compile_source(document, format="object", catalog=WIDE).ok
+        # Each step that reads all of /steps makes a type larger than all the steps before it, until one is over what
+        # an expression may make and is unknown. Fewer such steps end at that limit; these reach the work of the
+        # compile first.
+        result = compile_source(transforms(40, 5), format="object", catalog=EMPTY)
+        assert result.artifact is None
+        assert ("WV-SCHEMA-RESOURCE_LIMIT", MESSAGE) in {(d.code, d.message) for d in result.diagnostics}
+
+    def test_it_grows_with_what_an_expression_reads_and_not_with_the_steps(self):
+        def read(fields: int, steps: int) -> int:
+            """What a step that reads the answer of one with ``fields`` fields counts, after ``steps`` others."""
+            answer = {"object": {f"f{k}": {"literal": k} for k in range(fields)}}
+            found: list[JsonValue] = [{"id": "a", "kind": "transform", "value": answer}]
+            found += [{"id": f"o{i}", "kind": "transform", "value": {"literal": i}} for i in range(steps)]
+            reader: JsonObject = {"id": "r", "kind": "transform", "value": {"ref": "/steps/a/output"}}
+            return self.work(workflow([*found, reader])) - self.work(workflow(found))
+
+        assert 0 < read(10, 2) == read(10, 50) < read(100, 2)
 
 
 def test_a_type_check_that_reaches_a_total_ends():
