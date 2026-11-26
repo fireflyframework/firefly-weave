@@ -350,12 +350,12 @@ CPU time, as unavailable.
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except
 `max_validation_work=5,000,000`, because their recursive step and expression
 unions try several alternatives per node. With it, a 1,000-step workflow and a
-shallow 9,991-expression workflow validate (about 464,000 and 1,052,000 work units).
+shallow 9,991-expression workflow validate (about 684,000 and 1,146,000 work units).
 Author schemas keep the 100,000 ceiling.
 
 The searches of these checks with their contracts' own patterns, which a test
 reviews, have no time limit. Each one up to a size of 262,144 counts one unit of
-this work for each 64 of its size, and a check searches each value once. A larger
+this work for each 16 of its size, and a check searches each value once. A larger
 one has the time limits of any other search.
 
 An explicit `limits=` replaces the default exactly, including a lower work limit.
