@@ -26,8 +26,10 @@ from sqlalchemy import text
 from firefly_weave.access.audit import AuditContext
 from firefly_weave.access.authorization import AccessDenied
 from firefly_weave.access.models import Grant
+from firefly_weave.compiler.admission import admit_authoring
 from firefly_weave.compiler.api import compile_source
 from firefly_weave.compiler.catalog import CatalogSnapshot
+from firefly_weave.compiler.schemas import _Failure
 from firefly_weave.contracts.access import Scope
 
 pytestmark = pytest.mark.integration
@@ -1067,3 +1069,44 @@ async def test_an_export_marks_an_older_revision_nested_too_deep_as_unavailable(
         (2, None),
         (1, True),
     ]
+
+
+# Each kind of error that admission raises for a stored draft: a check that fails, such as a secret in a schema, and a
+# value error, such as a document nested deeper than the 32 levels a value may.
+UNREADABLE = {"check": (_Failure, REFUSED), "value": (ValueError, nested(40))}
+
+
+@pytest.mark.parametrize("kind", sorted(UNREADABLE))
+async def test_every_read_of_a_draft_answers_once_a_revision_replaces_the_one_it_refused(
+    author, headers, project_url, access_db, kind
+):
+    error, document = UNREADABLE[kind]
+    with pytest.raises(error):
+        admit_authoring(document, CatalogSnapshot.empty(), incomplete=True)
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    await store_revision(access_db, author[2], identifier, 1, document)
+    # A read and an export refuse the stored revision and name the one to replace.
+    for path in ("", "/export"):
+        refused = await author[0].get(url + path, headers=headers)
+        assert (refused.status_code, refused.json()["code"], refused.json()["result"]["revision"]) == (
+            409,
+            "WV-LEGACY-UNAVAILABLE",
+            1,
+        )
+    listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
+    assert [(item["id"], item["revision"], item.get("unavailable")) for item in listed] == [(str(identifier), 1, True)]
+    named = refused.json()["result"]["revision"]
+    replaced = await author[0].put(url, headers={**headers, "If-Match": f'"{named}"'}, json={"document": {"stage": 1}})
+    assert replaced.status_code == 200, replaced.text
+    # No read refuses the draft once a revision that can be read replaces the one that can't.
+    read = await author[0].get(url, headers=headers)
+    assert (read.status_code, read.json()["revision"], read.json()["document"]) == (200, 2, {"stage": 1})
+    exported = await author[0].get(url + "/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    assert [(revision["revision"], revision.get("unavailable")) for revision in exported.json()["revisions"]] == [
+        (2, None),
+        (1, True),
+    ]
+    listed = (await author[0].get(project_url + "/drafts", headers=headers)).json()["items"]
+    assert [(item["id"], item["revision"], item.get("unavailable")) for item in listed] == [(str(identifier), 2, None)]
