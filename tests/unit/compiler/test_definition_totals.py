@@ -102,6 +102,31 @@ def inputs(*found: JsonObject) -> JsonObject:
     return {"kind": "Workflow", "x": [{"inputSchema": schema} for schema in found]}
 
 
+# An action that takes and answers eight strings.
+SENT: JsonObject = {"type": "object", "properties": {f"p{k}": {"type": "string"} for k in range(8)}}
+CALLED = CatalogSnapshot.from_definitions(
+    [load_definition({**action(SENT), "spec": {**action(SENT)["spec"], "outputSchema": SENT}})],
+    tasks=[{**TASK, "inputSchema": SENT, "outputSchema": SENT}],
+)
+
+
+def calls(count: int, fields: int = 8) -> list[JsonValue]:
+    """Calls of the action, each with the answer of the one before as its fields."""
+
+    def value(index: int, field: int) -> JsonObject:
+        return {"literal": "x"} if index == 0 else {"ref": f"/steps/c{index - 1}/output/p{field}"}
+
+    return [
+        {
+            "id": f"c{i}",
+            "kind": "action",
+            "uses": "send@1.0.0",
+            "with": {"object": {f"p{k}": value(i, k) for k in range(fields)}},
+        }
+        for i in range(count)
+    ]
+
+
 class TestWhatASchemaCounts:
     def test_one_that_is_checked_again_counts_ten(self, admitted):
         schema: JsonObject = {"required": [f"p{i}" for i in range(200)], "description": "d" * 10_000}
@@ -354,6 +379,27 @@ class TestOneCompile:
 
     def test_the_most_steps_compile(self):
         assert self.compiled(titled(1_000)).ok
+
+    def test_the_most_calls_compile_however_long_a_search_of_weaves_own_contracts_takes(self, monkeypatch):
+        # Each search takes 20 µs, so the contract's 11,994 would take 0.24 s, over the 0.1 s of one validation.
+        clock = [0.0]
+
+        class Engine:
+            def __init__(self, compiled: regex.Pattern[str]) -> None:
+                self.compiled = compiled
+
+            def search(self, value: str, *, timeout: float, concurrent: bool | None) -> object:
+                clock[0] += 20e-6
+                return self.compiled.search(value)
+
+        class Clocks:
+            thread_time = perf_counter = staticmethod(lambda: clock[0])
+
+        real = schemas._pattern
+        monkeypatch.setattr(schemas, "time", Clocks)
+        monkeypatch.setattr(schemas, "_pattern", lambda *call, **more: Engine(real(*call, **more)))
+        monkeypatch.setattr(schemas, "_CPU_STEP", 0.0)
+        assert compile_source(workflow(calls(1_000)), format="object", catalog=CALLED).ok
 
 
 class TestACompileOverATotalIsRefused:

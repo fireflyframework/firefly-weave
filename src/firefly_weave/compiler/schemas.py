@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import re
 import sys
@@ -59,6 +60,7 @@ from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.schema_export import contract_models, export_schemas
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
 
+_LOG = logging.getLogger(__name__)
 _DEFAULT_LIMITS = SchemaLimits()
 _LOCAL_NAME = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 _FORMATS = FormatChecker(formats=sorted(SUPPORTED_FORMATS))
@@ -71,6 +73,11 @@ _WAIT_PER_CPU_SECOND = 100
 # slowest one of this size measured keeps it for 44 ms. At a quarter of it, 20 ms, a valid string of 8,000 characters
 # can still use up its tries beside two threads busy in Python, as a larger search can at this size.
 _HELD_SEARCH = 262_144
+# In a check of Weave's own contracts, a search with one of their patterns that keeps the interpreter counts one unit
+# of the work of its validation for each 64 of its size, and its time decides nothing. The slowest one measured took
+# about 8 ns for each part of its size: 0.5 µs a unit, and 2 ms at most. One that lasts a second is a fault.
+_OWN_SEARCH_SIZE = 64
+_OWN_SEARCH_SECONDS = 1.0
 # How many characters a shorthand such as \d or [:alpha:] in a character class counts as in the size of a search.
 _CLASS_SHORTHAND = 12
 _CLASS_TOKEN = re.compile(r"\\(?P<escaped>.)|(?P<named>\[:[^\[\]\\]*:\])|(?P<opened>\[\^?\]?)|\]", re.DOTALL)
@@ -1146,7 +1153,9 @@ class _Budget:
             compiled = _pattern(pattern, self.limits, "", charge=self.charge, trusted=self.trusted)
             self.patterns[pattern], self.costs[pattern] = compiled, self.work - before
         answer = self.searched.get((pattern, value))
-        if answer is None:
+        if answer is None and self.trusted and size <= _HELD_SEARCH and pattern in _contract_patterns():
+            answer = self._own(compiled, size, value)
+        elif answer is None:
             answer = self._run(compiled, size, value)
         if self.remember:
             self.answers[pattern, value] = answer
@@ -1189,6 +1198,25 @@ class _Budget:
             if refused or any(each.waited >= each.longest_wait for each in times):
                 break
         raise self._out_of_time()
+
+    def _own(self, compiled: regex.Pattern[str], size: int, value: str) -> _Answer:
+        """A search with a pattern of Weave's own contracts, which a test reviews: its size is its work.
+
+        The engine's timeout counts the CPU time of every thread, so a search stopped before its own thread spent the
+        time is tried again.
+        """
+        self.charge(_SEARCH_WORK + size // _OWN_SEARCH_SIZE)
+        for _ in range(_SEARCH_TRIES):
+            started, cpu_started = time.perf_counter(), time.thread_time()
+            try:
+                found = compiled.search(value, timeout=_OWN_SEARCH_SECONDS, concurrent=False) is not None
+            except TimeoutError:
+                if time.thread_time() - cpu_started >= _OWN_SEARCH_SECONDS:
+                    break
+                continue
+            return _Answer(found, time.thread_time() - cpu_started, time.perf_counter() - started)
+        _LOG.error("A search of Weave's own contracts ran out of time")
+        raise ValueLimit("RESOURCE_LIMIT")
 
     def _out_of_time(self) -> OutOfTime:
         spent = False
@@ -1362,7 +1390,8 @@ def _payload(
             depth_limit=limits.max_depth,
         )
         value = _ordered(value)
-        budget = _Budget(limits, trusted=trusted) if after is None else after.next_check()
+        # A check of Weave's own contracts searches each value once.
+        budget = _Budget(limits, trusted=trusted, remember=trusted) if after is None else after.next_check()
         validator = _validator(strict_integer=trusted)(schema, registry=registry, format_checker=_FORMATS)
 
         def errors() -> Iterator[Diagnostic]:
@@ -1451,6 +1480,28 @@ def _contract_schema_texts() -> dict[str, str]:
 def contract_schema(name: str) -> JsonObject:
     """A built-in contract's exported JSON Schema, as an object no other caller shares."""
     return cast(JsonObject, json.loads(_contract_schema_texts()[name]))
+
+
+@cache
+def _contract_patterns() -> frozenset[str]:
+    """The patterns of Weave's own contracts, from their models: in a check of them, a search with one isn't timed."""
+    found: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("pattern"), str):
+                found.add(node["pattern"])
+            if isinstance(node.get("patternProperties"), dict):
+                found.update(node["patternProperties"])
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    for text in _contract_schema_texts().values():
+        walk(json.loads(text))
+    return frozenset(found)
 
 
 @timed()
