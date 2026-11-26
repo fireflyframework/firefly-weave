@@ -30,6 +30,8 @@ from firefly_weave.compiler.api import compile_source
 from firefly_weave.compiler.calls import workflow_steps
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.expressions import ExpressionFailure, pointer_segments
+from firefly_weave.compiler.schema_profile import SchemaLimits
+from firefly_weave.compiler.schemas import check_total, pattern_total, total_issue
 from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.step_tests import DraftStep
 from firefly_weave.contracts.values import JsonObject, JsonValue
@@ -38,6 +40,10 @@ from firefly_weave.step_tests.synthesis import API_VERSION
 from firefly_weave.studio.simulation import slice_for_target
 
 SECRET_INPUT: Final = "WV-COMP-AI_SECRET_INPUT"
+# How every finding of a limit that cut a check short ends, whatever part of the compile reports it.
+LIMITED: Final = "-RESOURCE_LIMIT"
+# The limits of the compile of the draft up to the step: those of any compile.
+LIMITS: Final = SchemaLimits()
 ABOUT_STEPS: Final = ("/spec/steps", "/spec/connections")
 UNCHECKED: Final = (
     "What this step's texts read can't be checked as saved; finish the texts, the steps they read and the blocks "
@@ -89,11 +95,18 @@ def draft_refusal(draft: DraftStep, metadata: JsonObject, catalog: CatalogSnapsh
     if cut is None:
         return _refusal(UNCHECKED, [])
     part, emptied = cut
-    compiled = compile_source(part, format="object", catalog=catalog)
+    # The compile's totals, kept open past it, tell whether a check reached one, whatever the check made of that.
+    with pattern_total(LIMITS), check_total(LIMITS):
+        compiled = compile_source(part, format="object", catalog=catalog, schema_limits=LIMITS)
+        total = total_issue()
     errors = [diagnostic for diagnostic in compiled.diagnostics if diagnostic.severity == "error"]
     secret = [error for error in errors if error.code == SECRET_INPUT]
     if secret:
         return _refusal(MESSAGES["AI_SECRET_INPUT"], secret)
+    # A check that a limit cut short finds nothing, wherever the limit is reported, so nothing after it is checked.
+    limited = [diagnostic for diagnostic in compiled.diagnostics if diagnostic.code.endswith(LIMITED)]
+    if limited or total is not None:
+        return _refusal(UNCHECKED, limited or [cast(Diagnostic, total)])
     # A finding outside the steps and their connections is about the whole draft, so it's about this step too.
     whole = [error for error in errors if not any(_within(error.path, place) for place in ABOUT_STEPS)]
     # A compile counts an error before it leaves one out, so without any it left out only warnings and notes.

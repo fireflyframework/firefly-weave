@@ -15,17 +15,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """A step test checks what an AI step's texts read in the saved draft like a compile, on the draft up to the step."""
 
+import contextlib
 import copy
 from typing import get_args, get_origin, get_type_hints
 
 import pytest
 from pydantic import BaseModel
 
+from firefly_weave.compiler import schemas
 from firefly_weave.compiler.agents import expression_references
 from firefly_weave.compiler.api import compile_source
 from firefly_weave.compiler.calls import workflow_steps
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
+from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.contracts import agentic
 from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
 from firefly_weave.contracts.definitions import Expression, ObjectExpression, Step, load_definition
@@ -750,6 +753,82 @@ def test_a_value_marked_secret_counts_where_only_warnings_are_listed():
     assert SECRET_INPUT not in {diagnostic.code for diagnostic in listed}
     assert found(refusal(asked(101)))
     assert codes(refusal(asked(3))) == {SECRET_INPUT}
+
+
+def answer_within(document, work, resources):
+    """What the step test answers when the compile may do only ``work``."""
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=work)):
+        return refusal(document, resources=resources)
+
+
+def least_work(document, resources):
+    """The least work at which the step test finds the marked value the step's texts read.
+
+    Below it the compile reaches its total, since a compile that doesn't is the one that finds the value.
+    """
+    with schemas.check_total(SchemaLimits()):
+        assert codes(refusal(document, resources=resources)) == {SECRET_INPUT}
+        total = schemas._check_total.get()
+        assert total is not None
+        low, high = 1, total.work
+    while low < high:
+        middle = (low + high) // 2
+        refused = answer_within(document, middle, resources)
+        if refused is not None and codes(refused) == {SECRET_INPUT}:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def fanned_out(count):
+    """``count`` steps that each read both fields of the one before through ``coalesce``, ending at the input's name."""
+    steps = [transform("c0", {"object": {"a": ref("/input/customer/name"), "b": ref("/input/customer/name")}})]
+    for index in range(1, count):
+        earlier = f"/steps/c{index - 1}/output"
+        pick = op("coalesce", ref(earlier + "/a/a"), ref(earlier + "/b/b"))
+        steps.append(transform(f"c{index}", {"object": {"a": pick, "b": pick}}))
+    return steps
+
+
+# Where the step's texts read a marked value: the steps before it, with what its context reads.
+READS_AT_THE_TOTAL = {
+    "directly": ([], ref("/input/customer/ssn")),
+    # The check follows the steps the marked field is compared with before it gets to the field.
+    "after earlier steps": (
+        [*fanned_out(6), transform("last", op("eq", ref("/input/customer/ssn"), ref("/steps/c5/output/a")))],
+        ref("/steps/last/output"),
+    ),
+}
+
+
+@pytest.mark.parametrize("read", READS_AT_THE_TOTAL)
+def test_a_step_whose_check_the_compiles_total_cuts_short_is_refused(read):
+    steps, context = READS_AT_THE_TOTAL[read]
+    document, resources = workflow(*steps, ask(context=context), mark=MARKS[0]), catalog()
+    refused = answer_within(document, least_work(document, resources) - 1, resources)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert any(code.endswith("-RESOURCE_LIMIT") for code in codes(refused))
+
+
+def test_a_total_a_check_reached_refuses_the_step_where_the_compile_doesnt_list_it(monkeypatch):
+    compile_source = inputs.compile_source
+
+    def answered_without_it(*args, **kwargs):
+        result = compile_source(*args, **kwargs)
+        # A check inside the compile spends what is left of the total and takes that for an answer.
+        with contextlib.suppress(schemas.TotalLimit):
+            schemas.spend(work=SchemaLimits().max_compile_schema_work + 1)
+        return result
+
+    document = workflow(ask(context=ref("/input/customer/name")), mark=MARKS[0])
+    assert refusal(document) is None
+    monkeypatch.setattr(inputs, "compile_source", answered_without_it)
+    refused = refusal(document)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert found(refused) == [("", "WV-SCHEMA-RESOURCE_LIMIT")]
 
 
 def test_a_refusal_names_at_most_twenty_findings():
