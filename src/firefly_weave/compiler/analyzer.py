@@ -92,7 +92,7 @@ from firefly_weave.compiler.schemas import (
     validate_payload,
     validate_schema,
 )
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.compiler.step_errors import (
     ERROR_MESSAGES,
     continued_output,
@@ -294,22 +294,23 @@ def _object(properties: dict[str, JsonValue]) -> JsonObject:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
-def _children(expression: JsonObject, path: str) -> list[tuple[JsonObject, str]]:
+def _children(expression: JsonObject, path: Place) -> list[tuple[JsonObject, Place]]:
+    """The operands of an expression, each with its place, which names it in full only when it is reported."""
     if "object" in expression:
+        within: Place = (path, "object")
         return [
-            (cast(JsonObject, child), pointer_child(path + "/object", key))
-            for key, child in cast(JsonObject, expression["object"]).items()
+            (cast(JsonObject, child), (within, key)) for key, child in cast(JsonObject, expression["object"]).items()
         ]
     if "array" in expression:
+        within = (path, "array")
         return [
-            (cast(JsonObject, child), f"{path}/array/{i}")
+            (cast(JsonObject, child), (within, str(i)))
             for i, child in enumerate(cast(list[JsonValue], expression["array"]))
         ]
     if "op" in expression:
-        return [
-            (cast(JsonObject, child), f"{path}/op/args/{i}")
-            for i, child in enumerate(cast(list[JsonValue], cast(JsonObject, expression["op"])["args"]))
-        ]
+        within = ((path, "op"), "args")
+        operands = cast(list[JsonValue], cast(JsonObject, expression["op"])["args"])
+        return [(cast(JsonObject, child), (within, str(i))) for i, child in enumerate(operands)]
     return []
 
 
@@ -900,25 +901,26 @@ class _Analyzer:
         self.observe(path, visible)
         try:
             # Dominance is a syntactic requirement, including lazy operands.
-            stack = [(expression, path)]
+            stack: list[tuple[JsonObject, Place]] = [(expression, path)]
             while stack:
                 node, location = stack.pop()
                 if "ref" in node:
                     segments = pointer_segments(cast(str, node["ref"]))
                     rule = self.error_reference(segments, visible)
                     if rule is not None:
-                        self.issue(rule, location + "/ref", message=ERROR_MESSAGES[rule].format(step=segments[1]))
+                        message = ERROR_MESSAGES[rule].format(step=segments[1])
+                        self.issue(rule, pointer_text((location, "ref")), message=message)
                     elif (
                         len(segments) >= 2
                         and segments[0] == "steps"
                         and segments[1] not in self.error_owners
                         and not reference_available(segments[1], frozenset(visible))
                     ):
-                        self.issue("UNAVAILABLE_REFERENCE", location + "/ref")
+                        self.issue("UNAVAILABLE_REFERENCE", pointer_text((location, "ref")))
                     if not self.in_loop_scope(segments):
-                        self.issue("LOOP_SCOPE", location + "/ref")
+                        self.issue("LOOP_SCOPE", pointer_text((location, "ref")))
                     if segments and segments[0] in UNDO_ROOTS and self.undo is None:
-                        self.issue("TXN_SCOPE", location + "/ref")
+                        self.issue("TXN_SCOPE", pointer_text((location, "ref")))
                 stack.extend(_children(node, location))
             self.operands(expression, path, visible)
             result = self.infer(expression, visible)
@@ -941,8 +943,9 @@ class _Analyzer:
             return {}
 
     def operands(
-        self, expression: JsonObject, path: str, visible: dict[str, JsonObject], *, handled: bool = False
+        self, expression: JsonObject, path: Place, visible: dict[str, JsonObject], *, handled: bool = False
     ) -> None:
+        """Check the operands of an expression, at ``path``, which is named in full only when it is reported."""
         if "ref" in expression:
             result = self.infer(expression, visible)
             segments = pointer_segments(cast(str, expression["ref"]))
@@ -974,14 +977,14 @@ class _Analyzer:
                     if set(variant) == {"anyOf"}:
                         variants.extend(cast(list[JsonObject], variant["anyOf"]))
                     elif self.infer(expression, {segments[1]: variant}).classification == "missing":
-                        self.issue("INCOMPLETE_BRANCH_OUTPUT", path)
+                        self.issue("INCOMPLETE_BRANCH_OUTPUT", pointer_text(path))
                         return
             if result.classification == "missing" and not handled:
-                self.issue("MISSING_REFERENCE", path)
+                self.issue("MISSING_REFERENCE", pointer_text(path))
             elif result.may_be_missing and not handled:
                 if not self.reads_pending(expression):
-                    self.issue("REFERENCE_PRESENCE", path, unknown=True)
-                self.guard(path, "reference_presence", result.schema)
+                    self.issue("REFERENCE_PRESENCE", pointer_text(path), unknown=True)
+                self.guard(pointer_text(path), "reference_presence", result.schema)
             return
         children = _children(expression, path)
         if "op" not in expression:
@@ -995,7 +998,9 @@ class _Analyzer:
             result = self.infer(child, visible)
             inferred.append(result)
             if name in {"and", "or", "not"}:
-                self.compatibility(result.schema, {"type": "boolean"}, child_path, quiet=self.reads_pending(child))
+                self.compatibility(
+                    result.schema, {"type": "boolean"}, pointer_text(child_path), quiet=self.reads_pending(child)
+                )
             if name == "coalesce" and result.classification == "known" and not result.may_be_missing:
                 types = schema_types(result.schema)
                 if ("const" in result.schema and result.schema["const"] is not None) or (types and "null" not in types):
@@ -1017,14 +1022,18 @@ class _Analyzer:
                     or (kinds[1] <= numeric and kinds[0] == {"string"})
                 )
                 if definite or not any(self.reads_pending(child) for child, _ in children):
-                    self.issue("TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY", path, unknown=not definite)
+                    self.issue(
+                        "TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY",
+                        pointer_text(path),
+                        unknown=not definite,
+                    )
                 if not definite:
-                    self.guard(path, "operator_operands", {})
+                    self.guard(pointer_text(path), "operator_operands", {})
         elif name in TEXT_OPERATORS:
             rules = [(_TEXT_PART, (_NOT_TEXT_PART,))] * len(children) if name == "concat" else [_TEXT_LIST, _SEPARATOR]
             for (child, child_path), result, (accepted, rejected) in zip(children, inferred, rules, strict=True):
                 if result.classification != "missing":
-                    self.text_operand(child, child_path, result.schema, accepted, rejected)
+                    self.text_operand(child, pointer_text(child_path), result.schema, accepted, rejected)
         elif name in COLLECTION_COMPARISONS:
             # Membership accepts every JSON needle; only the container's type constrains it.
             domain = frozenset({"string", "array", "object", "number", "integer", "boolean", "null"})
@@ -1041,9 +1050,13 @@ class _Analyzer:
             if not all(allowed):
                 definite = not any(allowed)
                 if definite or not any(self.reads_pending(child) for child, _ in children):
-                    self.issue("TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY", path, unknown=not definite)
+                    self.issue(
+                        "TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY",
+                        pointer_text(path),
+                        unknown=not definite,
+                    )
                 if not definite:
-                    self.guard(path, "operator_operands", {})
+                    self.guard(pointer_text(path), "operator_operands", {})
 
     def in_loop_scope(self, segments: tuple[str, ...]) -> bool:
         """Whether a reference to a loop root names a loop enclosing the current position."""
@@ -1604,7 +1617,7 @@ class _Analyzer:
         scope = dict(visible) | {identifier: own}
         self.kinds[identifier] = cast(str, step["kind"])
         if name == "cancel":
-            stack = [(expression, path + "/with")]
+            stack: list[tuple[JsonObject, Place]] = [(expression, path + "/with")]
             while stack:
                 node, at = stack.pop()
                 segments = pointer_segments(cast(str, node["ref"])) if "ref" in node else None
@@ -1613,7 +1626,7 @@ class _Analyzer:
                 if segments is not None and (whole or (len(segments) >= 2 and segments[:2] == ("steps", identifier))):
                     self.issue(
                         "TXN_CANCEL_OUTPUT",
-                        at + "/ref",
+                        pointer_text((at, "ref")),
                         message=RULE_MESSAGES["TXN_CANCEL_OUTPUT"].format(step=identifier),
                     )
                 stack.extend(_children(node, at))

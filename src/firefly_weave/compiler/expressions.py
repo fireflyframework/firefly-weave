@@ -27,7 +27,7 @@ from typing import cast
 
 import rfc8785
 
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
 
@@ -35,9 +35,9 @@ from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonVal
 class ExpressionFailure(ValueError):
     """Safe, stable expression error located at an expression-document pointer."""
 
-    def __init__(self, code: str, path: str = "") -> None:
+    def __init__(self, code: str, path: Place = "") -> None:
         self.code = f"WV-EXPR-{code}"
-        self.path = path
+        self.path = pointer_text(path)
         super().__init__(self.code)
 
 
@@ -45,7 +45,7 @@ class ExpressionFailure(ValueError):
 class _ValueWork:
     remaining: int
 
-    def charge(self, path: str, amount: int = 1) -> None:
+    def charge(self, path: Place, amount: int = 1) -> None:
         self.remaining -= amount
         if self.remaining < 0:
             raise ExpressionFailure("RESOURCE_LIMIT", path)
@@ -64,7 +64,7 @@ TEXT_OPERATORS = frozenset({"concat", "join"})
 _OPERATORS = _COMPARISONS | COLLECTION_COMPARISONS | TEXT_OPERATORS | {"and", "or", "not", "exists", "coalesce"}
 
 
-def pointer_segments(pointer: str, *, path: str = "") -> tuple[str, ...]:
+def pointer_segments(pointer: str, *, path: Place = "") -> tuple[str, ...]:
     """Decode RFC 6901 once; both runtime lookup and schema lookup use this."""
     if type(pointer) is not str or re.fullmatch(r"(?:/(?:[^~/]|~[01])*)*", pointer) is None:
         raise ExpressionFailure("INVALID", path)
@@ -99,7 +99,7 @@ def _resolve(context: JsonValue, segments: tuple[str, ...]) -> JsonValue | _Miss
     return value
 
 
-def _string_size(value: str, limits: Limits, path: str) -> int:
+def _string_size(value: str, limits: Limits, path: Place) -> int:
     if len(value) > limits.max_payload_bytes:
         raise ExpressionFailure("RESOURCE_LIMIT", path)
     try:
@@ -115,7 +115,7 @@ def measure_value(
     value: object,
     *,
     limits: Limits = DEFAULT_LIMITS,
-    path: str = "",
+    path: Place = "",
     context: bool = False,
     work: _ValueWork | None = None,
     parts: Callable[[object], tuple[int, int] | None] | None = None,
@@ -211,13 +211,13 @@ def value_shape(value: object, *, limits: Limits = DEFAULT_LIMITS) -> tuple[int,
     return nodes, height
 
 
-def _children(expression: object, path: str, limits: Limits, work: _ValueWork) -> list[tuple[JsonObject, str]]:
+def _children(expression: object, path: Place, limits: Limits, work: _ValueWork) -> list[tuple[JsonObject, Place]]:
     if type(expression) is not dict or len(cast(dict[object, object], expression)) != 1:
         raise ExpressionFailure("INVALID", path)
     tag, value = next(iter(cast(dict[object, object], expression).items()))
     if type(tag) is not str:
         raise ExpressionFailure("INVALID", path)
-    tag_path = pointer_child(path, tag)
+    tag_path: Place = (path, tag)
     if tag == "literal":
         measure_value(value, limits=limits, path=tag_path, work=work)
         return []
@@ -230,17 +230,17 @@ def _children(expression: object, path: str, limits: Limits, work: _ValueWork) -
     if tag == "object" and type(value) is dict:
         if len(value) > limits.max_expression_nodes:
             raise ExpressionFailure("RESOURCE_LIMIT", tag_path)
-        children = []
+        children: list[tuple[JsonObject, Place]] = []
         for key, child in cast(dict[object, object], value).items():
             if type(key) is not str:
                 raise ExpressionFailure("INVALID", tag_path)
             _string_size(key, limits, tag_path)
-            children.append((cast(JsonObject, child), pointer_child(tag_path, key)))
+            children.append((cast(JsonObject, child), (tag_path, key)))
         return children
     if tag == "array" and type(value) is list:
         if len(value) > limits.max_expression_nodes:
             raise ExpressionFailure("RESOURCE_LIMIT", tag_path)
-        return [(cast(JsonObject, child), pointer_child(tag_path, str(i))) for i, child in enumerate(value)]
+        return [(cast(JsonObject, child), (tag_path, str(i))) for i, child in enumerate(value)]
     if tag != "op" or type(value) is not dict:
         raise ExpressionFailure("INVALID", tag_path)
     operation = cast(dict[str, object], value)
@@ -267,11 +267,11 @@ def _children(expression: object, path: str, limits: Limits, work: _ValueWork) -
         )
     ):
         raise ExpressionFailure("ARITY", tag_path)
-    return [(child, pointer_child(f"{tag_path}/args", str(i))) for i, child in enumerate(operands)]
+    return [(child, ((tag_path, "args"), str(i))) for i, child in enumerate(operands)]
 
 
 def count_expression_nodes(
-    expression: JsonObject, *, limits: Limits = DEFAULT_LIMITS, initial_count: int = 0, path: str = ""
+    expression: JsonObject, *, limits: Limits = DEFAULT_LIMITS, initial_count: int = 0, path: Place = ""
 ) -> int:
     """Return cumulative count; the analyzer threads it across all workflow expression roots.
 
