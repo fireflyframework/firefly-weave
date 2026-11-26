@@ -21,7 +21,7 @@ from typing import cast
 
 import pytest
 
-from firefly_weave.compiler import language_support
+from firefly_weave.compiler import language_support, schemas
 from firefly_weave.compiler.agent_tools import TOOL_RESOLVERS, default_approval, model_parameters
 from firefly_weave.compiler.agents import reads_secret
 from firefly_weave.compiler.analyzer import analyze
@@ -30,6 +30,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.ir import ToolTargetKind
 from firefly_weave.compiler.language_support import unsupported_uses
 from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
 from firefly_weave.contracts.agentic import AGENTIC_DESCRIPTOR, action_definition, task_capability
 from firefly_weave.contracts.definitions import load_definition
@@ -715,12 +716,19 @@ class InputOnly:
 
     bundle: dict = {}
 
-    def reference_documents(self, segments, visible):
+    def __init__(self):
+        # Only this seam builds marks itself; every other test reads them through a compile.
+        from firefly_weave.compiler import secret_marks
+
+        self.marks = secret_marks
+        self.secret_marks = secret_marks.MarkReader({})
+
+    def reference_mark(self, segments, visible):
         if not segments:
-            return [(INPUT, ())]
+            return self.marks.Fields({"input": self.marks.Schema(INPUT)})
         if segments[0] == "input":
-            return [(INPUT, segments[1:])]
-        return []
+            return self.marks.within(self.marks.Schema(INPUT), segments[1:])
+        return self.marks.CLEAR
 
 
 @pytest.mark.parametrize(
@@ -800,6 +808,163 @@ def test_a_field_whose_reference_holds_no_secret_may_reach_the_model():
     document["spec"]["inputSchema"]["$defs"] = {"Address": ADDRESS, "Creds": CREDS}
 
     assert errors(document) == []
+
+
+# --- values computed from a marked one ----------------------------------------------------------------------------
+
+SECRET_CONTEXT = "WV-COMP-AI_SECRET_INPUT"
+# Each makes a new value from the one it is given, so its type no longer shows the mark.
+OPERATORS = {
+    "concat": lambda value: {"op": {"name": "concat", "args": [{"literal": "k"}, value]}},
+    "join": lambda value: {"op": {"name": "join", "args": [{"array": [value]}, {"literal": ","}]}},
+    "eq": lambda value: {"op": {"name": "eq", "args": [value, {"literal": "x"}]}},
+}
+
+
+def made(kind, output):
+    """A step ``made`` of ``kind`` whose output is computed from ``output``."""
+    block = {"steps": [], "output": output}
+    if kind == "transform":
+        return {"id": "made", "kind": "transform", "value": output}
+    if kind == "loop":
+        return {"id": "made", "kind": "forEach", "items": {"ref": "/input/orders"}, "body": block}
+    if kind == "decision":
+        return {"id": "made", "kind": "switch", "cases": [{"when": {"literal": True}, **block}], "default": block}
+    if kind == "branch":
+        branches = {"left": block, "right": {"steps": [], "output": {"literal": None}}}
+        return {"id": "made", "kind": "parallel", "branches": branches, "concurrency": 2}
+    inner = {"id": "inner", "kind": "transform", "value": {"literal": 1}}
+    return {"id": "made", "kind": "transaction", "steps": [inner], "output": output}
+
+
+# Where each kind of step keeps what its output was computed from.
+KEPT_AT = {
+    "transform": "/steps/made/output",
+    "loop": "/steps/made/output/0",
+    "decision": "/steps/made/output",
+    "branch": "/steps/made/output/left",
+    "transaction": "/steps/made/output",
+}
+
+
+@pytest.mark.parametrize("kind", KEPT_AT)
+@pytest.mark.parametrize("operator", OPERATORS)
+def test_a_value_an_operator_computes_from_a_secret_keeps_its_mark(operator, kind):
+    def read(field):
+        computed = made(kind, OPERATORS[operator]({"ref": f"/input/{field}"}))
+        return errors(workflow(computed, agent(context={"ref": KEPT_AT[kind]})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("apiKey")
+    assert read("message") == []
+
+
+LOGIN = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}, "city": {"type": "string"}}}
+LOGINS = {"type": "array", "items": LOGIN}
+# Ways to write a schema whose type a compile can't infer when a reference reads through it.
+SHAPES = {
+    "local reference": lambda name, schema: {"$ref": f"#/$defs/{name}"},
+    "bundled reference": lambda name, schema: {"$ref": f"{name}.schema.json"},
+    "allOf": lambda name, schema: {"allOf": [schema]},
+    "no type": lambda name, schema: {key: value for key, value in schema.items() if key != "type"},
+}
+
+
+def with_logins(document, shape):
+    """The input with a ``login`` and a list of ``logins``, each written in ``shape``."""
+    login, logins = SHAPES[shape]("login", LOGIN), SHAPES[shape]("logins", LOGINS)
+    document = with_input(document, login=login, logins=logins)
+    document["spec"]["inputSchema"]["$defs"] = {"login": LOGIN, "logins": LOGINS}
+    return document
+
+
+def shaped_catalog():
+    return catalog(schema_bundle={"login.schema.json": LOGIN, "logins.schema.json": LOGINS})
+
+
+@pytest.mark.parametrize("kind", ["transform", "decision"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_secret_a_step_reads_through_a_schema_without_a_known_type_keeps_its_mark(shape, kind):
+    def read(field):
+        computed = made(kind, {"ref": f"/input/login/{field}"})
+        return errors(with_logins(workflow(computed, agent(context={"ref": KEPT_AT[kind]})), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("token")
+    assert read("city") == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_secret_a_loops_item_reads_through_a_schema_without_a_known_type_keeps_its_mark(shape):
+    def read(field):
+        body = {"steps": [agent(context={"ref": f"/item/{field}"})], "output": {"literal": None}}
+        each = {"id": "each", "kind": "forEach", "items": {"ref": "/input/logins"}, "body": body}
+        return errors(with_logins(workflow(each), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/context") in read("token")
+    assert read("city") == []
+
+
+@pytest.mark.parametrize("shape", ["local reference", "bundled reference"])
+def test_a_secret_in_a_referenced_schema_a_step_copies_whole_keeps_its_mark(shape):
+    def read(field):
+        steps = (made("transform", {"ref": "/input/login"}), agent(context={"ref": f"/steps/made/output/{field}"}))
+        return errors(with_logins(workflow(*steps), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("token")
+    assert read("city") == []
+
+
+def test_an_error_paths_output_keeps_its_mark_where_it_fits_the_declared_output():
+    def read(field):
+        # The error path's object fits the action's declared output, which marks nothing.
+        get = {
+            "id": "get",
+            "kind": "action",
+            "uses": "orders-get@1.0.0",
+            "with": {"object": {"id": {"literal": "o-1"}, "region": {"ref": "/input/region"}}},
+            "connection": "orders",
+            "onError": "errorOutput",
+            "errorPath": {"steps": [], "output": {"object": {"status": {"ref": f"/input/{field}"}}}},
+        }
+        return errors(workflow(get, agent(context={"ref": "/steps/get/output/status"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("apiKey")
+    assert read("message") == []
+
+
+def test_a_field_computed_beside_a_secret_may_reach_the_model():
+    fields = {"key": OPERATORS["concat"]({"ref": "/input/apiKey"}), "note": {"ref": "/input/message"}}
+
+    def read(field):
+        return errors(workflow(made("transform", {"object": fields}), agent(context={"ref": f"/steps/made/{field}"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("output/key")
+    assert read("output/note") == []
+
+
+def test_what_the_secret_check_follows_counts_in_the_work_of_its_compile():
+    def work(chain, context):
+        steps = [made("transform", {"ref": "/input/message"}) | {"id": "t0"}]
+        steps += [
+            {"id": f"t{i}", "kind": "transform", "value": OPERATORS["concat"]({"ref": f"/steps/t{i - 1}/output"})}
+            for i in range(1, chain)
+        ]
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=10**9, max_compile_cpu_seconds=10**6)):
+            assert compile_source(workflow(*steps, agent(context=context)), format="object", catalog=catalog()).ok
+            total = schemas._check_total.get()
+            assert total is not None
+            return total.work
+
+    def checked(chain):
+        """What the agent's context adds when it reads the last of ``chain`` steps, each computed from the last."""
+        return work(chain, {"ref": f"/steps/t{chain - 1}/output"}) - work(chain, {"literal": "x"})
+
+    assert 0 < checked(5) < checked(50)
+
+
+def test_a_secret_check_that_reaches_the_compiles_total_leaves_the_refusal_to_it():
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=1)):
+        assert reads_secret(InputOnly(), {"ref": "/input/apiKey"}, {}) is False
+        assert schemas.total_issue() is not None
 
 
 def test_a_secret_read_by_an_operator_in_an_ai_tasks_prompt_is_refused():

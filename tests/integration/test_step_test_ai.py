@@ -213,6 +213,30 @@ async def test_a_step_test_whose_texts_read_a_value_marked_secret_writes_nothing
                 assert refused == (422, "WV-STEPTEST-DRAFT"), (mark, field, route)
 
 
+async def test_a_step_test_whose_text_reads_a_value_computed_from_a_marked_one_writes_nothing(ai_steps):
+    def joined(value):
+        return {"op": {"name": "concat", "args": [value, {"literal": "-"}]}}
+
+    computed = {
+        "by a transform": [
+            {"id": "copy", "kind": "transform", "value": joined({"ref": "/input/customer"})},
+            {**ASK, "context": {"ref": "/steps/copy/output"}},
+        ],
+        "by a loop": [
+            {**ORDERS, "body": {"steps": [], "output": joined({"ref": "/item"})}},
+            {**ASK, "context": {"ref": "/steps/each/output/0"}},
+        ],
+    }
+    for route, steps in computed.items():
+        with pytest.raises(CatalogError) as raised:
+            await ai_steps.start(workflow(*steps, mark={"x-secret": True}), CANARY)
+        found = {item["code"] for item in raised.value.result["diagnostics"]}
+        assert (raised.value.status, raised.value.code) == (422, "WV-STEPTEST-DRAFT"), route
+        assert "WV-COMP-AI_SECRET_INPUT" in found, route
+        assert await ai_steps.tests.nothing_written()
+        assert await ai_steps.tests.scalar("SELECT count(*) FROM runs") == 0
+
+
 async def test_a_draft_whose_text_reads_an_unfinished_step_writes_nothing_and_one_unfinished_elsewhere_starts(ai_steps):
     # As Studio adds an action before a person chooses what it runs.
     before, after = (

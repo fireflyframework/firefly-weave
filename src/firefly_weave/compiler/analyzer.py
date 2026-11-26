@@ -88,10 +88,24 @@ from firefly_weave.compiler.schemas import (
     TotalLimit,
     pattern_total,
     shared_checks,
+    spend,
     total_issue,
     validate_contract_payload,
     validate_payload,
     validate_schema,
+)
+from firefly_weave.compiler.secret_marks import (
+    CLEAR,
+    EVERY,
+    SECRET,
+    Each,
+    Either,
+    Fields,
+    Mark,
+    MarkReader,
+    Schema,
+    expression_mark,
+    within,
 )
 from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.compiler.step_errors import (
@@ -381,8 +395,13 @@ class _Analyzer:
         self.llm_profiles: JsonObject = {}
         self.kind: Literal["Workflow", "Action", "Connector", "DecisionTable"] | None = None
         self.definition: FrozenDocument | None = None
-        # Loops enclosing the position being analyzed, outermost first.
+        # Loops enclosing the position being analyzed, outermost first, and where each one's item may hold a value
+        # marked secret.
         self.loops: tuple[LoopScope, ...] = ()
+        self.item_marks: tuple[Mark, ...] = ()
+        # Where the output of each step that later steps see may hold a value marked secret, read with ``secret_marks``.
+        self.output_marks: dict[str, Mark] = {}
+        self.secret_marks = MarkReader(self.bundle)
         # Every loop as (path, product of the enclosing loops' maxItems, its maxItems, whether it holds no loop).
         self.loop_chains: list[tuple[str, int, int, bool]] = []
         # The analyzed workflow's exact reference, and the calls each catalog workflow makes.
@@ -843,34 +862,51 @@ class _Analyzer:
             expression, context, limits=self.limits, schema_limits=self.schema_limits, shapes=self.shapes
         )
 
-    def reference_documents(
-        self, segments: tuple[str, ...], visible: dict[str, JsonObject]
-    ) -> list[tuple[JsonObject, tuple[str, ...]]]:
-        """The schema documents a reference reads, each with the path the reference follows inside it.
+    def reference_mark(self, segments: tuple[str, ...], visible: dict[str, JsonObject]) -> Mark:
+        """Where the value a reference reads may hold one marked secret.
 
-        A step's output and the input are separate documents, so a local ``$ref`` in one resolves against its own
-        root. Step errors and the undo phase's platform values are left out: the platform fills them, never an input.
+        The input and each declared output are read through their schemas, and a computed output through what it was
+        computed from. Step errors and the undo phase's platform values are left out: the platform fills them, never
+        an input.
         """
-        loops: list[tuple[JsonObject, tuple[str, ...]]] = (
-            [(self.loops[-1].item, ()), (loops_schema(self.loops), ())] if self.loops else []
-        )
         if not segments:
-            return [(self.input_schema, ()), *((output, ()) for output in visible.values()), *loops]
+            context: dict[str, Mark] = {"input": Schema(self.input_schema), "steps": self.steps_mark(visible)}
+            if self.loops:
+                context.update(item=self.item_marks[-1], loops=self.loops_mark())
+            return Fields(context)
         root, rest = segments[0], segments[1:]
         if root == "input":
-            return [(self.input_schema, rest)]
+            return within(Schema(self.input_schema), rest)
         if root == "steps":
             if not rest:
-                return [(output, ()) for output in visible.values()]
-            output = visible.get(rest[0])
-            if output is None or (len(rest) > 1 and rest[1] != "output"):
-                return []
-            return [(output, rest[2:])]
+                return self.steps_mark(visible)
+            if rest[0] not in visible or (len(rest) > 1 and rest[1] != "output"):
+                return CLEAR
+            output = self.output_marks[rest[0]]
+            return Fields({"output": output}) if len(rest) == 1 else within(output, rest[2:])
         if root == "item" and self.loops:
-            return [(self.loops[-1].item, rest)]
+            return within(self.item_marks[-1], rest)
         if root == "loops" and self.loops:
-            return [(loops_schema(self.loops), rest)]
-        return []
+            return within(self.loops_mark(), rest)
+        return CLEAR
+
+    def steps_mark(self, visible: dict[str, JsonObject]) -> Mark:
+        """``/steps``: the output of each step in ``visible``."""
+        spend(work=len(visible))
+        return Fields({key: Fields({"output": self.output_marks[key]}) for key in visible})
+
+    def loops_mark(self) -> Mark:
+        """``/loops``: the item of each enclosing loop."""
+        spend(work=len(self.loops))
+        return Fields({loop.id: Fields({"item": item}) for loop, item in zip(self.loops, self.item_marks, strict=True)})
+
+    def mark(self, expression: JsonValue, visible: dict[str, JsonObject]) -> Mark:
+        """Where the value of an expression may hold one marked secret, reading the steps in ``visible``."""
+        try:
+            return expression_mark(expression, lambda segments: self.reference_mark(segments, visible))
+        except TotalLimit:
+            # The compile reached the work of its total, which refuses it; no later read gets past that total either.
+            return SECRET
 
     def binding(self, step: str, output: JsonObject) -> JsonObject:
         """What ``/steps/<step>`` holds after the step: its output, and the error object when it handles failures."""
@@ -1131,6 +1167,8 @@ class _Analyzer:
             location = f"{path}/{i}"
             kind, identifier = cast(str, step["kind"]), cast(str, step["id"])
             output: JsonObject = {"type": "null"}
+            # Where a computed output may hold a value marked secret; a declared one holds what its schema marks.
+            mark: Mark | None = None
             branches: list[AnalyzedBranch] = []
             completes = kind != "fail"
             # The side effect of the action an action or AI step runs, once the catalog resolves it.
@@ -1138,6 +1176,7 @@ class _Analyzer:
             agent: FrozenDocument | None = None
             if kind == "transform":
                 output = self.expression(cast(JsonObject, step["value"]), location + "/value", visible)
+                mark = self.mark(step["value"], visible)
                 self.guard(location + "/value", "transform_output", output)
                 if self.reads_pending(cast(JsonObject, step["value"])):
                     self.pending_outputs.add(identifier)
@@ -1230,17 +1269,18 @@ class _Analyzer:
                 output = cast(JsonObject, step["payloadSchema"])
                 self.guard(location, "signal_payload", output)
             elif kind == "forEach":
-                output, body = self.loop(step, location, visible, scope)
+                output, mark, body = self.loop(step, location, visible, scope)
                 branches.append(body)
             elif kind == "callWorkflow":
                 output = self.call(step, location, visible)
             elif kind == "transaction":
-                output, body = self.transaction_block(step, location, visible, scope)
+                output, mark, body = self.transaction_block(step, location, visible, scope)
                 branches.append(body)
                 completes = body.completes
             elif kind in {"switch", "parallel"}:
                 if kind == "parallel" and cast(int, step["concurrency"]) > self.concurrency:
                     self.issue("CONCURRENCY_LIMIT", location + "/concurrency")
+                marks: list[Mark] = []
                 for name, branch, branch_path in self.branch_values(step, location):
                     if "when" in branch:
                         self.expression(
@@ -1255,9 +1295,11 @@ class _Analyzer:
                     expression = cast(JsonObject, branch["output"])
                     if branch_completes:
                         branch_schema = self.expression(expression, branch_path + "/output", branch_visible)
+                        marks.append(self.mark(expression, branch_visible))
                     else:
                         self.observe(branch_path + "/output", branch_visible, evaluated=False)
                         branch_schema = {}
+                        marks.append(CLEAR)
                     self.guard(branch_path + "/output", "branch_output", branch_schema)
                     if branch_completes and self.reads_pending(expression):
                         self.pending_outputs.add(identifier)
@@ -1273,8 +1315,10 @@ class _Analyzer:
                     )
                 if kind == "parallel":
                     output = _object({b.name: b.output_schema.value for b in branches})
+                    mark = Fields({b.name: branch_mark for b, branch_mark in zip(branches, marks, strict=True)})
                     completes = all(b.completes for b in branches)
                 else:
+                    mark = Either(tuple(m for b, m in zip(branches, marks, strict=True) if b.completes))
                     alternatives = [b.output_schema.value for b in branches if b.completes]
                     output = (
                         alternatives[0]
@@ -1284,9 +1328,13 @@ class _Analyzer:
                         else {}
                     )
                     completes = bool(alternatives)
+            if mark is None:
+                mark = Schema(output)
             participation = self.undo_fields(step, location, visible, output) if kind in UNDO_KINDS else None
             if step.get("onError", "stop") != "stop":
-                output, error_path = self.error_handling(step, location, visible, scope, output, side_effect)
+                output, mark, error_path = self.error_handling(
+                    step, location, visible, scope, output, mark, side_effect
+                )
                 if error_path is not None:
                     branches.append(error_path)
             nodes.append(
@@ -1307,6 +1355,7 @@ class _Analyzer:
             self.kinds[identifier] = kind
             if reachable and completes:
                 visible[identifier] = output
+                self.output_marks[identifier] = mark
             reachable = reachable and completes
         return tuple(nodes), visible, reachable
 
@@ -1317,9 +1366,14 @@ class _Analyzer:
         visible: dict[str, JsonObject],
         scope: tuple[str, ...],
         output: JsonObject,
+        mark: Mark,
         side_effect: JsonValue,
-    ) -> tuple[JsonObject, AnalyzedBranch | None]:
-        """Check what a step's failure does; returns the output later steps see and the analyzed error path."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch | None]:
+        """Check what a step's failure does; returns the output later steps see, its mark, and the analyzed error path.
+
+        The error path's output keeps its own mark, also where its type fits the step's own output and that is the type
+        later steps see.
+        """
         identifier, policy = cast(str, step["id"]), cast(str, step["onError"])
         self.kinds[identifier] = cast(str, step["kind"])
         # Inside a transaction a step that is undone settles an unknown outcome by undoing it, without an incident.
@@ -1328,7 +1382,7 @@ class _Analyzer:
             self.issue("ON_ERROR_AMBIGUOUS", location + "/onError", severity="info")
         if policy == "continue":
             self.error_policies[identifier] = policy
-            return continued_output(output), None
+            return continued_output(output), mark, None
         path = cast(JsonObject, step["errorPath"])
         expression = cast(JsonObject, path["output"])
         outer, self.error_owners = self.error_owners, self.error_owners + (identifier,)
@@ -1341,6 +1395,7 @@ class _Analyzer:
             )
             if completes:
                 path_schema = self.expression(expression, location + "/errorPath/output", path_visible)
+                mark = Either((mark, self.mark(expression, path_visible)))
                 if self.reads_pending(expression):
                     self.pending_outputs.add(identifier)
             else:
@@ -1366,12 +1421,12 @@ class _Analyzer:
             self.freeze_schema(path_schema),
             completes,
         )
-        return error_path_output(output, path_schema, contained), branch
+        return error_path_output(output, path_schema, contained), mark, branch
 
     def loop(
         self, step: JsonObject, location: str, visible: dict[str, JsonObject], scope: tuple[str, ...]
-    ) -> tuple[JsonObject, AnalyzedBranch]:
-        """Check one forEach and its body; returns the loop's output schema and its analyzed body."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch]:
+        """Check one forEach and its body; returns the loop's output schema, its mark, and its analyzed body."""
         identifier = cast(str, step["id"])
         concurrency, max_items = cast(int, step["concurrency"]), cast(int, step["maxItems"])
         if len(self.loops) >= self.limits.max_loop_depth:
@@ -1392,6 +1447,7 @@ class _Analyzer:
         items = cast(JsonObject, step["items"])
         before = self.error_count
         source = self.expression(items, location + "/items", visible)
+        item = within(self.mark(items, visible), (EVERY,))
         if self.error_count == before:
             self.loop_items(source, items, location + "/items")
         # Items that are already wrong, or unknown until the catalog is present, leave /item unchecked.
@@ -1401,20 +1457,23 @@ class _Analyzer:
         expression = cast(JsonObject, body["output"])
         nested = len(self.loop_chains)
         self.loops += (scope_entry,)
+        self.item_marks += (item,)
         try:
             children, body_visible, completes = self.block(
                 cast(list[JsonObject], body["steps"]), location + "/body/steps", visible, scope + (identifier, "body")
             )
             if completes:
                 body_schema = self.expression(expression, location + "/body/output", body_visible)
+                body_mark = self.mark(expression, body_visible)
                 if self.reads_pending(expression):
                     self.pending_outputs.add(identifier)
             else:
                 self.issue("LOOP_BODY_INCOMPLETE", location + "/body")
                 self.observe(location + "/body/output", body_visible, evaluated=False)
-                body_schema = {}
+                body_schema, body_mark = {}, CLEAR
         finally:
             self.loops = self.loops[:-1]
+            self.item_marks = self.item_marks[:-1]
         outer = 1
         for enclosing in self.loops:
             outer *= enclosing.max_items
@@ -1428,7 +1487,7 @@ class _Analyzer:
             self.freeze_schema(body_schema),
             completes,
         )
-        return output_schema(body_schema, max_items, cast(str, step["collect"])), branch
+        return output_schema(body_schema, max_items, cast(str, step["collect"])), Each(body_mark), branch
 
     def call(self, step: JsonObject, location: str, visible: dict[str, JsonObject]) -> JsonObject:
         """Check one callWorkflow step against the workflow it calls; returns the step's output schema."""
@@ -1463,8 +1522,8 @@ class _Analyzer:
 
     def transaction_block(
         self, step: JsonObject, location: str, visible: dict[str, JsonObject], scope: tuple[str, ...]
-    ) -> tuple[JsonObject, AnalyzedBranch]:
-        """Check one transaction and its body; returns the block's output schema and its analyzed body."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch]:
+        """Check one transaction and its body; returns the block's output schema, its mark, and its analyzed body."""
         identifier = cast(str, step["id"])
         if self.transaction is not None:
             self.issue("TXN_NESTED", location + "/kind")
@@ -1486,11 +1545,12 @@ class _Analyzer:
         expression = cast(JsonObject, step["output"])
         if completes:
             output = self.expression(expression, location + "/output", body_visible)
+            mark = self.mark(expression, body_visible)
             if self.reads_pending(expression):
                 self.pending_outputs.add(identifier)
         else:
             self.observe(location + "/output", body_visible, evaluated=False)
-            output = {}
+            output, mark = {}, CLEAR
         self.guard(location + "/output", "branch_output", output)
         body = StepSequence(location + "/steps", self.elements(children))
         analysis = check_transaction(
@@ -1503,7 +1563,7 @@ class _Analyzer:
         branch = AnalyzedBranch(
             "body", location, children, FrozenDocument.from_value(expression), self.freeze_schema(output), completes
         )
-        return output, branch
+        return output, mark, branch
 
     def elements(self, steps: tuple[AnalyzedStep, ...]) -> tuple[Element, ...]:
         """The analyzed steps of a block as the transaction rules read them.

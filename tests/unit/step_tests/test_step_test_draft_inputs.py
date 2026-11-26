@@ -60,7 +60,7 @@ def customer(mark=None):
     }
 
 
-def catalog(mark=None, published=()):
+def catalog(mark=None, published=(), bundle=None):
     """The AI action, the agent's turn action, and an action, a table and a workflow that return a customer."""
     request = {"type": "object", "required": ["id"], "properties": {"id": TEXT}, "additionalProperties": False}
     connector = {
@@ -133,6 +133,7 @@ def catalog(mark=None, published=()):
         ],
         tasks=[agentic.task_capability(), turn_capability()],
         adapters=["weave-agentic-provider", "http"],
+        schema_bundle=bundle,
     )
 
 
@@ -434,6 +435,115 @@ def test_whatever_an_agent_that_is_read_reads_keeps_its_mark(unread, text):
 
 def test_an_unmarked_field_beside_a_marked_one_is_admitted():
     assert refusal(workflow(ask(prompt=ref("/input/customer/name")), mark=MARKS[0])) is None
+
+
+def op(name, *args):
+    return {"op": {"name": name, "args": list(args)}}
+
+
+# Each makes a new value from the one it is given, so the type of its result no longer shows the mark.
+OPERATORS = {
+    "concat": lambda value: op("concat", value, {"literal": "-"}),
+    "join": lambda value: op("join", {"array": [value]}, {"literal": ","}),
+    "eq": lambda value: op("eq", value, {"literal": "x"}),
+}
+# A step whose output is computed from a value, and the pointer that reads what it keeps of that value.
+COMPUTED_FROM = {
+    "a transform": (lambda value: transform("copy", value), "/steps/copy/output"),
+    "a loop": (lambda value: loop(output=value), "/steps/each/output/0"),
+    "a decision": (lambda value: decide(output=value), "/steps/route/output"),
+    "a branch": (lambda value: split(output=value), "/steps/both/output/left"),
+    "a transaction": (lambda value: transaction(transform("first"), output=value), "/steps/move/output"),
+}
+
+
+@pytest.mark.parametrize("step", COMPUTED_FROM)
+@pytest.mark.parametrize("operator", OPERATORS)
+def test_a_value_an_operator_computes_from_a_marked_one_keeps_its_mark(operator, step):
+    computed, pointer = COMPUTED_FROM[step]
+
+    def document(mark):
+        value = OPERATORS[operator](ref("/input/customer/ssn"))
+        return workflow(computed(value), ask(context=ref(pointer)), mark=mark)
+
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document(MARKS[0])))
+    assert refusal(document(None)) is None
+
+
+# Ways to write a schema whose type a compile can't infer when a reference reads through it.
+SHAPES = {
+    "a local reference": lambda name, schema: {"$ref": f"#/$defs/{name}"},
+    "a bundled reference": lambda name, schema: {"$ref": f"{name}.schema.json"},
+    "allOf": lambda name, schema: {"allOf": [schema]},
+    "no type": lambda name, schema: {key: value for key, value in schema.items() if key != "type"},
+}
+
+
+def shaped(shape, *steps):
+    """A draft whose input holds a customer and a list of customers, each written in ``shape``, and its catalog."""
+    one, many = customer(MARKS[0]), {"type": "array", "items": customer(MARKS[0])}
+    document = workflow(*steps, mark=MARKS[0])
+    schema = document["spec"]["inputSchema"]
+    schema["$defs"] = {"customer": one, "customers": many}
+    schema["properties"] = {"customer": SHAPES[shape]("customer", one), "customers": SHAPES[shape]("customers", many)}
+    return document, catalog(bundle={"customer.schema.json": one, "customers.schema.json": many})
+
+
+# Steps that read a field of the customer, with where the AI step's text reads it: (the steps, the text's path).
+FIELD_READERS = {
+    "a transform": (
+        lambda field: [transform("copy", ref(f"/input/customer/{field}")), ask(context=ref("/steps/copy/output"))],
+        "/spec/steps/1/context",
+    ),
+    "a decision": (
+        lambda field: [decide(output=ref(f"/input/customer/{field}")), ask(context=ref("/steps/route/output"))],
+        "/spec/steps/1/context",
+    ),
+    "a loop's item": (lambda field: [loop(ask(context=ref(f"/item/{field}")))], "/spec/steps/0/body/steps/0/context"),
+}
+
+
+@pytest.mark.parametrize("reader", FIELD_READERS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_marked_field_read_through_a_schema_without_a_known_type_keeps_its_mark(shape, reader):
+    steps, at = FIELD_READERS[reader]
+    document, resources = shaped(shape, *steps("ssn"))
+    assert (at, SECRET_INPUT) in found(refusal(document, resources=resources))
+    document, resources = shaped(shape, *steps("name"))
+    assert refusal(document, resources=resources) is None
+
+
+@pytest.mark.parametrize("shape", ["a local reference", "a bundled reference"])
+def test_a_marked_field_of_a_referenced_schema_a_transform_copies_whole_keeps_its_mark(shape):
+    def steps(field):
+        return transform("copy", ref("/input/customer")), ask(context=ref(f"/steps/copy/output/{field}"))
+
+    document, resources = shaped(shape, *steps("ssn"))
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document, resources=resources))
+    document, resources = shaped(shape, *steps("name"))
+    assert refusal(document, resources=resources) is None
+
+
+def test_an_error_paths_marked_output_that_fits_the_unmarked_declared_output_keeps_its_mark():
+    def document(field):
+        failing = fetch(onError="errorOutput", errorPath=block(output=ref("/input/customer")))
+        return workflow(failing, ask(context=ref(f"/steps/fetch/output/{field}")), mark=MARKS[0])
+
+    unmarked = catalog(None)
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document("ssn"), resources=unmarked))
+    assert refusal(document("name"), resources=unmarked) is None
+
+
+def test_a_field_computed_beside_a_marked_one_is_admitted():
+    fields = {"key": OPERATORS["concat"](ref("/input/customer/ssn")), "note": ref("/input/customer/name")}
+
+    def document(field):
+        return workflow(
+            transform("copy", {"object": fields}), ask(context=ref(f"/steps/copy/output/{field}")), mark=MARKS[0]
+        )
+
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document("key")))
+    assert refusal(document("note")) is None
 
 
 def test_the_refusal_names_paths_and_codes_and_no_values():
