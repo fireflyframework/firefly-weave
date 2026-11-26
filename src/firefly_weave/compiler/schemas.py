@@ -94,7 +94,7 @@ _NODE_WORK = 8
 _READ_NODE_WORK = 1
 # How many bytes of a schema count as one unit of work. Compiling a pattern counts 60 and 4 for each of its characters,
 # and each search that the engine runs counts 4 more than one that is already known: a short pattern takes about 16 µs
-# to compile, a long one about 1 µs a character, and a search about 4 µs with its clocks.
+# to compile, a long one 2.3 to 3.6 µs a character, so 0.6 to 0.9 µs a unit, and a search about 4 µs with its clocks.
 _WORK_BYTES = 200
 _COMPILE_WORK = 60
 _PATTERN_WORK = 4
