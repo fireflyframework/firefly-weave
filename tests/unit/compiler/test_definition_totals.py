@@ -27,6 +27,8 @@ from typing import Any
 import pytest
 import regex
 import test_action_config_hook
+from hypothesis import assume, given, settings
+from hypothesis import strategies as st
 from test_shared_schema_checks import DOCUMENTS, EMPTY, TASK, action, answers, titled, waits, workflow
 
 from firefly_weave.compiler import admission, analyzer, schemas
@@ -209,6 +211,16 @@ def nested(depth: int, group: str = "(?:") -> str:
     return group * depth + "a" + ")" * depth
 
 
+# Classes as they are written, which the engine may end elsewhere: it reads "[:alpha:]" in a class as one name, and
+# "[:(:]" as characters.
+MEMBERS = ["]", ")", "(", "a", "[", ":", "-", "\\]", "[:alpha:]", "[:(:]", "[:^digit:]"]
+CLASSES = st.builds(
+    lambda opened, members: opened + "".join(members) + "]",
+    st.sampled_from(["[", "[^"]),
+    st.lists(st.sampled_from(MEMBERS), max_size=4),
+)
+
+
 class TestAPatternNestedTooDeep:
     """Groups nested more than 32 deep aren't compiled where the work of a definition counts, and none is raised."""
 
@@ -237,6 +249,36 @@ class TestAPatternNestedTooDeep:
         with pytest.raises(schemas._Failure) as found:
             admitted(inputs({"pattern": deepest}), total=False)
         assert (found.value.code, found.value.path) == ("RESOURCE_LIMIT", "/pattern")
+
+    # A "]" first in a class is a character of the class, and so is the ")" after it.
+    @pytest.mark.parametrize("prefix", ["[])]", "[^])]"])
+    def test_a_parenthesis_after_a_first_bracket_closes_no_group(self, admitted, prefix):
+        with pytest.raises(schemas._Failure) as found:
+            admitted(inputs({"pattern": prefix * 40 + nested(33)}))
+        assert (found.value.code, found.value.path) == ("RESOURCE_LIMIT", "/pattern")
+
+    def test_a_parenthesis_after_a_posix_class_closes_no_group(self, admitted):
+        # Python's engine, which checks a pattern against the metaschema, ends each class at the "]" of "[:alpha:]",
+        # so the parentheses after them balance there. The engine reads the class on, and nests 40 groups.
+        posix = "(" * 20 + "[[:alpha:])]" * 20 + nested(20) + "[[:alpha:](]" * 20 + ")" * 20
+        with pytest.raises(schemas._Failure) as found:
+            admitted(inputs({"pattern": posix}))
+        assert (found.value.code, found.value.path) == ("RESOURCE_LIMIT", "/pattern")
+
+    @settings(max_examples=400, deadline=None)
+    @given(st.lists(st.one_of(CLASSES, st.sampled_from(["(", ")", "a"])), max_size=6).map("".join))
+    def test_the_groups_after_any_pattern_count_as_the_engine_nests_them(self, before):
+        try:
+            groups = regex.compile(before, regex.ASCII | regex.VERSION0).groups
+        except regex.error:
+            assume(False)
+        limits = SchemaLimits()
+        with schemas.check_total(limits):
+            with pytest.raises(schemas._Failure) as found:
+                schemas._pattern(before + "(" * 33 + "a" + ")" * 33, limits, "")
+            assert found.value.code == "RESOURCE_LIMIT"
+            if groups == 0:
+                schemas._pattern(before + "(" * 32 + "a" + ")" * 32, limits, "")
 
 
 def test_the_checks_of_bindings_count_together(admitted):

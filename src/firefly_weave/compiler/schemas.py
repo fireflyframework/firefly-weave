@@ -74,6 +74,9 @@ _HELD_SEARCH = 262_144
 # How many characters a shorthand such as \d or [:alpha:] in a character class counts as in the size of a search.
 _CLASS_SHORTHAND = 12
 _CLASS_TOKEN = re.compile(r"\\(?P<escaped>.)|(?P<named>\[:[^\[\]\\]*:\])|(?P<opened>\[\^?\]?)|\]", re.DOTALL)
+# A POSIX class in a class, such as "[:alpha:]", as the engine reads one: a name, or a name and a value after ":" or
+# "=", between "[:" and ":]". Its "]" doesn't end the class; anything else that begins with "[:" is characters of it.
+_POSIX_CLASS = re.compile(r"\[:\^?[A-Za-z0-9 &_.-]*(?:[:=][A-Za-z0-9 &_./-]*[A-Za-z0-9&_./-][A-Za-z0-9 &_./-]*)?:\]")
 # How far the thread's CPU clock moves at a time: Windows charges a whole tick to the thread that runs at its end.
 _CPU_STEP = 1 / 64 if sys.platform == "win32" else 0.0
 # What a schema counts as in the work of a whole definition each time that it is checked, what a new one counts more,
@@ -244,8 +247,15 @@ def _pattern(
             escaped = pattern[index]
             if escaped.isalnum() and escaped not in "dDsSwWbBnrtfv":
                 raise _Failure("UNSUPPORTED_PATTERN", pointer_text(place))
-        elif char == "[":
+        elif char == "[" and not in_class:
+            # A "]" right after the bracket of a class, or after its "^", is one of its characters.
             in_class = True
+            index += pattern.startswith("^", index + 1)
+            index += pattern.startswith("]", index + 1)
+        elif char == "[":
+            posix = _POSIX_CLASS.match(pattern, index)
+            if posix is not None:
+                index = posix.end() - 1
         elif char == "]":
             in_class = False
         elif in_class:
