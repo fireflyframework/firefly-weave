@@ -97,3 +97,20 @@ def test_a_long_name_costs_its_length_once_and_a_failure_names_its_place_in_full
     assert 12_000 < len(json.dumps(workflow(under(LONG)), ensure_ascii=False).encode()) < 14_000
     assert peak(CHECKS[check], LONG) - peak(CHECKS[check], "n") < 1_000_000
     assert failure(check) == ("WV-EXPR-ARITY", named)
+
+
+def test_a_long_branch_name_is_refused_before_a_step_repeats_it():
+    # A branch name has the characters of a step's name, and the place of each step inside the branch names it.
+    def fork(name: str) -> JsonObject:
+        inside = [{"id": f"s{index}", "kind": "transform", "value": {"literal": index}} for index in range(110)]
+        found = workflow({"literal": 1})
+        branches = {name: {"steps": inside, "output": {"literal": 1}}}
+        found["spec"]["steps"] = [{"id": "fork", "kind": "parallel", "concurrency": 1, "branches": branches}]  # type: ignore[index]
+        return found
+
+    def compiled(name: str) -> Callable[[JsonObject], object]:
+        return lambda _: compile_source(fork(name), format="object", catalog=CatalogSnapshot.empty())
+
+    long = "b" * 6_000
+    assert 12_000 < len(json.dumps(fork(long)).encode()) < 14_000
+    assert peak(compiled(long), "n") - peak(compiled("n"), "n") < 1_000_000

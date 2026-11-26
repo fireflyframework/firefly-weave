@@ -50,6 +50,7 @@ from firefly_weave.compiler.calls import (
     check_call_target,
     detached_failure_paths,
     without_detached_failures,
+    workflow_steps,
 )
 from firefly_weave.compiler.catalog import CatalogResource, CatalogSnapshot, FrozenDocument, ResourceKind
 from firefly_weave.compiler.decision_tables import (
@@ -145,7 +146,10 @@ _SEPARATOR: tuple[JsonObject, tuple[JsonObject, ...]] = (
     ({"type": ["null", "object", "array", "number", "integer", "boolean"]},),
 )
 _POINTER = re.compile(r"^/spec(?:/(?:[^~/]|~[01])*)*$")
+# The longest name of a parallel branch: the place of each step inside a branch names it.
+MAX_BRANCH_NAME = 64
 _MESSAGES = {
+    "BRANCH_NAME": f"A parallel branch name can have at most {MAX_BRANCH_NAME} characters.",
     "UNKNOWN_COMPATIBILITY": "Schema containment is unproved; runtime validation is required.",
     "REFERENCE_PRESENCE": "Reference presence is unproved; runtime validation is required.",
     "UNAVAILABLE_REFERENCE": "Referenced step does not dominate this expression in its lexical scope.",
@@ -177,6 +181,18 @@ def _message(code: str, **values: object) -> str:
     """The message for ``code``; ``values`` fill the configured limits that some messages name."""
     template = _MESSAGES.get(code, "Definition violates the " + code.lower().replace("_", " ") + " contract.")
     return template.format(**values) if values else template
+
+
+def _long_branch_name(document: JsonValue) -> str | None:
+    """The place of the branches of the first parallel step with a name over ``MAX_BRANCH_NAME``.
+
+    The walk stops there, before the places of the steps inside, which would repeat the name.
+    """
+    for step, path in workflow_steps(document):
+        branches = step.get("branches") if step.get("kind") == "parallel" else None
+        if isinstance(branches, dict) and any(len(name) > MAX_BRANCH_NAME for name in branches):
+            return path + "/branches"
+    return None
 
 
 def reference_available(step_id: str, completed: frozenset[str]) -> bool:
@@ -1807,6 +1823,11 @@ class _Analyzer:
             if isinstance(kind, str) and kind in {"Workflow", "Action", "Connector", "DecisionTable"}
             else "definition"
         )
+        # A branch name is part of the place of each step inside the branch, so a long one is refused before any walk.
+        long_branch = _long_branch_name(self.source.value) if contract == "workflow" else None
+        if long_branch is not None:
+            self.issue("BRANCH_NAME", long_branch)
+            return self.finish(None, None)
         # onFailure on a call that does not wait is reported at its field, not as an anonymous contract violation.
         detached = detached_failure_paths(self.source.value) if contract == "workflow" else []
         for path in detached:

@@ -390,6 +390,19 @@ def test_parallel_concurrency_is_operator_bounded():
     assert "WV-COMP-CONCURRENCY_LIMIT" in codes(analyze(value, max_parallel_concurrency=2))
 
 
+def test_a_parallel_branch_name_has_at_most_64_characters():
+    # The place of each step inside a branch names the branch, so a longer one is refused before any of them.
+    def fork(name):
+        branches = {name: branch([transform("inner")]), "other": branch()}
+        return workflow([{"id": "fork", "kind": "parallel", "concurrency": 2, "branches": branches}])
+
+    assert analyze(fork("b" * 64)).ok
+    found = analyze(fork("b" * 65))
+    assert [(d.code, d.path, d.message) for d in found.diagnostics] == [
+        ("WV-COMP-BRANCH_NAME", "/spec/steps/0/branches", "A parallel branch name can have at most 64 characters.")
+    ]
+
+
 def test_aggregate_step_and_expression_limits_include_branches_and_outputs():
     value = workflow([switch(branch([transform("inner")]))])
     assert "WV-COMP-STEP_LIMIT" in codes(analyze(value, limits=Limits(max_steps=1)))
