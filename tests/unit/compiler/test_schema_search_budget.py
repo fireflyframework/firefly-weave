@@ -398,7 +398,7 @@ class TestASearchInACheckOfWeavesOwnContracts:
             return budget.work
 
         # A unit takes a different time on each machine, so the slowest search is compared with an ordinary check of
-        # the contracts on the same one: a workflow of 250 steps that each make an object of nine values.
+        # the contracts on the same one: a workflow of 20 steps that each make an object of nine values.
         document = contract()
         document["spec"]["steps"] = [  # type: ignore[index]
             {
@@ -406,7 +406,7 @@ class TestASearchInACheckOfWeavesOwnContracts:
                 "kind": "transform",
                 "value": {"object": {f"v{key}": {"literal": key} for key in range(9)}},
             }
-            for index in range(250)
+            for index in range(20)
         ]
         made: list[schemas._Budget] = []
 
@@ -422,21 +422,27 @@ class TestASearchInACheckOfWeavesOwnContracts:
             assert schemas.validate_contract_payload("definition", document) == ()
             return sum(budget.work for budget in made)
 
-        # The first check also compiles the schema of the contract.
-        ordinary()
-        # They take turns of the same length, so that a thread moved to a slower core counts in both, until each has a
-        # quarter of a second, so that a clock that moves by whole ticks, as on Windows, decides little.
-        spent, work = [0.0, 0.0], [0, 0]
-        while min(spent) < 0.25:
-            started = time.thread_time()
-            work[0] += ordinary()
-            spent[0] += (turn := time.thread_time() - started)
-            started = time.thread_time()
-            while (taken := time.thread_time() - started) < turn:
-                work[1] += slowest()
-            spent[1] += taken
+        # The checks share one preparation of the contract's schema, as the checks of one admission do: a check alone
+        # prepares it again, which takes longer than a turn should. Checked so, 20 steps take about the CPU for each
+        # unit of a check of 250 steps alone. The first check prepares it and compiles the patterns.
+        with schemas.shared_checks():
+            ordinary()
+            # They take turns of the same length, at least 8 each, so that a thread moved to a slower core counts in
+            # both, until each has a quarter of a second, so that a clock that moves by whole ticks, as on Windows,
+            # decides little.
+            spent, work, turns = [0.0, 0.0], [0, 0], 0
+            while turns < 8 or min(spent) < 0.25:
+                turns += 1
+                started = time.thread_time()
+                work[0] += ordinary()
+                spent[0] += (turn := time.thread_time() - started)
+                started = time.thread_time()
+                while (taken := time.thread_time() - started) < turn:
+                    work[1] += slowest()
+                spent[1] += taken
         ratio = (spent[1] / work[1]) / (spent[0] / work[0])
-        # About 0.3 on fast and slow cores here, and 1 to 1.5 when such a search counted a unit for each 64 of its size.
+        # About 0.3 on fast and slow cores here, and 1 or more when such a search counted a unit for each 64 of its
+        # size.
         assert ratio < 0.5
 
     def test_each_value_is_searched_once(self, monkeypatch):
