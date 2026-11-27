@@ -590,7 +590,7 @@ expires. The server checks, in this order, and refuses before writing anything:
 | Answer | When |
 | --- | --- |
 | 403 `WV-FORBIDDEN` | `step.test` or `catalog.read` is missing |
-| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here, or started or was refused 30 test runs here in the last minute; `Retry-After` says when to try again. Checked before the draft is read, and again before anything is written |
+| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here, has 4 step tests or test activations being checked here at once, or started or was refused 30 test runs here in the last minute; `Retry-After` says when to try again. Checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off; nothing about the draft is read |
 | 404 `WV-NOT-FOUND` | The draft, its revision or the step isn't there |
 | 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, its kind can't run for real, or the request sends `tool_mocks` or `real_tools`, which no step test takes |
@@ -672,7 +672,7 @@ and when it expires. The server refuses before writing anything:
 
 | Answer | When |
 | --- | --- |
-| 429 `WV-STEPTEST-BUSY` | The person started, or was refused, 30 test runs, step tests or test activations here in the last minute; checked before the draft is read, and again before anything is written |
+| 429 `WV-STEPTEST-BUSY` | The person started, or was refused, 30 test runs, step tests or test activations here in the last minute, or has 4 of them being checked here at once; checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off |
 | 404 `WV-NOT-FOUND` | The draft or its revision isn't there |
 | 409 `WV-REVISION` | The draft was saved again after this revision |
@@ -690,9 +690,12 @@ Only its creator can use it; anyone else gets 404:
   run (HTTP 201, a run view) without `run.start`, and an `Idempotency-Key` sent
   again answers the same run. Step tests and draft test runs share the limits: 4
   running and 30 started a minute per person and environment (HTTP 429
-  `WV-STEPTEST-BUSY`). A refused step test or test activation counts as a start
-  in the API process that refused it, so a draft that keeps failing its checks
-  waits like one that keeps starting. A step test or a test activation compiles
+  `WV-STEPTEST-BUSY`). A step test or test activation counts as a start from
+  the moment it passes the limit check, in the API process that checks it, so
+  starts sent at once count each other; one that ends in a refusal or an error
+  keeps counting, so a draft that keeps failing its checks waits like one that
+  keeps starting. Each API process checks at most 4 of a person's step tests
+  and test activations at once and answers the rest with 429. A step test or a test activation compiles
   before it takes the project's lock, so its checks never hold up other changes
   to the project.
 - `POST {environment}/test-activations/{id}/listen` with `{secret_ref}` also

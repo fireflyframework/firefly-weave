@@ -314,3 +314,54 @@ async def test_refused_creates_count_toward_the_minute_and_the_next_waits_before
     error = await refused(drafts.create(drafts.tester, workflow("notify-moves", [NOTIFY])))
     assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY") and seen == []
     assert await nothing_written(drafts)
+
+
+async def test_concurrent_creates_reach_their_checks_at_most_a_minutes_worth_of_times(drafts, monkeypatch):
+    import asyncio
+
+    from firefly_weave.step_tests import test_activations
+    from firefly_weave.step_tests.admission import MAX_PER_MINUTE
+
+    seen = {"reached": 0}
+    real = test_activations.require_test_calls
+
+    async def counted(tx):
+        seen["reached"] += 1
+        return await real(tx)
+
+    monkeypatch.setattr(test_activations, "require_test_calls", counted)
+    document = workflow("notify-moves", [NOTIFY])
+    # A revision the draft doesn't have: each create is refused by its checks, before it compiles.
+    missing = drafts.request(document, await drafts.save(document), draft_revision=2)
+
+    async def burst(size: int) -> list[str]:
+        results = await asyncio.gather(
+            *(drafts.service.create(drafts.tester, drafts.scope, missing, context=CONTEXT) for _ in range(size)),
+            return_exceptions=True,
+        )
+        return [getattr(result, "code", type(result).__name__) for result in results]
+
+    at_once = await burst(40)
+    assert seen["reached"] <= MAX_PER_MINUTE
+    assert (at_once.count("WV-NOT-FOUND"), at_once.count("WV-STEPTEST-BUSY")) == (seen["reached"], 40 - seen["reached"])
+    answered: list[str] = []
+    while seen["reached"] < MAX_PER_MINUTE and len(answered) < 80:
+        answered += await burst(4)
+    answered += await burst(4)
+    assert seen["reached"] == MAX_PER_MINUTE and answered[-4:] == ["WV-STEPTEST-BUSY"] * 4
+    assert await nothing_written(drafts)
+
+
+async def test_a_create_refused_under_the_lock_counts_toward_the_minute(drafts, monkeypatch):
+    from firefly_weave.step_tests import admission
+
+    monkeypatch.setattr(admission, "MAX_PER_MINUTE", 2)
+    document = workflow("notify-moves", [NOTIFY])
+    # The slots are matched after the compile, under the lock.
+    unknown = {"connection_revision_ids": {"crm": str(uuid4())}}
+    for _ in range(2):
+        error = await refused(drafts.create(drafts.tester, document, bindings=unknown))
+        assert error.code == "WV-STEPTEST-CONNECTION"
+    error = await refused(drafts.create(drafts.tester, document))
+    assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY")
+    assert await nothing_written(drafts)

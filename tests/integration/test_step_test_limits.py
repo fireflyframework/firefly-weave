@@ -129,3 +129,80 @@ async def test_refused_starts_count_toward_the_minute_and_the_next_waits_before_
     # Another person isn't held back by them.
     other = await step_tests.person("step_tester", "developer")
     assert (await step_tests.start(other, key="other")).status == "running"
+
+
+def admissions(monkeypatch):
+    """How many starts got past the limit to their checks, and the most that were in their checks at once."""
+    from firefly_weave.step_tests.service import StepTestService
+
+    seen = {"reached": 0, "now": 0, "peak": 0}
+    real = StepTestService.admit
+
+    async def counted(self, *args, **kwargs):
+        seen["reached"] += 1
+        seen["now"] += 1
+        seen["peak"] = max(seen["peak"], seen["now"])
+        try:
+            return await real(self, *args, **kwargs)
+        finally:
+            seen["now"] -= 1
+
+    monkeypatch.setattr(StepTestService, "admit", counted)
+    return seen
+
+
+def codes(results) -> list[str]:
+    return [getattr(result, "code", type(result).__name__) for result in results]
+
+
+async def test_a_burst_of_starts_checks_a_few_at_once_and_the_rest_wait(step_tests, monkeypatch):
+    from firefly_weave.step_tests.admission import MAX_IN_FLIGHT, MAX_PER_MINUTE
+
+    seen = admissions(monkeypatch)
+    missing = step_tests.request(step_id="nowhere")
+    results = await asyncio.gather(
+        *(step_tests.start(step_tests.tester, missing, key=f"burst-{index}") for index in range(40)),
+        return_exceptions=True,
+    )
+    answered = codes(results)
+    assert seen["peak"] <= MAX_IN_FLIGHT and seen["reached"] <= MAX_PER_MINUTE, seen
+    assert answered.count("WV-NOT-FOUND") == seen["reached"]
+    assert answered.count("WV-STEPTEST-BUSY") == 40 - seen["reached"], answered
+    assert await step_tests.nothing_written()
+
+
+async def test_concurrent_starts_reach_their_checks_at_most_a_minutes_worth_of_times(step_tests, monkeypatch):
+    from firefly_weave.step_tests.admission import MAX_PER_MINUTE
+
+    seen = admissions(monkeypatch)
+    missing = step_tests.request(step_id="nowhere")
+    answered: list[str] = []
+    for wave in range(10):
+        answered += codes(
+            await asyncio.gather(
+                *(step_tests.start(step_tests.tester, missing, key=f"wave-{wave}-{index}") for index in range(4)),
+                return_exceptions=True,
+            )
+        )
+    assert seen["reached"] == MAX_PER_MINUTE
+    assert (answered.count("WV-NOT-FOUND"), answered.count("WV-STEPTEST-BUSY")) == (MAX_PER_MINUTE, 10)
+
+
+async def test_a_start_that_fails_with_any_error_counts_toward_the_minute(step_tests, monkeypatch):
+    from firefly_weave.runtime.capacity import RuntimeCapacityError
+    from firefly_weave.step_tests import admission, service
+
+    monkeypatch.setattr(admission, "MAX_PER_MINUTE", 2)
+
+    def exhausted(*args, **kwargs):
+        raise RuntimeCapacityError()
+
+    monkeypatch.setattr(service, "compile_source", exhausted)
+    for click in range(2):
+        with pytest.raises(CatalogError) as exhausted_error:
+            await step_tests.start(step_tests.tester, key=f"exhausted-{click}")
+        assert exhausted_error.value.code == "WV-RUNTIME-LIMIT"
+    with pytest.raises(CatalogError) as busy:
+        await step_tests.start(step_tests.tester, key="after")
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
+    assert await step_tests.nothing_written()

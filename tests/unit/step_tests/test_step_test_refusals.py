@@ -18,7 +18,10 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from firefly_weave.step_tests.admission import MAX_PER_MINUTE, RefusalWindow, busy_refusal
+import pytest
+
+from firefly_weave.definitions.models import CatalogError
+from firefly_weave.step_tests.admission import MAX_IN_FLIGHT, MAX_PER_MINUTE, RefusalWindow, busy_refusal
 
 NOW = datetime(2026, 11, 26, 9, 0, tzinfo=UTC)
 
@@ -56,3 +59,31 @@ def test_the_window_keeps_at_most_its_number_of_people_dropping_the_longest_quie
         window.record(person, environment, NOW + timedelta(seconds=index))
     later = NOW + timedelta(seconds=10)
     assert [len(window.recent(person, environment, later)) for person in people] == [0, 0, 1, 1, 1]
+
+
+def test_a_reservation_counts_until_it_is_settled_and_only_a_refused_one_stays():
+    window, person, environment = RefusalWindow(), uuid4(), uuid4()
+    started = [NOW - timedelta(seconds=second) for second in range(MAX_PER_MINUTE - 2)]
+    accepted = window.reserve(person, environment, NOW, [], started)
+    refused = window.reserve(person, environment, NOW, [], started)
+    with pytest.raises(CatalogError) as busy:
+        window.reserve(person, environment, NOW, [], started)
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
+    accepted.release()
+    refused.refuse()
+    refused.release()
+    assert window.recent(person, environment, NOW) == [NOW]
+    window.reserve(person, environment, NOW, [], started[:-1])
+
+
+def test_a_person_has_at_most_a_few_reservations_at_once_and_others_are_not_held_back():
+    window, person, environment = RefusalWindow(), uuid4(), uuid4()
+    held = [window.reserve(person, environment, NOW, [], []) for _ in range(MAX_IN_FLIGHT)]
+    with pytest.raises(CatalogError) as busy:
+        window.reserve(person, environment, NOW, [], [])
+    assert (busy.value.status, busy.value.code, busy.value.retry_after) == (429, "WV-STEPTEST-BUSY", 1)
+    window.reserve(uuid4(), environment, NOW, [], [])
+    window.reserve(person, uuid4(), NOW, [], [])
+    held[0].release()
+    window.reserve(person, environment, NOW, [], [])
+    assert window.recent(person, environment, NOW) == []

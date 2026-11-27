@@ -65,6 +65,7 @@ from firefly_weave.runtime.kernel import workflow as workflow_ir
 from firefly_weave.runtime.service import RuntimeService
 from firefly_weave.step_tests.admission import (
     ReleaseChoices,
+    Reservation,
     StepTestRefusals,
     busy_refusal,
     confirmation_needed,
@@ -278,9 +279,11 @@ class StepTestService:
     ) -> StepTestAccepted:
         """Write the synthetic version, the test activation and its details, and start the test run, all at once.
 
-        The limit is checked first, then every check of the step and both compiles, in a transaction that holds no
-        lock, so a slow check never holds the project. A refused start counts toward the limit too. The limit is
-        checked again under the person's lock before anything is written, with whether test calls are still on.
+        The limit is checked first, and the start holds a place in it from then on, so concurrent starts count each
+        other. Then every check of the step and both compiles run in a transaction that holds no lock, so a slow
+        check never holds the project. A start that ends in any refusal or error counts toward the limit; an
+        accepted one is counted by the database once it is written. The limit is checked again under the person's
+        lock before anything is written, with whether test calls are still on.
         """
         from firefly_weave.step_tests.repository import StepTestRepository
 
@@ -288,22 +291,45 @@ class StepTestService:
         self.authorization.require(actor, scope, "step.test", context=context)
         activation_id = uuid4()
         environment = cast(UUID, scope.environment_id)
-        # Nothing is written here, so the transaction neither waits for nor holds the project's lock.
-        async with self.uow.open(scope, admission=False) as tx:
-            replay = Idempotency(
-                tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
-            )
-            prior = await replay.replay()
-            if prior is not None:
-                return StepTestAccepted.model_validate_json(json.dumps(prior))
-            repository = StepTestRepository(tx)
-            now = await repository.now()
-            await self._limit(repository, actor, environment, now)
-            try:
+        reservation: Reservation | None = None
+        answered = False
+        try:
+            # Nothing is written here, so the transaction neither waits for nor holds the project's lock.
+            async with self.uow.open(scope, admission=False) as tx:
+                replay = Idempotency(
+                    tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
+                )
+                prior = await replay.replay()
+                if prior is not None:
+                    return StepTestAccepted.model_validate_json(json.dumps(prior))
+                repository = StepTestRepository(tx)
+                now = await repository.now()
+                reservation = await self._reserve(repository, actor, environment, now)
                 admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
-            except CatalogError:
-                self.refusals.record(actor.id, environment, now)
-                raise
+            accepted = await self._write(actor, scope, request, idempotency_key, activation_id, admitted, context)
+            answered = True
+            return accepted
+        finally:
+            if reservation is not None:
+                if answered:
+                    reservation.release()
+                else:
+                    reservation.refuse()
+
+    async def _write(
+        self,
+        actor: Principal,
+        scope: Scope,
+        request: StepTestRequest,
+        idempotency_key: str,
+        activation_id: UUID,
+        admitted: Admitted,
+        context: AuditContext,
+    ) -> StepTestAccepted:
+        """The second transaction of a start: the checks that may have changed, then every write and the run."""
+        from firefly_weave.step_tests.repository import StepTestRepository
+
+        environment = cast(UUID, scope.environment_id)
         async with self.uow.open(scope) as tx:
             replay = Idempotency(
                 tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
@@ -386,6 +412,11 @@ class StepTestService:
             )
             await replay.save(accepted.model_dump(mode="json"))
             return accepted
+
+    async def _reserve(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> Reservation:
+        """The start's place in the limit, or the 429 when the person runs, starts or is refused too many here."""
+        running, recent = await repository.busy(actor.id, now)
+        return self.refusals.reserve(actor.id, environment, now, running, recent)
 
     async def _limit(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> None:
         """429 when the person runs too many step tests here, or started or was refused too many in a minute."""

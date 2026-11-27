@@ -39,6 +39,8 @@ GATED: Final = frozenset({"idempotency_key", "non_idempotent"})
 # Per person and environment: step tests running at once, and step tests started in any minute.
 MAX_RUNNING: Final = 4
 MAX_PER_MINUTE: Final = 30
+# Per person, environment and process: step tests and test activations whose checks run at once.
+MAX_IN_FLIGHT: Final = 4
 WINDOW: Final = timedelta(seconds=60)
 
 
@@ -177,17 +179,44 @@ def busy_refusal(running: Sequence[datetime], recent: Sequence[datetime], now: d
     return None
 
 
+class Reservation:
+    """One start or create whose checks run now: it counts toward the minute until it is settled, once.
+
+    ``release`` drops it once the accepted start is written, which the database counts from then on; ``refuse``
+    keeps it in the window as a refusal, since its checks cost the same as an accepted one's.
+    """
+
+    def __init__(self, window: "RefusalWindow", key: tuple[UUID, UUID], at: datetime) -> None:
+        self._window, self.key, self.at = window, key, at
+        self._settled = False
+
+    def release(self) -> None:
+        self._settle(refused=False)
+
+    def refuse(self) -> None:
+        self._settle(refused=True)
+
+    def _settle(self, *, refused: bool) -> None:
+        if self._settled:
+            return
+        self._settled = True
+        self._window._settle(self, refused=refused)
+
+
 class RefusalWindow:
     """When each person's step tests and test activations were refused here in the last minute, per environment.
 
     A refused start writes nothing, yet its checks cost the same compile as an accepted one, so refusals count toward
-    the per-minute limit too. They are kept in this process only: each process that refuses counts its own. A person
-    keeps at most ``MAX_PER_MINUTE`` of them, and the window at most ``people`` people, the longest quiet left first.
+    the per-minute limit too. So do the starts whose checks still run: each holds a reservation, taken in the same
+    step as the check, so concurrent starts count each other, and a person has at most ``MAX_IN_FLIGHT`` of them.
+    They are kept in this process only: each process counts its own. A person keeps at most ``MAX_PER_MINUTE``
+    refusals, and the window at most ``people`` people, the longest quiet left first.
     """
 
     def __init__(self, people: int = 10_000) -> None:
         self.people = people
         self._at: OrderedDict[tuple[UUID, UUID], deque[datetime]] = OrderedDict()
+        self._in_flight: dict[tuple[UUID, UUID], list[Reservation]] = {}
 
     def record(self, person: UUID, environment: UUID, at: datetime) -> None:
         key = (person, environment)
@@ -198,7 +227,47 @@ class RefusalWindow:
             self._at.popitem(last=False)
 
     def recent(self, person: UUID, environment: UUID, now: datetime) -> list[datetime]:
+        """The refusals of the last minute; starts whose checks still run are not among them."""
         return [at for at in self._at.get((person, environment), ()) if at > now - WINDOW]
+
+    def reserve(
+        self,
+        person: UUID,
+        environment: UUID,
+        now: datetime,
+        running: Sequence[datetime],
+        started: Sequence[datetime],
+    ) -> Reservation:
+        """Check the limit and hold a place in it, in one step with no await between, or raise its 429.
+
+        ``running`` and ``started`` are what the database counts, as ``busy_refusal`` takes them; the refusals and
+        the reservations of this process count with them.
+        """
+        key = (person, environment)
+        flying = self._in_flight.get(key, [])
+        if len(flying) >= MAX_IN_FLIGHT:
+            raise CatalogError(
+                429,
+                "WV-STEPTEST-BUSY",
+                f"You already have {MAX_IN_FLIGHT} test runs being checked here.",
+                retry_after=1,
+            )
+        counted = [*started, *self.recent(person, environment, now), *(held.at for held in flying)]
+        busy = busy_refusal(running, counted, now)
+        if busy is not None:
+            raise busy
+        reservation = Reservation(self, key, now)
+        self._in_flight.setdefault(key, []).append(reservation)
+        return reservation
+
+    def _settle(self, reservation: Reservation, *, refused: bool) -> None:
+        flying = self._in_flight.get(reservation.key, [])
+        if reservation in flying:
+            flying.remove(reservation)
+        if not flying:
+            self._in_flight.pop(reservation.key, None)
+        if refused:
+            self.record(*reservation.key, reservation.at)
 
 
 @service
