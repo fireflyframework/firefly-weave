@@ -690,6 +690,27 @@ def left_out_failure(step_id):
     return {"id": step_id, "kind": "fail", "code": inputs.LEFT_OUT, "message": "Left out of this check"}
 
 
+def test_a_literal_shaped_like_a_reference_to_a_left_out_step_reads_nothing():
+    shaped = {"literal": {"ref": "/steps/before/output"}}
+    assert refusal(workflow(transform("before"), ask(context=shaped))) is None
+    # A step the text reads holds it too.
+    copied = transform("copy", shaped)
+    assert refusal(workflow(transform("before"), copied, ask(context=ref("/steps/copy/output")))) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"object": {"literal": ref("/steps/before/output")}},
+        {"op": {"name": "concat", "args": [{"literal": "-"}, ref("/steps/before/output")]}},
+    ],
+    ids=["an object field named literal", "an operator beside a literal"],
+)
+def test_a_reference_beside_or_under_a_field_named_literal_still_reads_its_step(value, compiled):
+    steps = compiled(workflow(transform("before"), ask(context=value)))
+    assert "before" not in emptied(steps)
+
+
 def test_the_blocks_around_the_step_are_cut_to_it():
     # A step that isn't one can't be left out where it stays.
     beside = {"steps": [None, {"id": "x", "kind": "action"}], "output": ref("/steps/x/output")}

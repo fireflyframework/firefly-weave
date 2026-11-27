@@ -244,10 +244,7 @@ def _reads_emptied(spec: JsonObject, emptied: Collection[str]) -> bool:
     """
     if not emptied:
         return False
-    for node in _objects(spec["steps"]):
-        pointer = node.get("ref")
-        if not isinstance(pointer, str):
-            continue
+    for pointer in _pointers(spec["steps"]):
         try:
             segments = pointer_segments(pointer)
         except ExpressionFailure:
@@ -255,6 +252,26 @@ def _reads_emptied(spec: JsonObject, emptied: Collection[str]) -> bool:
         if segments in ((), ("steps",)) or (segments[0] == "steps" and segments[1] in emptied):
             return True
     return False
+
+
+def _pointers(tree: JsonValue) -> Iterator[str]:
+    """Every ``{"ref": pointer}`` in the tree, except inside a literal value that a field holding an expression holds.
+
+    Only a field that holds an expression says that ``{"literal": value}`` is a literal: an object's fields and a
+    parallel's branches may be named ``literal`` too, so anywhere else its value is still searched.
+    """
+    pending = [tree]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, dict):
+            pointer = node.get("ref")
+            if isinstance(pointer, str):
+                yield pointer
+            for name, value in node.items():
+                if not (name in EXPRESSIONS and isinstance(value, dict) and value.keys() == {"literal"}):
+                    pending.append(value)
 
 
 def _objects(tree: JsonValue) -> Iterator[JsonObject]:
