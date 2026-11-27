@@ -386,7 +386,7 @@ class TestASearchInACheckOfWeavesOwnContracts:
 
     @pytest.mark.skipif(
         sys.platform == "win32",
-        reason="Windows reads a thread's CPU time in steps of 1/64 s, coarser than one turn of this measure",
+        reason="Windows reads a thread's CPU time in steps of 1/64 s, about as long as one turn of this measure",
     )
     def test_the_slowest_search_known_takes_under_half_the_cpu_of_an_ordinary_check_for_each_unit(self, monkeypatch):
         # The engine takes a time that grows with the square of the length of a JSON pointer that repeats "~0" and
@@ -433,8 +433,7 @@ class TestASearchInACheckOfWeavesOwnContracts:
         with schemas.shared_checks():
             ordinary()
             # They take turns of the same length, at least 8 each, so that a thread moved to a slower core counts in
-            # both, until each has a quarter of a second, so that a clock that moves by whole ticks, as on Windows,
-            # decides little.
+            # both, until each has a quarter of a second, so that a clock that moves by whole ticks decides little.
             spent, work, turns = [0.0, 0.0], [0, 0], 0
             while turns < 8 or min(spent) < 0.25:
                 turns += 1
