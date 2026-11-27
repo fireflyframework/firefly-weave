@@ -590,6 +590,7 @@ expires. The server checks, in this order, and refuses before writing anything:
 | Answer | When |
 | --- | --- |
 | 403 `WV-FORBIDDEN` | `step.test` or `catalog.read` is missing |
+| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here, or started or was refused 30 test runs here in the last minute; `Retry-After` says when to try again. Checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off; nothing about the draft is read |
 | 404 `WV-NOT-FOUND` | The draft, its revision or the step isn't there |
 | 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, its kind can't run for real, or the request sends `tool_mocks` or `real_tools`, which no step test takes |
@@ -607,7 +608,6 @@ expires. The server checks, in this order, and refuses before writing anything:
 | 422 `WV-ACTIVATION-AI-PROVIDER`, 422 `WV-ACTIVATION-AI-MODEL`, 503 `WV-AI-POLICY` | An AI step's connection, or its model on that connection, doesn't pass the AI policy, as for an activation |
 | 422 `WV-STEPTEST-DRAFT` | What an AI step's texts read in the saved draft doesn't pass a compile's checks, or can't be checked; `result.diagnostics` holds paths in the draft and codes |
 | 422 `WV-STEPTEST-RELEASE` | Several releases, or none, can run a dependency; `result.choices` lists them to send back in `releases` |
-| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here or started 30 in the last minute; `Retry-After` says when to try again |
 
 An AI step's step test checks the step's texts like a compile: an AI task's
 prompt and context, and an AI agent's instructions, prompt, context and its
@@ -672,13 +672,13 @@ and when it expires. The server refuses before writing anything:
 
 | Answer | When |
 | --- | --- |
+| 429 `WV-STEPTEST-BUSY` | The person started, or was refused, 30 test runs, step tests or test activations here in the last minute; checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off |
 | 404 `WV-NOT-FOUND` | The draft or its revision isn't there |
 | 409 `WV-REVISION` | The draft was saved again after this revision |
 | 422 `WV-TESTACTIVATION-COMPILE` | The draft doesn't compile; `result.diagnostics` holds each problem's code, path and message |
 | 409 `WV-STEPTEST-CONFIRM` | The draft changes data and `acknowledged_side_effect` isn't exactly its strongest effect, counting agent tools and the whole tree of every pinned called workflow; `result` names the effect and the steps that cause it |
 | 422 `WV-TESTACTIVATION-LIFETIME` | A step may take longer than an hour |
-| 429 `WV-STEPTEST-BUSY` | The person started 30 test runs, step tests or test activations here in the last minute |
 
 It lives `lifetime_seconds` (900 by default, at most 3,600), never less than its
 longest step timeout, and its runs never run longer than an hour. It is a test
@@ -690,7 +690,11 @@ Only its creator can use it; anyone else gets 404:
   run (HTTP 201, a run view) without `run.start`, and an `Idempotency-Key` sent
   again answers the same run. Step tests and draft test runs share the limits: 4
   running and 30 started a minute per person and environment (HTTP 429
-  `WV-STEPTEST-BUSY`).
+  `WV-STEPTEST-BUSY`). A refused step test or test activation counts as a start
+  in the API process that refused it, so a draft that keeps failing its checks
+  waits like one that keeps starting. A step test or a test activation compiles
+  before it takes the project's lock, so its checks never hold up other changes
+  to the project.
 - `POST {environment}/test-activations/{id}/listen` with `{secret_ref}` also
   needs `trigger.manage` and answers `{test_url, expires_at}`: a signed webhook
   URL, with no secret in it, whose events start test runs of the draft. Sign

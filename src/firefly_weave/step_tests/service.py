@@ -22,7 +22,7 @@ anyone else is told it doesn't exist.
 import copy
 import json
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -65,6 +65,7 @@ from firefly_weave.runtime.kernel import workflow as workflow_ir
 from firefly_weave.runtime.service import RuntimeService
 from firefly_weave.step_tests.admission import (
     ReleaseChoices,
+    StepTestRefusals,
     busy_refusal,
     confirmation_needed,
     copy_refusal,
@@ -117,9 +118,11 @@ class StepTestService:
         runtime: RuntimeService,
         policy: TestPolicyService,
         synthesizers: StepTestSynthesizers,
+        refusals: StepTestRefusals,
     ) -> None:
         self.uow, self.authorization, self.definitions = uow, authorization, definitions
         self.connections, self.runtime, self.policy, self.synthesizers = connections, runtime, policy, synthesizers
+        self.refusals = refusals
 
     async def admit(
         self,
@@ -273,30 +276,48 @@ class StepTestService:
         *,
         context: AuditContext,
     ) -> StepTestAccepted:
-        """Write the synthetic version, the test activation and its details, and start the test run, all at once."""
+        """Write the synthetic version, the test activation and its details, and start the test run, all at once.
+
+        The limit is checked first, then every check of the step and both compiles, in a transaction that holds no
+        lock, so a slow check never holds the project. A refused start counts toward the limit too. The limit is
+        checked again under the person's lock before anything is written, with whether test calls are still on.
+        """
         from firefly_weave.step_tests.repository import StepTestRepository
 
         # A stored answer goes only to someone who may still test steps here, as a run start's replay does.
         self.authorization.require(actor, scope, "step.test", context=context)
-        async with self.uow.open(scope) as tx:
+        activation_id = uuid4()
+        environment = cast(UUID, scope.environment_id)
+        # Nothing is written here, so the transaction neither waits for nor holds the project's lock.
+        async with self.uow.open(scope, admission=False) as tx:
             replay = Idempotency(
-                tx,
-                actor.id,
-                f"step_test.start:{scope.environment_id}",
-                idempotency_key,
-                request.model_dump(mode="json"),
+                tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
             )
             prior = await replay.replay()
             if prior is not None:
                 return StepTestAccepted.model_validate_json(json.dumps(prior))
-            activation_id = uuid4()
-            admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
+            repository = StepTestRepository(tx)
+            now = await repository.now()
+            await self._limit(repository, actor, environment, now)
+            try:
+                admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
+            except CatalogError:
+                self.refusals.record(actor.id, environment, now)
+                raise
+        async with self.uow.open(scope) as tx:
+            replay = Idempotency(
+                tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
+            )
+            prior = await replay.replay()
+            if prior is not None:
+                return StepTestAccepted.model_validate_json(json.dumps(prior))
+            # What may have changed since the checks: whether test calls are on.
+            if not await self.policy.enabled(tx):
+                raise CatalogError(403, "WV-STEPTEST-DISABLED", "Test calls are off in this environment")
             repository = StepTestRepository(tx)
             # Concurrent starts by the same person in this environment count each other.
-            await lock(tx, f"step-test:{actor.id}:{scope.environment_id}")
-            busy = busy_refusal(*await repository.busy(actor.id, await repository.now()), await repository.now())
-            if busy is not None:
-                raise busy
+            await lock(tx, f"step-test:{actor.id}:{environment}")
+            await self._limit(repository, actor, environment, await repository.now())
             version_id = uuid4()
             definition_digest = FrozenDocument.from_value(
                 load_definition(admitted.workflow).model_dump(by_alias=True)
@@ -365,6 +386,13 @@ class StepTestService:
             )
             await replay.save(accepted.model_dump(mode="json"))
             return accepted
+
+    async def _limit(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> None:
+        """429 when the person runs too many step tests here, or started or was refused too many in a minute."""
+        running, recent = await repository.busy(actor.id, now)
+        busy = busy_refusal(running, [*recent, *self.refusals.recent(actor.id, environment, now)], now)
+        if busy is not None:
+            raise busy
 
     async def _owned(self, actor: Principal, scope: Scope, identifier: UUID, tx: Transaction) -> dict[str, Any]:
         from firefly_weave.step_tests.repository import StepTestRepository

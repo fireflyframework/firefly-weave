@@ -16,11 +16,14 @@
 """The pure checks a step test passes before it runs: the side-effect gate, the step in its draft, release pins."""
 
 import math
+from collections import OrderedDict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
+
+from pyfly.container import service
 
 from firefly_weave.compiler.calls import workflow_steps
 from firefly_weave.compiler.ir import AgentNode, WorkflowIR
@@ -172,6 +175,38 @@ def busy_refusal(running: Sequence[datetime], recent: Sequence[datetime], now: d
             retry_after=_wait(min(recent) + WINDOW, now),
         )
     return None
+
+
+class RefusalWindow:
+    """When each person's step tests and test activations were refused here in the last minute, per environment.
+
+    A refused start writes nothing, yet its checks cost the same compile as an accepted one, so refusals count toward
+    the per-minute limit too. They are kept in this process only: each process that refuses counts its own. A person
+    keeps at most ``MAX_PER_MINUTE`` of them, and the window at most ``people`` people, the longest quiet left first.
+    """
+
+    def __init__(self, people: int = 10_000) -> None:
+        self.people = people
+        self._at: OrderedDict[tuple[UUID, UUID], deque[datetime]] = OrderedDict()
+
+    def record(self, person: UUID, environment: UUID, at: datetime) -> None:
+        key = (person, environment)
+        times = self._at.pop(key, None) or deque(maxlen=MAX_PER_MINUTE)
+        times.append(at)
+        self._at[key] = times
+        while len(self._at) > self.people:
+            self._at.popitem(last=False)
+
+    def recent(self, person: UUID, environment: UUID, now: datetime) -> list[datetime]:
+        return [at for at in self._at.get((person, environment), ()) if at > now - WINDOW]
+
+
+@service
+class StepTestRefusals(RefusalWindow):
+    """This process's refused step tests and draft test activations, which both count toward one limit."""
+
+    def __init__(self) -> None:
+        super().__init__()
 
 
 def start_audit(request: StepTestRequest, side_effect: SideEffect, run_id: UUID) -> dict[str, Any]:

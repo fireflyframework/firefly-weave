@@ -16,6 +16,7 @@
 """A person runs at most four step tests at once per environment, counted under a lock so racing starts count."""
 
 import asyncio
+from uuid import uuid4
 
 import pytest
 from test_step_test_run import make_step_tests
@@ -59,3 +60,72 @@ async def test_two_starts_at_once_count_each_other(step_tests):
     refused = [result for result in results if isinstance(result, CatalogError)]
     assert len(refused) == 1 and refused[0].code == "WV-STEPTEST-BUSY", results
     assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 4
+
+
+def compiles(monkeypatch, module):
+    """Every compile the module runs, with whether its transaction held the project's lock when it ran."""
+    import firefly_weave.persistence.uow as uow
+
+    seen: list[bool] = []
+    # One entry per open transaction: whether it took the project's lock.
+    held: list[bool] = []
+    real = module.compile_source
+    opened = uow.UnitOfWork.open
+
+    def open_recorded(self, scope, *, mutation=True, admission=True, resource=None):
+        context = opened(self, scope, mutation=mutation, admission=admission, resource=resource)
+
+        class Recorded:
+            async def __aenter__(self):
+                tx = await context.__aenter__()
+                held.append(mutation and admission and scope.project_id is not None)
+                return tx
+
+            async def __aexit__(self, *error):
+                held.pop()
+                return await context.__aexit__(*error)
+
+        return Recorded()
+
+    def recorded(*args, **kwargs):
+        seen.append(any(held))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(uow.UnitOfWork, "open", open_recorded)
+    monkeypatch.setattr(module, "compile_source", recorded)
+    return seen
+
+
+async def test_a_step_test_compiles_before_it_takes_the_projects_lock(step_tests, monkeypatch):
+    from firefly_weave.step_tests import service
+
+    seen = compiles(monkeypatch, service)
+    accepted = await step_tests.start(step_tests.tester, key="click-lock")
+    assert accepted.status == "running"
+    assert seen == [False]
+
+
+async def test_the_limit_is_checked_before_the_draft_is_read(step_tests):
+    for click in range(4):
+        await step_tests.start(step_tests.tester, key=f"click-{click}")
+    missing = step_tests.request(draft_id=str(uuid4()))
+    with pytest.raises(CatalogError) as busy:
+        await step_tests.start(step_tests.tester, missing, key="click-missing")
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
+
+
+async def test_refused_starts_count_toward_the_minute_and_the_next_waits_before_it_compiles(step_tests, monkeypatch):
+    from firefly_weave.step_tests import service
+
+    for click in range(30):
+        with pytest.raises(CatalogError) as refused:
+            await step_tests.start(step_tests.tester, step_tests.request(step_id="nowhere"), key=f"miss-{click}")
+        assert refused.value.code == "WV-NOT-FOUND"
+    seen = compiles(monkeypatch, service)
+    with pytest.raises(CatalogError) as busy:
+        await step_tests.start(step_tests.tester, key="after")
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY") and seen == []
+    assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 0
+    # Another person isn't held back by them.
+    other = await step_tests.person("step_tester", "developer")
+    assert (await step_tests.start(other, key="other")).status == "running"

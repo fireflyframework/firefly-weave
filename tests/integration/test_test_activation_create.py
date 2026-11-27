@@ -289,3 +289,28 @@ async def test_connections_for_slots_the_draft_doesnt_have_are_refused_and_nothi
     assert (error.status, error.code) == (422, "WV-STEPTEST-CONNECTION")
     assert error.result == {"slots": {"crm": "The draft has no such slot."}}
     assert await nothing_written(env)
+
+
+async def test_a_test_activation_compiles_before_it_takes_the_projects_lock(drafts, monkeypatch):
+    from test_step_test_limits import compiles
+
+    from firefly_weave.step_tests import test_activations
+
+    seen = compiles(monkeypatch, test_activations)
+    created = await drafts.create(drafts.tester, workflow("notify-moves", [NOTIFY]))
+    assert created.side_effect == "idempotent" and seen == [False]
+
+
+async def test_refused_creates_count_toward_the_minute_and_the_next_waits_before_it_compiles(drafts, monkeypatch):
+    from test_step_test_limits import compiles
+
+    from firefly_weave.step_tests import test_activations
+
+    broken = workflow("broken-moves", [{**NOTIFY, "uses": "notify.unknown-action@1.0.0"}])
+    for _ in range(30):
+        error = await refused(drafts.create(drafts.tester, broken))
+        assert error.code == "WV-TESTACTIVATION-COMPILE"
+    seen = compiles(monkeypatch, test_activations)
+    error = await refused(drafts.create(drafts.tester, workflow("notify-moves", [NOTIFY])))
+    assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY") and seen == []
+    assert await nothing_written(drafts)
