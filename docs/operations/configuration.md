@@ -240,8 +240,12 @@ run at once have no such limit: a cancel with nothing to undo, a cancel that
 skips undoing, and **Terminate** of a run whose transactions are settled. The
 limit has no setting. A run whose next step always takes longer can't go on by
 request, but it can still be ended: while one of its transactions is in doubt,
-by **Force end**, which runs none of the run's next steps. Pausing the run first
-also keeps the results that would let the run go on out of the Force end.
+by **Force end**, which runs none of the run's next steps. Force end still
+undoes the run's other open transactions, and first applies the results of
+their steps that arrived while the run was stopped; pausing the run first
+doesn't keep those results out. When that takes longer than the request may
+compute, Force end ends every transaction of the run where it is, undoing none
+of them, and cancels the run, as a cancel that skips undoing does.
 
 **Request bodies.** Each API process receives at most 16 request bodies and
 128 MiB at a time. Ordinary traffic can use 12 receivers and 96 MiB; four
