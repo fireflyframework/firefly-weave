@@ -221,3 +221,27 @@ async def test_a_step_test_whose_step_fails_for_good_ends_failed_and_frees_its_p
         repository = StepTestRepository(tx)
         running, _ = await repository.busy(step_tests.tester.id, await repository.now())
     assert running == []
+
+
+async def test_test_calls_turned_off_while_a_start_is_checked_write_nothing(step_tests, monkeypatch):
+    from firefly_weave.step_tests.repository import StepTestRepository
+    from firefly_weave.step_tests.service import StepTestService
+
+    real = StepTestService._write
+
+    async def off_first(self, *args, **kwargs):
+        # After the checks' transaction has ended, before the writing one begins.
+        await step_tests.policy("disabled")
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(StepTestService, "_write", off_first)
+
+    async def first_write(self, *args):
+        raise AssertionError("written before test calls were checked again")
+
+    # Refused before the first write, not only by the run start's own check, which rolls the writes back.
+    monkeypatch.setattr(StepTestRepository, "insert_version", first_write)
+    with pytest.raises(CatalogError) as off:
+        await step_tests.start(step_tests.tester)
+    assert (off.value.status, off.value.code) == (403, "WV-STEPTEST-DISABLED")
+    assert await step_tests.nothing_written()

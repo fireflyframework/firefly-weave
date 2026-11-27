@@ -365,3 +365,23 @@ async def test_a_create_refused_under_the_lock_counts_toward_the_minute(drafts, 
     error = await refused(drafts.create(drafts.tester, document))
     assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY")
     assert await nothing_written(drafts)
+
+
+async def test_a_draft_saved_again_while_its_create_is_checked_writes_nothing(drafts, monkeypatch):
+    from firefly_weave.step_tests.test_activations import TestActivationService
+
+    document = workflow("notify-moves", [NOTIFY])
+    draft = await drafts.save(document)
+    real = TestActivationService._write
+
+    async def saved_first(self, *args, **kwargs):
+        # After the checks' transaction has ended, before the writing one begins.
+        await drafts.save(document, draft=draft, revision=2)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestActivationService, "_write", saved_first)
+    error = await refused(
+        drafts.service.create(drafts.tester, drafts.scope, drafts.request(document, draft), context=CONTEXT)
+    )
+    assert (error.status, error.code) == (409, "WV-REVISION")
+    assert await nothing_written(drafts)
