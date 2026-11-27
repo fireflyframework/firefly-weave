@@ -188,6 +188,22 @@ async def test_concurrent_starts_reach_their_checks_at_most_a_minutes_worth_of_t
     assert (answered.count("WV-NOT-FOUND"), answered.count("WV-STEPTEST-BUSY")) == (MAX_PER_MINUTE, 10)
 
 
+async def test_concurrent_starts_with_one_key_each_count_toward_the_minute(step_tests):
+    from firefly_weave.step_tests.admission import MAX_PER_MINUTE
+
+    # Each start compiles before it finds another's answer, so each counts, though only one writes.
+    await asyncio.gather(*(step_tests.start(step_tests.tester, key="same") for _ in range(4)), return_exceptions=True)
+    admitted = 0
+    for index in range(MAX_PER_MINUTE + 1):
+        with pytest.raises(CatalogError) as refused:
+            await step_tests.start(step_tests.tester, step_tests.request(step_id="nowhere"), key=f"miss-{index}")
+        if refused.value.code == "WV-STEPTEST-BUSY":
+            break
+        admitted += 1
+    assert admitted == MAX_PER_MINUTE - 4
+    assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 1
+
+
 async def test_a_start_that_fails_with_any_error_counts_toward_the_minute(step_tests, monkeypatch):
     from firefly_weave.runtime.capacity import RuntimeCapacityError
     from firefly_weave.step_tests import admission, service

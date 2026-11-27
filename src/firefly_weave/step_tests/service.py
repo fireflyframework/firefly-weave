@@ -292,7 +292,7 @@ class StepTestService:
         activation_id = uuid4()
         environment = cast(UUID, scope.environment_id)
         reservation: Reservation | None = None
-        answered = False
+        written = False
         try:
             # Nothing is written here, so the transaction neither waits for nor holds the project's lock.
             async with self.uow.open(scope, admission=False) as tx:
@@ -306,12 +306,14 @@ class StepTestService:
                 now = await repository.now()
                 reservation = await self._reserve(repository, actor, environment, now)
                 admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
-            accepted = await self._write(actor, scope, request, idempotency_key, activation_id, admitted, context)
-            answered = True
+            accepted, written = await self._write(
+                actor, scope, request, idempotency_key, activation_id, admitted, context
+            )
             return accepted
         finally:
             if reservation is not None:
-                if answered:
+                # A start answered by another's write compiled all the same, so it counts as a refusal does.
+                if written:
                     reservation.release()
                 else:
                     reservation.refuse()
@@ -325,8 +327,11 @@ class StepTestService:
         activation_id: UUID,
         admitted: Admitted,
         context: AuditContext,
-    ) -> StepTestAccepted:
-        """The second transaction of a start: the checks that may have changed, then every write and the run."""
+    ) -> tuple[StepTestAccepted, bool]:
+        """The second transaction of a start: the checks that may have changed, then every write and the run.
+
+        Returns the answer and whether this start wrote it; False when a start with the same key wrote it first.
+        """
         from firefly_weave.step_tests.repository import StepTestRepository
 
         environment = cast(UUID, scope.environment_id)
@@ -336,7 +341,7 @@ class StepTestService:
             )
             prior = await replay.replay()
             if prior is not None:
-                return StepTestAccepted.model_validate_json(json.dumps(prior))
+                return StepTestAccepted.model_validate_json(json.dumps(prior)), False
             # What may have changed since the checks: whether test calls are on.
             if not await self.policy.enabled(tx):
                 raise CatalogError(403, "WV-STEPTEST-DISABLED", "Test calls are off in this environment")
@@ -411,7 +416,7 @@ class StepTestService:
                 expires_at=expires_at,
             )
             await replay.save(accepted.model_dump(mode="json"))
-            return accepted
+            return accepted, True
 
     async def _reserve(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> Reservation:
         """The start's place in the limit, or the 429 when the person runs, starts or is refused too many here."""
