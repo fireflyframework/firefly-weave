@@ -755,7 +755,7 @@ async def test_two_long_requests_end_and_another_is_admitted(computing, clock):
 
 async def test_the_calls_of_one_request_share_its_time(computing, clock):
     """Calls without the limit neither use that time nor end with it, and the next request has its own."""
-    from firefly_weave.operations.execution import request_execution
+    from firefly_weave.operations.execution import ComputedTooLong, request_execution
 
     async with request_execution():
         assert await execute_pure(taking(clock, 20, "first"), limited=True) == "first"
@@ -770,10 +770,11 @@ async def test_the_calls_of_one_request_share_its_time(computing, clock):
             await second
         assert (refused.value.status, refused.value.code) == (429, "WV-OPERATION-CAPACITY")
         assert refused.value.retry_after == 30
-        # Nothing more is started for it.
+        # Nothing more is started for it, and the refusal says that its own time ran out: Force end goes on in SQL.
         with pytest.raises(CatalogError) as refused:
             await execute_pure(lambda: pytest.fail("started"), limited=True)
         assert refused.value.retry_after == 30
+        assert isinstance(refused.value, ComputedTooLong)
     async with request_execution():
         assert await execute_pure(taking(clock, 29, "another"), limited=True) == "another"
 
@@ -789,10 +790,13 @@ async def test_a_call_that_times_out_by_itself_is_not_the_requests_limit(clock):
             await execute_pure(slow, limited=True)
 
 
-@pytest.mark.parametrize("cut", [False, True], ids=["it answers", "the request's time cuts it"])
-async def test_only_a_call_that_answers_gives_its_caller_the_limits_it_ran_into(clock, cut):
-    """Its caller rolls back what a call ran into. A call the request's time cut goes on for a while, and what it runs
-    into then belongs to nobody: the request may go on to record something else."""
+@pytest.mark.parametrize(
+    "ends", ["raises", "returns", "cut"], ids=["it raises", "it returns", "the request's time cuts it"]
+)
+async def test_only_a_call_that_answers_gives_its_caller_the_limits_it_ran_into(clock, ends):
+    """Its caller rolls back what a call ran into, also when the call took the error itself and returned. A call the
+    request's time cut goes on for a while, and what it runs into then belongs to nobody: the request may go on to
+    record something else."""
     from firefly_weave.compiler.work import abandoned
     from firefly_weave.operations.execution import REQUEST_PURE_SECONDS, ComputedTooLong, request_execution
     from firefly_weave.runtime.capacity import RuntimeCapacityError, capacity_failures
@@ -803,28 +807,36 @@ async def test_only_a_call_that_answers_gives_its_caller_the_limits_it_ran_into(
         asked = abandoned.get()
         entered.set()
         until = time.monotonic() + 5
-        while cut and not asked():
+        while ends == "cut" and not asked():
             assert time.monotonic() < until, "the request never left the call"
             time.sleep(0.001)
-        late = RuntimeCapacityError()
-        ran_into.set()
-        raise late
+        try:
+            raise RuntimeCapacityError()
+        except RuntimeCapacityError:
+            ran_into.set()
+            # The error is a ValueError, so a handler in the kernel may take it: the mark it left still counts.
+            if ends != "returns":
+                raise
+        return "taken"
 
     failures: list[bool] = []
     token = capacity_failures.set(failures)
     try:
         async with request_execution():
             call = asyncio.create_task(execute_pure(computes, limited=True))
-            if cut:
+            if ends == "cut":
                 assert await asyncio.to_thread(entered.wait, 5)
                 clock.now += REQUEST_PURE_SECONDS
                 assert await clock.turns_until(call.done)
-            with pytest.raises(ComputedTooLong if cut else RuntimeCapacityError):
-                await call
+            if ends == "returns":
+                assert await call == "taken"
+            else:
+                with pytest.raises(ComputedTooLong if ends == "cut" else RuntimeCapacityError):
+                    await call
             assert await asyncio.to_thread(ran_into.wait, 5)
     finally:
         capacity_failures.reset(token)
-    assert failures == ([] if cut else [True])
+    assert failures == ([] if ends == "cut" else [True])
 
 
 BACKGROUND = {
