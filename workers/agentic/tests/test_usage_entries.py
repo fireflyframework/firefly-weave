@@ -188,7 +188,12 @@ async def test_a_cancelled_turn_is_cancelled_even_when_its_usage_entry_fails(mon
         if not started.is_set():
             started.set()
             return text
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            # A client that closes its connection when cancelled raises its own error, which ends the attempt as an
+            # ordinary failure: only the usage entry's handler can still honor the cancellation.
+            raise RuntimeError("connection closed") from None
 
     def broken(self, *args, **kwargs):
         raise RuntimeError("the log is gone")
