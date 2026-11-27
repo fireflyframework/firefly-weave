@@ -89,7 +89,8 @@ def copy_refusal(ir: WorkflowIR, pins: Mapping[str, str]) -> CatalogError | None
                 refused[tool.name] = "unresolved"
             elif TOOL_TARGETS["action"].side_effect(ir, tool) != "read_only":
                 refused[tool.name] = "changes_data"
-            elif tool.approval != "auto" or TOOL_TARGETS["action"].requires_review(ir, tool):
+            # The runtime reviews a call whose approval is required, and any call of an action that changes data.
+            elif TOOL_TARGETS["action"].requires_review(ir, tool):
                 refused[tool.name] = "reviewed"
     return tool_refusal(refused) if refused else None
 
