@@ -316,6 +316,8 @@ async def agents(services, access_db, provisioned, monkeypatch):
         author=author,
         scope=scope,
         definitions=definitions,
+        connector=connector,
+        workers=workers,
     )
 
 
@@ -398,6 +400,57 @@ async def test_an_agent_test_without_the_acknowledgement_is_asked_to_confirm(age
     # Acknowledging what the turn action itself does isn't enough.
     refused = await agents.refused(acknowledged_side_effect="idempotent")
     assert (refused.status, refused.code) == (409, "WV-STEPTEST-CONFIRM")
+
+
+async def test_an_agent_test_on_a_local_model_without_the_acknowledgement_is_asked_to_confirm_too(agents):
+    from firefly_weave import private_origins as po
+
+    origin = "http://ollama:11434"
+    origins = po.PrivateOrigins(platform=po.PLATFORM).with_entries(
+        [po.PrivateOrigin(origin=origin, purpose="model", networks=("10.246.27.0/24",), credentials="none")]
+    )
+    with po.installed(origins):
+        local = await agents.graph.resolve(ConnectionService).create_revision(
+            agents.author,
+            agents.scope,
+            ConnectionRequest(
+                name="local-models",
+                connector_version_id=agents.connector.id,
+                config={"provider": "openai-chat", "endpoint": origin + "/v1", "secretSlot": "apiKey"},
+                secretRef={"apiKey": "no-credential"},
+                allowed_destinations=(origin,),
+            ),
+            context=CONTEXT,
+        )
+        tests = agents.tests
+        await tests.access.grant(
+            tests.admin, tests.tester.id, Grant(role="deployer", scope=agents.scope, resources=(str(local.id),))
+        )
+        tests.tester = await tests.access.load_principal(tests.tester.id)
+        refused = await agents.refused(connections={"ai": str(local.id)}, acknowledged_side_effect=None)
+    assert (refused.status, refused.code) == (409, "WV-STEPTEST-CONFIRM")
+    assert refused.result["side_effect"] == "non_idempotent"
+
+
+async def test_a_tool_pinned_to_a_release_that_doesnt_offer_its_digest_writes_nothing(agents):
+    def release(digit, capability, credentials=()):
+        return ReleaseRequest(
+            image_digest="sha256:" + digit * 64, capabilities=[capability], credential_capabilities=list(credentials)
+        )
+
+    # No release here can offer the tool's task with another digest: its contract can't change.
+    changed = capability("orders.lookup", "read_only").model_copy(update={"timeout_seconds": 60})
+    with pytest.raises(CatalogError) as conflict:
+        await agents.workers.register_release(agents.author, agents.scope, release("d", changed), context=CONTEXT)
+    assert conflict.value.message == "Immutable task contract conflict"
+    other = await agents.workers.register_release(
+        agents.author, agents.scope, release("e", capability("orders.audit", "read_only")), context=CONTEXT
+    )
+    refused = await agents.refused(releases={"orders.lookup@1.0.0": str(other.id)})
+    assert (refused.status, refused.code) == (422, "WV-STEPTEST-RELEASE")
+    # Only the tool's task is asked about, and only the release that offers it as the draft pins it.
+    [(task, [offered])] = refused.result["choices"].items()
+    assert task == "orders.lookup@1.0.0" and offered["id"] != str(other.id)
 
 
 async def test_a_tool_that_changes_data_writes_nothing_and_says_which_tool(agents):
