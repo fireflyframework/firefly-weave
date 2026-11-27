@@ -592,8 +592,9 @@ expires. The server checks, in this order, and refuses before writing anything:
 | 403 `WV-FORBIDDEN` | `step.test` or `catalog.read` is missing |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off; nothing about the draft is read |
 | 404 `WV-NOT-FOUND` | The draft, its revision or the step isn't there |
-| 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, or its kind can't run for real |
+| 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, its kind can't run for real, or the request sends `tool_mocks` or `real_tools`, which no step test takes |
 | 404 `WV-NOT-FOUND` | The step's action isn't in the catalog |
+| 422 `WV-STEPTEST-AGENT-TOOL` | An AI agent has a tool that isn't a read-only action nobody reviews; `result.tools` names each with `workflow`, `person`, `reviewed`, `changes_data` or `unresolved` |
 | 403 `WV-FORBIDDEN` | `connection.bind` is missing on a connection revision the request names |
 | 422 `WV-STEPTEST-CONNECTION` | A slot the step needs has no connection; `result.slots` says which |
 | 409 `WV-STEPTEST-CONFIRM` | The step changes data and `acknowledged_side_effect` isn't exactly its effect; `result` names the effect, the action and the environment |
@@ -601,29 +602,55 @@ expires. The server checks, in this order, and refuses before writing anything:
 | 422 `WV-STEPTEST-INPUT` | The input breaks the action's input schema; `result.diagnostics` holds paths and codes, never values |
 | 422 `WV-STEPTEST-CONNECTION` | A chosen connection can't be used here; `result.slots` says which and why |
 | 422 `WV-STEPTEST-KIND` | The step can't run on its own as saved |
+| 422 `WV-STEPTEST-AGENT-TOOL` | The AI agent's compiled copy runs a tool that isn't the read-only action the draft resolves to, or a person reviews its calls |
 | 422 `WV-ACTIVATION-AI-RESERVED` | The step would run a model task that only another kind of AI step runs, as for an activation |
-| 422 `WV-ACTIVATION-AI-PROVIDER`, 422 `WV-ACTIVATION-AI-MODEL`, 503 `WV-AI-POLICY` | An AI task's connection, or its model on that connection, doesn't pass the AI policy, as for an activation |
-| 422 `WV-STEPTEST-DRAFT` | What an AI task's prompt and context read in the saved draft doesn't pass a compile's checks, or can't be checked; `result.diagnostics` holds paths in the draft and codes |
+| 422 `WV-ACTIVATION-AI-PROVIDER`, 422 `WV-ACTIVATION-AI-MODEL`, 503 `WV-AI-POLICY` | An AI step's connection, or its model on that connection, doesn't pass the AI policy, as for an activation |
+| 422 `WV-STEPTEST-DRAFT` | What an AI step's texts read in the saved draft doesn't pass a compile's checks, or can't be checked; `result.diagnostics` holds paths in the draft and codes |
 | 422 `WV-STEPTEST-RELEASE` | Several releases, or none, can run a dependency; `result.choices` lists them to send back in `releases` |
 | 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here or started 30 in the last minute; `Retry-After` says when to try again |
 
-An AI task's step test checks the step's inputs like a compile. The part of the
-saved draft that is compiled is the step, the steps its prompt and context read,
+An AI step's step test checks the step's texts like a compile: an AI task's
+prompt and context, and an AI agent's instructions, prompt, context and its
+tools' fixed values. The part of the
+saved draft that is compiled is the step, the steps its texts read,
 the blocks around them, every earlier step those read in turn, the workflow's
 input schema, and the profiles and connections those steps name. The test starts
 only when that compile reaches the step and leaves no error out, when every step
-the prompt and the context read (through transforms, loops and branches too)
+the texts read (through transforms, loops and branches too)
 resolves, and when the compile finds no value marked `x-secret` or `writeOnly` in
 what an AI step reads. This covers every AI step in that part: an earlier one
-too, when the prompt or the context reads its output. A draft that isn't
-finished elsewhere still tests its step, but a repeated step ID, a step without
-a valid ID and an unfinished `fail` step have to be fixed first. The check covers
-what the draft's expressions read; the texts in `input` are sent as they are.
+too, when the texts read its output. A draft that isn't finished elsewhere
+still tests its step, but a repeated step ID and a step without a valid ID have
+to be fixed first. The check covers what the draft's expressions read; the
+texts in `input` are sent as they are, so it stops mistakes, not a person who
+types their own data into a test.
+
+An AI agent's step test runs the agent alone, with every tool real, so only an
+agent whose tools are all read-only actions that nobody reviews can run: its
+draft and its compiled copy are both checked, and the copy reads each action by
+the digest the draft resolves it to. Read-only actions may still send data to
+the systems they call, and the model decides what it sends. `input` is
+`{instructions, prompt, context, fixed}`: `context` exactly when the step has
+one, and `fixed` with one object per tool that fixes fields, each value checked
+against the schema its action gives that field. `connections` names the model's
+slot and each tool's slot. The test remembers only its own turns: it neither
+loads nor keeps a conversation. Its limits are the draft's, at most 6 turns, 12
+tool calls, 4 calls at once and 60,000 tokens, and its timeout is the lower of
+the draft's and `timeout_seconds`, which is at most 900 seconds for an agent.
+Its side effect is `non_idempotent`, as for an AI task, so every agent test
+needs `acknowledged_side_effect: "non_idempotent"`.
+
+A step test whose step fails for good ends `failed` with the step's code, such
+as `WV-STEP-WV-AGENT-ITERATIONS` or `WV-STEP-LLM_MODEL_NOT_FOUND`, and no longer
+counts toward the 4 running step tests.
 
 Only the person who started a step test can read
 (`GET {environment}/step-tests/{id}`) or cancel it through these routes;
 anyone else gets 404. Its run is a test run like any other: `run.read` lists it
-when you send `include_test=true`, and `run.cancel` can cancel it. The
+when you send `include_test=true`, and `run.cancel` can cancel it. Anyone with
+`run.read` in the environment can open that run: its steps with the output as
+the run views classify it, its logs, and an agent's agent log with its calls and
+their results; `step.test` alone shows the step test's answer and nothing else. The
 view carries the run's status, the step's attempts and timing, its error as
 `{code, message}`, and its output as the run views classify it: an output left
 out reads `output: null` with `omitted` naming why, such as

@@ -158,7 +158,7 @@ async def ai_steps(services, access_db, provisioned, monkeypatch):
     helper.tester = await access.load_principal(tester)
     await helper.policy("enabled")
 
-    async def start(document, value="What is it?"):
+    async def start(document, value="What is it?", uses=ASK["uses"]):
         helper.draft = uuid4()
         async with owner() as session, session.begin():
             await session.execute(
@@ -176,7 +176,7 @@ async def ai_steps(services, access_db, provisioned, monkeypatch):
         request = helper.request(
             kind="llm",
             step_id="ask",
-            uses=ASK["uses"],
+            uses=uses,
             profile="assistant",
             input={"prompt": value, "context": value},
             connections={"provider": str(revision.id)},
@@ -255,3 +255,28 @@ async def test_a_model_the_ai_policy_doesnt_approve_writes_nothing(ai_steps):
     assert await ai_steps.refused(workflow(copy.deepcopy(ASK))) == (422, "WV-ACTIVATION-AI-MODEL")
     definitions.ai_policy = approving("fixture")
     assert (await ai_steps.start(workflow(ASK))).status == "running"
+
+
+async def test_an_ai_task_on_an_action_that_runs_the_model_turn_writes_nothing(ai_steps):
+    from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
+
+    copied = turn_action_definition()
+    copied["metadata"]["name"] = "my-turn"
+    tests = ai_steps.tests
+    actor = await tests.person("developer", "deployer", "operator")
+    await tests.service.definitions.workers.get().register_release(
+        actor,
+        tests.scope,
+        ReleaseRequest(image_digest="sha256:" + "d" * 64, capabilities=[turn_capability()]),
+        context=CONTEXT,
+    )
+    await tests.service.definitions.publish(
+        actor, tests.scope, "Action", json.dumps(copied), "json", "my-turn", context=CONTEXT
+    )
+    reserved = {**ASK, "uses": "my-turn@1.0.0"}
+    with pytest.raises(CatalogError) as raised:
+        await ai_steps.start(workflow(reserved), uses="my-turn@1.0.0")
+    # Its compile refuses it first; the reserved check of an activation stands behind it.
+    assert (raised.value.status, raised.value.code) == (422, "WV-STEPTEST-KIND")
+    assert await tests.nothing_written()
+    assert await tests.scalar("SELECT count(*) FROM runs") == 0

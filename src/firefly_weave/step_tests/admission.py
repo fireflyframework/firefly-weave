@@ -23,6 +23,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from firefly_weave.compiler.calls import workflow_steps
+from firefly_weave.compiler.ir import AgentNode, WorkflowIR
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.contracts.definitions import SideEffect
 from firefly_weave.contracts.step_tests import StepTestRequest
@@ -58,6 +59,34 @@ def input_refusal(schema: JsonObject, value: JsonData, schemas: dict[str, JsonOb
         "The input doesn't match the step's input schema",
         result={"diagnostics": [{"path": diagnostic.path, "code": diagnostic.code} for diagnostic in diagnostics]},
     )
+
+
+def copy_refusal(ir: WorkflowIR, pins: Mapping[str, str]) -> CatalogError | None:
+    """Why the compiled copy of an agent can't run for real, read again from what it compiled to; None when it can.
+
+    ``pins`` holds the digest each tool's action resolves to in the draft's catalog. A tool runs only when it is an
+    action pinned to that digest, the action read by that digest only reads, and its call waits for no review, as the
+    runtime decides it. The copy remembers only its own turns.
+    """
+    from firefly_weave.runtime.agent_tools import TOOL_TARGETS
+    from firefly_weave.step_tests.synthesis import tool_refusal
+
+    refused: dict[str, str] = {}
+    for node in ir.graph.nodes:
+        if not isinstance(node, AgentNode):
+            continue
+        if node.memory.scope != "step" or node.memory.key is not None:
+            return CatalogError(422, "WV-STEPTEST-KIND", "An AI agent's step test remembers only its own turns")
+        for tool in node.tools:
+            if tool.target != "action":
+                refused[tool.name] = "person" if tool.target == "human" else "workflow"
+            elif tool.dependency is None or pins.get(tool.name) != tool.dependency:
+                refused[tool.name] = "unresolved"
+            elif TOOL_TARGETS["action"].side_effect(ir, tool) != "read_only":
+                refused[tool.name] = "changes_data"
+            elif tool.approval != "auto" or TOOL_TARGETS["action"].requires_review(ir, tool):
+                refused[tool.name] = "reviewed"
+    return tool_refusal(refused) if refused else None
 
 
 def draft_step(workflow: JsonObject, step_id: str) -> JsonObject | None:

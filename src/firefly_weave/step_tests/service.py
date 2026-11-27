@@ -67,6 +67,7 @@ from firefly_weave.step_tests.admission import (
     ReleaseChoices,
     busy_refusal,
     confirmation_needed,
+    copy_refusal,
     draft_step,
     input_refusal,
     release_pins,
@@ -74,7 +75,7 @@ from firefly_weave.step_tests.admission import (
 )
 from firefly_weave.step_tests.inputs import draft_refusal
 from firefly_weave.step_tests.policy import TestPolicyService
-from firefly_weave.step_tests.synthesis import StepTestSynthesizers, test_version
+from firefly_weave.step_tests.synthesis import StepTestSynthesizers, agent_tool_pins, test_version
 from firefly_weave.step_tests.view import StepTestDetails, step_test_view
 
 # A step test's activation outlives its run's timeout by this much, so its result can still be read.
@@ -149,14 +150,14 @@ class StepTestService:
         if (
             step.get("kind") != request.kind
             or step.get("uses") != request.uses
-            or (request.kind == "llm" and step.get("profile") != request.profile)
+            or (request.kind in {"llm", "agent"} and step.get("profile") != request.profile)
         ):
             raise _mismatch()
         synthesizer = self.synthesizers.for_kind(request.kind)
         if synthesizer is None:
             raise _mismatch("Steps of this kind can't run for real")
-        if request.kind != "agent" and (request.tool_mocks or request.real_tools):
-            raise _mismatch("Only AI agent steps take tool mocks or real tools")
+        if request.tool_mocks or request.real_tools:
+            raise _mismatch("A step test runs every tool as it is; it takes no tool mocks or real tools")
         catalog = await DefinitionRepository(tx).snapshot(await self.definitions.compiler_capabilities(tx))
         draft = DraftStep(workflow, step)
         synthesized = synthesizer.synthesize(request, draft, catalog)
@@ -227,6 +228,11 @@ class StepTestService:
             raise _mismatch("This step can't run on its own as saved; save the draft and try again")
         # What an activation refuses, a step test refuses too, before it asks which release runs the step.
         ir = workflow_ir(compiled.artifact)
+        if request.kind == "agent":
+            # The compiled copy decides again what its tools run and whether a person reviews their calls.
+            refused = copy_refusal(ir, agent_tool_pins(step, catalog)[0])
+            if refused is not None:
+                raise refused
         validate_ai_reserved(ir)
         if uses_ai(ir.graph.nodes):
             validate_ai_bindings(ir.graph.nodes, bound, self.definitions.ai_policy.current())

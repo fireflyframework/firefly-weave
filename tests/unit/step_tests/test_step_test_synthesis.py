@@ -305,11 +305,12 @@ def test_a_second_synthesizer_for_a_kind_is_refused():
         registry.register(synthesis.ActionSynthesizer())
 
 
-def test_the_registry_knows_actions_and_ai_tasks_and_nothing_else():
+def test_the_registry_knows_actions_ai_tasks_and_ai_agents_and_nothing_else():
     registry = synthesis.StepTestSynthesizers()
     assert isinstance(registry.for_kind("action"), synthesis.ActionSynthesizer)
     assert isinstance(registry.for_kind("llm"), synthesis.AiTaskSynthesizer)
-    assert registry.for_kind("agent") is None and registry.for_kind("transform") is None
+    assert isinstance(registry.for_kind("agent"), synthesis.AgentSynthesizer)
+    assert registry.for_kind("transform") is None and registry.for_kind("humanTask") is None
 
 
 def failed_for_good(synthesized, snapshot, step_id):
