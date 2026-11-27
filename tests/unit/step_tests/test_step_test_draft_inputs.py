@@ -867,6 +867,46 @@ def test_a_total_a_check_reached_refuses_the_step_where_the_compile_doesnt_list_
     assert found(refused) == [("", "WV-SCHEMA-RESOURCE_LIMIT")]
 
 
+def wide(count, keyword):
+    """A text that is one of ``count`` schemas, each with its own ``keyword``."""
+    return {"anyOf": [{"type": "string", keyword: index} for index in range(count)]}
+
+
+def called_with_a_code(count):
+    """A step calls a workflow with a code, both of them one of ``count`` schemas; the step test reads its result."""
+    callee = {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"name": "find-by-code", "version": "1.0.0"},
+        "spec": {
+            "inputSchema": wide(count, "minLength"),
+            "outputSchema": customer(),
+            "steps": [],
+            "output": {"object": {"name": {"literal": "Ada"}, "ssn": {"literal": "1"}}},
+            "callable": {},
+            "timeoutSeconds": 60,
+        },
+    }
+    call = {"id": "call", "kind": "callWorkflow", "uses": "find-by-code@1.0.0", "with": ref("/input/code")}
+    code = {"type": "object", "required": ["code"], "properties": {"code": wide(count, "maxLength")}}
+    document = workflow(call, ask(context=ref("/steps/call/output/name")), inputSchema=code)
+    return document, catalog(published=[callee])
+
+
+def test_a_limit_of_one_check_refuses_the_step_where_the_compiles_total_isnt_reached():
+    # Comparing what the call passes with what the workflow takes needs 400 times 400 steps, more than one check may.
+    document, resources = called_with_a_code(400)
+    with schemas.check_total(inputs.LIMITS):
+        compile_source(document, format="object", catalog=resources, schema_limits=inputs.LIMITS)
+        assert schemas.total_issue() is None
+    refused = refusal(document, resources=resources)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert found(refused) == [("/spec/steps/0/with", "WV-COMP-RESOURCE_LIMIT")]
+    document, resources = called_with_a_code(10)
+    assert refusal(document, resources=resources) is None
+
+
 def test_a_refusal_names_at_most_twenty_findings():
     texts = {"array": [ref(f"/input/customer/no{index}") for index in range(30)]}
     assert len(found(refusal(workflow(ask(context=texts))))) == 20
