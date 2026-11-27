@@ -18,6 +18,7 @@
 
 import asyncio
 import threading
+import time
 
 import pytest
 
@@ -786,6 +787,44 @@ async def test_a_call_that_times_out_by_itself_is_not_the_requests_limit(clock):
     async with request_execution():
         with pytest.raises(TimeoutError, match="its own"):
             await execute_pure(slow, limited=True)
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["it answers", "the request's time cuts it"])
+async def test_only_a_call_that_answers_gives_its_caller_the_limits_it_ran_into(clock, cut):
+    """Its caller rolls back what a call ran into. A call the request's time cut goes on for a while, and what it runs
+    into then belongs to nobody: the request may go on to record something else."""
+    from firefly_weave.compiler.work import abandoned
+    from firefly_weave.operations.execution import REQUEST_PURE_SECONDS, ComputedTooLong, request_execution
+    from firefly_weave.runtime.capacity import RuntimeCapacityError, capacity_failures
+
+    entered, ran_into = threading.Event(), threading.Event()
+
+    def computes():
+        asked = abandoned.get()
+        entered.set()
+        until = time.monotonic() + 5
+        while cut and not asked():
+            assert time.monotonic() < until, "the request never left the call"
+            time.sleep(0.001)
+        late = RuntimeCapacityError()
+        ran_into.set()
+        raise late
+
+    failures: list[bool] = []
+    token = capacity_failures.set(failures)
+    try:
+        async with request_execution():
+            call = asyncio.create_task(execute_pure(computes, limited=True))
+            if cut:
+                assert await asyncio.to_thread(entered.wait, 5)
+                clock.now += REQUEST_PURE_SECONDS
+                assert await clock.turns_until(call.done)
+            with pytest.raises(ComputedTooLong if cut else RuntimeCapacityError):
+                await call
+            assert await asyncio.to_thread(ran_into.wait, 5)
+    finally:
+        capacity_failures.reset(token)
+    assert failures == ([] if cut else [True])
 
 
 BACKGROUND = {

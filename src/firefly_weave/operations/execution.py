@@ -57,13 +57,20 @@ def _capacity_unavailable() -> CatalogError:
     return CatalogError(429, "WV-OPERATION-CAPACITY", "Pure execution capacity unavailable")
 
 
-def _computed_too_long() -> CatalogError:
-    return CatalogError(
-        429,
-        "WV-OPERATION-CAPACITY",
-        "The computation of this request took too long",
-        retry_after=COMPUTED_TOO_LONG_RETRY_SECONDS,
-    )
+class ComputedTooLong(CatalogError):
+    """The limited pure calls of a request took REQUEST_PURE_SECONDS together, so the request left the last one.
+
+    The answer is the same 429 as for busy slots, but only this one says that the request's own computation is too
+    long: sent again, it would take as long. A refusal for busy slots stays a plain CatalogError.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            429,
+            "WV-OPERATION-CAPACITY",
+            "The computation of this request took too long",
+            retry_after=COMPUTED_TOO_LONG_RETRY_SECONDS,
+        )
 
 
 def _free(slots: threading.BoundedSemaphore) -> None:
@@ -379,15 +386,15 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
     """Run one pure call in its own thread.
 
     Inside a request, the ``limited`` calls share REQUEST_PURE_SECONDS; once that is over, the call is abandoned and
-    refused, so the request records nothing. Every call of a debug request is limited so. Background work has no
-    such limit.
+    refused with ComputedTooLong, so the request records nothing, unless its caller ends what it was for another way.
+    Every call of a debug request is limited so. Background work has no such limit.
     """
     watched = _watched.get()
     inherited, debug = _request_lease.get(), _debug_lease.get()
     timed = debug if debug is not None else inherited if limited else None
     seconds = None if timed is None else timed.seconds
     if seconds is not None and seconds <= 0:
-        raise _computed_too_long()
+        raise ComputedTooLong()
     if inherited is not None:
         lease = inherited
     elif (reserved := _reservation.get()) is not None:
@@ -408,13 +415,24 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
                 debug.leave()
             lease.leave()
 
+        from firefly_weave.runtime.capacity import capacity_failures
+
         future: Future[Result] = Future()
         startup = threading.Lock()
         context = copy_context()
         # The thread asks this between the parts of its work, so it ends soon after its waiter left (compiler/work.py).
         left = threading.Event()
         context.run(abandoned.set, left.is_set)
+        # The limits the call runs into reach its caller only with its answer. A call that was left goes on for a
+        # while, and nothing it runs into then may refuse what its caller records instead.
+        failures = capacity_failures.get()
+        ran_into: list[bool] | None = None if failures is None else []
+        context.run(capacity_failures.set, ran_into)
         accepted = False
+
+        def answered() -> None:
+            if ran_into and failures is not None and not failures:
+                failures.append(True)
 
         def run() -> None:
             with startup:
@@ -448,10 +466,16 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
         began, limit = loop.time(), asyncio.timeout(seconds)
         try:
             async with limit:
-                return await asyncio.wrap_future(future)
+                try:
+                    result = await asyncio.wrap_future(future)
+                except Exception:
+                    answered()
+                    raise
+                answered()
+                return result
         except TimeoutError:
             if limit.expired():
-                raise _computed_too_long() from None
+                raise ComputedTooLong() from None
             # The call's own.
             raise
         finally:

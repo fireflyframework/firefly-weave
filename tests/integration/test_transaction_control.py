@@ -20,6 +20,7 @@ than a request may compute."""
 
 import asyncio
 import json
+import threading
 import time
 from contextlib import asynccontextmanager
 from uuid import uuid4
@@ -48,7 +49,8 @@ from firefly_weave.compiler.work import abandoned, stop_if_abandoned
 from firefly_weave.contracts.human_tasks import ManualControlRequest
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.operations import execution
-from firefly_weave.runtime import kernel
+from firefly_weave.runtime import kernel, terminal_capacity
+from firefly_weave.runtime.capacity import RuntimeCapacityError
 from firefly_weave.runtime.transactions import HELD_INCIDENT
 
 pytestmark = pytest.mark.integration
@@ -594,14 +596,28 @@ async def test_force_end_applies_nothing_else_after_it_either(platform, reconcil
 
 class TooLong:
     """In a request, the step ``node`` takes longer than the request may compute: once it is reduced, the event
-    loop's clock passes the request's time, and the computation goes on until the request has left it."""
+    loop's clock passes the request's time, and the computation goes on until the request has left it.
 
-    def __init__(self, monkeypatch, node: str) -> None:
-        self.monkeypatch, self.node, self.reached = monkeypatch, node, 0
+    With ``late``, the computation that was left runs into the kernel's limits only after the request went on to end
+    the run in SQL, and its thread ends only when the request has."""
+
+    def __init__(self, monkeypatch, node: str, *, late: bool = False) -> None:
+        self.monkeypatch, self.node, self.reached, self.late = monkeypatch, node, 0, late
         self.loop: asyncio.AbstractEventLoop | None = None
         self.passed = 0.0
+        # The request went on without the computation; the computation then ran into a limit; the request ended.
+        self.gone_on, self.ran_into, self.ended = threading.Event(), threading.Event(), threading.Event()
         self._advance = kernel._advance_owned
         monkeypatch.setattr(kernel, "_advance_owned", self.advance)
+        if late:
+            ending = terminal_capacity.force_end_transactions
+
+            async def going_on(*args):
+                self.gone_on.set()
+                assert await asyncio.to_thread(self.ran_into.wait, 10), "the computation that was left never went on"
+                return await ending(*args)
+
+            monkeypatch.setattr(terminal_capacity, "force_end_transactions", going_on)
 
     def advance(self, cursor, *args, **settings):
         cursor = self._advance(cursor, *args, **settings)
@@ -614,6 +630,12 @@ class TooLong:
         while not asked():
             assert time.monotonic() < until, "the request never left its computation"
             time.sleep(0.01)
+        if self.late:
+            assert self.gone_on.wait(10), "the request never went on"
+            late = RuntimeCapacityError()
+            self.ran_into.set()
+            assert self.ended.wait(10), "the request never ended"
+            raise late
         stop_if_abandoned()
         raise AssertionError("an abandoned computation went on")
 
@@ -625,6 +647,8 @@ class TooLong:
         """One request, with its own time to compute."""
         loop = asyncio.get_running_loop()
         clock, self.loop, self.passed = loop.time, loop, 0.0
+        for event in (self.gone_on, self.ran_into, self.ended):
+            event.clear()
         try:
             with self.monkeypatch.context() as patched:
                 patched.setattr(loop, "time", lambda: clock() + self.passed, raising=False)
@@ -632,6 +656,8 @@ class TooLong:
                     yield
         finally:
             self.loop = None
+            self.gone_on.set()
+            self.ended.set()
 
 
 async def a_lift_waits(platform, run_id) -> None:
@@ -701,3 +727,77 @@ async def test_a_run_in_doubt_whose_next_step_is_too_long_can_be_ended(
     assert too_long.reached == 1
     assert (await platform.state(run.id))["status"] == "cancelled"
     assert (await platform.record(run.id))["state"] == "force_ended"
+
+
+async def a_result_waits_for_an_undo(platform):
+    """A run in doubt beside another open transaction, whose step's result came after the run stopped: Force end
+    undoes that transaction, and applies the result first."""
+    other = {**transaction(hold("hold3"), add("add3")), "id": "other"}
+    run = await platform.start(await platform.publish(workflow("move", [beside(transaction(hold(), submit()), other)])))
+    await platform.complete(await platform.lease("hold"))
+    await platform.complete(platform.leased.pop("hold3"))
+    await platform.complete(await platform.lease("submit"))
+    adding = platform.leased.pop("add3")
+    held = await stuck(platform, run.id, "hold#confirm")
+    await platform.complete(adding)
+    return run, held
+
+
+async def transactions_of(platform, run_id) -> dict[str, str]:
+    return {key: (await platform.record(run_id, key))["state"] for key in ("move", "other")}
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["it ends", "it runs into a limit later"])
+@pytest.mark.parametrize("paused", [False, True], ids=["force end", "pause, then force end"])
+async def test_a_force_end_that_takes_longer_than_its_request_ends_the_run_without_undoing(
+    platform, reconciler, monkeypatch, paused, late
+):
+    """When applying what the undo needs takes longer than the request may compute, Force end ends every transaction
+    where it is and cancels the run, as for a run too large for the kernel. What the computation the request left does
+    after that changes nothing."""
+    run, held = await a_result_waits_for_an_undo(platform)
+    too_long = TooLong(monkeypatch, "add3", late=late)
+    if paused:
+        async with too_long.request():
+            await pause(platform, run.id)
+    async with too_long.request():
+        await resolve(platform, (await by_key(platform, run.id))["hold#confirm:1"], "terminate", actor=reconciler)
+    assert too_long.reached == 1
+    assert (await platform.state(run.id))["status"] == "cancelled"
+    assert await transactions_of(platform, run.id) == {"move": "force_ended", "other": "force_ended"}
+    ended = await by_key(platform, run.id, "resolved")
+    assert {key: (row["actor_id"], row["resolution"]["kind"]) for key, row in ended.items()} == {
+        "hold#confirm:1": (reconciler.id, "terminate")
+    }
+
+
+@asynccontextmanager
+async def every_work_slot_taken():
+    """Other requests hold every work slot while this lasts."""
+    taken, done = asyncio.Semaphore(0), asyncio.Event()
+
+    async def another_request():
+        async with execution.request_execution():
+            taken.release()
+            await done.wait()
+
+    others = [asyncio.create_task(another_request()) for _ in range(execution.WORK_SLOTS)]
+    try:
+        for _ in others:
+            await taken.acquire()
+        yield
+    finally:
+        done.set()
+        await asyncio.gather(*others)
+
+
+async def test_a_force_end_refused_for_busy_slots_changes_nothing(platform, reconciler):
+    """Only a request's own time ends the run in SQL: a Force end whose computation finds no free slot is refused."""
+    run, held = await a_result_waits_for_an_undo(platform)
+    before = (await platform.state(run.id), await transactions_of(platform, run.id))
+    async with every_work_slot_taken():
+        with pytest.raises(CatalogError) as refused:
+            await resolve(platform, held["hold#confirm:1"], "terminate", actor=reconciler)
+    assert (refused.value.status, refused.value.code, refused.value.retry_after) == (429, "WV-OPERATION-CAPACITY", None)
+    assert (await platform.state(run.id), await transactions_of(platform, run.id)) == before
+    assert (await by_key(platform, run.id)).keys() == held.keys()

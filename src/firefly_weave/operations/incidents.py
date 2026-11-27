@@ -31,7 +31,7 @@ from firefly_weave.access.authorization import AuthorizationService
 from firefly_weave.access.models import Principal
 from firefly_weave.access.service import AccessService, audit
 from firefly_weave.api.transport import encode_cursor, encode_cursor_v2
-from firefly_weave.compiler.api import import_artifact
+from firefly_weave.compiler.api import CompiledArtifact, import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.ir import ActionNode, AgentNode, CallWorkflowNode, WorkflowIR
@@ -45,6 +45,7 @@ from firefly_weave.contracts.step_errors import confirmable
 from firefly_weave.contracts.transactions import IN_DOUBT_CODES, split_phase, unsaid_message
 from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import ComputedTooLong
 from firefly_weave.operations.fact_positions import RunPosition
 from firefly_weave.operations.fact_reads import (
     TRANSACTION_BYTES,
@@ -488,14 +489,15 @@ class IncidentService:
             ends_every_transaction = incident["incident_key"] == HELD_INCIDENT
             try:
                 result = await transition(previous.state, event, artifact)
-            except RuntimeCapacityError:
+            except (RuntimeCapacityError, ComputedTooLong):
                 if request.kind != "terminate" or incident["code"] not in IN_DOUBT_CODES:
                     raise
-                # A run too large for the kernel is force ended in SQL: its transactions end where they are, and the
-                # run stops as a cancel without undoing stops it.
+                # A run too large for the kernel, or one whose Force end takes longer than its request may compute,
+                # is force ended in SQL: its transactions end where they are, and the run stops as a cancel without
+                # undoing stops it. A refusal for busy slots is neither: nothing was computed, so it stays a refusal.
                 if failures is not None and marked is not None:
                     failures[:] = marked
-                result = await self._force_end_in_sql(repository, row, event, actor)
+                result = await self._force_end_in_sql(repository, row, event, actor, artifact)
                 ends_every_transaction = True
             else:
                 if incident["incident_key"] in result.state.incidents:
@@ -681,9 +683,17 @@ class IncidentService:
         return True
 
     async def _force_end_in_sql(
-        self, repository: RuntimeRepository, row: dict[str, Any], event: RuntimeEvent, actor: Principal
+        self,
+        repository: RuntimeRepository,
+        row: dict[str, Any],
+        event: RuntimeEvent,
+        actor: Principal,
+        artifact: CompiledArtifact,
     ) -> Any:
-        """Force end a run too large for the kernel: its transactions end force-ended and the run is canceled."""
+        """Force end a run in SQL when the kernel can't: its transactions end force-ended and the run is canceled.
+
+        It computes nothing in another thread: after the request's time ran out, the computation it left may still
+        hold the request's slot."""
         from firefly_weave.runtime.models import Transition
         from firefly_weave.runtime.terminal_capacity import force_end_transactions, persist_terminal
 
@@ -695,7 +705,7 @@ class IncidentService:
             data={"actor_id": str(actor.id), "reason": event.data["reason"], "skip_undo": True},
         )
         await force_end_transactions(repository, row, cancel.timestamp)
-        await persist_terminal(repository, row, cancel, event_hash(cancel))
+        await persist_terminal(repository, row, cancel, event_hash(cancel), artifact=artifact)
         return Transition(state=RunState(status="cancelled", accepted_sequence=cancel.sequence))
 
     async def _transaction_resolution(
