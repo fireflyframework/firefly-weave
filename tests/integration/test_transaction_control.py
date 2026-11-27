@@ -729,11 +729,12 @@ async def test_a_run_in_doubt_whose_next_step_is_too_long_can_be_ended(
     assert (await platform.record(run.id))["state"] == "force_ended"
 
 
-async def a_result_waits_for_an_undo(platform):
+async def a_result_waits_for_an_undo(platform, *, timeout: int | None = None):
     """A run in doubt beside another open transaction, whose step's result came after the run stopped: Force end
     undoes that transaction, and applies the result first."""
     other = {**transaction(hold("hold3"), add("add3")), "id": "other"}
-    run = await platform.start(await platform.publish(workflow("move", [beside(transaction(hold(), submit()), other)])))
+    spec = workflow("move", [beside(transaction(hold(), submit()), other)], timeout=timeout)
+    run = await platform.start(await platform.publish(spec))
     await platform.complete(await platform.lease("hold"))
     await platform.complete(platform.leased.pop("hold3"))
     await platform.complete(await platform.lease("submit"))
@@ -769,6 +770,53 @@ async def test_a_force_end_that_takes_longer_than_its_request_ends_the_run_witho
     assert {key: (row["actor_id"], row["resolution"]["kind"]) for key, row in ended.items()} == {
         "hold#confirm:1": (reconciler.id, "terminate")
     }
+
+
+@pytest.mark.parametrize("paused", [False, True], ids=["force end", "pause, then force end"])
+async def test_a_force_end_whose_run_timeout_is_due_ends_the_run_without_undoing(
+    platform, reconciler, monkeypatch, paused
+):
+    """The run's timeout fell due, so Force end applies it first, and that undoes the other transaction too. When
+    applying it takes longer than the request may compute, Force end still ends every transaction where it is and
+    cancels the run: no other request could end it."""
+    run, held = await a_result_waits_for_an_undo(platform, timeout=3600)
+    too_long = TooLong(monkeypatch, "add3")
+    if paused:
+        async with too_long.request():
+            await pause(platform, run.id)
+    await platform.execute(
+        "UPDATE run_deadlines SET deadline=clock_timestamp()-interval '1 second' WHERE run_id=:run AND node_id='@run'",
+        run=run.id,
+    )
+    async with too_long.request():
+        await resolve(platform, (await by_key(platform, run.id))["hold#confirm:1"], "terminate", actor=reconciler)
+    assert too_long.reached == 1
+    assert (await platform.state(run.id))["status"] == "cancelled"
+    assert await transactions_of(platform, run.id) == {"move": "force_ended", "other": "force_ended"}
+    ended = await by_key(platform, run.id, "resolved")
+    assert {key: (row["actor_id"], row["resolution"]["kind"]) for key, row in ended.items()} == {
+        "hold#confirm:1": (reconciler.id, "terminate")
+    }
+    # The timeout is not left for recovery to apply to the run that ended.
+    assert await platform.query("SELECT id FROM run_deadlines WHERE run_id=:run AND NOT consumed", run=run.id) == []
+
+
+async def test_a_force_end_whose_run_timeout_is_due_still_needs_a_reconciler(platform, reconciler, monkeypatch):
+    """Ending the run in SQL after the timeout took the request's time skips no check: a resolver who may not
+    reconcile transactions is denied, and the run stays as it was."""
+    run, held = await a_result_waits_for_an_undo(platform, timeout=3600)
+    too_long = TooLong(monkeypatch, "add3")
+    await platform.execute(
+        "UPDATE run_deadlines SET deadline=clock_timestamp()-interval '1 second' WHERE run_id=:run AND node_id='@run'",
+        run=run.id,
+    )
+    before = (await platform.state(run.id), await transactions_of(platform, run.id))
+    with pytest.raises(AccessDenied):
+        async with too_long.request():
+            await resolve(platform, held["hold#confirm:1"], "terminate")
+    assert too_long.reached == 1
+    assert (await platform.state(run.id), await transactions_of(platform, run.id)) == before
+    assert (await by_key(platform, run.id)).keys() == held.keys()
 
 
 @asynccontextmanager

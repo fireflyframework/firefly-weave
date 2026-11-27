@@ -305,10 +305,16 @@ class IncidentService:
             # decision applies none of it: the next scan does, and the person reads it then. A run that recovery
             # leaves alone is decided as it was read, or its decision would wait for a scan that never comes. Force
             # end needs nothing but what ends the run either, so a run too large to take the rest still ends.
-            only_ends = (request.kind == "terminate" and incident["code"] in IN_DOUBT_CODES) or (
-                await repository.capacity_blocked(row["id"])
-            )
-            await settle(repository, row, terminal_only=only_ends)
+            force_ends = request.kind == "terminate" and incident["code"] in IN_DOUBT_CODES
+            only_ends = force_ends or (await repository.capacity_blocked(row["id"]))
+            try:
+                await settle(repository, row, terminal_only=only_ends)
+            except ComputedTooLong:
+                if not force_ends:
+                    raise
+                # A due timeout can undo the run's other transactions too, so applying it may take longer than the
+                # request may compute. It is left as it was, and the request's time is spent: the kernel computes
+                # nothing more for it, so the Force end below ends the run in SQL, which consumes that deadline.
             row = await repository.run(row["id"])
             previous = view_of(row)
             incident = (await repository.rows(f"SELECT * FROM incidents WHERE {SCOPE} AND id=:id", id=incident_id))[0]
