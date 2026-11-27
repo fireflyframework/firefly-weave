@@ -238,7 +238,10 @@ refused report leaves its task leased. The same request, with the same key, may
 be sent again. Everything a debug request computes counts. Requests that end a
 run at once have no such limit: a cancel with nothing to undo, a cancel that
 skips undoing, and **Terminate** of a run whose transactions are settled. The
-limit has no setting.
+limit has no setting. A run whose next step always takes longer can't go on by
+request, but it can still be ended: while one of its transactions is in doubt,
+by **Force end**, which runs none of the run's next steps. Pausing the run first
+also keeps the results that would let the run go on out of the Force end.
 
 **Request bodies.** Each API process receives at most 16 request bodies and
 128 MiB at a time. Ordinary traffic can use 12 receivers and 96 MiB; four
