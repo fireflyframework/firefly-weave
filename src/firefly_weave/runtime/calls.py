@@ -367,12 +367,17 @@ class CallService:
 
         Candidates are read without locks, oldest first. A caller another transaction holds is left for the next
         scan, and so is a call whose start is refused for now: the next candidate is tried instead, so neither holds
-        back the calls behind it, and each stays first in line for the next scan.
+        back the calls behind it, and each stays first in line for the next scan. A waiting call of a caller blocked
+        for capacity is left out until its caller ends, unless it settles a transaction.
         """
         repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
         candidates = await repository.rows(
             f"SELECT id,caller_run_id FROM run_calls WHERE {SCOPE} AND status='requested' "
-            "AND id<>ALL(cast(:skip AS uuid[])) ORDER BY requested_at,id LIMIT :limit",
+            "AND id<>ALL(cast(:skip AS uuid[])) "
+            # A caller blocked for capacity takes no result or refusal, and its end ends these calls.
+            "AND NOT (mode='wait' AND NOT settlement AND EXISTS (SELECT 1 FROM runtime_capacity_blocks b "
+            "JOIN runs r ON r.id=b.run_id WHERE b.run_id=run_calls.caller_run_id AND b.active "
+            "AND r.state->>'status' IN ('queued','waiting','suspended'))) ORDER BY requested_at,id LIMIT :limit",
             limit=limit,
             skip=self.failures.waiting(tx, "dispatch"),
         )

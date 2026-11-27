@@ -16,16 +16,21 @@
 
 """Recovery works on each item on its own, on real PostgreSQL."""
 
+import asyncio
+import json
 import logging
+import threading
 from typing import Any
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import create_async_engine
 from transaction_platform import add, build, reaction, transaction, workflow
 
 from firefly_weave.access.audit import AuditContext
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations import execution
 from firefly_weave.runtime import kernel
 
 pytestmark = pytest.mark.integration
@@ -339,6 +344,24 @@ async def test_a_called_run_whose_start_raises_leaves_the_calls_behind_it(platfo
     assert f"dispatch of call {call['id']} of run {bad.id} " in line
 
 
+async def test_an_undo_call_of_a_capacity_blocked_run_goes_out(platform):
+    body = [add(by_call=True), {"id": "pause", "kind": "wait", "durationSeconds": 600}]
+    moving = await platform.publish(
+        workflow("move", [transaction(*body)]), **{"reverse-target-addition": platform.reverse.id}
+    )
+    undone = await platform.start(moving, move="M-1")
+    await platform.complete(await platform.lease("add"))
+    async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+        await platform.runtime.cancel(
+            tx, undone.id, "stop", actor=platform.actor, scope=platform.scope, context=AuditContext()
+        )
+    waiting = await platform.start(await calling(platform), move="M-2")
+    for run in (undone, waiting):
+        await platform.execute("UPDATE runtime_capacity_blocks SET active=true WHERE run_id=:run", run=run.id)
+    await platform.scan(2)
+    assert (await call_status(platform, undone), await call_status(platform, waiting)) == ("started", "requested")
+
+
 async def test_a_platform_event_whose_start_raises_leaves_the_starts_behind_it(platform, monkeypatch, errors):
     for name in ("first", "second"):
         await platform.bind(await platform.publish(reaction(name)), name=name, events=["transaction.compensated"])
@@ -397,6 +420,201 @@ async def test_a_child_whose_cancel_raises_leaves_the_others(platform, monkeypat
     assert len(broken_child) == 1
     [line] = errors()
     assert f"cancel of run {broken_child[0]} called by run {callers[0].id} " in line
+
+
+class Heavy:
+    """The first item a scan computes takes longer than the scan's bound, at every visit until it is light again."""
+
+    def __init__(self) -> None:
+        self.item: str | None = None
+        self.light = False
+        self.left = threading.Event()
+
+    def reduce(self, state, event, artifact) -> None:
+        item = json.dumps([artifact.digest, state.input, event.data.get("input")], sort_keys=True, default=str)
+        bound = execution._bound.get()
+        if self.light or bound is None or self.item not in {None, item}:
+            return
+        self.item = item
+        # The bound runs out now: this thread read it in the context it was started with.
+        self.loop.call_soon_threadsafe(bound.reschedule, self.loop.time())
+        self.left.wait(30)
+
+    async def visit(self, platform) -> bool:
+        """One bounded scan, as the recovery loop runs it; whether it was cut on the heavy item."""
+        self.loop = asyncio.get_running_loop()
+        self.left.clear()
+        try:
+            async with execution.bounded(60):
+                await platform.scan(1)
+        except TimeoutError:
+            return True
+        finally:
+            self.left.set()
+        return False
+
+
+@pytest.fixture
+def heavy(monkeypatch):
+    found = Heavy()
+    original = kernel.transition
+
+    def transition(state, event, artifact):
+        found.reduce(state, event, artifact)
+        return original(state, event, artifact)
+
+    monkeypatch.setattr(kernel, "transition", transition)
+    yield found
+    found.left.set()
+
+
+async def due_waits(platform) -> str:
+    activation = await platform.publish(workflow("pause", [{"id": "w", "kind": "wait", "durationSeconds": 1}]))
+    for move in ("M-1", "M-2"):
+        await platform.start(activation, move=move)
+    await platform.query("SELECT pg_sleep_until(max(deadline)) FROM run_deadlines WHERE node_id='w'")
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='succeeded'"
+
+
+async def unclaimed_tasks(platform) -> str:
+    activation = await moving(platform)
+    await past_deadline(platform, *[await platform.start(activation, move=move) for move in ("M-1", "M-2")])
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='failed'"
+
+
+async def failed_tasks(platform) -> str:
+    activation = await moving(platform)
+    for move in ("M-1", "M-2"):
+        await failed_task(platform, activation, move)
+    return "SELECT count(*) AS done FROM runs WHERE state->>'status'='failed'"
+
+
+async def requested_calls(platform) -> str:
+    activation = await calling(platform)
+    for move in ("M-1", "M-2"):
+        await platform.start(activation, move=move)
+    return "SELECT count(*) AS done FROM run_calls WHERE status='started'"
+
+
+async def children_of_ended_callers(platform) -> str:
+    activation = await calling(platform)
+    callers = [await platform.start(activation, move=move) for move in ("M-1", "M-2")]
+    await platform.scan(1)
+    for caller in callers:
+        async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+            await platform.runtime.cancel(
+                tx, caller.id, "stop", actor=platform.actor, scope=platform.scope, context=AuditContext()
+            )
+    return (
+        "SELECT count(*) AS done FROM run_calls c JOIN runs r ON r.id=c.child_run_id "
+        "WHERE r.state->>'status'='cancelled'"
+    )
+
+
+async def platform_event_starts(platform) -> str:
+    for name in ("first", "second"):
+        await platform.bind(await platform.publish(reaction(name)), name=name, events=["transaction.compensated"])
+    activation = await platform.publish(workflow("pair", [transaction(add(), add("other"))]))
+    await platform.start(activation, move="M-1")
+    await platform.complete(await platform.lease("add"))
+    await platform.fail(await platform.lease("other"), "REJECTED", outcome="failed", effect="none")
+    await platform.scan(1)
+    await platform.complete(await platform.lease("add#undo"))
+    return "SELECT count(*) AS done FROM event_trigger_starts WHERE status='started'"
+
+
+@pytest.mark.parametrize(
+    ("kind", "arrange"),
+    [
+        ("deadline", due_waits),
+        ("expired", unclaimed_tasks),
+        ("retry", failed_tasks),
+        ("dispatch", requested_calls),
+        ("cancel", children_of_ended_callers),
+        ("event_start", platform_event_starts),
+    ],
+)
+async def test_the_next_scan_takes_the_item_behind_a_cut_one(platform, heavy, errors, kind, arrange):
+    done = await arrange(platform)
+
+    async def count() -> int:
+        return (await platform.query(done))[0]["done"]
+
+    assert await heavy.visit(platform) and heavy.item is not None
+    assert await count() == 0
+    # The next visit is whole: it opens its transactions, takes the item behind the cut one, and commits.
+    assert not await heavy.visit(platform)
+    assert await count() == 1
+    [line] = errors()
+    assert line.startswith(f"Recovery was cut: {kind} of ")
+    assert f" in environment {platform.scope.environment_id}; the scan tries it again in 5 s" in line
+    # Once its wait ends the item is tried again, and it goes on when its computation ends in time.
+    heavy.light = True
+    platform.clock += 4
+    assert not await heavy.visit(platform) and await count() == 1
+    platform.clock += 1
+    assert not await heavy.visit(platform) and await count() == 2
+
+
+async def test_a_call_that_outlives_its_scan_counts_for_its_own_tenant(
+    platform, services, access_db, provisioned, scheduler_url, monkeypatch
+):
+    from firefly_weave.access.models import Grant
+    from firefly_weave.persistence.uow import UnitOfWork
+    from firefly_weave.runtime import scheduler
+    from firefly_weave.settings import Settings
+    from firefly_weave.triggers.scheduler import Scheduler
+
+    access = access_db[2]
+    other = type(platform)(**{**vars(platform), "scope": provisioned[1][1]})
+    for role in ("developer", "deployer", "operator", "viewer"):
+        scope = other.scope.model_copy(update={"environment_id": None}) if role == "developer" else other.scope
+        await access.grant(provisioned[0], platform.actor.id, Grant(role=role, scope=scope))
+    other.actor = platform.actor = await access.load_principal(platform.actor.id)
+    pause = workflow("pause", [{"id": "w", "kind": "wait", "durationSeconds": 1}])
+    activation, others = await platform.publish(pause), await other.publish(pause)
+
+    async def due(tenant, of, move):
+        run = await tenant.start(of, move=move)
+        await platform.query("SELECT pg_sleep_until(max(deadline)) FROM run_deadlines WHERE node_id='w'")
+        return run
+
+    async def status(run):
+        return (await platform.state(run.id))["status"]
+
+    entered, release, loop = [], threading.Event(), asyncio.get_running_loop()
+    original = kernel.transition
+
+    def transition(state, event, artifact):
+        if event.type == "wait_elapsed" and state.input["moveId"] == "M-1" and not release.is_set():
+            # It goes on after the scan's bound ran out, and no slot comes back before it ends.
+            entered.append(event.id)
+            bound = execution._bound.get()
+            loop.call_soon_threadsafe(bound.reschedule, loop.time())
+            release.wait(60)
+        return original(state, event, artifact)
+
+    monkeypatch.setattr(kernel, "transition", transition)
+    engine = create_async_engine(scheduler_url, hide_parameters=True)
+    recovery = scheduler.RecoveryLoop(
+        Settings(scheduler_enabled=False, database_url=access_db[3].render_as_string(hide_password=False)),
+        UnitOfWork(access_db[0]),
+        platform.recovery,
+        services(access_db[0]).resolve(Scheduler),
+    )
+    recovery.engine = engine
+    try:
+        mine = await due(platform, activation, "M-1")
+        for move in ("M-2", "M-3", "M-4"):
+            theirs = await due(other, others, move)
+            platform.clock += 600
+            await recovery.cycle()
+            assert (await status(theirs), await status(mine)) == ("succeeded", "waiting")
+            # Its call still runs, and it got no second slot.
+            assert len(entered) == 1
+    finally:
+        release.set()
+        await engine.dispose()
 
 
 async def test_a_lost_connection_still_ends_the_scan(platform, broken, errors, monkeypatch):

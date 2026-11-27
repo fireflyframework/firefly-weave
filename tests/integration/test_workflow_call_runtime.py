@@ -664,6 +664,144 @@ async def test_a_child_too_big_for_its_first_step_is_refused_and_later_calls_sti
     assert (await state(platform, later.id))["status"] == "succeeded"
 
 
+# A caller whose call is refused for good, and that then copies its input too: the refusal does not fit it either.
+BULK_ORDERS = workflow(
+    "bulk-orders",
+    [
+        {
+            "id": "copy",
+            "kind": "callWorkflow",
+            "uses": "bulky@1.0.0",
+            "with": {"object": {"text": {"ref": "/input/text"}}},
+            "onError": "errorOutput",
+            "errorPath": {"steps": BULKY["spec"]["steps"], "output": {"literal": None}},
+        }
+    ],
+    {"literal": "done"},
+    called=False,
+)
+BULK_ORDERS["spec"]["inputSchema"] = TEXT
+
+
+@pytest.fixture
+def small_states(monkeypatch):
+    """Runs keep little: forty copies of this text do not fit, the text alone does."""
+    from firefly_weave.runtime import capacity, kernel
+
+    for module in (capacity, kernel):
+        monkeypatch.setattr(module, "STATE_BYTES", 256 * 1024)
+    # More than capacity.ADMISSION_OUTPUT_BYTES in all, so the copies are measured before the event ends.
+    return {"text": "x" * 30_000}
+
+
+async def start_bulk(platform, value: dict):
+    from firefly_weave.contracts.runtime import StartRunRequest
+
+    bulky = await activate(platform, BULKY)
+    bulk = await activate(platform, BULK_ORDERS, bulky=bulky.id)
+    return await platform.runtime.start(
+        platform.actor,
+        platform.scope,
+        StartRunRequest(activation_id=bulk.id, input=value),
+        str(uuid4()),
+        context=AuditContext(),
+    )
+
+
+async def quantum(platform) -> None:
+    """One recovery scan that takes one item of each kind."""
+    from firefly_weave.access.scheduler import _CATALOG_AUTHORITY, _SchedulerScope
+
+    await platform.recovery._scan_scheduled(_SchedulerScope(platform.scope, _CATALOG_AUTHORITY), 1)
+
+
+async def capacity_blocks(platform) -> dict:
+    """When each blocked run was last refused for capacity."""
+    async with platform.access_db[1]() as session:
+        rows = await session.execute(text("SELECT run_id,observed_at FROM runtime_capacity_blocks WHERE active"))
+        return {row.run_id: row.observed_at for row in rows}
+
+
+async def set_capacity_block(platform, run_id, *, active: bool) -> None:
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(
+            text("UPDATE runtime_capacity_blocks SET active=:active WHERE run_id=:id"), {"id": run_id, "active": active}
+        )
+
+
+async def statuses(platform, *runs) -> list[str]:
+    return [row["status"] for run in runs for row in await calls(platform, run.id)]
+
+
+@pytest.mark.parametrize("bulk", [True, False], ids=["behind-a-blocked-caller", "alone"])
+async def test_a_call_of_a_capacity_blocked_caller_leaves_the_calls_behind_it(platform, small_states, bulk):
+    leaf = await activate(platform, NOTIFY)
+    orders = await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    blocked = [await start_bulk(platform, small_states)] if bulk else []
+    later = [await start(platform, orders, f"c-{index}") for index in range(2)]
+    for run in blocked:
+        # The call is first in line; its refusal is undone and blocks its caller.
+        await quantum(platform)
+        assert list(await capacity_blocks(platform)) == [run.id]
+    await quantum(platform)
+    await quantum(platform)
+    assert await statuses(platform, *later) == ["succeeded", "succeeded"]
+    assert await statuses(platform, *blocked) == ["requested"] * len(blocked)
+
+
+async def test_the_call_ends_when_its_blocked_caller_is_cancelled(platform, small_states):
+    run = await start_bulk(platform, small_states)
+    await quantum(platform)
+    refused = await capacity_blocks(platform)
+    await quantum(platform)
+    # Its call isn't tried again while the block lasts.
+    assert await capacity_blocks(platform) == refused and list(refused) == [run.id]
+    assert await statuses(platform, run) == ["requested"]
+    await cancel(platform, run.id)
+    [row] = await calls(platform, run.id)
+    assert (row["status"], row["code"], row["delivered"]) == ("cancelled", "WV-RUN-CANCELLED", True)
+    # Its block outlives it. A requested call its end did not reach is still ended by a scan.
+    assert list(await capacity_blocks(platform)) == [run.id]
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(
+            text(
+                "UPDATE run_calls SET status='requested',code=NULL,ended_at=NULL,delivered=false "
+                "WHERE caller_run_id=:id"
+            ),
+            {"id": run.id},
+        )
+    await quantum(platform)
+    assert await statuses(platform, run) == ["cancelled"]
+
+
+async def test_a_detached_call_of_a_blocked_caller_starts(platform):
+    leaf = await activate(platform, NOTIFY)
+    steps = [call("notify", "notify@1.0.0", mode="detach"), call("ask", "notify@1.0.0")]
+    document = caller("orders", *steps, output={"literal": "done"})
+    run = await start(platform, await activate(platform, document, notify=leaf.id))
+    await set_capacity_block(platform, run.id, active=True)
+    await scan(platform)
+    # The waiting call needs its caller to go on, the detached one does not.
+    assert {row["node_id"]: row["status"] for row in await calls(platform, run.id)} == {
+        "ask": "requested",
+        "notify": "succeeded",
+    }
+
+
+async def test_the_call_goes_out_while_its_callers_block_is_inactive(platform):
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await set_capacity_block(platform, run.id, active=True)
+    await scan(platform)
+    assert await statuses(platform, run) == ["requested"]
+    await set_capacity_block(platform, run.id, active=False)
+    await scan(platform)
+    assert await statuses(platform, run) == ["succeeded"]
+    assert (await state(platform, run.id))["status"] == "succeeded"
+
+
 async def test_a_call_refused_for_now_does_not_hold_back_later_calls(platform, monkeypatch):
     from firefly_weave.definitions.models import CatalogError
     from firefly_weave.runtime.calls import CallService

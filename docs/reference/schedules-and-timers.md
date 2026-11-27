@@ -157,6 +157,20 @@ tries the same occurrence again with the same occurrence key, so the occurrence
 starts at most one run. An occurrence still refused when its minute ends becomes
 part of a `skipped` range.
 
+**Each schedule on its own.** A scan fires each due schedule separately, so one
+that can't start its run changes nothing of the others:
+
+| What happens | The schedule |
+| --- | --- |
+| The run's first event is too large (`WV-RUNTIME-LIMIT`), or its activation or input is refused | `blocked` with `WV-SCHEDULE-READINESS` |
+| The platform has no capacity for it now | Stays `enabled`; the next scan tries it again |
+| It raises an unexpected error, its write is refused, or its first event takes longer than the scan | Stays `enabled`; tried again after 5 seconds, then 10, doubling up to 5 minutes |
+
+A schedule that waits to be tried again keeps the rule of its minute: an
+occurrence whose minute ends first becomes part of a `skipped` range. These
+failures are counted and logged as
+[recovery failures](../operations/observability.md#what-is-exported).
+
 ## Request, routes, and permissions
 
 Save with `POST /api/v1/tenants/{tenant}/projects/{project}/environments/{environment}/schedules`.

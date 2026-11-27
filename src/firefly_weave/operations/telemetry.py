@@ -75,13 +75,14 @@ OPERATIONS_ALLOWED = frozenset(OPERATIONS) | frozenset(
         "step.continue",
         "step.errorOutput",
         "step.incident",
-        # Recovery work of one item that raised an unexpected error, by kind of work.
+        # Work of one item that raised an unexpected error, was refused or was cut, by kind of work.
         "recovery.deadline",
         "recovery.cancel",
         "recovery.expired",
         "recovery.retry",
         "recovery.dispatch",
         "recovery.event_start",
+        "recovery.schedule",
         # Platform-event triggers: starting a reaction, and a reaction resolving its transaction.
         "event.start",
         "event.resolve",

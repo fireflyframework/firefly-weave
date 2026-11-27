@@ -230,7 +230,7 @@ A request that finds every slot of its kind busy waits, in arrival order, up
 to 250 ms for one to free, then answers 429 `WV-OPERATION-CAPACITY` with
 `Retry-After: 1`. These limits have no setting.
 
-**Computation of a request.** The steps that one request takes runs through,
+**Computation of a request.** The steps that one request runs through,
 such as a start, a signal, or a worker's report, may take 30 seconds to compute
 in all. A request that needs more answers 429 `WV-OPERATION-CAPACITY` with
 `Retry-After: 30` and records nothing: a refused start created no run, and a
