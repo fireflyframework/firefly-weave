@@ -329,6 +329,15 @@ async def test_real_sdk_worker_claims_context_credentials_and_completes_through_
             assert payload["connection_revision_id"] == str(revision)
             assert payload["lease"] == task.proof.model_dump(mode="json")
             return httpx.Response(200, json={"value": "secret-canary", "expires_at": task.expires_at.isoformat()})
+        if request.url.path.endswith("/logs"):
+            # The attempt's usage entry, sent before the task completes: counts and the profile's names only.
+            [entry] = payload["entries"]
+            assert (entry["code"], entry["fields"]["requests"], entry["fields"]["model"]) == (
+                "AI.USAGE",
+                1,
+                "fixture-model",
+            )
+            return httpx.Response(202, json={"accepted": 1, "dropped": 0})
         assert request.url.path.endswith("/complete")
         assert payload["output"]["result"] == {"approved": True}
         assert "secret-canary" not in request.content.decode()
@@ -353,6 +362,7 @@ async def test_real_sdk_worker_claims_context_credentials_and_completes_through_
         "/environment/tasks/claim",
         "/environment/tasks/context",
         "/environment/tasks/credentials",
+        "/environment/tasks/logs",
         "/environment/tasks/complete",
     ]
 
@@ -365,7 +375,7 @@ async def test_worker_recovers_preprovider_admission_without_reexecuting_model(o
     from firefly_weave.sdk.worker import Worker
 
     value = lease("none")
-    requests, completions, failures, model_calls = [], [], [], []
+    requests, completions, failures, model_calls, logs = [], [], [], [], []
     revision = uuid4()
 
     async def endpoint(request):
@@ -398,6 +408,9 @@ async def test_worker_recovers_preprovider_admission_without_reexecuting_model(o
             return httpx.Response(200, json={"value": "secret-canary", "expires_at": value.deadline.isoformat()})
         if path == "heartbeat":
             return httpx.Response(200, json=value.model_dump(mode="json"))
+        if path == "logs":
+            logs.append(body)
+            return httpx.Response(202, json={"accepted": len(body["entries"]), "dropped": 0})
         (completions if path == "complete" else failures).append(body)
         return httpx.Response(
             200,
@@ -422,6 +435,8 @@ async def test_worker_recovers_preprovider_admission_without_reexecuting_model(o
     assert len(requests) == 5 and len(set(requests)) == 1
     assert not failures and len(completions) == len(model_calls) == 1
     assert completions[0]["output"]["result"] == {"approved": True}
+    # The model ran once, so one usage entry counts it.
+    assert [entry["fields"]["requests"] for body in logs for entry in body["entries"]] == [1]
 
 
 @pytest.mark.parametrize("operation", ["context", "credentials"])
