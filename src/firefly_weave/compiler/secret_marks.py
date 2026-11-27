@@ -44,8 +44,10 @@ from firefly_weave.contracts.values import JsonObject, JsonValue
 
 # What each part of a mark, each step of a read and each schema node it walks counts in the work of a compile.
 _MARK_WORK: Final = 1
-# How many paths a read follows into one value before it reads the value whole.
+# How many paths a read follows into one value, and how many more it follows only by their first segment, before it
+# reads the value whole.
 _PATHS: Final = 16
+_FIRST_SEGMENTS: Final = 256
 
 
 class _Every:
@@ -171,16 +173,21 @@ class MarkReader:
     def marked(self, value: Mark, path: Path = ()) -> bool:
         """Whether the value at ``path`` in ``value`` may be marked secret, or hold a value that is."""
         pending: list[tuple[Mark, Path]] = [(value, path)]
-        # The paths each value was read at, by its identity. A value read at the empty path is read whole, which holds
-        # whatever a read at any path in it finds, so a value reached by many paths is read whole once instead.
+        # The paths each value was read at, by its identity. A read at the start of a path finds whatever a read at the
+        # whole path finds, and a value read at the empty path is read whole. So a value reached by many paths is read
+        # at their first segments instead, of which it has few beside its fields, and read whole after many of them.
         reached: dict[int, set[Path]] = {}
         while pending:
             value, path = pending.pop()
             paths = reached.setdefault(id(value), set())
             if () in paths or path in paths:
                 continue
-            if len(paths) >= _PATHS:
+            if len(paths) >= _PATHS + _FIRST_SEGMENTS:
                 path = ()
+            elif len(paths) >= _PATHS:
+                path = path[:1]
+                if path in paths:
+                    continue
             paths.add(path)
             # What a step keeps grows with its path, so its path counts too.
             spend(work=_MARK_WORK * max(1, len(path)))

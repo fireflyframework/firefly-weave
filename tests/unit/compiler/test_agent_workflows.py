@@ -1217,6 +1217,47 @@ def test_a_value_reached_by_many_paths_keeps_the_memory_of_its_check_small():
     assert peak({"ref": "/steps/c15/output/a"}) - peak({"literal": "x"}) < 5_000_000
 
 
+def read_fields(count, names, copied):
+    """An agent's context reads the named fields of a step that computes ``count`` clear fields beside a marked
+    ``key``: one by one, or whole through a step that copies them."""
+    computed = {f"f{index}": {"ref": "/input/message"} for index in range(count)}
+    source = {"id": "src", "kind": "transform", "value": {"object": {**computed, "key": concat_of_api_key()}}}
+    fields = {"object": {name: {"ref": f"/steps/src/output/{name}"} for name in names}}
+    if not copied:
+        return workflow(source, agent(context=fields))
+    copied_fields = {"id": "copy", "kind": "transform", "value": fields}
+    return workflow(source, copied_fields, agent(context={"ref": "/steps/copy/output"}))
+
+
+def clear_fields(count):
+    return [f"f{index}" for index in range(count)]
+
+
+COPIED = pytest.mark.parametrize("copied", [False, True], ids=["one by one", "through a copy"])
+
+
+@COPIED
+@pytest.mark.parametrize("count", [17, 272])
+def test_a_text_may_read_many_clear_fields_of_a_value_that_holds_a_marked_one(copied, count):
+    assert errors(read_fields(count, clear_fields(count), copied)) == []
+
+
+@COPIED
+@pytest.mark.parametrize("first", [True, False], ids=["read first", "read last"])
+def test_the_marked_field_of_a_value_is_found_beside_many_clear_ones(copied, first):
+    names = ["key", *clear_fields(17)] if first else [*clear_fields(17), "key"]
+    found = errors(read_fields(17, names, copied))
+    assert (SECRET_CONTEXT, "error", f"/spec/steps/{2 if copied else 1}/context") in found
+
+
+@COPIED
+def test_a_value_read_at_more_fields_than_a_check_follows_is_read_whole(copied):
+    # The check follows 16 paths into one value and 256 more by their first segment, then reads the value whole,
+    # which holds the marked field.
+    found = errors(read_fields(273, clear_fields(273), copied))
+    assert (SECRET_CONTEXT, "error", f"/spec/steps/{2 if copied else 1}/context") in found
+
+
 # Schemas a read follows into: properties, items, combinators, references and dynamic references.
 NAMES = st.sampled_from(["a", "b", "0", "1"])
 SCHEMAS = st.recursive(
