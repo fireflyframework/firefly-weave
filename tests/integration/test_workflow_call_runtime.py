@@ -774,6 +774,64 @@ async def test_the_call_ends_when_its_blocked_caller_is_cancelled(platform, smal
     assert await statuses(platform, run) == ["cancelled"]
 
 
+LARGE_STATE = (
+    "UPDATE runs SET state=jsonb_set(state,'{large}',to_jsonb((SELECT string_agg(md5(i::text||random()::text),'') "
+    "FROM generate_series(1,32768) i))) "
+)
+
+
+async def a_large_blocked_caller(platform, run_id) -> None:
+    """The blocked caller keeps a large state."""
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(text(LARGE_STATE + "WHERE id=:id"), {"id": run_id})
+
+
+async def large_runs_beside_it(platform, run_id) -> None:
+    """Other runs of the tenant keep large states, and none of them is blocked or calls anything."""
+    async with platform.access_db[1].begin() as owner:
+        for _ in range(3):
+            await owner.execute(
+                text(
+                    "INSERT INTO runs SELECT (jsonb_populate_record(NULL::runs,to_jsonb(r)||"
+                    "jsonb_build_object('id',gen_random_uuid()))).* FROM runs r WHERE id=:id"
+                ),
+                {"id": run_id},
+            )
+        await owner.execute(text(LARGE_STATE + "WHERE id<>:id"), {"id": run_id})
+
+
+def relations(plan: dict) -> set[str]:
+    """Every table a query plan reads."""
+    read = {plan["Relation Name"]} if "Relation Name" in plan else set()
+    for child in plan.get("Plans", []):
+        read |= relations(child)
+    return read
+
+
+@pytest.mark.parametrize("large", [a_large_blocked_caller, large_runs_beside_it], ids=["caller", "runs beside it"])
+async def test_the_calls_of_a_blocked_caller_are_left_out_without_reading_stored_states(platform, small_states, large):
+    """A run's stored state may hold many megabytes, so which callers are blocked is read from their blocks and facts,
+    in the call's own scope: never from the stored state of the tenant's runs."""
+    from firefly_weave.runtime.calls import CANDIDATES
+    from firefly_weave.runtime.repository import RuntimeRepository
+
+    run = await start_bulk(platform, small_states)
+    await quantum(platform)
+    assert list(await capacity_blocks(platform)) == [run.id]
+    await large(platform, run.id)
+    async with platform.access_db[1].begin() as owner:
+        for table in ("runs", "run_facts", "run_calls", "runtime_capacity_blocks"):
+            await owner.execute(text(f"ANALYZE {table}"))
+    async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+        repository = RuntimeRepository(tx, platform.runtime.definitions.outbox)
+        [explained] = await repository.rows("EXPLAIN (FORMAT JSON) " + CANDIDATES, limit=10, skip=[])
+        left = await repository.rows(CANDIDATES, limit=10, skip=[])
+    plan = explained["QUERY PLAN"]
+    read = relations((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+    assert "runs" not in read and {"run_calls", "runtime_capacity_blocks"} <= read, read
+    assert left == []
+
+
 async def test_a_detached_call_of_a_blocked_caller_starts(platform):
     leaf = await activate(platform, NOTIFY)
     steps = [call("notify", "notify@1.0.0", mode="detach"), call("ask", "notify@1.0.0")]
