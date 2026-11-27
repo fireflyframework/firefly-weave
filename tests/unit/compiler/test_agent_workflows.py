@@ -1217,6 +1217,18 @@ def test_a_value_reached_by_many_paths_keeps_the_memory_of_its_check_small():
     assert peak({"ref": "/steps/c15/output/a"}) - peak({"literal": "x"}) < 5_000_000
 
 
+def test_a_read_counts_each_segment_of_a_path_it_holds_in_the_work_of_the_compile():
+    """What a check keeps grows with the length of its paths, so the compile's total bounds it."""
+
+    def read(length):
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=1_000)):
+            return secret_marks.MarkReader({}).marked(secret_marks.within(secret_marks.CLEAR, ("a",) * length))
+
+    assert read(900) is False
+    with pytest.raises(schemas.TotalLimit):
+        read(1_100)
+
+
 def read_fields(count, names, copied):
     """An agent's context reads the named fields of a step that computes ``count`` clear fields beside a marked
     ``key``: one by one, or whole through a step that copies them."""
