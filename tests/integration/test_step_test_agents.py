@@ -421,6 +421,25 @@ async def test_a_read_only_tool_a_person_reviews_writes_nothing_and_one_with_onl
     assert assignment_slots(workflow_ir(import_artifact(stored))) == set()
 
 
+async def test_a_tool_that_compiles_to_another_action_than_the_draft_names_writes_nothing(agents, monkeypatch):
+    from firefly_weave.step_tests import service
+
+    real = service.agent_tool_pins
+
+    def elsewhere(step, catalog):
+        # The draft's catalog names another digest than the compiled copy pins for each tool.
+        pins, refused = real(step, catalog)
+        return {name: "sha256:" + "0" * 64 for name in pins}, refused
+
+    monkeypatch.setattr(service, "agent_tool_pins", elsewhere)
+    refused = await agents.refused()
+    assert (refused.status, refused.code, refused.result) == (
+        422,
+        "WV-STEPTEST-AGENT-TOOL",
+        {"tools": {"lookup_order": "unresolved"}},
+    )
+
+
 async def test_tool_mocks_and_real_tools_are_refused(agents):
     for changes in ({"tool_mocks": {"lookup_order": {}}}, {"real_tools": ["lookup_order"]}):
         refused = await agents.refused(**changes)

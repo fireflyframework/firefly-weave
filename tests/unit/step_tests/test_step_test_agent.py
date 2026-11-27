@@ -304,6 +304,27 @@ def test_a_copy_whose_tool_is_reviewed_or_pinned_to_another_action_is_refused():
     assert refused is not None and refused.result == {"tools": {"lookup_order": "unresolved"}}
 
 
+@pytest.mark.parametrize(
+    "memory",
+    [
+        {"scope": "conversation", "key": {"ref": "/input/message"}, "ttl_seconds": 3600},
+        {"scope": "run"},
+        {"key": "orders"},
+    ],
+    ids=["a conversation", "the run", "a key"],
+)
+def test_a_copy_that_remembers_more_than_its_own_turns_is_refused(memory):
+    artifact = compiled(synthesize(agent(tools=[READ_ONLY])))
+    ir = ir_of(artifact)
+    [tool] = node_of(artifact).tools
+    pins = {"lookup_order": tool.dependency}
+    assert copy_refusal(ir, pins) is None
+    index, node = next((index, node) for index, node in enumerate(ir.graph.nodes) if isinstance(node, AgentNode))
+    ir.graph.nodes[index] = node.model_copy(update={"memory": node.memory.model_copy(update=memory)})
+    refused = copy_refusal(ir, pins)
+    assert refused is not None and (refused.status, refused.code) == (422, "WV-STEPTEST-KIND")
+
+
 class TestRun:
     """A synthesized agent's test run, driven by the kernel as the platform would."""
 
