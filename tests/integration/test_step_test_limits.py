@@ -177,10 +177,10 @@ async def test_concurrent_starts_reach_their_checks_at_most_a_minutes_worth_of_t
     seen = admissions(monkeypatch)
     missing = step_tests.request(step_id="nowhere")
     answered: list[str] = []
-    for wave in range(10):
+    for batch in range(10):
         answered += codes(
             await asyncio.gather(
-                *(step_tests.start(step_tests.tester, missing, key=f"wave-{wave}-{index}") for index in range(4)),
+                *(step_tests.start(step_tests.tester, missing, key=f"batch-{batch}-{index}") for index in range(4)),
                 return_exceptions=True,
             )
         )
