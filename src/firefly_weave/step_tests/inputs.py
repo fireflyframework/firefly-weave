@@ -49,6 +49,8 @@ UNCHECKED: Final = (
     "What this step's texts read can't be checked as saved; finish the texts, the steps they read and the blocks "
     "around the step, publish the actions those steps use, then try again"
 )
+# The code of a failure that stands in for one that nothing which stays reads.
+LEFT_OUT: Final = "LEFT_OUT"
 # A refusal names at most this many findings.
 REPORTED: Final = 20
 # Steps whose output their contract declares, with the guard the compile keeps once it knows that contract.
@@ -157,18 +159,22 @@ def _up_to(draft: DraftStep, metadata: JsonObject) -> tuple[JsonObject, frozense
 def _empty_unread(cut: JsonObject, step_id: str) -> frozenset[str]:
     """Put a step that does nothing in the place of each step that nothing which stays reads; the IDs of those gone.
 
-    A failure stays, so the block it ends still never completes. So does a step without an ID, which no step can stand
-    in for.
+    A failure is replaced by a finished failure, so the block it ends still never completes, however much of it was
+    written. A step without an ID stays, since no step can stand in for it.
     """
     steps = {place: step for step, place in workflow_steps(cut)}
     stays = _stays(steps, step_id)
     emptied: set[str] = set()
     for place, step in steps.items():
         name = step.get("id")
-        if place not in stays and isinstance(name, str) and step.get("kind") != "fail":
+        if place not in stays and isinstance(name, str):
+            failure = step.get("kind") == "fail"
             emptied.add(name)
             step.clear()
-            step.update({"id": name, "kind": "transform", "value": {"literal": None}})
+            if failure:
+                step.update({"id": name, "kind": "fail", "code": LEFT_OUT, "message": "Left out of this check"})
+            else:
+                step.update({"id": name, "kind": "transform", "value": {"literal": None}})
     return frozenset(emptied)
 
 

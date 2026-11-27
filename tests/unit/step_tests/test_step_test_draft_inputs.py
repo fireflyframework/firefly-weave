@@ -576,6 +576,7 @@ BROKEN = {
     "branches that aren't": lambda: {"id": "x", "kind": "parallel", "branches": [1], "concurrency": 1},
     "a loop without a body": lambda: {"id": "x", "kind": "forEach", "items": NULL, "body": "none"},
     "an error path that isn't one": lambda: {**fetch(id="x"), "errorPath": {"steps": [1]}, "onError": "errorOutput"},
+    "a failure without a message": lambda: {"id": "x", "kind": "fail", "code": "business-error", "message": ""},
 }
 # What Studio adds for a new step; those a person still has to finish.
 NEW = {
@@ -618,7 +619,6 @@ UNNAMED = {
     "a step whose ID isn't text": lambda: {**transform("x"), "id": ["x"]},
     "a step whose ID isn't a name": lambda: transform("Not a name"),
     "a repeated step ID": lambda: transform("first"),
-    "a failure without a message": lambda: {"id": "x", "kind": "fail", "code": "business-error", "message": ""},
 }
 
 
@@ -673,6 +673,21 @@ def test_a_failure_stays_where_it_is(compiled):
     document = workflow(route, ask(context=ref("/steps/route/output")))
     assert emptied(compiled(document)) == {"first"}
     assert refusal(document) is None
+
+
+def test_an_unread_failure_that_isnt_finished_is_left_out_under_its_id(compiled):
+    # As Studio adds a fail step before a person writes its message.
+    unfinished = {"id": "stop", "kind": "fail", "code": "stopped"}
+    # The text reads the switch, so its default stays with it.
+    route = decide(transform("first"), output=ref("/steps/first/output"), default=block(unfinished))
+    document = workflow(route, ask(context=ref("/steps/route/output")))
+    steps = compiled(document)
+    assert steps["/spec/steps/0/default/steps/0"] == left_out_failure("stop")
+    assert refusal(document) is None
+
+
+def left_out_failure(step_id):
+    return {"id": step_id, "kind": "fail", "code": inputs.LEFT_OUT, "message": "Left out of this check"}
 
 
 def test_the_blocks_around_the_step_are_cut_to_it():
