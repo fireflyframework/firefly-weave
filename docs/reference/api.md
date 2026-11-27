@@ -695,9 +695,12 @@ Only its creator can use it; anyone else gets 404:
   starts sent at once count each other; one that ends in a refusal or an error
   keeps counting, so a draft that keeps failing its checks waits like one that
   keeps starting. Each API process checks at most 4 of a person's step tests
-  and test activations at once and answers the rest with 429. A step test or a test activation compiles
-  before it takes the project's lock, so its checks never hold up other changes
-  to the project.
+  and test activations at once and answers the rest with 429. A step test or a
+  test activation compiles before it takes the project's lock, so its compile
+  never holds up other changes to the project. Some checks still run under the
+  lock: whether test calls are on, the limit, and the readiness of the
+  releases, and for a test activation also its connection slots, workflow
+  calls, assignments and AI policy.
 - `POST {environment}/test-activations/{id}/listen` with `{secret_ref}` also
   needs `trigger.manage` and answers `{test_url, expires_at}`: a signed webhook
   URL, with no secret in it, whose events start test runs of the draft. Sign
