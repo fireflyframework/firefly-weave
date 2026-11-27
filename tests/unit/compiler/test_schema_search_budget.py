@@ -384,6 +384,10 @@ class TestASearchInACheckOfWeavesOwnContracts:
         # 28 characters × 1,000 is a size of 28,000, which counts 1,750; × 10 is 280, which counts 17.
         assert work("a" * 1_000) - work("a" * 10) == 1_733
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="Windows reads a thread's CPU time in steps of 1/64 s, coarser than one turn of this measure",
+    )
     def test_the_slowest_search_known_takes_under_half_the_cpu_of_an_ordinary_check_for_each_unit(self, monkeypatch):
         # The engine takes a time that grows with the square of the length of a JSON pointer that repeats "~0" and
         # ends in "~": at the largest size searched without a time limit, it is the slowest search of the contracts.
@@ -424,7 +428,8 @@ class TestASearchInACheckOfWeavesOwnContracts:
 
         # The checks share one preparation of the contract's schema, as the checks of one admission do: a check alone
         # prepares it again, which takes longer than a turn should. Checked so, 20 steps take about the CPU for each
-        # unit of a check of 250 steps alone. The first check prepares it and compiles the patterns.
+        # unit of a check of 250 steps alone, or less, so the test is stricter. The first check prepares it and compiles
+        # the patterns.
         with schemas.shared_checks():
             ordinary()
             # They take turns of the same length, at least 8 each, so that a thread moved to a slower core counts in
