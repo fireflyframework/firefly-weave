@@ -1241,3 +1241,49 @@ def test_a_read_at_a_path_finds_nothing_a_read_of_any_part_of_the_path_misses(sc
     if reader.marked(secret_marks.Schema(document), tuple(path)):
         assert all(reader.marked(secret_marks.Schema(document), tuple(path[:end])) for end in range(len(path)))
 
+
+
+
+def concat_of_api_key():
+    return OPERATORS["concat"]({"ref": "/input/apiKey"})
+
+
+def each(items, steps=(), output=None, **changes):
+    body = {"steps": list(steps), "output": output or {"literal": None}}
+    return {"id": "each", "kind": "forEach", "items": items, "maxItems": 2, "concurrency": 1, "collect": "all"} | {
+        "body": body,
+        **changes,
+    }
+
+
+def test_a_decisions_marked_case_keeps_its_mark_beside_a_clear_default():
+    route = {
+        "id": "route",
+        "kind": "switch",
+        "cases": [{"when": {"literal": True}, "steps": [], "output": concat_of_api_key()}],
+        "default": {"steps": [], "output": {"literal": "none"}},
+    }
+    found = errors(workflow(route, agent(context={"ref": "/steps/route/output"})))
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in found
+
+
+def test_a_field_of_a_loops_item_is_read_by_its_index_in_what_the_loop_collects():
+    def read(field):
+        output = {"object": {"k": concat_of_api_key(), "n": {"ref": "/input/message"}}}
+        loop = each({"ref": "/input/orders"}, output=output)
+        return errors(workflow(loop, agent(context={"ref": f"/steps/each/output/0/{field}"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("k")
+    assert read("n") == []
+
+
+def test_a_loops_item_from_a_list_it_makes_keeps_the_mark_of_every_element():
+    loop = each({"array": [concat_of_api_key()]}, [agent(context={"ref": "/item"})])
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/context") in errors(workflow(loop))
+
+
+def test_an_outer_loops_item_read_through_loops_keeps_its_mark():
+    inner = each({"ref": "/input/orders"}, [agent(context={"ref": "/loops/out/item"})], id="in")
+    outer = each({"array": [concat_of_api_key()]}, [inner], id="out")
+    found = errors(workflow(outer))
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/body/steps/0/context") in found
