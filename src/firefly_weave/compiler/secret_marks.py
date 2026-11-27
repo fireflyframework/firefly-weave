@@ -269,8 +269,8 @@ def _fragment(document: JsonValue, fragment: str) -> JsonValue:
     for segment in segments:
         if isinstance(node, dict) and segment in node:
             node = node[segment]
-        elif isinstance(node, list) and segment.isdigit() and int(segment) < len(node):
-            node = node[int(segment)]
+        elif isinstance(node, list) and (index := array_index(segment, len(node))) is not None:
+            node = node[index]
         else:
             return document
     return node
@@ -330,9 +330,10 @@ def _secret_at(document: JsonObject, path: Path, bundle: Mapping[str, JsonObject
         else:
             for keyword in ("additionalProperties", "unevaluatedProperties"):
                 pending.append((node.get(keyword), root, depth + 1))
-        if segment.isdigit():
-            if isinstance(prefix, list) and int(segment) < len(prefix):
-                pending.append((prefix[int(segment)], root, depth + 1))
+        index = array_index(segment)
+        if index is not None:
+            if isinstance(prefix, list) and index < len(prefix):
+                pending.append((prefix[index], root, depth + 1))
             else:
                 pending.extend((node.get(keyword), root, depth + 1) for keyword in ("items", "unevaluatedItems"))
             pending.append((node.get("contains"), root, depth + 1))

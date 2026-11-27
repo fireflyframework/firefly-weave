@@ -1242,8 +1242,6 @@ def test_a_read_at_a_path_finds_nothing_a_read_of_any_part_of_the_path_misses(sc
         assert all(reader.marked(secret_marks.Schema(document), tuple(path[:end])) for end in range(len(path)))
 
 
-
-
 def concat_of_api_key():
     return OPERATORS["concat"]({"ref": "/input/apiKey"})
 
@@ -1287,3 +1285,14 @@ def test_an_outer_loops_item_read_through_loops_keeps_its_mark():
     outer = each({"array": [concat_of_api_key()]}, [inner], id="out")
     found = errors(workflow(outer))
     assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/body/steps/0/context") in found
+
+
+@pytest.mark.parametrize("segment", ["²", "01"])
+def test_a_segment_that_isnt_an_index_reads_no_element_of_a_list(segment):
+    # A run reads no element of a list at such a segment, so neither does the check, and it never fails on one.
+    clear, marked = {"type": "string"}, {"type": "string", "x-secret": True}
+    elements = {"type": "array", "prefixItems": [clear, marked], "items": False}
+    document = with_input(workflow(agent(context={"ref": f"/input/t/{segment}"})), t=elements)
+    assert SECRET_CONTEXT not in {code for code, _, _ in errors(document)}
+    document = with_input(workflow(agent(context={"ref": "/input/t/1"})), t=elements)
+    assert SECRET_CONTEXT in {code for code, _, _ in errors(document)}
