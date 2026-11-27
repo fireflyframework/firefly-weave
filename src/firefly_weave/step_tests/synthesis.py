@@ -28,7 +28,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from pyfly.container import service
 
-from firefly_weave.compiler.agent_tools import default_approval, runs_model_task, tool_target
+from firefly_weave.compiler.agent_tools import TOOL_RESOLVERS, default_approval, runs_model_task, tool_target
 from firefly_weave.compiler.agents import agent_output_schema
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.llm import llm_output_schema
@@ -210,15 +210,11 @@ def agent_tool_pins(step: JsonObject, catalog: CatalogSnapshot) -> tuple[dict[st
     for tool in tools if isinstance(tools, list) else []:
         if not isinstance(tool, dict) or not isinstance(name := tool.get("name"), str):
             raise _mismatch()
-        target = tool_target(tool)
-        if target == "workflow":
-            refused[name] = "workflow"
+        resolver = TOOL_RESOLVERS[target] if (target := tool_target(tool)) is not None else None
+        if resolver is not None and resolver.step_test_refusal is not None:
+            refused[name] = resolver.step_test_refusal
             continue
-        if target == "human":
-            refused[name] = "person"
-            continue
-        reference = tool.get("action")
-        resource = catalog.resolve("Action", reference) if target == "action" and isinstance(reference, str) else None
+        resource = resolver.offline_action(tool, catalog) if resolver is not None else None
         spec = cast(JsonObject, resource.definition.value["spec"]) if resource is not None else None
         if resource is None or spec is None or runs_model_task(spec):
             refused[name] = "unresolved"

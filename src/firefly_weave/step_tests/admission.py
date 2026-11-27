@@ -73,6 +73,7 @@ def copy_refusal(ir: WorkflowIR, pins: Mapping[str, str]) -> CatalogError | None
     action pinned to that digest, the action read by that digest only reads, and its call waits for no review, as the
     runtime decides it. The copy remembers only its own turns.
     """
+    from firefly_weave.compiler.agent_tools import TOOL_RESOLVERS
     from firefly_weave.runtime.agent_tools import TOOL_TARGETS
     from firefly_weave.step_tests.synthesis import tool_refusal
 
@@ -83,14 +84,16 @@ def copy_refusal(ir: WorkflowIR, pins: Mapping[str, str]) -> CatalogError | None
         if node.memory.scope != "step" or node.memory.key is not None:
             return CatalogError(422, "WV-STEPTEST-KIND", "An AI agent's step test remembers only its own turns")
         for tool in node.tools:
-            if tool.target != "action":
-                refused[tool.name] = "person" if tool.target == "human" else "workflow"
+            # A kind no resolver knows fails closed: it is refused as a workflow is, before its pin is read.
+            resolver = TOOL_RESOLVERS.get(tool.target)
+            if (refusal := resolver.step_test_refusal if resolver is not None else "workflow") is not None:
+                refused[tool.name] = refusal
             elif tool.dependency is None or pins.get(tool.name) != tool.dependency:
                 refused[tool.name] = "unresolved"
-            elif TOOL_TARGETS["action"].side_effect(ir, tool) != "read_only":
+            elif TOOL_TARGETS[tool.target].side_effect(ir, tool) != "read_only":
                 refused[tool.name] = "changes_data"
             # The runtime reviews a call whose approval is required, and any call of an action that changes data.
-            elif TOOL_TARGETS["action"].requires_review(ir, tool):
+            elif TOOL_TARGETS[tool.target].requires_review(ir, tool):
                 refused[tool.name] = "reviewed"
     return tool_refusal(refused) if refused else None
 

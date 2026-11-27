@@ -305,6 +305,23 @@ def test_a_copy_whose_tool_is_reviewed_or_pinned_to_another_action_is_refused():
 
 
 @pytest.mark.parametrize(
+    ("target", "reason"),
+    [("workflow", "workflow"), ("human", "person"), ("robot", "workflow")],
+    ids=["a workflow", "a person", "a kind no registry knows"],
+)
+def test_a_copy_whose_tool_isnt_an_action_is_refused_whatever_its_pin(target, reason):
+    artifact = compiled(synthesize(agent(tools=[READ_ONLY])))
+    ir = ir_of(artifact)
+    [tool] = node_of(artifact).tools
+    node = next(node for node in ir.graph.nodes if isinstance(node, AgentNode))
+    node.tools[0] = tool.model_copy(update={"target": target})
+
+    refused = copy_refusal(ir, {"lookup_order": tool.dependency})
+
+    assert refused is not None and refused.result == {"tools": {"lookup_order": reason}}
+
+
+@pytest.mark.parametrize(
     "memory",
     [
         {"scope": "conversation", "key": {"ref": "/input/message"}, "ttl_seconds": 3600},

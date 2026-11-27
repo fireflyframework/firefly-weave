@@ -92,9 +92,15 @@ class AgentAnalysis(Protocol):
 
 class ToolResolver(Protocol):
     target: ToolTargetKind
+    # Why an AI agent's step test refuses every tool of this kind, whatever it does; None when one may run there.
+    step_test_refusal: str | None
 
     def resolve(self, tool: JsonObject, path: str, analysis: AgentAnalysis) -> ResolvedTool | None:
         """The resolved tool, or None after reporting why it doesn't resolve (or that the catalog is absent)."""
+        ...
+
+    def offline_action(self, tool: JsonObject, catalog: CatalogSnapshot) -> CatalogResource | None:
+        """The Action a tool of this kind runs, read straight from a catalog; None when it runs none or isn't there."""
         ...
 
 
@@ -136,6 +142,11 @@ def _target(
 
 class _ActionTool:
     target: ToolTargetKind = "action"
+    step_test_refusal: str | None = None
+
+    def offline_action(self, tool: JsonObject, catalog: CatalogSnapshot) -> CatalogResource | None:
+        reference = tool.get("action")
+        return catalog.resolve("Action", reference) if isinstance(reference, str) else None
 
     def resolve(self, tool: JsonObject, path: str, analysis: AgentAnalysis) -> ResolvedTool | None:
         reference = cast(str, tool["action"])
@@ -162,6 +173,10 @@ class _ActionTool:
 
 class _WorkflowTool:
     target: ToolTargetKind = "workflow"
+    step_test_refusal: str | None = "workflow"
+
+    def offline_action(self, tool: JsonObject, catalog: CatalogSnapshot) -> CatalogResource | None:
+        return None
 
     def resolve(self, tool: JsonObject, path: str, analysis: AgentAnalysis) -> ResolvedTool | None:
         reference = cast(str, tool["workflow"])
@@ -199,6 +214,10 @@ class _WorkflowTool:
 
 class _HumanTool:
     target: ToolTargetKind = "human"
+    step_test_refusal: str | None = "person"
+
+    def offline_action(self, tool: JsonObject, catalog: CatalogSnapshot) -> CatalogResource | None:
+        return None
 
     def resolve(self, tool: JsonObject, path: str, analysis: AgentAnalysis) -> ResolvedTool | None:
         human = cast(JsonObject, tool["human"])
