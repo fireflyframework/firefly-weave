@@ -187,3 +187,37 @@ async def test_everything_is_written_in_one_transaction(step_tests, monkeypatch)
     with pytest.raises(CatalogError):
         await step_tests.start(step_tests.tester)
     assert await step_tests.nothing_written()
+
+
+async def test_a_step_test_whose_step_fails_for_good_ends_failed_and_frees_its_place(
+    step_tests, worker_setup, services, access_db
+):
+    from firefly_weave.contracts.workers import TaskError
+    from firefly_weave.runtime.recovery import RecoveryService
+    from firefly_weave.step_tests.repository import StepTestRepository
+
+    tasks, _, _, actor, scope, _, instances = worker_setup
+    accepted = await step_tests.start(step_tests.tester)
+    authority = {"actor": actor, "scope": scope, "context": CONTEXT}
+    async with step_tests.service.uow.open(scope) as tx:
+        lease = (await tasks.claim(tx, instances[0].id, 1, **authority))[0]
+    async with step_tests.service.uow.open(scope) as tx:
+        await tasks.fail(
+            tx, lease.proof, TaskError(completion_id=uuid4(), code="REJECTED", outcome="failed"), **authority
+        )
+    # The action has no retries left, so recovery settles its failure as final.
+    await services(access_db[0]).resolve(RecoveryService).scan(scope, 100, actor=actor, context=CONTEXT)
+
+    view = await step_tests.service.read(step_tests.tester, step_tests.scope, accepted.id, context=CONTEXT)
+    assert (view.status, view.error and view.error.code) == ("failed", "WV-STEP-REJECTED")
+    assert view.ended_at is not None and view.output is None
+    assert (
+        await step_tests.scalar(
+            "SELECT count(*) FROM incidents WHERE run_id=:run AND status='active'", run=accepted.run_id
+        )
+        == 0
+    )
+    async with step_tests.service.uow.open(scope, mutation=False) as tx:
+        repository = StepTestRepository(tx)
+        running, _ = await repository.busy(step_tests.tester.id, await repository.now())
+    assert running == []

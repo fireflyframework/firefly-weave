@@ -53,6 +53,8 @@ def test_version(draft_version: str, activation_id: UUID) -> str:
     return version
 
 
+# The run's error code when the tested step fails for good; the step's own error code stays on its record.
+FAILED: Final = "STEP_TEST_FAILED"
 MISMATCH: Final = "The saved draft's step doesn't match this request; save and try again"
 
 
@@ -79,6 +81,21 @@ def _slot(draft: DraftStep, request: StepTestRequest) -> tuple[JsonObject, dict[
     return {slot: declared[slot]}, ({slot: chosen} if chosen is not None else {})
 
 
+def ends_failed(step_id: str) -> JsonObject:
+    """What a tested step's final failure does: run an error path whose one step fails the run.
+
+    Without it a final failure opens an incident, which suspends the run, so the step test reads running and keeps
+    one of its creator's places until it times out. The step's own record keeps its error code.
+    """
+    return {
+        "onError": "errorOutput",
+        "errorPath": {
+            "steps": [{"id": step_id + "-failed", "kind": "fail", "code": FAILED, "message": "The step failed"}],
+            "output": {"literal": None},
+        },
+    }
+
+
 def _workflow(draft: DraftStep, spec: JsonObject) -> JsonObject:
     metadata = cast(JsonObject, draft.workflow.get("metadata", {}))
     name, version = metadata.get("name"), metadata.get("version")
@@ -101,6 +118,7 @@ class ActionSynthesizer:
         step: JsonObject = {"id": request.step_id, "kind": "action", "uses": uses, "with": {"ref": "/input"}}
         if connections:
             step["connection"] = next(iter(connections))
+        step.update(ends_failed(request.step_id))
         spec: JsonObject = {
             "inputSchema": action["inputSchema"],
             "outputSchema": action["outputSchema"],
@@ -145,6 +163,7 @@ class AiTaskSynthesizer:
             "prompt": {"ref": "/input/prompt"},
             "context": {"ref": "/input/context"},
             "connection": next(iter(connections)),
+            **ends_failed(request.step_id),
         }
         spec: JsonObject = {
             "inputSchema": AI_TASK_INPUT,

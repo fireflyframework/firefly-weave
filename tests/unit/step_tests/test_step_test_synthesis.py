@@ -172,6 +172,7 @@ def test_an_action_step_becomes_a_one_step_workflow_that_reads_its_input():
                     "uses": "fetch-customer@1.0.0",
                     "with": {"ref": "/input"},
                     "connection": "crm",
+                    **synthesis.ends_failed("fetch-customer"),
                 }
             ],
             "output": {"ref": "/steps/fetch-customer/output"},
@@ -257,14 +258,16 @@ def test_an_ai_task_keeps_its_profile_and_reads_its_prompt_and_context_from_the_
             "prompt": {"ref": "/input/prompt"},
             "context": {"ref": "/input/context"},
             "connection": "model",
+            **synthesis.ends_failed("summarize"),
         }
     ]
     assert synthesized.slots == {"model": MODEL}
     assert synthesized.side_effect == "non_idempotent"
     compiled = compile_source(synthesized.workflow, format="object", catalog=ai_catalog())
-    # Both references are proved present; only the generated action's input containment is left to runtime.
+    # Both references are proved present; only the generated action's input containment is left to runtime. An AI
+    # task changes data and is never retried, so an unknown outcome still stops its test run (a warning).
     assert compiled.ok, compiled.diagnostics
-    assert [d.code for d in compiled.diagnostics] == ["WV-COMP-UNKNOWN_COMPATIBILITY"]
+    assert [d.code for d in compiled.diagnostics] == ["WV-COMP-ON_ERROR_AMBIGUOUS", "WV-COMP-UNKNOWN_COMPATIBILITY"]
 
 
 def test_a_step_whose_action_isnt_in_the_catalog_is_not_found():
@@ -307,3 +310,45 @@ def test_the_registry_knows_actions_and_ai_tasks_and_nothing_else():
     assert isinstance(registry.for_kind("action"), synthesis.ActionSynthesizer)
     assert isinstance(registry.for_kind("llm"), synthesis.AiTaskSynthesizer)
     assert registry.for_kind("agent") is None and registry.for_kind("transform") is None
+
+
+def failed_for_good(synthesized, snapshot, step_id):
+    """The run of a synthesized workflow after its step fails for good, as recovery reports a final failure."""
+    from datetime import UTC, datetime
+
+    from firefly_weave.runtime.kernel import transition
+    from firefly_weave.runtime.models import RunState, RuntimeEvent
+
+    compiled = compile_source(synthesized.workflow, format="object", catalog=snapshot)
+    assert compiled.ok and compiled.artifact is not None, compiled.diagnostics
+    state = RunState(input=synthesized.input)
+    now = datetime(2026, 11, 26, 9, 0, tzinfo=UTC)
+    events = [
+        ("started", {}),
+        ("step_failed", {"node_id": step_id, "generation": 1, "code": "REJECTED", "outcome": "failed", "attempts": 1}),
+    ]
+    for sequence, (kind, data) in enumerate(events, start=1):
+        event = RuntimeEvent(id=uuid4(), type=kind, timestamp=now, sequence=sequence, data=data)
+        state = transition(state, event, compiled.artifact).state
+    return state
+
+
+def test_an_action_that_fails_for_good_ends_its_test_run_failed_and_keeps_its_code():
+    synthesized = synthesis.ActionSynthesizer().synthesize(request(), DraftStep(draft(), FETCH), catalog())
+    state = failed_for_good(synthesized, catalog(), "fetch-customer")
+    assert (state.status, state.incidents) == ("failed", {})
+    assert state.steps["fetch-customer"]["error"]["code"] == "REJECTED"
+
+
+def test_an_ai_task_that_fails_for_good_ends_its_test_run_failed_and_keeps_its_code():
+    ai_request = request(
+        "llm",
+        SUMMARIZE,
+        profile="assistant",
+        input={"prompt": "Hi", "context": None},
+        connections={"model": str(MODEL)},
+    )
+    synthesized = synthesis.AiTaskSynthesizer().synthesize(ai_request, DraftStep(draft(), SUMMARIZE), ai_catalog())
+    state = failed_for_good(synthesized, ai_catalog(), "summarize")
+    assert (state.status, state.incidents) == ("failed", {})
+    assert state.steps["summarize"]["error"]["code"] == "REJECTED"
