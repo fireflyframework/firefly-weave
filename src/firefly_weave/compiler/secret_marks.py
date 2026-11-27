@@ -44,6 +44,8 @@ from firefly_weave.contracts.values import JsonObject, JsonValue
 
 # What each part of a mark, each step of a read and each schema node it walks counts in the work of a compile.
 _MARK_WORK: Final = 1
+# How many paths a read follows into one value before it reads the value whole.
+_PATHS: Final = 16
 
 
 class _Every:
@@ -169,13 +171,19 @@ class MarkReader:
     def marked(self, value: Mark, path: Path = ()) -> bool:
         """Whether the value at ``path`` in ``value`` may be marked secret, or hold a value that is."""
         pending: list[tuple[Mark, Path]] = [(value, path)]
-        seen: set[tuple[int, Path]] = set()
+        # The paths each value was read at, by its identity. A value read at the empty path is read whole, which holds
+        # whatever a read at any path in it finds, so a value reached by many paths is read whole once instead.
+        reached: dict[int, set[Path]] = {}
         while pending:
             value, path = pending.pop()
-            if (id(value), path) in seen:
+            paths = reached.setdefault(id(value), set())
+            if () in paths or path in paths:
                 continue
-            seen.add((id(value), path))
-            spend(work=_MARK_WORK)
+            if len(paths) >= _PATHS:
+                path = ()
+            paths.add(path)
+            # What a step keeps grows with its path, so its path counts too.
+            spend(work=_MARK_WORK * max(1, len(path)))
             if isinstance(value, Schema):
                 if self.schema(value.document, path):
                     return True
@@ -228,6 +236,10 @@ def carries_secret(schema: JsonValue, bundle: Mapping[str, JsonObject], document
         elif isinstance(node, dict):
             if _marked(node):
                 return True
+            if isinstance(node.get("$dynamicRef"), str) and (str(id(root)), "") not in seen:
+                # A dynamic reference may resolve anywhere in its document, as a read through it does.
+                seen.add((str(id(root)), ""))
+                pending.append((root, root))
             reference = node.get("$ref")
             if isinstance(reference, str):
                 name, _, fragment = reference.partition("#")

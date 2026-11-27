@@ -17,11 +17,15 @@
 """The compiler checks AI agent steps and resolves their tools through one registry of tool resolvers."""
 
 import copy
+import gc
+import tracemalloc
 from typing import cast
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from firefly_weave.compiler import language_support, schemas
+from firefly_weave.compiler import language_support, schemas, secret_marks
 from firefly_weave.compiler.agent_tools import TOOL_RESOLVERS, default_approval, model_parameters
 from firefly_weave.compiler.agents import reads_secret
 from firefly_weave.compiler.analyzer import analyze
@@ -1162,3 +1166,78 @@ def test_a_person_tool_asks_with_an_object():
     assert ("WV-COMP-AGENT_TOOL_TARGET", "error", "/spec/steps/0/tools/0/human/questionSchema") in errors(
         workflow(agent(tools=[ask]))
     )
+
+
+def coalesced(count):
+    """``count`` transforms that each read both fields of the one before through ``coalesce``.
+
+    A read of the last reaches the first by twice as many paths as a read of the one before it.
+    """
+    steps = [made("transform", {"object": {"a": {"ref": "/input/message"}, "b": {"ref": "/input/region"}}})]
+    steps[0]["id"] = "c0"
+    for i in range(1, count):
+        earlier = f"/steps/c{i - 1}/output"
+        pick = {"op": {"name": "coalesce", "args": [{"ref": earlier + "/a/a"}, {"ref": earlier + "/b/b"}]}}
+        steps.append({"id": f"c{i}", "kind": "transform", "value": {"object": {"a": pick, "b": pick}}})
+    return steps
+
+
+def read_of_coalesced(count, context=None):
+    return workflow(*coalesced(count), agent(context=context or {"ref": f"/steps/c{count - 1}/output/a"}))
+
+
+def test_a_value_reached_by_many_paths_keeps_the_work_of_its_check_small():
+    def checked(count):
+        """What the agent's context adds to the work of a compile when it reads the last of ``count`` steps."""
+        found = []
+        for context in ({"ref": f"/steps/c{count - 1}/output/a"}, {"literal": "x"}):
+            with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=10**6)):
+                result = compile_source(read_of_coalesced(count, context), format="object", catalog=catalog())
+                assert result.ok, [item.code for item in result.diagnostics]
+                found.append(schemas._check_total.get().work)
+        return found[0] - found[1]
+
+    # The paths double with each step; the work grows with the steps alone.
+    assert checked(10) > 0
+    assert checked(20) < 8 * checked(10)
+
+
+def test_a_value_reached_by_many_paths_keeps_the_memory_of_its_check_small():
+    def peak(context):
+        document = read_of_coalesced(16, context)
+        compile_source(document, format="object", catalog=catalog())
+        gc.collect()
+        tracemalloc.start()
+        try:
+            assert compile_source(document, format="object", catalog=catalog()).ok
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak({"ref": "/steps/c15/output/a"}) - peak({"literal": "x"}) < 5_000_000
+
+
+# Schemas a read follows into: properties, items, combinators, references and dynamic references.
+NAMES = st.sampled_from(["a", "b", "0", "1"])
+SCHEMAS = st.recursive(
+    st.sampled_from([{}, {"type": "string"}, {"x-secret": True}, {"$ref": "#/$defs/d"}, {"$dynamicRef": "#d"}]),
+    lambda inner: st.one_of(
+        st.dictionaries(NAMES, inner, max_size=3).map(lambda fields: {"properties": fields}),
+        inner.map(lambda item: {"items": item}),
+        inner.map(lambda item: {"additionalProperties": item}),
+        st.lists(inner, min_size=1, max_size=2).map(lambda items: {"prefixItems": items}),
+        st.lists(inner, min_size=1, max_size=2).map(lambda branches: {"anyOf": branches}),
+    ),
+    max_leaves=8,
+)
+
+
+@settings(max_examples=400, deadline=None)
+@given(SCHEMAS, SCHEMAS, st.lists(NAMES, max_size=4))
+def test_a_read_at_a_path_finds_nothing_a_read_of_any_part_of_the_path_misses(schema, defined, path):
+    """A check reads a value reached by many paths whole, which finds what a read at any of those paths finds."""
+    document = {**schema, "$defs": {"d": defined}}
+    reader = secret_marks.MarkReader({})
+    if reader.marked(secret_marks.Schema(document), tuple(path)):
+        assert all(reader.marked(secret_marks.Schema(document), tuple(path[:end])) for end in range(len(path)))
+
