@@ -170,8 +170,11 @@ what the writer cut and hid. For example:
   rest as `dropped`. A batch that finds a quota spent answers `429` with
   `WV-LOG-QUOTA`, and with `Retry-After` when the daily quota is spent. A body
   over 256 KiB answers `413` with `WV-LOG-SIZE`.
-- An `AI.USAGE` entry comes from an AI step: `source` `ai` and whole-number
-  `input_tokens` and `output_tokens` fields. Entries are kept
+- An `AI.USAGE` entry comes from an AI step: `source` `ai`, the message
+  `AI usage`, and only these fields: `input_tokens` and `output_tokens`, whole
+  numbers from 0 to 1,000,000,000 (both required); `requests`, 1 to 1,000;
+  `turn`, 1 to 33; and `provider` and `model`, as an AI profile names them.
+  Any other field or value is refused with the batch. Entries are kept
   `WEAVE_EXECUTION_LOG_RETENTION_DAYS` (7 by default) and go with their run.
 
 ## Retries and lost responses

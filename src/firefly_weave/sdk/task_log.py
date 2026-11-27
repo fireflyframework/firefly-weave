@@ -34,9 +34,11 @@ from typing import Literal
 
 from firefly_weave.contracts.log_values import LogFieldValue, LogLevel
 from firefly_weave.contracts.workers import (
+    AI_USAGE_MESSAGE,
     TASK_LOG_BATCH,
     TASK_LOG_DROPPED,
     TASK_LOG_REDACTIONS,
+    AIUsageFields,
     LeaseProof,
     TaskLogAccepted,
     TaskLogEntry,
@@ -110,13 +112,26 @@ class TaskLog:
     ) -> None:
         self._write("error", message, code, source, fields)
 
-    def ai_usage(self, input_tokens: int, output_tokens: int) -> None:
-        """The tokens an AI step used, as the platform counts them."""
+    def ai_usage(
+        self,
+        input_tokens: int,
+        output_tokens: int,
+        *,
+        requests: int | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        turn: int | None = None,
+    ) -> None:
+        """The tokens one attempt of an AI task used, as the platform counts them: with the model requests it sent,
+        the provider and model of the profile it leased, and an AI agent's turn. Never any text of the task."""
         if any(type(value) is not int or value < 0 for value in (input_tokens, output_tokens)):
             raise ValueError("Token counts are whole numbers of zero or more")
-        self._write(
-            "info", "AI usage", "AI.USAGE", "ai", {"input_tokens": input_tokens, "output_tokens": output_tokens}
-        )
+        given = {"requests": requests, "turn": turn, "provider": provider, "model": model}
+        fields: dict[str, LogFieldValue] = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+        fields.update({name: value for name, value in given.items() if value is not None})
+        # What the platform would refuse is refused here, at once.
+        AIUsageFields.model_validate(fields)
+        self._write("info", AI_USAGE_MESSAGE, "AI.USAGE", "ai", fields)
 
     def hide(self, value: str) -> None:
         """A value the task leased, such as a credential: hidden from every entry written after this."""
