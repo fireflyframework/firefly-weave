@@ -22,7 +22,7 @@ import tracemalloc
 from typing import cast
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from firefly_weave.compiler import language_support, schemas, secret_marks
@@ -1275,6 +1275,12 @@ SCHEMAS = st.recursive(
 
 @settings(max_examples=400, deadline=None)
 @given(SCHEMAS, SCHEMAS, st.lists(NAMES, max_size=4))
+# A dynamic reference in a schema read whole may resolve to a marked value deep in its document.
+@example(
+    {"additionalProperties": {"$dynamicRef": "#d"}},
+    {"additionalProperties": {"additionalProperties": {"additionalProperties": {"prefixItems": [{"x-secret": True}]}}}},
+    ["a", "a"],
+)
 def test_a_read_at_a_path_finds_nothing_a_read_of_any_part_of_the_path_misses(schema, defined, path):
     """A check reads a value reached by many paths whole, which finds what a read at any of those paths finds."""
     document = {**schema, "$defs": {"d": defined}}
