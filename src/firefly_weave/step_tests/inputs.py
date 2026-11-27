@@ -255,23 +255,39 @@ def _reads_emptied(spec: JsonObject, emptied: Collection[str]) -> bool:
 
 
 def _pointers(tree: JsonValue) -> Iterator[str]:
-    """Every ``{"ref": pointer}`` in the tree, except inside a literal value that a field holding an expression holds.
+    """Every ``{"ref": pointer}`` in the tree, except inside a literal value that an expression holds.
 
-    Only a field that holds an expression says that ``{"literal": value}`` is a literal: an object's fields and a
-    parallel's branches may be named ``literal`` too, so anywhere else its value is still searched.
+    A field that holds an expression is walked by the expression's grammar, where each node is one ``{tag: value}``:
+    a literal holds data and stops the walk, and an object's, an array's and an operator's parts are expressions
+    again. An object's keys are data, so a key named ``literal`` holds an expression like any other. A node outside
+    the grammar, and everything outside the fields that hold expressions, is searched whole.
     """
-    pending = [tree]
+    pending: list[tuple[JsonValue, bool]] = [(tree, False)]
     while pending:
-        node = pending.pop()
+        node, expression = pending.pop()
         if isinstance(node, list):
-            pending.extend(node)
-        elif isinstance(node, dict):
-            pointer = node.get("ref")
-            if isinstance(pointer, str):
-                yield pointer
-            for name, value in node.items():
-                if not (name in EXPRESSIONS and isinstance(value, dict) and value.keys() == {"literal"}):
-                    pending.append(value)
+            pending.extend((item, False) for item in node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        if expression and len(node) == 1:
+            tag, value = next(iter(node.items()))
+            if tag == "literal":
+                continue
+            if tag == "object" and isinstance(value, dict):
+                pending.extend((part, True) for part in value.values())
+                continue
+            if tag == "array" and isinstance(value, list):
+                pending.extend((part, True) for part in value)
+                continue
+            if tag == "op" and isinstance(value, dict) and isinstance(arguments := value.get("args"), list):
+                pending.extend((part, True) for part in arguments)
+                pending.extend((part, False) for name, part in value.items() if name != "args")
+                continue
+        pointer = node.get("ref")
+        if isinstance(pointer, str):
+            yield pointer
+        pending.extend((value, name in EXPRESSIONS) for name, value in node.items())
 
 
 def _objects(tree: JsonValue) -> Iterator[JsonObject]:

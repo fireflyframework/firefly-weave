@@ -698,6 +698,25 @@ def test_a_literal_shaped_like_a_reference_to_a_left_out_step_reads_nothing():
     assert refusal(workflow(transform("before"), copied, ask(context=ref("/steps/copy/output")))) is None
 
 
+SHAPED = {"literal": {"ref": "/steps/before/output"}}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"object": {"note": SHAPED}},
+        {"array": [SHAPED]},
+        {"op": {"name": "eq", "args": [SHAPED, {"literal": "x"}]}},
+        {"object": {"outer": {"object": {"note": SHAPED}}}},
+    ],
+    ids=["under an object field", "in an array", "as an operator's argument", "under nested objects"],
+)
+@pytest.mark.parametrize("step", ["ask", "agent"])
+def test_a_literal_shaped_like_a_reference_inside_an_expression_reads_nothing(value, step):
+    texts = ask(context=value) if step == "ask" else agent(context=value)
+    assert refusal(workflow(transform("before"), texts)) is None
+
+
 @pytest.mark.parametrize(
     "value",
     [
