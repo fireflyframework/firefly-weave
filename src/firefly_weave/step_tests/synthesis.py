@@ -35,7 +35,7 @@ from firefly_weave.compiler.llm import llm_output_schema
 from firefly_weave.contracts.definitions import SEMVER_PATTERN, AgentLimits, AgentMemory, SideEffect
 from firefly_weave.contracts.llm import LLMProfile
 from firefly_weave.contracts.step_tests import DraftStep, StepTestRequest, StepTestSynthesizer, SynthesizedTest
-from firefly_weave.contracts.values import JsonObject
+from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError
 
 API_VERSION: Final = "weave/v1alpha1"
@@ -265,7 +265,7 @@ def _fixed_schema(tool: str, fields: list[str], action_input: JsonObject) -> Jso
     schema: JsonObject = {
         "type": "object",
         "properties": {field: properties.get(field, {}) for field in fields},
-        "required": fields,
+        "required": list[JsonValue](fields),
         "additionalProperties": False,
     }
     for definitions in ("$defs", "definitions"):
@@ -315,7 +315,7 @@ class AgentSynthesizer:
         if "context" in step:
             properties["context"] = {}
             copied["context"] = {"ref": "/input/context"}
-        tools: list[JsonObject] = []
+        tools: list[JsonValue] = []
         fixed: JsonObject = {}
         slots = [model]
         for tool in cast(list[JsonObject], step.get("tools", [])):
