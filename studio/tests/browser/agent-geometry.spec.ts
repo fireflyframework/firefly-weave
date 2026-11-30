@@ -555,6 +555,51 @@ test.describe("the agent log's geometry", () => {
       .toBeLessThan(440);
   });
 
+  for (const touch of [false, true])
+    for (const size of [
+      { width: 768, height: 1024 },
+      { width: 360, height: 640 },
+    ])
+      test(`at ${size.width} px${touch ? " on a touchscreen" : ""} an agent's Output keeps its views and search on one row, its title only for screen readers`, async ({
+        browser,
+      }) => {
+        const context = await browser.newContext({
+          viewport: size,
+          hasTouch: touch,
+        });
+        const page = await context.newPage();
+        const { pane } = await openRunLog(page, json(logPage([RECORDED])));
+        const top = async (locator: Locator) =>
+          Math.round((await locator.boundingBox())!.y);
+        const views = pane.getByRole("radiogroup", { name: "Output view" });
+        const search = pane.getByRole("button", { name: "Search output" });
+        if (touch && size.width === 768) {
+          // Three 44 px icons, the chosen word and the search don't fit the
+          // data pane's row on a touch tablet: the search takes the next
+          // row, inside the pane.
+          const box = (await pane.boundingBox())!;
+          const found = (await search.boundingBox())!;
+          expect(found.x + found.width).toBeLessThanOrEqual(box.x + box.width);
+        } else
+          expect(
+            Math.abs((await top(search)) - (await top(views))),
+          ).toBeLessThan(8);
+        // The pane switch names the pane: the title stays for screen readers.
+        await expect(pane.getByRole("heading", { name: "Output" })).toHaveCount(
+          1,
+        );
+        expect(
+          (await pane.locator(".sd-pane-title").boundingBox())!.width,
+        ).toBeLessThanOrEqual(1);
+        if (touch)
+          for (const view of ["Schema", "Table", "JSON"])
+            expect(
+              (await pane.getByRole("radio", { name: view }).boundingBox())!
+                .width,
+            ).toBeGreaterThanOrEqual(44);
+        await context.close();
+      });
+
   test("the activation picker comes first and counts the first activations while more exist", async ({
     page,
   }) => {

@@ -1395,3 +1395,23 @@ dialog.simulate-failure::backdrop {
 .pane-hidden {
   display: none !important;
 }
+/* Where the pane switch (Input, Parameters, Output) already names the pane,
+   an AI agent's Output keeps its title for screen readers only, so its four
+   views and the search share one row. */
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .sd-pane-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .step-details .pane-views.compact button[role="radio"] {
+    min-width: 44px;
+  }
+}
