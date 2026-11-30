@@ -28,6 +28,7 @@ import {
   defaultWidths,
   fitted,
   largest,
+  widened,
   readFolds,
   readWidths,
   resized,
@@ -243,5 +244,42 @@ describe("the table layout", () => {
     expect(
       fitted({ input: 600, output: 300 }, "input", 1392, TABLE_PANES),
     ).toEqual({ input: 512, output: 240 });
+  });
+});
+
+describe("a view that needs a wider Output", () => {
+  // 1,052 px of panes: Parameters keeps 368, so the sides share 684.
+  const total = 1052;
+
+  it("opens Output to the width it needs, Input giving way, never past Parameters' minimum", () => {
+    expect(widened({ input: 294, output: 294 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    // Input at its widest gives way too.
+    expect(widened({ input: 444, output: 240 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+  });
+
+  it("opens only as far as the window allows, and leaves a wide enough Output as it is", () => {
+    expect(widened({ input: 300, output: 300 }, 440, 900)).toEqual({
+      input: 240,
+      output: 292,
+    });
+    expect(widened({ input: 260, output: 480 }, 440, total)).toEqual({
+      input: 260,
+      output: 480,
+    });
+  });
+
+  it("keeps a folded Input at its rail", () => {
+    expect(
+      widened({ input: RAIL, output: 300 }, 440, total, undefined, true),
+    ).toEqual({
+      input: RAIL,
+      output: 440,
+    });
   });
 });

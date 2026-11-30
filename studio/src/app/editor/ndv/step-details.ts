@@ -56,6 +56,7 @@ import {
   fitted,
   largest,
   RAIL,
+  widened,
   TABLE_PANES,
   readFolds,
   readWidths,
@@ -1124,16 +1125,22 @@ export class StepDetails {
   /** The widths drawn: a folded pane is its rail. */
   private effective(): PaneWidths {
     const w = this.widths();
-    // An AI agent's log opens Output at 440 when it was narrower; the
-    // person's width comes back with another view.
-    const output =
-      this.agentLogShown() && w.output && w.output < AGENT_LOG_WIDTH
-        ? AGENT_LOG_WIDTH
-        : w.output;
-    return {
+    const drawn = {
       input: this.folded("input") ? RAIL : w.input,
-      output: this.folded("output") ? RAIL : output,
+      output: this.folded("output") ? RAIL : w.output,
     };
+    // An AI agent's log opens Output at 440 where the window has room,
+    // Input giving way first; the person's widths come back with another
+    // view. The Test answer editor widens through the same helper.
+    return this.agentLogShown() && !this.folded("output")
+      ? widened(
+          drawn,
+          AGENT_LOG_WIDTH,
+          this.total,
+          this.profile(),
+          this.folded("input"),
+        )
+      : drawn;
   }
   /** Output shows an AI agent's log beside Parameters. */
   private agentLogShown(): boolean {
@@ -1171,10 +1178,16 @@ export class StepDetails {
     event.preventDefault();
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
+    // A drag starts from the widths on screen; a folded side keeps its own.
+    const drawn = this.effective();
+    const kept = this.widths();
     this.dragging = {
       side,
       x: event.clientX,
-      start: this.widths(),
+      start: {
+        input: this.folded("input") ? kept.input : drawn.input,
+        output: this.folded("output") ? kept.output : drawn.output,
+      },
       pointer: event.pointerId,
       handle,
     };

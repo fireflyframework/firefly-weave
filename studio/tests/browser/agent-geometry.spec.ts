@@ -624,6 +624,33 @@ test.describe("the agent log's geometry", () => {
     );
   });
 
+  for (const input of ["as it opens", "at its widest"] as const)
+    test(`at 1100 px Output opens for Agent log inside step details with Input ${input}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const dialog = page.getByRole("dialog", { name: /^Step details: / });
+      if (input === "at its widest") {
+        await pane.getByRole("radio", { name: "Schema" }).click();
+        await dialog.getByRole("separator", { name: "Resize Input" }).focus();
+        await page.keyboard.press("End");
+        await pane.getByRole("radio", { name: "Agent log" }).click();
+        await expect(log.locator(".al-turns")).toBeVisible();
+      }
+      const box = async (selector: string) =>
+        (await dialog.locator(selector).boundingBox())!;
+      const output = await box('[data-region="output"]');
+      const parameters = await box('[data-region="parameters"]');
+      const panes = (await dialog.boundingBox())!;
+      expect(output.x + output.width).toBeLessThanOrEqual(
+        panes.x + panes.width + 1,
+      );
+      expect(parameters.width).toBeGreaterThanOrEqual(368);
+      expect(Math.round(output.width)).toBeGreaterThanOrEqual(400);
+    });
+
   test("the activation picker comes first and counts the first activations while more exist", async ({
     page,
   }) => {
