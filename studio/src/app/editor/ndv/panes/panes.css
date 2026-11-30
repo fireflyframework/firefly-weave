@@ -220,6 +220,17 @@ weave-trigger-event-pane {
   line-clamp: 8;
   overflow: hidden;
 }
+/* How the test input is kept, when it lasts this session only. */
+.pane-count.pane-count-warning {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--warning-ink);
+}
+.pane-count-warning weave-icon {
+  flex: none;
+  margin-top: 1px;
+}
 weave-input-pane .pane-count {
   margin-left: auto;
   text-align: right;

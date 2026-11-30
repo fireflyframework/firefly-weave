@@ -45,6 +45,9 @@ export function keptUntilClosed(turns: number): string {
   return `Kept the answer and ${turns} ${turns === 1 ? "turn" : "turns"} ${UNTIL}.`;
 }
 
+/** Where the Test event says how its input is kept, after a failed read of the platform's copy. */
+export const TEST_INPUT_AFTER_FAILED_READ = `Test input stays only ${UNTIL}, because Studio couldn't read the platform's copy.`;
+
 /**
  * Reading the platform's test data failed (not a 403). Once test data
  * changed since, Try again replaces those changes when its read succeeds,

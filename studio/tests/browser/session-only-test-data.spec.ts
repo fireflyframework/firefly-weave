@@ -390,3 +390,25 @@ test("the desktop app doesn't offer to reload while text typed in Source isn't a
   ).toHaveCount(0);
   expect(await guarded(page)).toBe(true);
 });
+
+test("after a failed read the Test event says the test input lasts this session only", async ({
+  page,
+}) => {
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  const details = new StepDetailsPage(page);
+  await details.trigger().focus();
+  await page.keyboard.press("Enter");
+  const kept = details
+    .dialogFor("Manual form trigger")
+    .locator('[data-region="input"] .pane-sub .pane-count');
+  await expect(kept).toHaveText(
+    "Test input stays only until you close or reload Studio, because Studio couldn't read the platform's copy.",
+  );
+  await expect(kept.locator('weave-icon[name="warning"]')).toHaveCount(1);
+});
