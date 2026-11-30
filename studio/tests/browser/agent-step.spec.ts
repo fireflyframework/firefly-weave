@@ -183,9 +183,19 @@ test.describe("an AI agent", () => {
     page,
   }) => {
     const unnamed = { ...LOOK_UP, name: "" };
+    // Offline, Studio can't read the action, so the tool is reviewed: the
+    // agent's reviewers leave the first tool complete.
+    const reviewed = {
+      ...agent([LOOK_UP, unnamed]),
+      review: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    };
     await openStoredWorkflow(page, {
       id: "agent-tool-focus",
-      source: workflow("agent-tool-focus", [agent([LOOK_UP, unnamed])], {
+      source: workflow("agent-tool-focus", [reviewed], {
         records: { connector: "weave-http@2.0.0", required: true },
       }),
     });
@@ -367,7 +377,11 @@ test.describe("an AI agent", () => {
     await expect(tools).toContainText(
       "Until Studio can read the action, each call needs a review.",
     );
-    await expect(tools.getByRole("switch")).toHaveCount(0);
+    // No control turns the review off: Require a different reviewer is the
+    // only switch, under Who reviews.
+    await expect(
+      tools.getByRole("switch", { name: "Ask a person to review each call" }),
+    ).toHaveCount(0);
     await expect(tools.getByRole("checkbox")).toHaveCount(0);
 
     // Try again with an answer: the action shows, focus on its first fixed field.

@@ -385,6 +385,20 @@ describe("a tool's details", () => {
       expect(() => box.write!(step, fixed(false), ctx)).toThrow(FormWriteError);
     }
   });
+  it("ask who reviews a reviewed tool in its own Who reviews when the agent has no reviewers, writing no name until one is typed", () => {
+    const { step, ctx } = agent([CHANGE]);
+    const who = field(step, ctx, "tools.0.review.assignment");
+    expect(who).toMatchObject({
+      required: true,
+      requiredText: "Choose who reviews this tool's calls.",
+      hint: "For this tool only.",
+    });
+    // Nothing is written yet: the tool has no review of its own.
+    expect(step["tools"]).toEqual([CHANGE]);
+    expect(
+      (valueOf(who.write!(step, fixed("ops"), ctx)) as FormChange).value,
+    ).toMatchObject({ review: { assignment: "ops" } });
+  });
   it("edit a tool's own reviewers with the platform's defaults", () => {
     const { step, ctx } = agent([
       {
@@ -519,6 +533,10 @@ describe("a saved tool whose action Studio couldn't read", () => {
       "tools.0.description",
       "tools.0.connection",
       "tools.0.reviewed",
+      // Under the line, Who reviews: a reviewer can be chosen without the read.
+      "tools.0.review.assignment",
+      "tools.0.review.expirySeconds",
+      "tools.0.review.distinctReviewer",
     ]);
     expect(field(step, read, "tools.0.reviewed").hint).toBe(
       "Until Studio can read the action, each call needs a review.",

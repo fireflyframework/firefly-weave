@@ -634,14 +634,13 @@ export class AgentToolsField {
             run: () => this.commit(setReview(step, index, null), "review"),
           }
         : null;
+    // Without the agent's reviewers, the tool's own Who reviews already shows.
+    if (typeof agentReviewers !== "string") return null;
     return {
       label: "Choose reviewers for this tool only",
       run: () =>
         this.commit(
-          setReview(step, index, {
-            assignment:
-              typeof agentReviewers === "string" ? agentReviewers : "reviewers",
-          }),
+          setReview(step, index, { assignment: agentReviewers }),
           "review",
         ),
     };

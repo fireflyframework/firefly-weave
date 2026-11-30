@@ -344,15 +344,18 @@ function toolReview(
       hint: lockWords(basis, tool),
     });
   if (!reviewedOn(tool, basis)) return specs;
+  // Its own reviewers, or, while the agent has none, an empty Who reviews
+  // of its own that writes nothing until a name is typed.
   const own = reviewOf(tool);
-  if (own) {
-    const agents = reviewOf(step)?.["assignment"];
+  const agents = reviewOf(step)?.["assignment"];
+  if (own || typeof agents !== "string") {
     specs.push(
       ...reviewFields(
         `${id}.review`,
         [...base, "review"],
         own,
-        (review) => setReview(step, index, { ...ownDefaults(own), ...review }),
+        (review) =>
+          setReview(step, index, { ...ownDefaults(own ?? {}), ...review }),
         typeof agents === "string"
           ? `For this tool only. The agent's other tools use ${agents}.`
           : "For this tool only.",
