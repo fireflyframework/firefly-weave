@@ -317,6 +317,19 @@ describe("a read of the platform's test data that failed", () => {
     expect(service.sessionOnlyWork()).toBe(true);
   });
 
+  it("shows one notice when Try again reads a copy Studio can't read", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(503);
+    service.syncFrom(platformDocument({ kind: "not test data" }));
+    expect(service.readFailed()).toBe(false);
+    expect(service.notice()).toBe(
+      "Studio couldn't read the test data kept for this workflow, so it starts empty.",
+    );
+    expect(service.platformSaveAllowed()).toBe(false);
+  });
+
   it("keeps the 403's own notice apart", async () => {
     const { value } = host();
     const service = new TestDataService(value);

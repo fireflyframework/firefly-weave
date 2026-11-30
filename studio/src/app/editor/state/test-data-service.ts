@@ -606,13 +606,16 @@ export class TestDataService {
   // --- the platform side (platform drafts) ---------------------------------
   /** The platform's document: it replaces this copy, except entries waiting for publishing. */
   syncFrom(document: StudioDocument | null): void {
+    // The platform answered: a failed read's notice goes. A copy Studio
+    // can't read says so with its own notice.
+    if (this.readFailure) {
+      this.readFailure = false;
+      this.changedSinceFailure = false;
+      this.version.update((value) => value + 1);
+    }
     // Read, even when the platform holds none yet: saving may start.
     if (!document) {
       this.platformRead = true;
-      if (this.readFailure) {
-        this.readFailure = false;
-        this.version.update((value) => value + 1);
-      }
       return;
     }
     // Their copy replaces this one: what deleted steps held here is gone with it.
@@ -624,7 +627,6 @@ export class TestDataService {
       return;
     }
     this.platformRead = true;
-    this.readFailure = false;
     let next = reading.data;
     for (const pointer of this.waiting) {
       const entry = entryAt(this.current, pointer);
