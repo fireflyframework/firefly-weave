@@ -325,6 +325,7 @@ export function noticeOf(
         message: outcome.message,
         reason: null,
         code: outcome.code,
+        ...(outcome.paths.length ? { paths: outcome.paths } : {}),
       };
     }
     case "busy":

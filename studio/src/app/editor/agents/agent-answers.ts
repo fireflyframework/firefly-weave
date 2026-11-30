@@ -710,13 +710,13 @@ function onlyAnswerMocks(data: StudioTestData, key: string): boolean {
 }
 
 /**
- * What Execute says when it refuses the request with no place named, about
- * an agent with saved turns, only when they are what it refused. Turns that
- * call tools past the limit: the limit. A call of a tool the agent doesn't
- * have: that turn. A call that misses an argument: check each turn, opening
- * that call. Nothing Studio can see, when the turns and their results are
- * all the request mocks: check each turn. Otherwise null, and the
- * platform's own words stand.
+ * What Execute says when it refuses test data about an agent with saved
+ * turns, only when they are what it refused. Turns that call tools past the
+ * limit: the limit. A call of a tool the agent doesn't have: that turn. A
+ * call that misses an argument: check each turn, opening that call. Nothing
+ * Studio can see, when the refusal `named` the turns or they and their
+ * results are all the request mocks: check each turn. Otherwise null, and
+ * the platform's own words stand.
  */
 export function answerMisfit(
   data: StudioTestData,
@@ -724,6 +724,8 @@ export function answerMisfit(
   key: string,
   tools: AnswerTools,
   result: Json | null,
+  /** The refusal names the agent's saved turns as what it refused. */
+  named = false,
 ): ShownStop | null {
   const found = answerEntry(data, key);
   if (!found) return null;
@@ -754,7 +756,7 @@ export function answerMisfit(
       icon: "failCircle",
       at: { turn: argument.turn, call: argument.call, field: "args" },
     };
-  return onlyAnswerMocks(data, found.key)
+  return named || onlyAnswerMocks(data, found.key)
     ? {
         title,
         detail: check,

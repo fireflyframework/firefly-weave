@@ -763,6 +763,22 @@ describe("when Execute refuses saved turns that don't fit the agent", () => {
     });
   });
 
+  it("asks to check each turn when the refusal names the agent's turns, whatever else is mocked", () => {
+    expect(
+      answerMisfit(
+        { ...turns("look_up_record"), pins: { lookup: pinned({}) } },
+        AGENT,
+        "assistant",
+        TOOLS,
+        FIELDS,
+        true,
+      ),
+    ).toMatchObject({
+      detail: "Check each turn's tool and arguments.",
+      action: "Open Test answer",
+    });
+  });
+
   it("blames no turns when the agent has none, or another mock may be the one refused", () => {
     // The agent's own output pin, or another step's test output: the
     // platform's words stand.

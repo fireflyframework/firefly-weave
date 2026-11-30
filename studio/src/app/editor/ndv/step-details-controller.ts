@@ -365,6 +365,8 @@ export interface ExecuteNotice {
   instanceKey?: string;
   /** Why Execute refused to run at all (`WV-DEBUG-MOCK-OUTPUT`). */
   code?: string;
+  /** Where in the request a refusal points (`/scripts/aiTurns/assistant`). */
+  paths?: string[];
   /** "Edit test input" is the way out. */
   input?: boolean;
   /** The undo step whose test output is asked for, by its key. */

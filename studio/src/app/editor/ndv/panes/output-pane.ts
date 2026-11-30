@@ -71,6 +71,7 @@ import { phaseOperation, PHASES } from "../../transactions/phases";
 import { sampleFromSchema } from "./sample";
 import { resultSchemaOf } from "../kinds/ai-task-model";
 import {
+  answerEntry,
   answerMisfit,
   answerStop,
   limitStop,
@@ -1582,20 +1583,33 @@ export class OutputPane {
     controller.testData.version();
     // The simulated agent used every turn its limit allows.
     if (said.code === "WV-AGENT-ITERATIONS") return limitStop(step);
-    // Test data Execute refused without naming where: the agent's words
-    // only when its own turns are what was refused.
+    // Test data Execute refused: the agent's words only when its own turns
+    // are what was refused, by their pointer or, with none, as far as
+    // Studio can tell.
+    const data = controller.testData.data();
+    const key = controller.pinKey(target);
+    const held = answerEntry(data, key)?.key;
+    const turns = held ? formatPointer(["scripts", "aiTurns", held]) : null;
+    const named =
+      !!turns &&
+      !!said.paths?.some(
+        (path) => path === turns || path.startsWith(`${turns}/`),
+      );
     if (
-      said.code &&
-      REFUSED_MOCKS.has(said.code) &&
-      !said.reason &&
-      !said.instanceKey
+      named ||
+      (said.code &&
+        REFUSED_MOCKS.has(said.code) &&
+        !said.paths?.length &&
+        !said.reason &&
+        !said.instanceKey)
     )
       return answerMisfit(
-        controller.testData.data(),
+        data,
         step,
-        controller.pinKey(target),
+        key,
         controller.kindContext(),
         resultSchemaOf(this.session().host.model.definition, step),
+        named,
       );
     if (!said.reason || !said.instanceKey) return null;
     return answerStop(
