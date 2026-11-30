@@ -228,6 +228,41 @@ describe("an AI agent in the editor", () => {
     ]);
     expect(stringify(f.model.definition)).toBe(before);
   });
+  it("warns under the key when it reads the run's input", () => {
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      memory: {
+        scope: "conversation",
+        key: { ref: "/input/sender" },
+        window: 24,
+        contextTokens: 8192,
+      },
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    expect(f.form.line(f.spec("memory.key"), null)).toEqual({
+      kind: "warning",
+      text: "Whoever sends this field chooses whose conversation the agent reads and adds to. Use it only when the trigger verifies the sender, such as a signed webhook, and that sender checked this value.",
+    });
+  });
+  it("says under an unchecked review box why the tool must be reviewed", () => {
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      tools: [
+        {
+          name: "update",
+          description: "Updates a record.",
+          action: "records.update@9.0.0",
+          approval: "auto",
+        },
+      ],
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    // Studio hasn't read records.update@9.0.0, so it can't tell its effect.
+    expect(f.form.line(f.spec("tools.0.approval"), null)).toEqual({
+      kind: "error",
+      text: "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+    });
+  });
   it("says the conversation key's note under the key", () => {
     const base = workflowWith({
       ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
