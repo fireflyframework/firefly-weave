@@ -74,6 +74,7 @@ import {
   answerEntry,
   answerMisfit,
   answerStop,
+  refusedTurns,
   limitStop,
   type AnswerPlace,
   type ShownStop,
@@ -113,8 +114,6 @@ import {
 } from "../../../operate/run-contracts";
 import { durationText, shortId } from "../../../format";
 
-/** Refusals of test data that name no place: an agent's own turns may be why. */
-const REFUSED_MOCKS = new Set(["WV-DEBUG-MOCK-OUTPUT", "WV-DEBUG-MOCK-KEY"]);
 /** Numbers each pane's answer, for its Show all button's aria-controls. */
 let answerSequence = 0;
 /** The most pages of a run's child runs read for one card: 20 pages of 100. */
@@ -1579,31 +1578,25 @@ export class OutputPane {
     if (said.code === "WV-AGENT-ITERATIONS") return limitStop(step);
     // Test data Execute refused: the agent's words only when its own turns
     // are what was refused, by their pointer or, with none, as far as
-    // Studio can tell.
+    // Studio can tell; a secret keeps the platform's words.
     const data = controller.testData.data();
     const key = controller.pinKey(target);
-    const held = answerEntry(data, key)?.key;
-    const turns = held ? formatPointer(["scripts", "aiTurns", held]) : null;
-    const named =
-      !!turns &&
-      !!said.paths?.some(
-        (path) => path === turns || path.startsWith(`${turns}/`),
-      );
-    if (
-      named ||
-      (said.code &&
-        REFUSED_MOCKS.has(said.code) &&
-        !said.paths?.length &&
-        !said.reason &&
-        !said.instanceKey)
-    )
+    const refused =
+      !said.reason && !said.instanceKey
+        ? refusedTurns(
+            said.code,
+            said.paths,
+            answerEntry(data, key)?.key ?? null,
+          )
+        : null;
+    if (refused)
       return answerMisfit(
         data,
         step,
         key,
         controller.kindContext(),
         resultSchemaOf(this.session().host.model.definition, step),
-        named,
+        refused === "named",
       );
     if (!said.reason || !said.instanceKey) return null;
     return answerStop(

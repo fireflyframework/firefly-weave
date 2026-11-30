@@ -24,6 +24,7 @@ import {
   answerDraft,
   answerMisfit,
   answerProblems,
+  refusedTurns,
   limitStop,
   NOT_JSON,
   answerStop,
@@ -916,6 +917,41 @@ describe("the step's test answer in a loop", () => {
       "assistant[2]#1.1.review": { decision: "approve", data: {} },
       "assistant[5]#2.1.review": { decision: "approve", data: {} },
     });
+  });
+});
+
+describe("which refusals of Execute are about an agent's turns", () => {
+  const turns = "/scripts/aiTurns/assistant";
+
+  it("names the turns when a value there couldn't be used or checked", () => {
+    for (const code of [
+      "WV-SCHEMA-RESOURCE_LIMIT",
+      "WV-SCHEMA-CLASSIFICATION",
+      "WV-DEBUG-MOCK-OUTPUT",
+    ])
+      expect(refusedTurns(code, [`${turns}/turns/0`], "assistant"), code).toBe(
+        "named",
+      );
+  });
+
+  it("keeps the platform's words for a secret in the turns, and for another step's data", () => {
+    expect(
+      refusedTurns("WV-SCHEMA-SECRET_VALUE", [turns], "assistant"),
+    ).toBeNull();
+    expect(
+      refusedTurns(
+        "WV-SCHEMA-RESOURCE_LIMIT",
+        ["/scripts/aiTurns/assistant-2"],
+        "assistant",
+      ),
+    ).toBeNull();
+  });
+
+  it("may be about the turns when a mock is refused with no place named", () => {
+    expect(refusedTurns("WV-DEBUG-MOCK-KEY", [], "assistant")).toBe("unnamed");
+    expect(
+      refusedTurns("WV-SCHEMA-RESOURCE_LIMIT", [], "assistant"),
+    ).toBeNull();
   });
 });
 

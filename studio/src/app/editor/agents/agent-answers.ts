@@ -680,6 +680,39 @@ export function answerStop(
   };
 }
 
+/** Refusals of mocks that may name no place: an agent's own turns may be why. */
+const MOCK_REFUSALS = new Set(["WV-DEBUG-MOCK-OUTPUT", "WV-DEBUG-MOCK-KEY"]);
+/**
+ * Refusals whose pointer at an agent's turns says they are what was refused:
+ * a mock that doesn't fit, turns no schema of the agent classifies (a call
+ * to a tool it doesn't have), or a value too large or deep to check.
+ */
+const TURNS_REFUSALS = new Set([
+  ...MOCK_REFUSALS,
+  "WV-SCHEMA-CLASSIFICATION",
+  "WV-SCHEMA-RESOURCE_LIMIT",
+]);
+/**
+ * Whether a refusal of Execute is about the saved turns at `held`: `named`
+ * when it points at them with a code for a value that couldn't be used or
+ * checked; `unnamed` when a mock was refused with no place named, so they
+ * may be why. Null otherwise: a secret, or another step's data, keeps the
+ * platform's own words.
+ */
+export function refusedTurns(
+  code: string | undefined,
+  paths: readonly string[] | undefined,
+  held: string | null,
+): "named" | "unnamed" | null {
+  if (!code) return null;
+  if (!paths?.length) return MOCK_REFUSALS.has(code) ? "unnamed" : null;
+  if (!held || !TURNS_REFUSALS.has(code)) return null;
+  const turns = `/scripts${pointer("aiTurns", held)}`;
+  return paths.some((path) => path === turns || path.startsWith(`${turns}/`))
+    ? "named"
+    : null;
+}
+
 /** A stop that may open Test answer on no row, or open the agent's Limits. */
 export type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
 
