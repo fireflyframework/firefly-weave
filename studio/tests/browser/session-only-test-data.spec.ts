@@ -287,3 +287,23 @@ test("after the desktop session ends, export still writes the test data and asks
     source: "manual",
   });
 });
+
+test("a platform answer that isn't test data is a failed read, never none", async ({
+  page,
+}) => {
+  const state = fresh();
+  state.refuseRead = {
+    status: 200,
+    json: { kind: "test-data", revision: "3", document: [] },
+  };
+  await openDraft(page, state);
+  await expect(page.locator(".test-data-unread strong")).toHaveText(
+    "Studio couldn't read this draft's test data from the platform.",
+  );
+  // Nothing is saved over the platform's copy.
+  await edit(page);
+  await expect
+    .poll(() => state.saves.map((save) => save.kind), { timeout: 6000 })
+    .toContain("draft");
+  expect(testDataSaves(state)).toBe(0);
+});
