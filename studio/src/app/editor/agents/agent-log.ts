@@ -1,0 +1,1009 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// The agent log under Output: what an AI agent did, turn by turn, read top
+// to bottom (totals, memory, turns). A simulation's log comes ready; a run's
+// or a step test's is read from runs.agent_log, twenty activations a page,
+// read again while the agent runs, and after a failure only once a wait of
+// 5 s, doubling to 60 s, has passed. What it reads stays in this component's
+// memory and goes when the run, the key, the account or the environment
+// changes, or the component closes; an answer to an earlier read is dropped.
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+  untracked,
+} from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
+import { Icon } from "../../icon";
+import type { RunViewsApi } from "../../operate/run-contracts";
+import {
+  logFailure,
+  readAgentLog,
+  retryWait,
+  type AgentLog,
+} from "./agent-log-api";
+import {
+  platformLog,
+  simulatedLog,
+  type LogSource,
+  type LogView,
+  type SimulatedTool,
+} from "./agent-log-model";
+import type { Step } from "../../model";
+import type { KindContext } from "../ndv/registry";
+import type { AiTurnsEntry } from "../state/test-data";
+import { isRecord } from "../ndv/kinds/ai-task-setup";
+import { reviewBasis, reviewedOn, toolReader, toolTarget } from "./agent-tools";
+
+/** Where the log comes from: a simulation's saved turns, or the platform. */
+export type AgentLogFeed =
+  | {
+      kind: "simulated";
+      /** The agent step's ID, or the picked activation's instance key. */
+      key: string;
+      entry: AiTurnsEntry;
+      /** Test data pins, among them each call's result (`assistant#1.1`). */
+      pins: Readonly<Record<string, { output: unknown } | undefined>>;
+      step: Step;
+      ctx: Pick<
+        KindContext,
+        "actionContract" | "workflowContract" | "toolRead"
+      >;
+    }
+  | {
+      kind: "platform";
+      api: RunViewsApi;
+      runId: string;
+      /** The agent step's ID, or one activation's instance key. */
+      key: string;
+      /** The account and environment it is read for. */
+      scope: string;
+      source: LogSource;
+      /** The environment's name, for the sentence about permission. */
+      environment: string;
+      /** The run memory's name, when the agent shares one within the run. */
+      memoryName: string | null;
+    };
+
+type Read =
+  | { kind: "loading" }
+  | { kind: "refused" }
+  | { kind: "failed"; message: string }
+  | { kind: "ready"; items: AgentLog[]; cursor: string | null };
+
+@Component({
+  selector: "weave-agent-log",
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [Icon, NgTemplateOutlet],
+  template: `@let s = status();
+    @let log = view();
+    <section class="agent-log" aria-label="Agent log">
+      @if (log && s === "log") {
+        <div class="al-head">
+          <span class="pill al-pill" [attr.data-tone]="pillTone()">{{
+            log.pill
+          }}</span>
+          <span class="al-totals" [attr.title]="log.totals">{{
+            log.totals
+          }}</span>
+          @if (log.turns.length > 1) {
+            <button type="button" class="tertiary sm" (click)="toggleAll()">
+              {{ allOpen() ? "Collapse all" : "Expand all" }}
+            </button>
+          }
+        </div>
+      }
+      @if (several(); as items) {
+        <div class="al-items" role="group" aria-label="Activations">
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Previous item"
+            [disabled]="picked() === 0"
+            (click)="pick(picked() - 1)"
+          >
+            <weave-icon name="chevronLeft" [size]="16" />
+          </button>
+          <span class="al-item-count" aria-live="polite"
+            >Item {{ picked() + 1 }} of {{ items.count }}</span
+          >
+          <button
+            type="button"
+            class="icon-button"
+            aria-label="Next item"
+            [disabled]="picked() + 1 >= items.count"
+            (click)="pick(picked() + 1)"
+          >
+            <weave-icon name="chevron" [size]="16" />
+          </button>
+          @if (items.more) {
+            <button
+              type="button"
+              class="tertiary sm"
+              [disabled]="loadingMore() || waiting() > 0"
+              (click)="more()"
+            >
+              Show more
+            </button>
+          }
+        </div>
+      }
+      @switch (s) {
+        @case ("loading") {
+          <div class="al-empty" role="status">
+            <weave-icon name="spinner" [size]="16" class="al-spin" />Loading the
+            agent log…
+          </div>
+        }
+        @case ("refused") {
+          <div class="al-empty">
+            <b>You need permission to read runs to see this run.</b>
+            <span>Ask an administrator for it in {{ environment() }}.</span>
+          </div>
+        }
+        @case ("failed") {
+          <div class="al-failed" role="alert">
+            <weave-icon name="failCircle" [size]="16" />
+            <div>
+              <b>Couldn't read the agent log.</b>
+              <span>{{ failure() }}</span>
+              <button
+                type="button"
+                class="sm"
+                [disabled]="waiting() > 0"
+                (click)="retry()"
+              >
+                {{
+                  waiting() > 0
+                    ? "Try again in " + waiting() + " s"
+                    : "Try again"
+                }}
+              </button>
+            </div>
+          </div>
+        }
+        @case ("empty") {
+          <div class="al-empty"><b>This run has no turns.</b></div>
+        }
+      }
+      @if (log && s === "log") {
+        <div class="al-memory" [attr.title]="log.memory.title">
+          <weave-icon name="memory" [size]="16" /><b>Memory</b
+          ><span>{{ log.memory.text }}</span>
+        </div>
+        <ol class="al-turns">
+          @for (turn of log.turns; track turn.turn) {
+            @let open = isOpen(turn.turn);
+            <li
+              class="al-turn"
+              [class.al-problem]="turn.problem"
+              [attr.data-turn]="turn.turn"
+            >
+              <button
+                type="button"
+                class="al-turn-head"
+                [attr.aria-expanded]="open"
+                [attr.aria-label]="turn.name"
+                (click)="toggle(turn.turn)"
+              >
+                @if (turn.answering) {
+                  <weave-icon name="spinner" [size]="16" class="al-spin" />
+                } @else {
+                  <weave-icon
+                    [name]="open ? 'chevronDown' : 'chevron'"
+                    [size]="16"
+                  />
+                }
+                <span class="al-turn-name">Turn {{ turn.turn }}</span>
+                <span class="al-what">{{ turn.what }}</span>
+                @if (turn.meta) {
+                  <span class="al-meta">{{ turn.meta }}</span>
+                }
+              </button>
+              @if (open && !turn.answering) {
+                <div class="al-turn-body">
+                  @if (turn.error; as error) {
+                    <div class="al-call">
+                      <div class="al-call-head">
+                        <weave-icon
+                          name="failCircle"
+                          [size]="16"
+                          class="al-danger"
+                        />
+                        <b class="al-call-name">{{ error.sentence }}</b>
+                      </div>
+                      <dl class="al-kv">
+                        <dt>Code</dt>
+                        <dd>
+                          <code>{{ error.code }}</code>
+                        </dd>
+                      </dl>
+                    </div>
+                  }
+                  @for (call of turn.calls; track call.id) {
+                    <div class="al-call" [attr.data-call]="call.id">
+                      <div class="al-call-head">
+                        @if (call.icon) {
+                          <weave-icon
+                            [name]="call.icon"
+                            [size]="16"
+                            class="al-kind"
+                          />
+                        }
+                        <b class="al-call-name" [attr.title]="call.name">{{
+                          call.name
+                        }}</b>
+                        @if (call.reference) {
+                          <span class="al-ref" [attr.title]="call.reference">{{
+                            call.reference
+                          }}</span>
+                        }
+                        <span class="al-status" [attr.data-tone]="call.tone">
+                          <weave-icon
+                            [name]="call.statusIcon"
+                            [size]="16"
+                            [class.al-spin]="call.statusIcon === 'spinner'"
+                          />{{ call.word }}
+                          @if (call.duration) {
+                            <span class="al-took">· {{ call.duration }}</span>
+                          }
+                        </span>
+                      </div>
+                      <dl class="al-kv">
+                        @if (call.arguments; as value) {
+                          <dt>Arguments</dt>
+                          <dd>
+                            <ng-container
+                              *ngTemplateOutlet="
+                                valueTemplate;
+                                context: { value, id: call.id + '/a' }
+                              "
+                            />
+                          </dd>
+                        }
+                        @if (call.result; as value) {
+                          <dt>Result</dt>
+                          <dd>
+                            <ng-container
+                              *ngTemplateOutlet="
+                                valueTemplate;
+                                context: { value, id: call.id + '/r' }
+                              "
+                            />
+                          </dd>
+                        }
+                        @for (note of call.notes; track $index) {
+                          <dt>{{ note.label }}</dt>
+                          <dd class="al-note">{{ note.text }}</dd>
+                        }
+                        @if (call.childRun; as run) {
+                          <dt>Run</dt>
+                          <dd>
+                            <button
+                              type="button"
+                              class="text-link"
+                              (click)="openRun.emit(run)"
+                            >
+                              Open run {{ short(run) }}
+                            </button>
+                          </dd>
+                        }
+                        @if (call.review) {
+                          <dt>Review</dt>
+                          <dd>
+                            <button
+                              type="button"
+                              class="text-link"
+                              (click)="openTasks.emit()"
+                            >
+                              Open in My tasks
+                            </button>
+                          </dd>
+                        }
+                      </dl>
+                    </div>
+                  }
+                  @if (turn.dropped) {
+                    <p class="al-dropped">
+                      The model asked for {{ turn.dropped }} more
+                      {{ turn.dropped === 1 ? "call" : "calls" }}; a turn runs
+                      at most 16.
+                    </p>
+                  }
+                  @if (turn.final; as final) {
+                    <div class="al-final">
+                      @if (final.kind === "shown") {
+                        <p class="al-final-text">
+                          {{
+                            whole(turn.turn + "/f") ? final.full : final.text
+                          }}
+                        </p>
+                        @if (final.size && !whole(turn.turn + "/f")) {
+                          <button
+                            type="button"
+                            class="text-link"
+                            (click)="showAll(turn.turn + '/f')"
+                          >
+                            Show all {{ final.size }}
+                          </button>
+                        }
+                      } @else {
+                        <span class="al-left-out"
+                          ><weave-icon name="lock" [size]="16" />{{
+                            final.words
+                          }}</span
+                        >
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            </li>
+          }
+        </ol>
+      }
+    </section>
+    <ng-template #valueTemplate let-value="value" let-id="id">
+      @if (value.kind === "shown") {
+        <button
+          type="button"
+          class="al-value"
+          [attr.aria-expanded]="opened(id)"
+          [attr.title]="value.line"
+          (click)="toggleValue(id)"
+        >
+          <code>{{ value.line }}</code>
+        </button>
+        @if (opened(id)) {
+          <pre class="al-value-open">{{
+            whole(id) ? value.full : value.text
+          }}</pre>
+          @if (value.size && !whole(id)) {
+            <button type="button" class="text-link" (click)="showAll(id)">
+              Show all {{ value.size }}
+            </button>
+          }
+        }
+      } @else {
+        <span class="al-left-out"
+          ><weave-icon name="lock" [size]="16" />{{ value.words }}</span
+        >
+      }
+    </ng-template>`,
+  styles: `
+    :host {
+      display: block;
+      container-type: inline-size;
+    }
+    .agent-log {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+      min-width: 0;
+    }
+    .al-head {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-height: 44px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+      font: var(--type-caption);
+      color: var(--muted);
+    }
+    .al-pill {
+      flex: none;
+    }
+    .al-totals {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .al-head button {
+      flex: none;
+    }
+    .al-items {
+      display: flex;
+      align-items: center;
+      gap: var(--space-1);
+      padding: 2px var(--space-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font: var(--type-label);
+    }
+    .al-item-count {
+      min-width: 0;
+      flex: 1;
+      text-align: center;
+    }
+    .al-empty {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: var(--space-3) var(--space-4);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius-md);
+      font: var(--type-small);
+      color: var(--muted);
+    }
+    .al-empty[role="status"] {
+      flex-direction: row;
+      align-items: center;
+      gap: var(--space-2);
+      color: var(--text);
+    }
+    .al-empty b {
+      font: var(--type-label);
+      color: var(--text);
+    }
+    .al-failed {
+      display: flex;
+      gap: var(--space-2);
+      padding: var(--space-3) var(--space-4);
+      border: 1px solid var(--danger-bd);
+      border-radius: var(--radius-md);
+      background: var(--danger-bg);
+      font: var(--type-small);
+    }
+    .al-failed > weave-icon {
+      flex: none;
+      color: var(--danger-ink);
+      margin-top: 2px;
+    }
+    .al-failed > div {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 4px;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .al-failed button {
+      margin-top: var(--space-2);
+    }
+    .al-memory {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-height: 36px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      font: var(--type-small);
+      color: var(--muted);
+    }
+    .al-memory > weave-icon {
+      flex: none;
+    }
+    .al-memory b {
+      font: var(--type-label);
+      color: var(--text);
+      flex: none;
+    }
+    .al-turns {
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .al-turn {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .al-turn.al-problem {
+      border-color: var(--warning-bd);
+    }
+    .al-turn-head {
+      width: 100%;
+      justify-content: flex-start;
+      gap: var(--space-2);
+      min-height: 36px;
+      padding: 0 12px 0 8px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      font: var(--type-label);
+      text-align: left;
+    }
+    .al-turn-head > weave-icon {
+      flex: none;
+      color: var(--muted);
+    }
+    .al-turn-name {
+      flex: none;
+    }
+    .al-what {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: var(--type-small);
+      color: var(--muted);
+    }
+    .al-meta {
+      margin-left: auto;
+      flex: none;
+      font: var(--type-caption);
+      color: var(--muted);
+    }
+    .al-turn-body {
+      display: flex;
+      flex-direction: column;
+      border-top: 1px solid var(--line);
+    }
+    .al-call {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+      padding: 8px 12px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    .al-call:last-child {
+      border-bottom: 0;
+    }
+    .al-call-head {
+      display: flex;
+      align-items: center;
+      gap: var(--space-2);
+      min-width: 0;
+      font: var(--type-label);
+    }
+    .al-kind {
+      flex: none;
+      color: var(--muted);
+    }
+    .al-call-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .al-ref {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font: var(--type-caption);
+      color: var(--muted);
+    }
+    .al-status {
+      margin-left: auto;
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font: var(--type-caption);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .al-status[data-tone="success"] {
+      color: var(--success-ink);
+    }
+    .al-status[data-tone="warning"] {
+      color: var(--warning-ink);
+    }
+    .al-status[data-tone="danger"] {
+      color: var(--danger-ink);
+    }
+    .al-status[data-tone="info"] {
+      color: var(--info-ink);
+    }
+    .al-took {
+      color: var(--muted);
+    }
+    .al-danger {
+      flex: none;
+      color: var(--danger-ink);
+    }
+    .al-kv {
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr);
+      gap: 2px 8px;
+      margin: 0;
+      font: var(--type-caption);
+      color: var(--muted);
+    }
+    .al-kv dt {
+      line-height: 20px;
+    }
+    .al-kv dd {
+      margin: 0;
+      min-width: 0;
+      line-height: 20px;
+    }
+    .al-kv code {
+      font: var(--type-mono);
+      color: var(--text);
+    }
+    .al-note {
+      font: var(--type-small);
+      color: var(--text);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .al-value {
+      display: block;
+      width: 100%;
+      min-height: 20px;
+      padding: 0;
+      border: 0;
+      border-radius: var(--radius-xs);
+      background: transparent;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .al-value:hover {
+      background: var(--hover);
+    }
+    .al-value code {
+      white-space: nowrap;
+    }
+    .al-value-open {
+      margin: 4px 0 0;
+      padding: var(--space-2);
+      max-height: 320px;
+      overflow: auto;
+      border-radius: var(--radius-sm);
+      background: var(--sunken);
+      font: var(--type-mono);
+      color: var(--text);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .al-left-out {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font: var(--type-small);
+      color: var(--muted);
+    }
+    .al-left-out weave-icon {
+      flex: none;
+    }
+    .al-dropped {
+      margin: 0;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--line);
+      font: var(--type-small);
+      color: var(--muted);
+    }
+    .al-final {
+      padding: 10px 12px;
+      font: var(--type-body);
+    }
+    .al-final-text {
+      margin: 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .al-spin {
+      animation: spin 1s linear infinite;
+    }
+    @container (max-width: 340px) {
+      .al-turn-head {
+        flex-wrap: wrap;
+        row-gap: 2px;
+        padding: 8px 10px;
+      }
+      .al-meta {
+        flex-basis: 100%;
+        margin-left: 24px;
+      }
+      .al-kv {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .al-call-head {
+        flex-wrap: wrap;
+      }
+      .al-status {
+        flex-basis: 100%;
+        margin-left: 24px;
+      }
+    }
+    @media (max-width: 767px), (pointer: coarse) {
+      .al-turn-head {
+        min-height: 44px;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .al-spin {
+        animation: none;
+      }
+    }
+  `,
+})
+export class AgentLogPanel {
+  readonly feed = input.required<AgentLogFeed>();
+  /** A workflow tool's run: open it in Operate. */
+  readonly openRun = output<string>();
+  /** A call waits for a review: open My tasks. */
+  readonly openTasks = output<void>();
+  /** The platform refused: the run's data must go. */
+  readonly refused = output<void>();
+
+  private readonly read = signal<Read>({ kind: "loading" });
+  readonly picked = signal(0);
+  readonly loadingMore = signal(false);
+  /** Seconds left before Try again or Show more may read again. */
+  readonly waiting = signal(0);
+  private readonly toggled = signal<ReadonlyMap<number, boolean>>(new Map());
+  private readonly openedValues = signal<ReadonlySet<string>>(new Set());
+  private readonly wholeValues = signal<ReadonlySet<string>>(new Set());
+  /** Every read made since the feed last changed; an older answer is dropped. */
+  private generation = 0;
+  private failures = 0;
+  private polls = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private ticker: ReturnType<typeof setInterval> | null = null;
+
+  /** What identifies one log: another run, key, account or environment starts over. */
+  private readonly identity = computed(() => {
+    const feed = this.feed();
+    return feed.kind === "platform"
+      ? `${feed.runId}|${feed.key}|${feed.scope}`
+      : null;
+  });
+  readonly view = computed<LogView | null>(() => {
+    const feed = this.feed();
+    if (feed.kind === "simulated")
+      return simulatedLog({
+        key: feed.key,
+        entry: feed.entry,
+        pins: feed.pins,
+        tools: simulatedTools(feed.step, feed.ctx),
+        memory: memoryScope(feed.step),
+      });
+    const read = this.read();
+    if (read.kind !== "ready") return null;
+    const log = read.items[this.picked()];
+    return log
+      ? platformLog(log, { source: feed.source, memoryName: feed.memoryName })
+      : null;
+  });
+  readonly status = computed(() => {
+    const feed = this.feed();
+    const read = this.read();
+    if (feed.kind === "platform" && read.kind !== "ready") return read.kind;
+    const log = this.view();
+    return log && log.turns.length ? "log" : "empty";
+  });
+  readonly failure = computed(() => {
+    const read = this.read();
+    return read.kind === "failed" ? read.message : "";
+  });
+  readonly environment = computed(() => {
+    const feed = this.feed();
+    return feed.kind === "platform" ? feed.environment : "";
+  });
+  readonly several = computed(() => {
+    const read = this.read();
+    if (read.kind !== "ready") return null;
+    return read.items.length > 1 || read.cursor
+      ? { count: read.items.length, more: !!read.cursor }
+      : null;
+  });
+  readonly pillTone = computed(() =>
+    this.feed().kind === "simulated" ? null : "info",
+  );
+  readonly allOpen = computed(() => {
+    const log = this.view();
+    return !!log && log.turns.every((turn) => this.isOpen(turn.turn));
+  });
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.stop());
+    effect(() => {
+      const identity = this.identity();
+      untracked(() => this.restart(identity));
+    });
+  }
+
+  isOpen(turn: number): boolean {
+    const chosen = this.toggled().get(turn);
+    return chosen ?? !!this.view()?.opened.includes(turn);
+  }
+  toggle(turn: number): void {
+    const next = new Map(this.toggled());
+    next.set(turn, !this.isOpen(turn));
+    this.toggled.set(next);
+  }
+  /** Opens or closes every turn; focus and scroll stay where they are. */
+  toggleAll(): void {
+    const log = this.view();
+    if (!log) return;
+    const open = !this.allOpen();
+    this.toggled.set(new Map(log.turns.map((turn) => [turn.turn, open])));
+  }
+  opened(id: string): boolean {
+    return this.openedValues().has(id);
+  }
+  whole(id: string): boolean {
+    return this.wholeValues().has(id);
+  }
+  toggleValue(id: string): void {
+    const next = new Set(this.openedValues());
+    if (!next.delete(id)) next.add(id);
+    this.openedValues.set(next);
+  }
+  showAll(id: string): void {
+    this.wholeValues.set(new Set(this.wholeValues()).add(id));
+  }
+  pick(index: number): void {
+    this.picked.set(index);
+    this.toggled.set(new Map());
+    this.openedValues.set(new Set());
+    this.wholeValues.set(new Set());
+  }
+  short(id: string): string {
+    return id.slice(0, 8);
+  }
+  retry(): void {
+    if (this.waiting() > 0) return;
+    void this.load();
+  }
+  more(): void {
+    const read = this.read();
+    if (read.kind !== "ready" || !read.cursor || this.waiting() > 0) return;
+    void this.load(read.cursor);
+  }
+
+  private restart(identity: string | null): void {
+    this.stop();
+    this.generation += 1;
+    this.failures = 0;
+    this.polls = 0;
+    this.waiting.set(0);
+    this.loadingMore.set(false);
+    this.read.set({ kind: "loading" });
+    this.pick(0);
+    if (identity !== null) void this.load();
+  }
+  private stop(): void {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.ticker) clearInterval(this.ticker);
+    this.timer = null;
+    this.ticker = null;
+  }
+
+  /** Reads the first page (or the page after `cursor`) for the feed as it is now. */
+  private async load(cursor?: string): Promise<void> {
+    const feed = this.feed();
+    if (feed.kind !== "platform") return;
+    const generation = this.generation;
+    const before = this.read();
+    if (cursor) this.loadingMore.set(true);
+    else if (before.kind !== "ready") this.read.set({ kind: "loading" });
+    try {
+      const page = await readAgentLog(feed.api, feed.runId, feed.key, cursor);
+      if (generation !== this.generation) return;
+      this.failures = 0;
+      const current = this.read();
+      const items =
+        cursor && current.kind === "ready"
+          ? [...current.items, ...page.items]
+          : merge(current.kind === "ready" ? current.items : [], page.items);
+      const keepCursor =
+        !cursor &&
+        current.kind === "ready" &&
+        current.items.length > page.items.length;
+      this.read.set({
+        kind: "ready",
+        items,
+        cursor: keepCursor ? current.cursor : page.next_cursor,
+      });
+      this.loadingMore.set(false);
+      this.readAgainWhileLive();
+    } catch (error) {
+      if (generation !== this.generation) return;
+      this.loadingMore.set(false);
+      const failure = logFailure(error);
+      if (failure.kind === "refused") {
+        this.stop();
+        this.read.set({ kind: "refused" });
+        this.refused.emit();
+        return;
+      }
+      this.failures += 1;
+      // A log already shown stays; a live one is read again after the wait.
+      if (before.kind !== "ready")
+        this.read.set({ kind: "failed", message: failure.message });
+      this.wait(retryWait(this.failures), before.kind === "ready" && !cursor);
+    }
+  }
+
+  /** While the picked agent runs or waits, read its page again: 5 s, doubling to 60 s. */
+  private readAgainWhileLive(): void {
+    if (!this.view()?.live) {
+      this.polls = 0;
+      return;
+    }
+    this.polls += 1;
+    const generation = this.generation;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        if (generation === this.generation) void this.load();
+      },
+      retryWait(this.polls) * 1000,
+    );
+  }
+
+  /** Counts `seconds` down for the button; reads again at the end when `again`. */
+  private wait(seconds: number, again: boolean): void {
+    if (this.ticker) clearInterval(this.ticker);
+    const generation = this.generation;
+    const until = Date.now() + seconds * 1000;
+    this.waiting.set(seconds);
+    this.ticker = setInterval(() => {
+      if (generation !== this.generation) return;
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      this.waiting.set(left);
+      if (left > 0) return;
+      if (this.ticker) clearInterval(this.ticker);
+      this.ticker = null;
+      if (again) void this.load();
+    }, 1000);
+  }
+}
+
+/** The agent's tools as a simulation reads them: kind, and whether a person reviews each call. */
+function simulatedTools(
+  step: Step,
+  ctx: Pick<KindContext, "actionContract" | "workflowContract" | "toolRead">,
+): SimulatedTool[] {
+  const read = toolReader(ctx);
+  const tools = Array.isArray(step["tools"]) ? step["tools"] : [];
+  return tools.filter(isRecord).map((tool) => ({
+    name: typeof tool["name"] === "string" ? tool["name"] : "",
+    kind: toolTarget(tool) ?? "",
+    reviewed: reviewedOn(tool, reviewBasis(tool, read(tool))),
+  }));
+}
+function memoryScope(step: Step): "step" | "run" | "conversation" {
+  const memory = step["memory"];
+  const scope = isRecord(memory) ? memory["scope"] : null;
+  return scope === "run" || scope === "conversation" ? scope : "step";
+}
+
+/** The fresh page's activations in place of the ones read before; the others stay. */
+function merge(before: AgentLog[], fresh: AgentLog[]): AgentLog[] {
+  if (!before.length) return fresh;
+  const byKey = new Map(fresh.map((item) => [item.instance_key, item]));
+  const merged = before.map((item) => byKey.get(item.instance_key) ?? item);
+  const known = new Set(before.map((item) => item.instance_key));
+  return [...merged, ...fresh.filter((item) => !known.has(item.instance_key))];
+}

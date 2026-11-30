@@ -1380,3 +1380,14 @@ dialog.simulate-failure::backdrop {
     padding-inline: var(--space-4);
   }
 }
+/* An AI agent's Output offers four views: icons with a tooltip, the chosen
+   one with its word; a narrow pane keeps the icons, the only thing they show. */
+@container (max-width: 349px) {
+  .pane-views.compact weave-icon {
+    display: inline-flex;
+  }
+}
+/* The agent log replaces Output's data rows and its line about them. */
+.pane-hidden {
+  display: none !important;
+}

@@ -73,7 +73,7 @@ import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
 import { errorResultSource } from "../../step-blocks";
 import { untakenPath } from "../../state/execute-gate";
-import type { ErrorEntry } from "../../state/test-data";
+import type { AiTurnsEntry, ErrorEntry } from "../../state/test-data";
 import { OutputEditor } from "./output-editor";
 import {
   countLabel,
@@ -132,6 +132,8 @@ async function childSummary(
   }
   return null;
 }
+/** An agent without saved turns: its log says it has none. */
+const NO_TURNS: AiTurnsEntry = { turns: [] };
 /** "notify-customer 1.0.0 · failed at send: SMTP_REJECTED · took 2 s". */
 function childLine(run: RunSummary): string {
   const failed = run.failed_step;
@@ -154,6 +156,8 @@ function childLine(run: RunSummary): string {
 import { instanceStep } from "../../state/instance-keys";
 import { isRecordedRun } from "../../canvas/run-state";
 import { RunStepLogs } from "./run-step-logs";
+import { AgentLogPanel } from "../../agents/agent-log";
+import type { AgentLogFeed } from "../../agents/agent-log";
 import { connectionsPort } from "../../connections/connections-port";
 import type { RunningStepTest } from "../../state/step-test-service";
 import type { RealResult } from "../../state/last-results";
@@ -184,6 +188,7 @@ import { describeError } from "../../../errors";
     ScriptEditor,
     RunStepLogs,
     IterationPicker,
+    AgentLogPanel,
   ],
   template: `@let none = noOutput();
     @let pin = pinned();
@@ -197,21 +202,29 @@ import { describeError } from "../../../errors";
     @let shown = filter(rows);
     <header class="sd-pane-head">
       <h3 class="sd-pane-title">Output</h3>
+      @let agent = isAgent();
+      @let chosen = shownView();
       <div
         class="pane-views"
+        [class.compact]="agent"
         role="radiogroup"
         aria-label="Output view"
         (keydown)="radioKey($event)"
       >
-        @for (choice of views; track choice.id) {
+        @for (choice of agent ? agentViews : views; track choice.id) {
+          <!-- An agent's four views are icons with a tooltip; the chosen one says its word. -->
           <button
             type="button"
             role="radio"
-            [attr.aria-checked]="view() === choice.id"
-            [attr.tabindex]="view() === choice.id ? 0 : -1"
-            (click)="setView(choice.id)"
+            [attr.aria-checked]="chosen === choice.id"
+            [attr.tabindex]="chosen === choice.id ? 0 : -1"
+            [attr.aria-label]="agent ? choice.label : null"
+            [attr.title]="agent && chosen !== choice.id ? choice.label : null"
+            (click)="choose(choice.id)"
           >
-            <weave-icon [name]="choice.icon" [size]="16" />{{ choice.label }}
+            <weave-icon [name]="choice.icon" [size]="16" />{{
+              !agent || chosen === choice.id ? choice.label : ""
+            }}
           </button>
         }
       </div>
@@ -241,9 +254,10 @@ import { describeError } from "../../../errors";
     @let recorded = runView();
     @let real = recorded ? null : realOf();
     @let stop = recorded ? null : stoppedHere();
+    @let agentLog = logFeed();
     <!-- What the data is (pills and the count) wraps; Pin, Edit and More
          output actions stay together at the end of the first row. -->
-    <div class="pane-sub pane-output-sub">
+    <div class="pane-sub pane-output-sub" [class.pane-hidden]="!!agentLog">
       <div class="pane-sub-info">
         @if (stop) {
           <span class="pill" data-tone="warning"
@@ -432,7 +446,21 @@ import { describeError } from "../../../errors";
       [attr.aria-label]="draftEvent() ? eventLabel : null"
       [attr.tabindex]="draftEvent() ? 0 : null"
     >
-      <div class="pane-content" [class.is-editing]="editing()">
+      @if (agentLog) {
+        @defer (on immediate) {
+          <weave-agent-log
+            [feed]="agentLog"
+            (openRun)="openRun($event)"
+            (openTasks)="openTasks()"
+            (refused)="session().controller.run()?.refused()"
+          />
+        }
+      }
+      <div
+        class="pane-content"
+        [class.is-editing]="editing()"
+        [class.pane-hidden]="!!agentLog"
+      >
         @if (editing()) {
           @defer (on immediate) {
             <weave-output-editor
@@ -947,6 +975,17 @@ export class OutputPane {
     { id: "table", label: "Table", icon: "tableView" },
     { id: "json", label: "JSON", icon: "jsonView" },
   ];
+  /** An AI agent's views: the three, then its agent log. */
+  readonly agentViews: {
+    id: DataView | "agentLog";
+    label: string;
+    icon: string;
+  }[] = [
+    ...this.views,
+    { id: "agentLog", label: "Agent log", icon: "runHistory" },
+  ];
+  /** The agent log is the chosen view (an AI agent's Output only). */
+  readonly logChosen = signal(false);
   readonly radioKey = radioKey;
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
@@ -1991,6 +2030,89 @@ export class OutputPane {
   setView(view: DataView) {
     this.chosenView.set(view);
     writeView("output", view);
+  }
+  choose(view: DataView | "agentLog") {
+    this.logChosen.set(view === "agentLog");
+    if (view !== "agentLog") this.setView(view);
+  }
+  /** The step is an AI agent: its Output offers the agent log. */
+  isAgent(): boolean {
+    const { controller, target } = this.session();
+    return (
+      !target.startsWith("$") &&
+      (controller.step(target)?.kind as string | undefined) === "agent"
+    );
+  }
+  shownView(): DataView | "agentLog" {
+    return this.logChosen() && this.isAgent() ? "agentLog" : this.view();
+  }
+  openTasks() {
+    void this.router.navigateByUrl("/tasks");
+  }
+  private lastFeed: { signature: unknown[]; feed: AgentLogFeed } | null = null;
+  /**
+   * What the agent log shows while it is the chosen view: in run mode the
+   * run's activation, after Execute in an environment its test run, else the
+   * saved turns of the picked activation or the step. The same feed object
+   * comes back while nothing it is made of changed.
+   */
+  logFeed(): AgentLogFeed | null {
+    if (this.shownView() !== "agentLog") return null;
+    const { controller, target, host } = this.session();
+    const step = controller.step(target);
+    if (!step) return null;
+    const memory = step["memory"] as Record<string, unknown> | undefined;
+    const memoryName =
+      memory?.["scope"] === "run" && typeof memory["name"] === "string"
+        ? memory["name"]
+        : null;
+    const scope = `${host.stepDataScope ?? ""}|${host.profile?.environmentId ?? ""}`;
+    const run = controller.run();
+    const real = run ? null : this.realOf();
+    let feed: AgentLogFeed;
+    let signature: unknown[];
+    if (run || real) {
+      const runId = run ? run.runId : real!.runId;
+      const key = run ? controller.runKey(target) : target;
+      const environment = real?.environmentName ?? host.environmentName ?? "";
+      signature = [runId, key, scope, environment, memoryName, !!run];
+      feed = {
+        kind: "platform",
+        api: host.api,
+        runId,
+        key,
+        scope,
+        source: run ? { kind: "run", runId } : { kind: "test", environment },
+        environment,
+        memoryName,
+      };
+    } else {
+      const data = controller.testData;
+      data.version();
+      const key = controller.pinKey(target);
+      const turns = data.data().aiTurns ?? {};
+      const entry = turns[key] ?? turns[target] ?? NO_TURNS;
+      const pins = data.data().pins ?? {};
+      signature = [key, entry, pins, step];
+      feed = {
+        kind: "simulated",
+        key,
+        entry,
+        pins,
+        step,
+        ctx: controller.kindContext(),
+      };
+    }
+    const last = this.lastFeed;
+    if (
+      last &&
+      last.feed.kind === feed.kind &&
+      last.signature.length === signature.length &&
+      last.signature.every((part, index) => part === signature[index])
+    )
+      return last.feed;
+    this.lastFeed = { signature, feed };
+    return feed;
   }
   toggleSearch() {
     if (this.searching()) return this.closeSearch();
