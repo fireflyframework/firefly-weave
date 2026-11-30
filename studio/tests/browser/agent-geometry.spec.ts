@@ -528,4 +528,25 @@ test.describe("the agent log's geometry", () => {
       // A 360 px phone's log is 328 wide: it keeps labels beside values.
       if (size.width === 360) expect(beside).toBe(true);
     });
+
+  test("at 1440 px Output opens at 440 px for Agent log, with its header on one row, and goes back for Schema", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    const output = page.locator('[data-region="output"]');
+    expect(
+      Math.round((await output.boundingBox())!.width),
+    ).toBeGreaterThanOrEqual(440);
+    const top = async (selector: string) =>
+      Math.round((await log.locator(selector).boundingBox())!.y);
+    const pill = await top(".al-pill");
+    expect(await top(".al-totals")).toBeLessThanOrEqual(pill + 4);
+    expect(await top(".al-head button")).toBeLessThanOrEqual(pill + 4);
+    await pane.getByRole("radio", { name: "Schema" }).click();
+    await expect
+      .poll(async () => Math.round((await output.boundingBox())!.width))
+      .toBeLessThan(440);
+  });
 });

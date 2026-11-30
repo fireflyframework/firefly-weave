@@ -667,6 +667,8 @@ export class StepDetailsController {
   }
   /** Each step's chosen iteration in run mode (its instance key). */
   readonly iteration = signal<Readonly<Record<string, string>>>({});
+  /** Output shows an AI agent's log, its fourth view: step details opens Output wider for it. */
+  readonly agentLogView = signal(false);
   /**
    * The instance key run mode shows for a step: inside loops, the item the
    * Runs tab's chips show; else the chosen iteration, else the first

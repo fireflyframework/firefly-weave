@@ -187,6 +187,9 @@ import {
   type StepDetailsTab,
 } from "./step-details-service";
 
+/** The narrowest Output pane an AI agent's log opens in, beside Parameters. */
+const AGENT_LOG_WIDTH = 440;
+
 interface MapMenu {
   drag: DragRef;
   label: string;
@@ -1121,10 +1124,25 @@ export class StepDetails {
   /** The widths drawn: a folded pane is its rail. */
   private effective(): PaneWidths {
     const w = this.widths();
+    // An AI agent's log opens Output at 440 when it was narrower; the
+    // person's width comes back with another view.
+    const output =
+      this.agentLogShown() && w.output && w.output < AGENT_LOG_WIDTH
+        ? AGENT_LOG_WIDTH
+        : w.output;
     return {
       input: this.folded("input") ? RAIL : w.input,
-      output: this.folded("output") ? RAIL : w.output,
+      output: this.folded("output") ? RAIL : output,
     };
+  }
+  /** Output shows an AI agent's log beside Parameters. */
+  private agentLogShown(): boolean {
+    const controller = this.controller();
+    return (
+      this.layout() === "three" &&
+      controller.agentLogView() &&
+      (controller.step(this.target())?.kind as string | undefined) === "agent"
+    );
   }
   showPane(which: "input" | "parameters" | "output"): boolean {
     const layout = this.layout();

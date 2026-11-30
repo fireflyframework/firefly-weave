@@ -499,7 +499,7 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       grid-area: toggle;
       justify-self: end;
     }
-    @container (max-width: 420px) {
+    @container (max-width: 399px) {
       .al-head {
         grid-template-columns: auto minmax(0, 1fr);
         grid-template-areas:

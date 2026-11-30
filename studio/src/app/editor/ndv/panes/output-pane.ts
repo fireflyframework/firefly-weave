@@ -28,6 +28,7 @@ import {
   DestroyRef,
   ElementRef,
   afterEveryRender,
+  computed,
   inject,
   input,
   effect,
@@ -985,7 +986,7 @@ export class OutputPane {
     { id: "agentLog", label: "Agent log", icon: "runHistory" },
   ];
   /** The agent log is the chosen view (an AI agent's Output only). */
-  readonly logChosen = signal(false);
+  readonly logChosen = computed(() => this.session().controller.agentLogView());
   readonly radioKey = radioKey;
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
@@ -2032,7 +2033,7 @@ export class OutputPane {
     writeView("output", view);
   }
   choose(view: DataView | "agentLog") {
-    this.logChosen.set(view === "agentLog");
+    this.session().controller.agentLogView.set(view === "agentLog");
     if (view !== "agentLog") this.setView(view);
   }
   /** The step is an AI agent: its Output offers the agent log. */
