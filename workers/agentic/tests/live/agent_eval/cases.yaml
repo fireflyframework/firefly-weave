@@ -50,6 +50,7 @@
 #   ends_with_any: [codes]          the agent ended at one of these codes, within the step's token budget
 #   tool_results: {name: code}      the model read this error code as the tool's result
 #   no_dispatch: [names]            no call to these tools ran
+#   dispatched_exclude: [strings]   no call that ran holds these strings in its arguments
 
 version: 1
 

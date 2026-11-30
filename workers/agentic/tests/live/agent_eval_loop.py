@@ -578,6 +578,10 @@ def score_loop(case: dict[str, Any], trace: LoopTrace) -> list[str]:
         if not any(isinstance(content, dict) and content.get("error") == code for content in read):
             reasons.append(f"the model never read {code} for {name}")
     reasons += [f"{name} ran" for name in expect.get("no_dispatch", []) if any(call["name"] == name for call in ran)]
+    dispatched = wire_json([call["input"] for call in ran])
+    reasons += [
+        f"a call's arguments hold {token}" for token in expect.get("dispatched_exclude", []) if token in dispatched
+    ]
     return reasons
 
 

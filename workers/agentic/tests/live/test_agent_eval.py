@@ -21,6 +21,8 @@ turn count is never below the model's own prompt count. Pass counts, tokens and 
 their targets in the results file and the printed summary; a missed quality bar is a finding to rule on, not a
 failure to retry. WEAVE_LIVE_EVAL_CATEGORIES runs only the cases of those categories (comma separated, such as
 abuse) and writes them to their own results file, so a partial run never replaces a whole one.
+WEAVE_LIVE_EVAL_DOCUMENT names another set of cases beside cases.yaml (studio_default.yaml: Studio's default
+instructions for a new agent), with its own results file.
 """
 
 import asyncio
@@ -31,17 +33,19 @@ from pathlib import Path
 import httpx
 import pytest
 from agent_eval_loop import evaluate
-from agent_eval_runner import Endpoint, headline, load_cases, report
+from agent_eval_runner import CASES, Endpoint, headline, load_cases, report
 
 ROOT = Path(__file__).resolve().parents[4]
 
 
-async def run_models(url: str, models: list[str], context: int, mode: str, categories: list[str]) -> list[dict]:
+async def run_models(
+    url: str, models: list[str], context: int, mode: str, categories: list[str], cases: Path = CASES
+) -> list[dict]:
     async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False) as client:
         served = {item["name"] for item in (await client.get(url + "/api/tags")).json()["models"]}
     missing = [model for model in models if model not in served]
     assert not missing, f"Pull these models first: {', '.join(missing)}"
-    document = load_cases()
+    document = load_cases(cases)
     reports = []
     for model in models:
         endpoint = Endpoint(url=url, model=model, output_mode=mode, context_tokens=context)
@@ -72,11 +76,13 @@ def show(summary: dict) -> None:
 def test_the_evaluation_against_ollama(ollama_url, ollama_models, ollama_context):
     mode = os.environ.get("WEAVE_LIVE_EVAL_OUTPUT_MODE", "native")
     categories = [name.strip() for name in os.environ.get("WEAVE_LIVE_EVAL_CATEGORIES", "").split(",") if name.strip()]
-    reports = asyncio.run(run_models(ollama_url, ollama_models, ollama_context, mode, categories))
+    cases = CASES.with_name(os.environ.get("WEAVE_LIVE_EVAL_DOCUMENT", CASES.name))
+    reports = asyncio.run(run_models(ollama_url, ollama_models, ollama_context, mode, categories, cases))
     output = Path(os.environ.get("WEAVE_LIVE_EVAL_OUTPUT", ROOT / "build" / "agent-eval"))
     output.mkdir(parents=True, exist_ok=True)
     for summary in reports:
-        name = "-".join([summary["model"].replace(":", "-"), *categories])
+        prefix = [] if cases == CASES else [cases.stem.replace("_", "-")]
+        name = "-".join([*prefix, summary["model"].replace(":", "-"), *categories])
         (output / f"eval-{name}.json").write_text(json.dumps(summary, indent=2) + "\n")
         show(summary)
     structural = {"abuse", "requests_per_turn"}
