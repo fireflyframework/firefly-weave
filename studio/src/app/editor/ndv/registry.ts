@@ -306,8 +306,8 @@ export interface StepKindDescriptor {
   role: NodeRole;
   category: PanelCategory;
   idPrefix: string;
-  /** A new step with its defaults. */
-  create(id: string): Step;
+  /** A new step with its defaults; `workflow` is the draft it goes into, for defaults that read it. */
+  create(id: string, workflow?: Workflow): Step;
   /** Every expression field, for scope, references and stale marking. */
   fields(step: Step): FieldSpec[];
   containers?(step: Step): ContainerSpec[];
@@ -537,6 +537,8 @@ export interface StepTables {
 export interface SubNodeChip {
   text: string;
   state: "ok" | "missing" | "error";
+  /** The first problem's sentence, which the chip's tooltip says. */
+  problem?: string;
 }
 export interface SubNodeEntry {
   id: string;

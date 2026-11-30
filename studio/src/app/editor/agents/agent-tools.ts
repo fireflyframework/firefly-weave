@@ -496,6 +496,57 @@ export function setFixed(
   return [writeTool(index, tool)];
 }
 
+/**
+ * The first problem of an agent's tool, as its row says it, or null: its
+ * name, who reviews a call that waits for a person, who answers a person
+ * tool, and the connection its action needs. `actionDocument` reads a
+ * published action; an action Studio hasn't read is judged as the platform
+ * judges an unknown effect (reviewed), and its connection isn't judged.
+ */
+export function toolProblem(
+  step: Step,
+  index: number,
+  actionDocument: (uses: string) => Json | null,
+): string | null {
+  const tools = toolsOf(step);
+  const tool = tools[index];
+  if (!tool) return null;
+  const name = tool["name"];
+  if (name === RESERVED_TOOL_NAME)
+    return "final_result is the agent's own answer. Choose another name.";
+  if (typeof name !== "string" || !TOOL_NAME.test(name))
+    return "Use up to 64 letters, numbers, _ and -, starting with a letter.";
+  // The first tool keeps the name; a later one is the duplicate.
+  if (tools.slice(0, index).some((other) => other["name"] === name))
+    return "Another tool of this agent has this name.";
+  const target = toolTarget(tool);
+  const document =
+    target === "action" && typeof tool["action"] === "string"
+      ? actionDocument(tool["action"])
+      : null;
+  const effect = specOf(document)?.["sideEffect"];
+  if (
+    needsReview(
+      tool,
+      typeof effect === "string" ? (effect as SideEffect) : null,
+    ) &&
+    !isRecord(tool["review"]) &&
+    !isRecord(step["review"])
+  )
+    return "Choose who reviews this tool's calls.";
+  const human = tool["human"];
+  if (target === "human" && isRecord(human) && !human["assignment"])
+    return "Choose who answers.";
+  const requirement = specOf(document)?.["connection"];
+  if (
+    isRecord(requirement) &&
+    requirement["required"] !== false &&
+    !tool["connection"]
+  )
+    return "Choose the connection this tool uses.";
+  return null;
+}
+
 /** "Ask a person to review each call" on a tool that runs without one by default. */
 export function setApproval(
   step: Step,

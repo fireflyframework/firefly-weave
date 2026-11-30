@@ -72,6 +72,22 @@ describe("what a step that ran says", () => {
     expect(summaryLine(step("transaction"), null)).toBeNull();
     expect(summaryLine(step("transaction"), { a: 1 })).toBe("1 field");
   });
+  it("counts an agent's turns, tool calls and tokens, not its output's fields", () => {
+    const agent = { id: "assistant", kind: "agent" } as unknown as Step;
+    const output = {
+      result: { answer: "Shipped." },
+      usage: { requests: 2, inputTokens: 781, outputTokens: 73, toolCalls: 1 },
+      text: "",
+      turns: 2,
+      stopReason: "final",
+      provider: "openai-chat",
+      model: "qwen3:4b",
+    };
+    expect(summaryLine(agent, output)).toBe(
+      "2 turns · 1 tool call · 854 tokens",
+    );
+    expect(summaryLine(agent, undefined)).toBeNull();
+  });
   it("names a taken case by its condition", () => {
     const amount = {
       ...route,
