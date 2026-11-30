@@ -326,6 +326,97 @@ async def test_an_update_that_changes_a_step_key_is_refused(operations_case):
     ]
 
 
+async def test_a_write_without_a_control_context_releases_the_allocations_of_its_rows(operations_case):
+    """Rows that hold allocations change in a later transaction with no control context of its own, as retention
+    does with a cancelled run's steps: their allocations are released."""
+    case = operations_case
+    params = await ids(case)
+    writes = [
+        ("control of the second run", "SELECT weave_control_begin('run',:second)", {}),
+        ("step facts spend the reserve", FACTS, {"run_key": "second", "node": "spend", "count": 20}),
+        ("a step instance spends from it", INSTANCE, {"run_key": "second", "node": "big", "output": payload(3000)}),
+        ("the control context ends", "DELETE FROM operation_control_context WHERE transaction_id=txid_current()", {}),
+        (
+            "allocated step facts updated",
+            "UPDATE step_facts SET status='failed' WHERE run_id=:second AND node_id='spend' AND instance_key<'spend[3'",
+            {},
+        ),
+        ("the allocated step instance shrinks", "UPDATE step_instances SET output='{}' WHERE run_id=:second", {}),
+        (
+            "allocated step facts deleted",
+            "DELETE FROM step_facts WHERE run_id=:second AND node_id='spend' AND instance_key<'spend[5'",
+            {},
+        ),
+        ("the allocated step instance deleted", "DELETE FROM step_instances WHERE run_id=:second", {}),
+    ]
+    per_row, _ = await replay(case, params, writes, per_row=True, setup=(FENCE,), inventory=False)
+    statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,), inventory=False)
+
+    assert [outcome for _, outcome, _ in statement] == ["ok"] * len(writes)
+    allocated = [{relation for kind, relation, *_ in accounts if kind == "allocation"} for _, _, accounts in statement]
+    assert allocated[3] == {"step_facts", "step_instances"}
+    assert allocated[-1] == {"step_facts"}
+    assert_same(per_row, statement)
+
+
+async def test_shrinks_and_deletes_pass_while_the_project_stays_over_its_limit(operations_case):
+    """A project over its usage limit, as after the limit is lowered, may still shrink and delete, but not grow."""
+    case = operations_case
+    params = await ids(case)
+    writes = [
+        ("a step instance", INSTANCE, {"node": "a", "output": payload(5000)}),
+        ("50 step facts", FACTS, {"node": "loop", "count": 50}),
+        (
+            "a limit far below the usage",
+            "UPDATE operation_policy SET limits=limits||jsonb_build_object('ordinary_bytes',1) WHERE singleton",
+            {},
+        ),
+        ("the step instance shrinks", INSTANCE, {"node": "a", "output": payload(10)}),
+        (
+            "step facts deleted",
+            "DELETE FROM step_facts WHERE run_id=:run AND node_id='loop' AND instance_key<'loop[3'",
+            {},
+        ),
+        ("the step instance grows", INSTANCE, {"node": "a", "output": payload(30000)}),
+    ]
+    per_row, _ = await replay(case, params, writes, per_row=True, setup=(FENCE,))
+    statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,))
+
+    assert [outcome for _, outcome, _ in per_row] == ["ok"] * 5 + [("WQ001", "Operation allocation limit")]
+    assert_same(per_row, statement)
+
+
+def reserve(accounts, run) -> int:
+    [amount] = [
+        int(value.split("/")[0]) for kind, _, key, value in accounts if (kind, key) == ("reservation", str(run))
+    ]
+    return amount
+
+
+async def test_a_write_may_spend_exactly_what_is_left_of_the_reserve(operations_case):
+    case = operations_case
+    params = await ids(case)
+    control = ("control of the second run", "SELECT weave_control_begin('run',:second)", {})
+    spend = (
+        "a step instance spends from the reserve",
+        INSTANCE,
+        {"run_key": "second", "node": "a", "output": payload(1000)},
+    )
+    # What the write spends, measured under the per-row charge: the reserve before it less the reserve after it.
+    measured, _ = await replay(case, params, [control, spend], per_row=True, setup=(FENCE,), inventory=False)
+    cost = reserve(measured[0][2], params["second"]) - reserve(measured[1][2], params["second"])
+    assert cost > 1000
+
+    set_reserve = "UPDATE operation_reservations SET amount=:amount WHERE kind='run' AND resource_id=:second"
+    for amount, outcome in ((cost, "ok"), (cost - 1, ("WQ001", "Reserved control bound exceeded"))):
+        writes = [control, ("a reserve of the write's cost or one byte less", set_reserve, {"amount": amount}), spend]
+        per_row, _ = await replay(case, params, writes, per_row=True, setup=(FENCE,), inventory=False)
+        statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,), inventory=False)
+
+        assert [result for _, result, _ in statement] == ["ok", "ok", outcome], amount
+        assert_same(per_row, statement)
+
+
 async def test_charging_1335_step_facts_costs_little_more_than_inserting_them(operations_case):
     """The charge of one statement of 1,335 step facts against the same statement with the charge off."""
     case = operations_case
