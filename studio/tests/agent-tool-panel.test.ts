@@ -150,6 +150,18 @@ describe("the tool panel", () => {
       sections: [["People", ["Ask a person"]]],
     });
   });
+  it("lists a project's workflows without that note when it has no actions", () => {
+    const workflowsOnly: ToolPanelSource = {
+      status: "ready",
+      catalog: { actions: [], workflows: catalog.workflows },
+      step: newAgentStep("assistant"),
+    };
+    const shown = outline(workflowsOnly);
+    expect(shown.note).not.toBe(
+      "This project has no published actions or workflows yet. Publish one to use it as a tool.",
+    );
+    expect(shown.sections).toContainEqual(["Workflows", ["notify-team"]]);
+  });
   it("says when the agent can take no more tools", () => {
     const step = newAgentStep("assistant");
     step["tools"] = Array.from({ length: 32 }, (_, n) => ({

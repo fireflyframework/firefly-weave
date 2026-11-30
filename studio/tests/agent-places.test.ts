@@ -132,6 +132,60 @@ describe("copying and pasting an agent", () => {
     });
     expect(toolSlots(planned)).toEqual(["records-2", null]);
   });
+  it("reuses the draft's optional slot of that name for a tool whose slot is optional too", () => {
+    const optional = source();
+    optional.spec["connections"] = {
+      ...(optional.spec["connections"] as object),
+      records: { connector: "weave-http@2.0.0", required: false },
+    };
+    const reading = readClipboard(
+      copySteps(optional, ["assistant"]).yaml,
+      new Set(["agent"]),
+    );
+    if (!reading.ok) throw new Error(reading.reason);
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-http@2.0.0", required: false },
+    };
+    const planned = paste(target, reading.content);
+    expect(planned.renamedSlots).toEqual({});
+    expect(Object.keys(planned.addConnections)).toEqual(["ai"]);
+    expect(toolSlots(planned)).toEqual(["records", null]);
+  });
+  it("names the agents of each renamed slot, and opens the first agent named", () => {
+    const workflow = source();
+    const triage = structuredClone(workflow.spec.steps[0]);
+    triage.id = "triage";
+    triage["tools"] = [
+      {
+        name: "find",
+        description: "Finds a customer.",
+        action: "crm.find@1.0.0",
+        connection: "crm",
+      },
+    ];
+    workflow.spec.steps.push(triage);
+    workflow.spec["connections"] = {
+      ...(workflow.spec["connections"] as object),
+      crm: { connector: "weave-http@2.0.0", required: true },
+    };
+    const reading = readClipboard(
+      copySteps(workflow, ["assistant", "triage"]).yaml,
+      new Set(["agent"]),
+    );
+    if (!reading.ok) throw new Error(reading.reason);
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-postgresql@1.0.0", required: true },
+      crm: { connector: "weave-postgresql@1.0.0", required: true },
+    };
+    const notice = pastedAgentNotice(paste(target, reading.content));
+    expect(notice.notes).toEqual([
+      "The pasted assistant uses a new slot, records-2, because records here is another kind of connection. Choose its connection.",
+      "The pasted triage uses a new slot, crm-2, because crm here is another kind of connection. Choose its connection.",
+    ]);
+    expect(notice.open).toEqual({ step: "assistant", tool: 0 });
+  });
   it("gives a slot a new name when the draft's slot of that name is another connector, and the tool points at it", () => {
     const target = freshWorkflow();
     target.spec["connections"] = {
