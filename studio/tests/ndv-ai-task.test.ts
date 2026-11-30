@@ -870,6 +870,37 @@ describe("an answer kept for this session only", () => {
   });
 });
 
+describe("a plain AI task's answer the platform couldn't check", () => {
+  it("says the answer, not turns, lasts until Studio closes or reloads", async () => {
+    const { controller, testData } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    expect(await controller.pinReal("summarize")).toBeNull();
+    expect(controller.answerNotice("summarize")).toBeNull();
+    testData.markLocalOnly(["/aiTurns/summarize"]);
+    expect(controller.answerNotice("summarize")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
+  });
+
+  it("shows no notice on a draft on this computer, which keeps the answer", async () => {
+    const { controller, testData } = details(realAnswer());
+    await testData.open({ kind: "local", draftId: "d-1" });
+    expect(await controller.pinReal("summarize")).toBeNull();
+    expect(controller.answerNotice("summarize")).toBeNull();
+  });
+});
+
 describe("replacing a kept answer", () => {
   it("offers Undo, as replacing a pin does", async () => {
     const { controller, testData, notices, actions } = details(realAnswer());

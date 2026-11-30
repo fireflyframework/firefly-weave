@@ -58,7 +58,7 @@ import type { App } from "../app";
 import { DialogService } from "../dialog";
 import { workflowTestItem } from "../editor/activation/execute-in-environment";
 import { connectionsPort } from "../editor/connections/connections-port";
-import { READ_FAILED } from "../editor/state/session-only";
+import { readFailedNotice } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
@@ -508,9 +508,10 @@ const SPLIT_MIN_WIDTH = 1024;
     @if (h.testData?.readFailed()) {
       <div class="notice test-data-notice test-data-unread" data-tone="warning">
         <weave-icon name="warning" [size]="16" />
+        @let unread = readFailedNotice(!!h.testData?.changedAfterFailedRead());
         <p role="status">
-          <strong>{{ readFailed[0] }}</strong
-          ><br />{{ readFailed[1] }}
+          <strong>{{ unread[0] }}</strong
+          ><br />{{ unread[1] }}
         </p>
         <button type="button" class="sm" (click)="h.retryTestDataRead()">
           Try again
@@ -1570,7 +1571,7 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
-  protected readonly readFailed = READ_FAILED;
+  protected readonly readFailedNotice = readFailedNotice;
   /** An AI agent whose form only step details show: the inspector opens them instead. */
   agentInDetails(step: { kind: string }): boolean {
     return step.kind === "agent" && this.host().stepDetailsOn();

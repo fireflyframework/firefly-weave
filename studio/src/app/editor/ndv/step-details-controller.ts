@@ -33,7 +33,7 @@ import {
   parsePointer,
   type JsonObject,
 } from "../../forms/core/json";
-import { keptUntilClosed } from "../state/session-only";
+import { keptUntilClosed, sessionOnlyNotice } from "../state/session-only";
 import { referenceScope, type ScopeOptions } from "../../forms/core/scope";
 import { locateDiagnostic } from "../../designer/diagnostic-location";
 import {
@@ -1020,6 +1020,21 @@ export class StepDetailsController {
       this.pickedStepData(target)?.value ?? null,
       this.realResult(target)?.runId ?? null,
     );
+  }
+  /**
+   * The notice when an AI step's kept answer lasts this session only: an
+   * agent's turns, or a plain AI task's one answer; null when it is kept.
+   */
+  answerNotice(target: string): readonly [string, string] | null {
+    if (this.answerSection(target) !== "aiTurns") return null;
+    const key = this.pinKey(target);
+    const held = Object.hasOwn(this.testData.data().aiTurns ?? {}, key)
+      ? key
+      : instanceStep(key);
+    const reason = this.testData.sessionOnly(formatPointer(["aiTurns", held]));
+    if (!reason) return null;
+    const agent = (this.step(instanceStep(key))?.kind as string) === "agent";
+    return sessionOnlyNotice(agent ? "turns" : "answer", reason);
   }
   /** Removes the saved turn that holds the answer shown, with an Undo toast; true once removed. */
   async forgetAnswer(target: string): Promise<boolean> {

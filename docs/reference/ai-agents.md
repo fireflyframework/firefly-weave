@@ -225,9 +225,9 @@ Values follow the run views' rules. `arguments` are classified by the parameters
 tool's output schema and `final` by the step's result schema. A value that can't be shown is left out with its
 reason: an output with a field marked `x-secret` has `available: false` and the omission `classified_secret`, and a
 value that doesn't fit in the page's 8 MiB has the omission `resource_limit`. The
-`name` is the model's own text, so it's shown escaped: format characters are dropped; control characters, line
-separators and characters that draw nothing (variation selectors, fillers, the Braille blank) are written as `\uXXXX`
-(`\u{XXXXX}` past U+FFFF); a backslash is written as `\\`; and it's cut at 256 characters.
+`name` is the model's own text, so it's shown escaped: format characters are dropped; control characters, lone
+surrogates, line separators and characters that draw nothing (variation selectors, fillers, the Braille blank) are
+written as `\uXXXX` (`\u{XXXXX}` past U+FFFF); a backslash is written as `\\`; and it's cut at 256 characters.
 
 See also: [history and replay](history-and-replay.md), [incident operations](incident-operations.md),
 [simulating an agent](simulation.md#simulate-ai-agents), and the [worker protocol](worker-protocol.md).

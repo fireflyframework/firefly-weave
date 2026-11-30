@@ -32,6 +32,17 @@ export const studioDocumentPath = (
   kind: StudioDocumentKind,
 ): string => `${project}/drafts/${encodeURIComponent(draftId)}/studio/${kind}`;
 
+/**
+ * The platform answered with something that isn't a document of the kind
+ * asked for: a failed read, never "none", so nothing is saved over it.
+ */
+export class StudioDocumentUnreadable extends Error {
+  constructor(readonly kind: StudioDocumentKind) {
+    super(`The platform's ${kind} document couldn't be read.`);
+    this.name = "StudioDocumentUnreadable";
+  }
+}
+
 type Failure = {
   status?: number;
   detail?: { code?: string; result?: { paths?: unknown } };
@@ -46,19 +57,21 @@ export async function readStudioDocument(
     const answer = await api.request<StudioDocument>(
       studioDocumentPath(api.project, draftId, kind),
     );
-    // Only a document of this kind counts; anything else reads as none, never half-used.
+    // Only a document of this kind counts; anything else is a failed read, never half-used.
     const document = (answer as { document?: unknown } | null)?.document;
-    return answer?.kind === kind &&
+    if (
+      answer?.kind === kind &&
       typeof answer.revision === "number" &&
       typeof document === "object" &&
       document !== null &&
       !Array.isArray(document)
-      ? answer
-      : null;
+    )
+      return answer;
   } catch (error) {
     if ((error as Failure).status === 404) return null;
     throw error;
   }
+  throw new StudioDocumentUnreadable(kind);
 }
 
 export async function saveStudioDocument(

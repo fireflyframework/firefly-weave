@@ -22,11 +22,14 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Page } from "@playwright/test";
 import { StepDetailsPage } from "./step-details-po";
 import { setTestInput } from "./formula-po";
+import { command } from "./support";
 import { routeTestDataCheck } from "./support";
 import {
   PIN,
   definition,
+  edit,
   fresh,
+  project,
   openDraft,
   testData,
   type Platform,
@@ -77,7 +80,7 @@ test("a pinned output from a run the platform couldn't check says it lasts until
   state.documents.set("test-data", {
     revision: 1,
     document: testData(
-      { name: "Grace" },
+      {},
       { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
     ),
   });
@@ -169,6 +172,10 @@ test("a failed read of the platform's test data says changes last this session, 
   await routeTestDataCheck(page);
   await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
   expect(await guarded(page)).toBe(true);
+  // From the first change on, it says Try again replaces them.
+  await expect(notice).toContainText(
+    "Your changes to test data stay only until you close or reload Studio, and Try again replaces them with the platform's copy.",
+  );
   // The platform answers again: its copy is read, and saving starts.
   state.refuseRead = undefined;
   await notice.getByRole("button", { name: "Try again" }).click();
@@ -204,8 +211,141 @@ test("the desktop app doesn't reload to pair again while test data lasts this se
     .click();
   await expect(
     page.getByText(
-      "Your Studio session ended. Export your workflow to keep your edits, then quit and reopen Firefly Weave Studio.",
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
     ),
   ).toBeVisible();
   expect(loads).toBe(0);
+});
+
+test("after the desktop session ends, export still writes the test data and asks first about a run's data", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.documents.set("test-data", {
+    revision: 1,
+    document: testData(
+      {},
+      { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
+    ),
+  });
+  unclassified(state, ["/pins/check-customer"]);
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  // The platform can't check the run's pin: it lasts this session only.
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  await expect.poll(() => testDataSaves(state), { timeout: 6000 }).toBe(2);
+  // The session ends: the next save of the draft says so.
+  await page.route(`**/projects/${project}/drafts/*`, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({
+          status: 401,
+          json: {
+            status: 401,
+            code: "WV-STUDIO-SESSION",
+            message: "Pair again",
+          },
+        })
+      : route.fallback(),
+  );
+  await edit(page);
+  await expect(
+    page.getByText(
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+    ),
+  ).toBeVisible({ timeout: 10_000 });
+  const files = new Map<string, string>();
+  page.on("download", async (download) => {
+    const path = await download.path();
+    const { readFile } = await import("node:fs/promises");
+    files.set(download.suggestedFilename(), await readFile(path, "utf8"));
+  });
+  await command(page, "Save to file");
+  const ask = page.getByRole("dialog", {
+    name: "Save data recorded from runs?",
+  });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Save anyway" }).click();
+  await expect
+    .poll(() => [...files.keys()].sort())
+    .toEqual([
+      "order-intake.canvas.json",
+      "order-intake.testdata.json",
+      "order-intake.yaml",
+    ]);
+  const kept = JSON.parse(files.get("order-intake.testdata.json")!);
+  expect(kept.pins["check-customer"]).toMatchObject({
+    source: "run",
+    runId: RUN.runId,
+  });
+  // The test input typed in this window goes with it.
+  expect(kept.input).toMatchObject({
+    value: { name: "Ada" },
+    source: "manual",
+  });
+});
+
+test("a platform answer that isn't test data is a failed read, never none", async ({
+  page,
+}) => {
+  const state = fresh();
+  state.refuseRead = {
+    status: 200,
+    json: { kind: "test-data", revision: "3", document: [] },
+  };
+  await openDraft(page, state);
+  await expect(page.locator(".test-data-unread strong")).toHaveText(
+    "Studio couldn't read this draft's test data from the platform.",
+  );
+  // Nothing is saved over the platform's copy.
+  await edit(page);
+  await expect
+    .poll(() => state.saves.map((save) => save.kind), { timeout: 6000 })
+    .toContain("draft");
+  expect(testDataSaves(state)).toBe(0);
+});
+
+test("the desktop app offers to reload and pair again, saying what is lost", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  state.refuseRead = {
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  };
+  await page
+    .locator(".test-data-unread")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  const banner = page.locator(".error-banner");
+  await expect(banner).toContainText("Your Studio session ended.");
+  let loads = 0;
+  page.on("load", () => loads++);
+  await banner.getByRole("button", { name: "Reload and pair again" }).click();
+  const ask = page.getByRole("dialog", { name: "Reload and pair again?" });
+  await expect(ask).toContainText(
+    "Test data from runs and changes made since the failed read are lost.",
+  );
+  // Cancel keeps the window as it is.
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(loads).toBe(0);
+  await banner.getByRole("button", { name: "Reload and pair again" }).click();
+  await ask.getByRole("button", { name: "Reload and pair again" }).click();
+  // One question only: the reload guard doesn't ask again.
+  await expect.poll(() => loads).toBe(1);
 });

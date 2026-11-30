@@ -530,6 +530,10 @@ def refuse_test_data(
         raise SimulationRefused(
             422, "WV-SCHEMA-SECRET_VALUE", "Test data can't hold values marked secret; leave them out", secret
         )
+    turns = _refused_turns(document, request, unclassified)
+    if turns:
+        path, sentence = turns[0]
+        raise SimulationRefused(422, "WV-SCHEMA-CLASSIFICATION", sentence, [path for path, _ in turns])
     if unclassified:
         raise SimulationRefused(
             422,
@@ -537,6 +541,32 @@ def refuse_test_data(
             "This test data is too large or too deeply nested to check; make it smaller",
             unclassified,
         )
+
+
+def _refused_turns(document: JsonObject, request: SimulationRequest, unclassified: list[str]) -> list[tuple[str, str]]:
+    """An AI agent's saved turns that no schema of the agent classifies, by pointer, each with a sentence: the tool
+    they call that the agent doesn't have, or that they hold what its schemas can't check."""
+    from firefly_weave.compiler.agent_tools import agent_tools
+    from firefly_weave.compiler.test_data import step_at
+    from firefly_weave.contracts.agent_log import shown_name
+
+    refused: list[tuple[str, str]] = []
+    for key, entry in request.scripts.aiTurns.items():
+        path = _pointer("scripts", "aiTurns", key)
+        step = step_at(document, key)
+        if path not in unclassified or step is None or step.get("kind") != "agent":
+            continue
+        tools = agent_tools(step)
+        calls = (call for turn in entry.turns for call in cast(list[JsonValue], turn.get("toolCalls", [])))
+        names = (call.get("name") for call in calls if isinstance(call, dict))
+        unknown = next((name for name in names if isinstance(name, str) and name not in tools), None)
+        sentence = (
+            f"The saved turns of {shown_name(key)} call {shown_name(unknown)}, a tool the agent doesn't have"
+            if unknown is not None
+            else f"The saved turns of {shown_name(key)} hold calls or messages this agent's schemas can't check"
+        )
+        refused.append((path, sentence))
+    return refused
 
 
 def _label(switch: JsonObject, branch: str) -> str:

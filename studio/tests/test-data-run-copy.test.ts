@@ -287,16 +287,47 @@ describe("a read of the platform's test data that failed", () => {
     expect(service.readFailed()).toBe(true);
     expect(service.platformSaveAllowed()).toBe(false);
     expect(service.sessionOnlyWork()).toBe(false);
+    expect(service.changedAfterFailedRead()).toBe(false);
     await service.change(
       { ...FROM_RUNS, pins: { typed: FROM_RUNS.pins!["typed"] } },
       [],
     );
     expect(service.sessionOnlyWork()).toBe(true);
+    expect(service.changedAfterFailedRead()).toBe(true);
     // Read again, and read: saving starts, and nothing is session-only.
     service.syncFrom(null);
     expect(service.readFailed()).toBe(false);
+    expect(service.changedAfterFailedRead()).toBe(false);
     expect(service.platformSaveAllowed()).toBe(true);
     expect(service.sessionOnlyWork()).toBe(false);
+  });
+
+  it("keeps counting changes made since when Try again fails again", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(503);
+    await service.change(
+      { ...FROM_RUNS, pins: { typed: FROM_RUNS.pins!["typed"] } },
+      [],
+    );
+    service.refuseRead(0);
+    expect(service.readFailed()).toBe(true);
+    expect(service.changedAfterFailedRead()).toBe(true);
+    expect(service.sessionOnlyWork()).toBe(true);
+  });
+
+  it("shows one notice when Try again reads a copy Studio can't read", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(503);
+    service.syncFrom(platformDocument({ kind: "not test data" }));
+    expect(service.readFailed()).toBe(false);
+    expect(service.notice()).toBe(
+      "Studio couldn't read the test data kept for this workflow, so it starts empty.",
+    );
+    expect(service.platformSaveAllowed()).toBe(false);
   });
 
   it("keeps the 403's own notice apart", async () => {
