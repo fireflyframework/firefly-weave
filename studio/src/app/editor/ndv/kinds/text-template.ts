@@ -23,6 +23,9 @@ SPDX-License-Identifier: Apache-2.0
 export const TEXT_TEMPLATE = "Text template";
 /** Its `<weave-icon>`: the text cursor. */
 export const TEXT_TEMPLATE_ICON = "textTemplate";
+/** Under the empty Text field, on a platform with text templates: how to add data. */
+export const TEXT_FIELD_HINT =
+  "Type the text. Type {{ to insert data from earlier steps.";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

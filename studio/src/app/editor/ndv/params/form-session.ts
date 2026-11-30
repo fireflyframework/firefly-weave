@@ -48,12 +48,14 @@ import {
 import {
   NOT_APPLIED,
   NOT_SAVED,
+  UPDATE_URL,
   fieldFor,
   fixFor,
   messageField,
   type PlacedSpec,
   type StepIssue,
 } from "../issues";
+import { templateReason } from "./template-reason";
 import type {
   PendingEntry,
   PendingKind,
@@ -1304,6 +1306,30 @@ export class FormSession {
       checkFormula(value.expression, this.checkScope(spec))[0]?.message ?? null
     );
   }
+  /**
+   * Why this platform can't fill the field's text template, once its
+   * manifest has loaded: features are empty both while it loads and after a
+   * failed read, and neither says the platform lacks them.
+   */
+  templateReason(spec: ParamSpec): string | null {
+    const known = this.controller.manifest() !== null;
+    return templateReason(
+      spec,
+      this.read(spec),
+      known ? this.formulaOptions(spec) : null,
+    );
+  }
+  /**
+   * Text typed in a Fixed field. When the platform can't fill templates and
+   * the text now holds `{{`, screen readers hear why once, as it appears.
+   */
+  typeText(spec: ParamSpec, value: string): void {
+    const before = this.templateReason(spec);
+    if (value === "" && !spec.required) this.write(spec, ABSENT);
+    else this.write(spec, { mode: "fixed", value });
+    const after = this.templateReason(spec);
+    if (after && after !== before) this.announce(after);
+  }
   /** What a value resolves to at this field: a Fixed value as it is, a formula through the preview. */
   previewOf(spec: ParamSpec, value: ParamValue): PreviewResult | null {
     if (value.mode === "absent" || spec.withholdsValue) return null;
@@ -1450,6 +1476,15 @@ export class FormSession {
       return this.withFix({ kind: issue.severity, text: issue.message }, issue);
     const warning = this.formulaWarning(spec);
     if (warning) return { kind: "warning", text: warning };
+    // Before the result: no preview of a value the platform can't produce.
+    const template = this.templateReason(spec);
+    if (template)
+      return {
+        kind: "warning",
+        text: template,
+        fixLabel: "Update the platform",
+        fix: () => window.open(UPDATE_URL, "_blank", "noopener"),
+      };
     const address = spec.type === "urlTemplate" ? this.urlAddress(spec) : null;
     if (address && "refused" in address)
       return {
@@ -1462,7 +1497,8 @@ export class FormSession {
       const preview = this.controller
         .ndvContext(this.target)
         .evaluate(value.expression, spec.path);
-      if (preview?.ok) {
+      // An empty result says nothing; the field's hint says what to do.
+      if (preview?.ok && !(preview.value === "" && spec.hint)) {
         const shown = previewText(preview.value ?? null);
         return {
           kind: "preview",

@@ -1,0 +1,267 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// On a platform without text templates, a field that takes them says why
+// `{{` stays text and why a saved template shows no result, with a link to
+// update the platform. It says so only when it matters.
+import "@angular/compiler";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { formulaPreviews } from "../src/app/editor/formula/preview";
+import { UPDATE_URL } from "../src/app/editor/ndv/issues";
+import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
+import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import { codeParts } from "../src/app/editor/ndv/params/param-field";
+import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
+import type { StepDetailsHost } from "../src/app/editor/ndv/step-details-host";
+import { openRequest } from "../src/app/editor/ndv/step-details-service";
+import { StructuredCanvasAdapter } from "../src/app/model";
+
+const opened: string[] = [];
+vi.hoisted(() =>
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    documentElement: { style: {} },
+  }),
+);
+afterAll(() => vi.unstubAllGlobals());
+beforeAll(() => {
+  vi.stubGlobal("window", { open: (url: string) => opened.push(url) });
+  return loadKindRegistrations();
+});
+
+const BRACES_REASON =
+  "Text templates need a platform that supports them (text.concat). Runs use this text as typed, braces included.";
+const CONCAT_REASON =
+  "`concat` needs a platform that supports text templates (text.concat).";
+const JOIN_REASON =
+  "`join` needs a platform that supports joining lists (text.join).";
+const op = (name: string, args: unknown[]) => ({ op: { name, args } });
+const template = op("concat", [{ literal: "Hello " }, { ref: "/input/name" }]);
+const literalTemplate = op("concat", [
+  { literal: "Hello " },
+  { literal: "Ada" },
+]);
+
+/** A human task whose Title holds `value`, on a platform listing `features` once loaded. */
+function setup(
+  value: unknown,
+  step: { kind: string; id: string; key: string; field: string } = {
+    kind: "humanTask",
+    id: "review",
+    key: "title",
+    field: "title",
+  },
+) {
+  const model = new StructuredCanvasAdapter();
+  model.insert(step.kind as never, "root", undefined, {
+    id: step.id,
+    [step.key]: value,
+  });
+  model.clearHistory();
+  const announced: string[] = [];
+  let features: string[] = [];
+  const host = {
+    model,
+    editingLocked: false,
+    profile: null,
+    catalogContracts: new Map(),
+    decisionContracts: new Map(),
+    actionVersions: [],
+    diagnostics: null,
+    diagnosticsDefinition: null,
+    label: (kind: string) => kind,
+    can: () => true,
+    notify: () => undefined,
+    refreshView: () => undefined,
+    perform: (edit: () => void) => edit(),
+    api: { request: async () => ({ features }) },
+  } as unknown as {
+    -readonly [K in keyof StepDetailsHost]: StepDetailsHost[K];
+  };
+  // The formula previews step details use in the app.
+  const controller: StepDetailsController = new StepDetailsController(
+    host,
+    () => Date.now(),
+    formulaPreviews(() => controller.previewData()),
+  );
+  const session = new FormSession(
+    host,
+    controller,
+    openRequest(step.id),
+    {
+      confirm: async () => true,
+      announce: (text) => announced.push(text),
+    },
+    () => true,
+  );
+  return {
+    host,
+    model,
+    session,
+    /** The field as the form shows it now: its spec follows the platform's features. */
+    get spec() {
+      return controller
+        .parameters(step.id)
+        .fields.find((field) => field.id === step.field)!;
+    },
+    announced,
+    platform: async (listed: string[]) => {
+      features = listed;
+      await controller.loadFeatures();
+    },
+  };
+}
+const reasonFor = async (value: unknown, features: string[]) => {
+  const f = setup(value);
+  await f.platform(features);
+  return f.session.templateReason(f.spec);
+};
+
+describe("why a field can't fill text templates", () => {
+  it("speaks only for a field that takes templates, never for a URL path", async () => {
+    const f = setup({ literal: "Hi {{ name }}" });
+    await f.platform([]);
+    expect(f.session.templateReason(f.spec)).toBe(BRACES_REASON);
+    expect(
+      f.session.templateReason({ ...f.spec, templateCapable: false }),
+    ).toBeNull();
+    expect(
+      f.session.templateReason({ ...f.spec, type: "urlTemplate" }),
+    ).toBeNull();
+  });
+
+  it("says nothing until the platform's manifest has loaded", () => {
+    const f = setup({ literal: "Hi {{ name }}" });
+    expect(f.session.templateReason(f.spec)).toBeNull();
+    expect(f.session.line(f.spec, null).text).not.toBe(BRACES_REASON);
+  });
+
+  it("says the braces stay as typed for {{ in a Fixed field, only without text.concat", async () => {
+    expect(await reasonFor({ literal: "Hi {{ name }}" }, [])).toBe(
+      BRACES_REASON,
+    );
+    expect(await reasonFor({ literal: "Hi {{ name }}" }, ["text.concat"])).toBe(
+      null,
+    );
+    expect(await reasonFor({ literal: "Hi { name }" }, [])).toBeNull();
+  });
+
+  it("names the operator a saved formula needs, wherever it sits", async () => {
+    expect(await reasonFor(template, [])).toBe(CONCAT_REASON);
+    expect(
+      await reasonFor(op("coalesce", [template, { literal: "" }]), []),
+    ).toBe(CONCAT_REASON);
+    expect(await reasonFor({ ref: "/input/name" }, [])).toBeNull();
+    expect(
+      await reasonFor(op("join", [{ ref: "/input/tags" }, { literal: ", " }]), [
+        "text.concat",
+      ]),
+    ).toBe(JOIN_REASON);
+    expect(await reasonFor(template, ["text.concat"])).toBeNull();
+  });
+});
+
+describe("the line under a field that takes text templates", () => {
+  it("shows function names in code, never the backticks", () => {
+    expect(codeParts(CONCAT_REASON)).toEqual([
+      "",
+      "concat",
+      " needs a platform that supports text templates (text.concat).",
+    ]);
+    expect(codeParts(BRACES_REASON)).toEqual([BRACES_REASON]);
+  });
+
+  it("shows a saved template's reason with Update the platform in place of its result, only on an older platform", async () => {
+    const older = setup(literalTemplate);
+    await older.platform([]);
+    const line = older.session.line(older.spec, null);
+    expect(line).toMatchObject({
+      kind: "warning",
+      text: CONCAT_REASON,
+      fixLabel: "Update the platform",
+    });
+    line.fix!();
+    expect(opened.at(-1)).toBe(UPDATE_URL);
+    const current = setup(literalTemplate);
+    await current.platform(["text.concat", "text.join"]);
+    expect(current.session.line(current.spec, null)).toMatchObject({
+      kind: "preview",
+      text: "= Hello Ada",
+    });
+  });
+
+  it("lets a compiler message placed on the field speak first", async () => {
+    const f = setup(literalTemplate);
+    f.host.diagnostics = {
+      validationOk: false,
+      errorCount: 1,
+      partial: true,
+      diagnostics: [
+        {
+          code: "WV-COMP-TYPE_MISMATCH",
+          severity: "error",
+          message: "title is a string",
+          path: "/spec/steps/0/title",
+        },
+      ],
+    } as never;
+    f.host.diagnosticsDefinition = f.model.definition;
+    await f.platform([]);
+    expect(f.session.templateReason(f.spec)).toBe(CONCAT_REASON);
+    const line = f.session.line(f.spec, null);
+    expect(line.kind).toBe("error");
+    expect(line.text).toBe(
+      "This value's type doesn't match what the field expects.",
+    );
+  });
+
+  it("hints how to add data under an empty Text template, only on a platform with text templates", async () => {
+    const empty = op("concat", [{ literal: "" }]);
+    const textTemplate = {
+      kind: "transform",
+      id: "text-template",
+      key: "value",
+      field: "value-text",
+    };
+    const current = setup(empty, textTemplate);
+    await current.platform(["text.concat", "text.join"]);
+    expect(current.session.line(current.spec, null)).toEqual({
+      kind: "hint",
+      text: "Type the text. Type {{ to insert data from earlier steps.",
+    });
+    const older = setup(empty, textTemplate);
+    await older.platform([]);
+    expect(older.session.line(older.spec, null)).toMatchObject({
+      kind: "warning",
+      text: CONCAT_REASON,
+    });
+  });
+
+  it("is announced once each time it appears while the person types", async () => {
+    const f = setup({ literal: "" });
+    await f.platform([]);
+    for (const text of ["Hi {", "Hi {{", "Hi {{ name", "Hi ", "Hi {{"])
+      f.session.typeText(f.spec, text);
+    expect(f.announced).toEqual([BRACES_REASON, BRACES_REASON]);
+    expect(f.session.read(f.spec)).toEqual({ mode: "fixed", value: "Hi {{" });
+    expect(f.session.line(f.spec, null)).toMatchObject({
+      kind: "warning",
+      text: BRACES_REASON,
+      fixLabel: "Update the platform",
+    });
+  });
+});

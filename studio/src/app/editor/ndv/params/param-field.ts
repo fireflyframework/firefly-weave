@@ -85,6 +85,8 @@ const UNIT_CODE: Record<string, string> = {
   hours: "h",
   days: "d",
 };
+/** Text in parts for the screen: odd parts were between backticks (a function name), and show as code. */
+export const codeParts = (text: string): string[] => text.split("`");
 
 @Component({
   selector: "weave-param-field",
@@ -431,8 +433,9 @@ export class ParamField {
   }
   /** A notice's text in parts: odd parts were between backticks, and read as code. */
   noticeParts(): string[] {
-    return (this.spec().hint ?? "").split("`");
+    return codeParts(this.spec().hint ?? "");
   }
+  readonly codeParts = codeParts;
   /** An unfinished condition row, once the rows were left. */
   conditionsProblem(): string {
     return this.conditions()?.draftProblem() ?? "";
@@ -756,11 +759,10 @@ export class ParamField {
         : String(this.fixedValue() ?? "");
   }
   text(event: Event) {
-    const value = (event.target as HTMLInputElement).value;
-    const spec = this.spec();
-    if (value === "" && !spec.required)
-      return this.session().write(spec, ABSENT);
-    this.session().write(spec, { mode: "fixed", value });
+    this.session().typeText(
+      this.spec(),
+      (event.target as HTMLInputElement).value,
+    );
   }
   /** Identifiers are typed freely and stored normalized when the field is left. */
   identifierLeft(event: Event) {
