@@ -248,7 +248,7 @@ async def test_test_calls_turned_off_while_a_start_is_checked_write_nothing(step
     assert await step_tests.nothing_written()
 
 
-@pytest.mark.parametrize("check", ["input_refusal", "compile_source"])
+@pytest.mark.parametrize("check", ["input_refusal", "compile_source", "workflow_ir"])
 async def test_a_step_tests_input_and_compile_are_checked_in_a_worker_thread(step_tests, monkeypatch, check):
     from firefly_weave.step_tests import service
 
