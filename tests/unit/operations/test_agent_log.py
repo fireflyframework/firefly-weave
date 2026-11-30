@@ -466,6 +466,12 @@ def test_shown_names_escape_characters_that_draw_nothing():
         assert shown_name(f"a{character}b") == f"a{character}b"
 
 
+def test_shown_names_escape_a_lone_surrogate_so_the_log_encodes():
+    # A lone surrogate can't be written as UTF-8 or JSON: it is shown as its escape.
+    assert shown_name("a\ud800b") == "a\\ud800b"
+    assert shown_name("a\udfffb").encode() == b"a\\udfffb"
+
+
 def test_a_forced_final_turn_is_marked_and_stops_the_agent_as_forced():
     flow = answering(workflow(agent(tools=[LOOKUP], limits={"maxIterations": 1})))
     run = Recorded(flow)
