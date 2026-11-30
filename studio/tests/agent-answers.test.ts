@@ -849,6 +849,60 @@ describe("when Execute refuses saved turns that don't fit the agent", () => {
   });
 });
 
+describe("the step's test answer in a loop", () => {
+  it("moves the call pins and review answers of the items that run it, and leaves an item with turns of its own alone", () => {
+    const look = {
+      toolCalls: [{ name: "look_up_record", arguments: { record_id: "A" } }],
+    };
+    const update = {
+      toolCalls: [
+        { name: "update_record", arguments: { record_id: "A", status: "x" } },
+      ],
+    };
+    const data: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: { turns: [look, update, { final: { answer: "." } }] },
+        "assistant[5]": { turns: [look, update, { final: { answer: "." } }] },
+      },
+      pins: {
+        "assistant#1.1": pinned({ status: "a" }),
+        "assistant#2.1": pinned({ status: "b" }),
+        "assistant[2]#1.1": pinned({ status: "item a" }),
+        "assistant[2]#2.1": pinned({ status: "item b" }),
+        "assistant[5]#2.1": pinned({ status: "own b" }),
+      },
+      humans: {
+        "assistant[2]#2.1.review": { decision: "approve", data: {} },
+        "assistant[5]#2.1.review": { decision: "approve", data: {} },
+      },
+    };
+    // Turn 1 is removed: the update's call moves from 2.1 to 1.1.
+    const opened = answerDraft(data, "assistant", FIELDS);
+    const saved = savedAnswer(
+      data,
+      AGENT,
+      "assistant",
+      { ...opened, turns: opened.turns.slice(1) },
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(saved.data.pins?.["assistant[2]#1.1"]?.output).toEqual({
+      status: "item b",
+    });
+    expect(saved.data.pins?.["assistant[2]#2.1"]).toBeUndefined();
+    expect(saved.data.pins?.["assistant[5]#2.1"]?.output).toEqual({
+      status: "own b",
+    });
+    expect(saved.data.humans).toEqual({
+      "assistant[2]#1.1.review": { decision: "approve", data: {} },
+      "assistant[5]#2.1.review": { decision: "approve", data: {} },
+    });
+  });
+});
+
 describe("an item's own test answer in a loop", () => {
   it("is kept under the item's key, with its calls' pins under the item's call keys", () => {
     const saved = savedAnswer(

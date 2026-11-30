@@ -32,7 +32,7 @@ import type {
   StudioTestData,
 } from "../state/test-data";
 import type { Blocked } from "../state/execution";
-import { callKey, callOf, callPrints } from "./agent-calls";
+import { callKey, callOf, callPrints, runsTurnsOf } from "./agent-calls";
 import { AGENT_LIMITS } from "./agent-model";
 import { toolsOf } from "./agent-slots";
 import { modelParameters, toolTarget, wireJson } from "./agent-tools";
@@ -441,10 +441,15 @@ export function addTurn(
 const pointer = (section: string, key: string) =>
   `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
 /** A call's place in `key`'s saved turns, from its key: "2.1", or null for any other key. */
-const placeIn = (key: string, of: string): string | null => {
+/** The call a pin's or a person's answer's key names: whose it is, its place ("2.1") and `.review` or "". */
+const callAnswered = (
+  of: string,
+): { owner: string; place: string; suffix: string } | null => {
   const suffix = of.endsWith(".review") ? ".review" : "";
   const at = callOf(of.slice(0, of.length - suffix.length));
-  return at && at.agent === key ? `${at.turn}.${at.call}` : null;
+  return at
+    ? { owner: at.agent, place: `${at.turn}.${at.call}`, suffix }
+    : null;
 };
 
 /**
@@ -547,18 +552,25 @@ export function savedAnswer(
     source,
     ...provenance,
   };
-  const keptPins: Record<string, PinEntry> = {};
-  for (const [pinKey, pin] of Object.entries(data.pins ?? {}))
-    if (!placeIn(key, pinKey)) keptPins[pinKey] = pin;
-  const humans: NonNullable<StudioTestData["humans"]> = {};
-  for (const [humanKey, answer] of Object.entries(data.humans ?? {})) {
-    const place = placeIn(key, humanKey);
-    if (!place) humans[humanKey] = answer;
-    else if (moves.has(place))
-      humans[
-        `${key}#${moves.get(place)}${humanKey.endsWith(".review") ? ".review" : ""}`
-      ] = answer;
-  }
+  // The calls of these turns, `key`'s own and those of every item that runs
+  // the step's turns for want of its own (as `editTurns` moves them): a call
+  // that stays keeps its answers under its new place, a call that is gone
+  // takes them with it. `key`'s own results are the draft's.
+  const moved = <T>(
+    entries: Record<string, T> | undefined,
+    own: (entry: T) => boolean,
+  ): Record<string, T> => {
+    const next: Record<string, T> = {};
+    for (const [at, entry] of Object.entries(entries ?? {})) {
+      const call = callAnswered(at);
+      if (!call || !runsTurnsOf(data, key, call.owner)) next[at] = entry;
+      else if (moves.has(call.place) && !(call.owner === key && own(entry)))
+        next[`${call.owner}#${moves.get(call.place)}${call.suffix}`] = entry;
+    }
+    return next;
+  };
+  const keptPins = moved(data.pins, () => true);
+  const humans = moved(data.humans, () => false);
   const next: StudioTestData = {
     ...data,
     updatedAt: now,
