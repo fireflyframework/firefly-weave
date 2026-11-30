@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 // My tasks: the review of an AI agent's call. What the call does to data
 // comes first, in words; everything the model wrote is plain text.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { allCapabilities, connected } from "./support";
 
 const task = {
@@ -177,4 +177,133 @@ test("a review whose every argument the platform hid says so, and never 'exactly
     "Approving runs update_record with arguments you can't see here.",
   );
   await expect(detail).not.toContainText("exactly these arguments");
+});
+
+/** The review, claimed by the signed-in person ("human"), and the platform's answers to it. */
+async function answering(
+  page: Page,
+  complete: (route: Route) => Promise<void>,
+  reads: (() => Record<string, unknown> | null)[],
+) {
+  const detail = await openReview(page);
+  let read = 0;
+  await page.route("**/human-tasks/task-1", (route) => {
+    const next = reads[Math.min(read++, reads.length - 1)]();
+    return next
+      ? route.fulfill({ json: next })
+      : route.fulfill({ status: 503, json: { code: "WV-UNAVAILABLE" } });
+  });
+  await page.route("**/human-tasks/task-1/complete", complete);
+  return detail;
+}
+const decided = (decision: string) => ({
+  ...task,
+  status: "completed",
+  revision: 4,
+  decision_actor_id: "human",
+  output: { decision, data: {} },
+});
+
+test("an answer that got no reply is read again, never sent again, and says the review still waits", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let sent = 0;
+  const detail = await answering(
+    page,
+    (route) => {
+      sent++;
+      return route.abort("timedout");
+    },
+    [() => task],
+  );
+  const comment = detail.getByRole("textbox", { name: /Comment/ });
+  await comment.fill("Check the amount first.");
+  const reject = detail.getByRole("button", { name: "Reject", exact: true });
+  await reject.click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText(
+    "This review is still waiting for an answer.",
+  );
+  await expect(status).toContainText(
+    "Your comment is kept. Approve or reject again.",
+  );
+  await expect(status).not.toContainText("Nothing changed");
+  await expect(comment).toHaveValue("Check the amount first.");
+  await expect(reject).toBeFocused();
+  await expect(reject).not.toHaveAttribute("aria-disabled");
+  expect(sent).toBe(1);
+});
+
+test("when the task can't be read either, the buttons wait and Read it again finds the first answer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let sent = 0;
+  const detail = await answering(
+    page,
+    (route) => {
+      sent++;
+      return route.abort("timedout");
+    },
+    [() => null, () => decided("approve")],
+  );
+  const reject = detail.getByRole("button", { name: "Reject", exact: true });
+  await reject.click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText(
+    "Studio doesn't know whether your answer arrived.",
+  );
+  await expect(status).toContainText("It couldn't read the task again either.");
+  await expect(reject).toHaveAttribute("aria-disabled", "true");
+  await expect(
+    detail.getByRole("button", { name: "Approve", exact: true }),
+  ).toHaveAttribute("aria-disabled", "true");
+  await detail.getByRole("button", { name: "Read it again" }).click();
+  // The platform recorded the first answer, an approval, not the last button pressed.
+  await expect(status).toContainText("Approved update_record.");
+  await expect(status).toContainText("Your first answer was used.");
+  expect(sent).toBe(1);
+});
+
+test("a refusal from the platform says so in its own reason", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await answering(
+    page,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: "WV-HUMAN-TASK",
+          message: "You aren't one of this review's reviewers anymore.",
+        },
+      }),
+    [() => task],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("Couldn't send your answer.");
+  await expect(status).toContainText(
+    "The platform refused it: you aren't one of this review's reviewers anymore.",
+  );
+});
+
+test("an approval that arrives says the call runs with exactly these arguments", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await answering(
+    page,
+    (route) => route.fulfill({ json: decided("approve") }),
+    [() => task],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("Approved update_record.");
+  await expect(status).toContainText(
+    "The call runs with exactly these arguments.",
+  );
+  await expect(status).not.toContainText("Your first answer was used.");
 });

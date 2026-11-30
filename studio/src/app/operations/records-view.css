@@ -354,6 +354,16 @@ SPDX-License-Identifier: Apache-2.0
     grid-column: 1;
   }
 }
+/* Where an answer to an agent's task stands; empty until there is news. */
+.review-answer .notice {
+  margin: 0 0 var(--space-4);
+}
+.review-answer p {
+  margin: 0;
+}
+.review-answer button {
+  margin-top: var(--space-2);
+}
 .detail-status {
   margin: var(--space-2) 0 var(--space-4);
 }

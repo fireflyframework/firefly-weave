@@ -20,7 +20,14 @@ SPDX-License-Identifier: Apache-2.0
 // (App) owns the state and the commands; this view renders them and loads
 // lazily (@defer), outside the initial bundle. Runs has its own page under
 // Operate.
-import { ChangeDetectionStrategy, Component, input } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  inject,
+  input,
+  signal,
+} from "@angular/core";
 import { NgTemplateOutlet } from "@angular/common";
 import type { App, View } from "../app";
 import { Icon } from "../icon";
@@ -59,7 +66,15 @@ import {
   type Pill,
   type RowContext,
 } from "./records-model";
-import { agentReview, approvalLine } from "./agent-review";
+import {
+  agentReview,
+  answerWords,
+  approvalLine,
+  readAnswer,
+  type AnswerState,
+} from "./agent-review";
+import { ApiError } from "../api";
+import { describeError } from "../errors";
 
 type Json = Record<string, unknown>;
 /** The lists this view shows; Runs has its own Operate page. */
@@ -622,6 +637,26 @@ const icons: Record<ShownView, string> = {
             }
           </dl>
         </section>
+        <!-- Where the answer stands: read once when it changes, never moving focus. -->
+        <div class="review-answer" role="status">
+          @if (answerLines(); as lines) {
+            @if (lines.length) {
+              <div class="notice" [attr.data-tone]="answerTone()">
+                <p>
+                  <strong>{{ lines[0] }}</strong>
+                </p>
+                @for (line of lines.slice(1); track $index) {
+                  <p>{{ line }}</p>
+                }
+                @if (answerState()?.kind === "unread") {
+                  <button type="button" (click)="readAgain()">
+                    Read it again
+                  </button>
+                }
+              </div>
+            }
+          }
+        </div>
       }
       <dl class="task-metadata">
         @for (fact of card ? [] : facts.facts; track fact.label) {
@@ -743,12 +778,17 @@ const icons: Record<ShownView, string> = {
                       h.taskConflict ||
                       !h.taskFormValid
                     "
+                    [attr.aria-disabled]="(card && answering()) || null"
                     [attr.aria-describedby]="
                       h.taskFormValid ? null : 'task-form-invalid'
                     "
-                    (click)="h.askDecision(decision)"
+                    (click)="
+                      card ? answerTask(decision) : h.askDecision(decision)
+                    "
                   >
-                    {{ verb(decision) }}
+                    {{
+                      card?.kind === "question" ? "Send answer" : verb(decision)
+                    }}
                   </button>
                 }
               }
@@ -1078,6 +1118,122 @@ export class RecordsView {
     return contextFacts(this.host().selectedRecord?.["context"]);
   }
   readonly approvalLine = approvalLine;
+  private cdr = inject(ChangeDetectorRef);
+  /** Where the last answer to an agent's task stands, and the task it is for. */
+  private readonly answer = signal<{ task: string; state: AnswerState } | null>(
+    null,
+  );
+  /** The button last pressed: the platform's recorded decision may differ. */
+  private pressed = "";
+  answerState(): AnswerState | null {
+    const shown = this.answer();
+    return shown && shown.task === this.text(this.host().selectedRecord?.["id"])
+      ? shown.state
+      : null;
+  }
+  /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
+  answering(): boolean {
+    const kind = this.answerState()?.kind;
+    return kind === "sending" || kind === "unknown" || kind === "unread";
+  }
+  answerLines(): string[] {
+    const card = this.agentCard();
+    const state = this.answerState();
+    if (!card || !state) return [];
+    const comment = this.host().taskData["comment"];
+    return answerWords(state, card, typeof comment === "string" ? comment : "");
+  }
+  answerTone(): string {
+    switch (this.answerState()?.kind) {
+      case "sent":
+        return "success";
+      case "refused":
+        return "danger";
+      case "unknown":
+      case "unread":
+        return "";
+      default:
+        return "neutral";
+    }
+  }
+  private setAnswer(task: string, state: AnswerState) {
+    this.answer.set({ task, state });
+    this.cdr.markForCheck();
+  }
+  /**
+   * The task as the platform now has it, in the detail and the list. A task
+   * that still waits keeps its form, and the comment or answer in it: only
+   * its revision moves, for the next answer.
+   */
+  private keep(task: Record<string, unknown>) {
+    const h = this.host();
+    const shown = h.selectedRecord;
+    if (!shown || shown["id"] !== task["id"]) return;
+    if (shown["status"] === task["status"]) {
+      shown["revision"] = task["revision"];
+      return;
+    }
+    h.selectedRecord = task;
+    h.records = h.records.map((item) =>
+      item["id"] === task["id"] ? task : item,
+    );
+  }
+  /**
+   * Sends an answer to an agent's review or question. When no answer comes
+   * back, Studio says it doesn't know whether it arrived and reads the task
+   * again; it never sends the answer a second time by itself.
+   */
+  async answerTask(decision: string) {
+    const h = this.host();
+    const task = h.selectedRecord;
+    if (!task || this.answering()) return;
+    const id = this.text(task["id"]);
+    const form = document.querySelector<HTMLFormElement>(
+      ".human-decision-form",
+    );
+    if (form && !form.reportValidity()) return;
+    this.pressed = decision;
+    this.setAnswer(id, { kind: "sending" });
+    try {
+      const result = await h.api.mutate<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}/complete`,
+        "POST",
+        { expected_revision: task["revision"], decision, data: h.taskData },
+      );
+      this.keep(result);
+      this.setAnswer(
+        id,
+        readAnswer(result, h.identity?.principal_id, decision),
+      );
+    } catch (e) {
+      // Only an answer from the platform is a refusal; anything else may have arrived.
+      if (e instanceof ApiError && e.status < 500 && e.status !== 408)
+        this.setAnswer(id, {
+          kind: "refused",
+          reason: describeError(e).message,
+        });
+      else await this.readAgain();
+    }
+  }
+  /** Reads the task again; never sends the answer again. */
+  async readAgain() {
+    const h = this.host();
+    const id = this.text(h.selectedRecord?.["id"]);
+    if (!id) return;
+    this.setAnswer(id, { kind: "unknown" });
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        readAnswer(task, h.identity?.principal_id, this.pressed),
+      );
+    } catch {
+      this.setAnswer(id, { kind: "unread" });
+    }
+  }
   /** The review card of a task an AI model wrote, or null. */
   agentCard() {
     return agentReview(this.host().selectedRecord);

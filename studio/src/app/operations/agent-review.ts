@@ -171,3 +171,132 @@ export function approvalLine(card: AgentReviewCard): string {
     ? `Approving runs ${card.tool} with arguments you can't see here.`
     : `Approving runs ${card.tool} with exactly these arguments.`;
 }
+
+/**
+ * Where an answer to an agent's task stands: `unknown` while Studio reads
+ * the task again after no answer came, `unread` when it couldn't read it
+ * either, then what the task says, or the platform's refusal.
+ */
+export type AnswerState =
+  | { kind: "sending" }
+  | { kind: "unknown" }
+  | { kind: "unread" }
+  | { kind: "waiting" }
+  | { kind: "sent"; decision: string; first: boolean }
+  | { kind: "other" }
+  | { kind: "expired" }
+  | { kind: "ended" }
+  | { kind: "refused"; reason: string };
+
+/**
+ * What a task read again says about the answer: the decision the platform
+ * recorded (never the button last pressed), someone else's, or that the
+ * task is over or still waits.
+ */
+export function readAnswer(
+  task: unknown,
+  me: unknown,
+  pressed: string,
+): AnswerState {
+  const record = isRecord(task) ? task : {};
+  switch (record["status"]) {
+    case "completed": {
+      if (!me || record["decision_actor_id"] !== me) return { kind: "other" };
+      const output = isRecord(record["output"]) ? record["output"] : {};
+      const decision =
+        typeof output["decision"] === "string" ? output["decision"] : pressed;
+      return { kind: "sent", decision, first: decision !== pressed };
+    }
+    case "expired":
+      return { kind: "expired" };
+    case "cancelled":
+      return { kind: "ended" };
+    default:
+      return { kind: "waiting" };
+  }
+}
+
+/** "You aren't…" reads "you aren't…" inside a sentence, with its period. */
+const clause = (reason: string) => {
+  const text = reason.trim().replace(/\.$/, "");
+  const lower = /^[A-Z][a-z]/.test(text)
+    ? text.charAt(0).toLowerCase() + text.slice(1)
+    : text;
+  return `${lower}.`;
+};
+
+/** The sentences an answer's state shows on the card, in order; [] for none. */
+export function answerWords(
+  state: AnswerState,
+  card: AgentReviewCard,
+  comment: string,
+): string[] {
+  const review = card.kind === "review";
+  switch (state.kind) {
+    case "unknown":
+      return [
+        "Studio doesn't know whether your answer arrived.",
+        "Reading the task again…",
+      ];
+    case "unread":
+      return [
+        "Studio doesn't know whether your answer arrived.",
+        "It couldn't read the task again either.",
+      ];
+    case "waiting":
+      return review
+        ? [
+            "This review is still waiting for an answer.",
+            "Your comment is kept. Approve or reject again.",
+          ]
+        : [
+            "This question is still waiting for an answer.",
+            "Your answer is kept. Send it again.",
+          ];
+    case "sent": {
+      if (!review) return [];
+      const first = state.first ? ["Your first answer was used."] : [];
+      if (state.decision === "reject")
+        return [
+          `Rejected ${card.tool}.`,
+          comment.trim()
+            ? "The agent reads your comment."
+            : "The agent is told.",
+          ...first,
+        ];
+      return [
+        `Approved ${card.tool}.`,
+        // Never "exactly these arguments" when none of them showed.
+        ...(card.allHidden
+          ? []
+          : ["The call runs with exactly these arguments."]),
+        ...first,
+      ];
+    }
+    case "other":
+      return review
+        ? [
+            "Someone else already answered this review.",
+            "Your answer wasn't used.",
+          ]
+        : [];
+    case "expired":
+      return review
+        ? [
+            "This review expired.",
+            "The agent was told that nobody reviewed the call.",
+          ]
+        : [];
+    case "ended":
+      return review
+        ? ["The run ended.", "There is nothing left to review."]
+        : [];
+    case "refused":
+      return [
+        "Couldn't send your answer.",
+        `The platform refused it: ${clause(state.reason)}`,
+      ];
+    default:
+      return [];
+  }
+}

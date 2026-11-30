@@ -20,8 +20,10 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   agentReview,
+  answerWords,
   approvalLine,
   effectWords,
+  readAnswer,
 } from "../src/app/operations/agent-review";
 import { rowSecondary } from "../src/app/operations/records-model";
 
@@ -263,5 +265,122 @@ describe("My tasks' list", () => {
         },
       }),
     ).toBe("payments");
+  });
+});
+
+describe("answering a review", () => {
+  const card = reviewOf(review())!;
+  const question = reviewOf(
+    { question: { question: "Close it?" }, tool: "ask_lead", aiWritten: true },
+    "assistant#1.3",
+  )!;
+  const task = (changes: Record<string, unknown>) => ({
+    id: "task-1",
+    status: "claimed",
+    ...changes,
+  });
+  it("reads the platform's recorded decision, never the button last pressed", () => {
+    expect(
+      readAnswer(
+        task({
+          status: "completed",
+          decision_actor_id: "me",
+          output: { decision: "approve", data: {} },
+        }),
+        "me",
+        "reject",
+      ),
+    ).toEqual({ kind: "sent", decision: "approve", first: true });
+  });
+  it("reads that someone else answered, that it expired, that the run ended, or that it still waits", () => {
+    expect(
+      readAnswer(
+        task({ status: "completed", decision_actor_id: "lead-2" }),
+        "me",
+        "approve",
+      ),
+    ).toEqual({ kind: "other" });
+    expect(readAnswer(task({ status: "expired" }), "me", "approve")).toEqual({
+      kind: "expired",
+    });
+    expect(readAnswer(task({ status: "cancelled" }), "me", "approve")).toEqual({
+      kind: "ended",
+    });
+    expect(readAnswer(task({ status: "claimed" }), "me", "approve")).toEqual({
+      kind: "waiting",
+    });
+  });
+  it("says an approval was sent, and that the call runs with these arguments", () => {
+    expect(
+      answerWords(
+        { kind: "sent", decision: "approve", first: false },
+        card,
+        "",
+      ),
+    ).toEqual([
+      "Approved update_record.",
+      "The call runs with exactly these arguments.",
+    ]);
+  });
+  it("says a rejection was sent, with or without a comment, and when the first answer was used", () => {
+    expect(
+      answerWords(
+        { kind: "sent", decision: "reject", first: false },
+        card,
+        "No",
+      ),
+    ).toEqual(["Rejected update_record.", "The agent reads your comment."]);
+    expect(
+      answerWords({ kind: "sent", decision: "reject", first: true }, card, ""),
+    ).toEqual([
+      "Rejected update_record.",
+      "The agent is told.",
+      "Your first answer was used.",
+    ]);
+  });
+  it("never says Nothing changed when Studio doesn't know whether the answer arrived", () => {
+    expect(answerWords({ kind: "unknown" }, card, "")).toEqual([
+      "Studio doesn't know whether your answer arrived.",
+      "Reading the task again…",
+    ]);
+    expect(answerWords({ kind: "unread" }, card, "")).toEqual([
+      "Studio doesn't know whether your answer arrived.",
+      "It couldn't read the task again either.",
+    ]);
+  });
+  it("says a review or a question still waits, and that the answer is kept", () => {
+    expect(answerWords({ kind: "waiting" }, card, "")).toEqual([
+      "This review is still waiting for an answer.",
+      "Your comment is kept. Approve or reject again.",
+    ]);
+    expect(answerWords({ kind: "waiting" }, question, "")).toEqual([
+      "This question is still waiting for an answer.",
+      "Your answer is kept. Send it again.",
+    ]);
+  });
+  it("says when the review is over", () => {
+    expect(answerWords({ kind: "expired" }, card, "")).toEqual([
+      "This review expired.",
+      "The agent was told that nobody reviewed the call.",
+    ]);
+    expect(answerWords({ kind: "ended" }, card, "")).toEqual([
+      "The run ended.",
+      "There is nothing left to review.",
+    ]);
+  });
+  it("says the platform refused the answer, in its own reason", () => {
+    expect(
+      answerWords(
+        {
+          kind: "refused",
+          reason: "You aren't one of this review's reviewers anymore",
+        },
+        card,
+        "",
+      ),
+    ).toEqual([
+      "Couldn't send your answer.",
+      "The platform refused it: you aren't one of this review's reviewers anymore.",
+    ]);
   });
 });
