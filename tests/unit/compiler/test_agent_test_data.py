@@ -497,3 +497,37 @@ def test_a_call_result_is_refused_when_a_tool_that_marks_it_secret_cant_be_read(
     marks = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}, "other": unreadable}}
 
     assert call_verdict([[fits], [marks]], {"status": "ok", "token": "tok-live-7"}, {}) == UNCLASSIFIED
+
+
+def refusal(document, snapshot, **request):
+    from firefly_weave.studio.local_contracts import SimulationRequest
+    from firefly_weave.studio.simulation import SimulationRefused, refuse_test_data
+
+    body = {"source": json.dumps(document), "format": "json", "catalog": "none", "now": "2026-11-30T09:00:00Z"}
+    with pytest.raises(SimulationRefused) as refused:
+        refuse_test_data(document, SimulationRequest.model_validate_json(json.dumps({**body, **request})), snapshot)
+    return refused.value
+
+
+def test_a_simulation_names_the_tool_saved_turns_call_that_the_agent_doesnt_have():
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    turns = {"turns": [{"toolCalls": [{"name": "delete_everything", "arguments": {}}]}]}
+
+    refused = refusal(document, catalog(), scripts={"aiTurns": {"support": turns}})
+
+    assert (refused.status, refused.code, refused.paths) == (
+        422,
+        "WV-SCHEMA-CLASSIFICATION",
+        ["/scripts/aiTurns/support"],
+    )
+    assert refused.message == "The saved turns of support call delete_everything, a tool the agent doesn't have"
+
+
+def test_a_simulation_says_saved_turns_hold_what_the_agents_schemas_cant_check():
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    turns = {"turns": [{"final": {"answer": "Shipped."}, "text": "planted-canary"}]}
+
+    refused = refusal(document, catalog(), scripts={"aiTurns": {"support": turns}})
+
+    assert (refused.code, refused.paths) == ("WV-SCHEMA-CLASSIFICATION", ["/scripts/aiTurns/support"])
+    assert refused.message == "The saved turns of support hold calls or messages this agent's schemas can't check"
