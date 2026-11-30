@@ -104,15 +104,28 @@ describe("copying and pasting an agent", () => {
     expect(planned.renamedSlots).toEqual({});
     expect(toolSlots(planned)).toEqual(["records", null]);
   });
-  it("uses the draft's slot of that name when it has the same connector", () => {
+  it("uses the draft's required slot of that name when it has the same connector", () => {
     const target = freshWorkflow();
     target.spec["connections"] = {
-      records: { connector: "weave-http@2.0.0", required: false },
+      records: { connector: "weave-http@2.0.0", required: true, note: "x" },
     };
     const planned = paste(target);
     expect(planned.renamedSlots).toEqual({});
     expect(Object.keys(planned.addConnections)).toEqual(["ai"]);
     expect(toolSlots(planned)).toEqual(["records", null]);
+  });
+  it("gives a tool that needs a required slot a new one when the draft's slot of that name is optional", () => {
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-http@2.0.0", required: false },
+    };
+    const planned = paste(target);
+    expect(planned.renamedSlots).toEqual({ records: "records-2" });
+    expect(planned.addConnections["records-2"]).toEqual({
+      connector: "weave-http@2.0.0",
+      required: true,
+    });
+    expect(toolSlots(planned)).toEqual(["records-2", null]);
   });
   it("gives a slot a new name when the draft's slot of that name is another connector, and the tool points at it", () => {
     const target = freshWorkflow();

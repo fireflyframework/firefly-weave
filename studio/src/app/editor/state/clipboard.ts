@@ -891,7 +891,9 @@ export function planPaste(
   const profiles = isRecord(workflow.spec["llmProfiles"])
     ? workflow.spec["llmProfiles"]
     : {};
-  // A slot of the same connector is the same connection here, whatever else it says.
+  // A slot of the same connector is the same connection here, unless the
+  // pasted steps need it required and ours is optional: the compiler refuses
+  // that pairing (CONNECTION), so such a slot takes a new name.
   const connections = brought(
     content.connections,
     slots,
@@ -899,7 +901,8 @@ export function planPaste(
       isRecord(ours) &&
       isRecord(theirs) &&
       typeof ours["connector"] === "string" &&
-      ours["connector"] === theirs["connector"],
+      ours["connector"] === theirs["connector"] &&
+      (ours["required"] !== false || theirs["required"] === false),
   );
   const llmProfiles = brought(content.llmProfiles, profiles);
   for (const step of steps.flatMap(stepTree)) {
