@@ -172,46 +172,47 @@ const compiler: Record<string, Copy> = {
     hint: "Move the agent before or after the transaction.",
   },
   AGENT_PROFILE: {
-    text: "Choose another model for this AI agent: its settings can't run an agent.",
-    hint: "An agent's model settings have no reasoning pattern and make at most 8 requests a turn.",
+    text: "This AI agent can't use these model settings: they have a reasoning pattern or allow too many model calls.",
+    hint: "Choose the model again on this agent, so it gets settings of its own.",
   },
   AGENT_TOOL_NAME: {
     text: "This tool's name can't be used.",
-    hint: "Use up to 64 letters, numbers, _ and -, starting with a letter, once in the agent; final_result is the agent's own answer.",
+    hint: "Use up to 64 letters, numbers, _ and -, starting with a letter. Give each tool a different name, other than final_result.",
   },
   AGENT_TOOL_TARGET: {
-    text: "A tool runs one published action or workflow, or asks a person.",
-    hint: "An action used as a tool takes fields and doesn't run an AI model.",
+    text: "This tool must run one action or workflow, or ask a person.",
+    hint: "Remove it and add the tool again from Add a tool.",
   },
   AGENT_TOOL_SCHEMA: {
-    text: "This agent's tools have more fields than the model can read on every turn.",
-    hint: "Set some fields to Fixed, or remove a tool: a tool's fields use at most 16 KiB, all of an agent's 64 KiB.",
+    text: "This tool's fields use more than 16 KiB, the most a tool can have.",
+    hint: "Set some of its fields to Fixed, or choose an action or workflow with fewer fields.",
   },
   AGENT_TOOL_FIXED: {
-    text: "A fixed value must name one of the tool's fields and fit it.",
+    text: "This fixed value doesn't fit the tool: its field is gone, or the value has another type.",
+    hint: "Choose another value, or set the field to The model decides.",
   },
   AGENT_UNREVIEWED_EFFECT: {
-    text: "This tool changes data, so a person reviews each call.",
-    hint: "Choose who reviews this tool's calls.",
+    text: "This tool changes data but is set to run without a review.",
+    hint: "Turn on Ask a person to review each call in the tool's details.",
   },
   AGENT_REVIEW: {
     text: "Choose who reviews this tool's calls.",
-    hint: "Set Who reviews on the tool, or the agent's reviewers.",
+    hint: "Set Who reviews in the tool's details, or Reviews above the tool list for all its tools.",
   },
   AI_SECRET_INPUT: {
     text: "This value is marked secret, so it can't reach the model. Choose another field.",
   },
   AGENT_MEMORY: {
-    text: "This AI agent's memory needs a change.",
-    hint: "A conversation needs a key; agents that share a run's memory at the same time remember in the order they finish.",
+    text: "This agent's memory has a setting its option doesn't use.",
+    hint: "Open Memory and choose the option again.",
   },
   AGENT_LIMITS: {
-    text: "The agent runs out of tokens before it can use all its turns.",
+    text: "This agent runs out of tokens before it can use all its turns.",
     hint: "Raise Tokens in all, or lower Turns or Answer tokens per turn.",
   },
   AGENT_STATE: {
-    text: "This many AI agents at once in a loop can fill the run's memory with their turns.",
-    hint: "Let the loop run fewer items at once.",
+    text: "This loop runs too many AI agents at once: their turns could fill the space a run keeps for its data.",
+    hint: "Lower At a time on the loop.",
   },
   AGENT_ACTION: {
     text: "Only an AI agent step can run the platform's model turn, and an action step or undo action can't run an AI model.",
@@ -540,6 +541,93 @@ const atField: Record<string, Record<string, Copy>> = {
   },
 };
 
+/**
+ * Copy for a code at a pointer that ends this way: the same code says
+ * different things about a tool's action, its workflow, its question, the
+ * whole tool list, a conversation key and a tool's fixed value.
+ */
+const atPathEnd: Record<string, [string, Copy][]> = {
+  "WV-COMP-AI_SECRET_INPUT": [
+    [
+      "/memory/key",
+      {
+        text: "This value is marked secret, so it can't be the key. Choose another field.",
+      },
+    ],
+    [
+      "/fixed",
+      {
+        text: "A tool's fixed value can't be marked secret.",
+        hint: "Choose another field. A secret the action needs comes from its connection.",
+      },
+    ],
+  ],
+  "WV-COMP-AGENT_TOOL_TARGET": [
+    [
+      "/action",
+      {
+        text: "This tool's action can't be used as a tool.",
+        hint: "Choose a published action that takes fields and doesn't run an AI model.",
+      },
+    ],
+    [
+      "/workflow",
+      {
+        text: "This tool's workflow can't be used as a tool.",
+        hint: "Choose a published workflow that takes fields.",
+      },
+    ],
+    [
+      "/questionSchema",
+      {
+        text: "What the model asks must be a set of fields.",
+        hint: "Add fields under What the model asks.",
+      },
+    ],
+  ],
+  "WV-COMP-AGENT_TOOL_SCHEMA": [
+    [
+      "/tools",
+      {
+        text: "The tools' fields use more than 64 KiB, the most an agent can have.",
+        hint: "Remove a tool, or set some fields to Fixed.",
+      },
+    ],
+  ],
+};
+
+/**
+ * Copy for a code by the compiler's own sentence, where one code at one
+ * place has several causes (an agent's memory key). The sentences are the
+ * compiler's (`CONVERSATION_MESSAGES` and `MESSAGES` in its agent checks),
+ * pinned by a test; any other sentence falls back to the code's copy.
+ */
+const byMessage: Record<string, [string, Copy][]> = {
+  "WV-COMP-AGENT_MEMORY": [
+    [
+      "A conversation's key must be text of 1 to 256 characters.",
+      {
+        text: "The key must be text of 1 to 256 characters.",
+        hint: "Choose a field that holds text, such as a sender's ID.",
+      },
+    ],
+    [
+      "Items of this loop run at the same time, so two of them with one key remember in the order they finish.",
+      {
+        text: "Items of this loop run at the same time, so two with the same key may save their turns out of order.",
+        hint: "Set At a time to 1 on the loop if items can share a key.",
+      },
+    ],
+    [
+      "Agents that share run memory while they run at the same time remember in the order they finish.",
+      {
+        text: "Agents that share this run's memory may run at the same time, so they remember in the order they finish.",
+        hint: "Give the agents different names, or run them one after another.",
+      },
+    ],
+  ],
+};
+
 export function describeDiagnostic(
   diagnostic: {
     code?: unknown;
@@ -564,8 +652,12 @@ export function describeDiagnostic(
     typeof diagnostic.path === "string"
       ? diagnostic.path.slice(diagnostic.path.lastIndexOf("/") + 1)
       : "";
+  const pointer = typeof diagnostic.path === "string" ? diagnostic.path : "";
   const specific =
-    atField[code]?.[field] ?? (family ? family.copy[match![2]] : undefined);
+    atField[code]?.[field] ??
+    atPathEnd[code]?.find(([end]) => pointer.endsWith(end))?.[1] ??
+    byMessage[code]?.find(([sentence]) => sentence === technical)?.[1] ??
+    (family ? family.copy[match![2]] : undefined);
   // Without specific copy, a readable compiler sentence says more than the
   // family's general line: it becomes the headline, in the author's words.
   const copy: Copy = specific

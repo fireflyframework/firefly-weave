@@ -134,6 +134,93 @@ describe("plain-language diagnostic copy", () => {
       "This value is marked secret, so it can't reach the model. Choose another field.",
     );
   });
+  describe("an AI agent's findings, by cause", () => {
+    const view = (code: string, path = "/spec/steps/0", message = "") =>
+      describeDiagnostic({
+        code: `WV-COMP-${code}`,
+        severity: "error",
+        path,
+        message,
+      });
+    const copy = (code: string, path?: string, message?: string) => {
+      const { text, hint } = view(code, path, message);
+      return [text, hint];
+    };
+    it("says what to do about the model settings, the limits and a loop's agents", () => {
+      expect(copy("AGENT_PROFILE", "/spec/steps/0/profile")).toEqual([
+        "This AI agent can't use these model settings: they have a reasoning pattern or allow too many model calls.",
+        "Choose the model again on this agent, so it gets settings of its own.",
+      ]);
+      expect(copy("AGENT_LIMITS")).toEqual([
+        "This agent runs out of tokens before it can use all its turns.",
+        "Raise Tokens in all, or lower Turns or Answer tokens per turn.",
+      ]);
+      expect(copy("AGENT_STATE")).toEqual([
+        "This loop runs too many AI agents at once: their turns could fill the space a run keeps for its data.",
+        "Lower At a time on the loop.",
+      ]);
+    });
+    it("names a tool's problem by where it is", () => {
+      const tool = "/spec/steps/0/tools/1";
+      expect(copy("AGENT_TOOL_NAME", `${tool}/name`)).toEqual([
+        "This tool's name can't be used.",
+        "Use up to 64 letters, numbers, _ and -, starting with a letter. Give each tool a different name, other than final_result.",
+      ]);
+      expect(copy("AGENT_TOOL_TARGET", `${tool}/action`)).toEqual([
+        "This tool's action can't be used as a tool.",
+        "Choose a published action that takes fields and doesn't run an AI model.",
+      ]);
+      expect(copy("AGENT_TOOL_TARGET", `${tool}/workflow`)).toEqual([
+        "This tool's workflow can't be used as a tool.",
+        "Choose a published workflow that takes fields.",
+      ]);
+      expect(copy("AGENT_TOOL_TARGET", `${tool}/human/questionSchema`)).toEqual(
+        [
+          "What the model asks must be a set of fields.",
+          "Add fields under What the model asks.",
+        ],
+      );
+      expect(copy("AGENT_TOOL_TARGET", tool)).toEqual([
+        "This tool must run one action or workflow, or ask a person.",
+        "Remove it and add the tool again from Add a tool.",
+      ]);
+      expect(copy("AGENT_TOOL_SCHEMA", "/spec/steps/0/tools")).toEqual([
+        "The tools' fields use more than 64 KiB, the most an agent can have.",
+        "Remove a tool, or set some fields to Fixed.",
+      ]);
+      expect(copy("AGENT_TOOL_SCHEMA", tool)).toEqual([
+        "This tool's fields use more than 16 KiB, the most a tool can have.",
+        "Set some of its fields to Fixed, or choose an action or workflow with fewer fields.",
+      ]);
+      expect(copy("AGENT_TOOL_FIXED", `${tool}/fixed/object/id`)).toEqual([
+        "This fixed value doesn't fit the tool: its field is gone, or the value has another type.",
+        "Choose another value, or set the field to The model decides.",
+      ]);
+      expect(copy("AGENT_UNREVIEWED_EFFECT", `${tool}/approval`)).toEqual([
+        "This tool changes data but is set to run without a review.",
+        "Turn on Ask a person to review each call in the tool's details.",
+      ]);
+      expect(copy("AGENT_REVIEW", tool)).toEqual([
+        "Choose who reviews this tool's calls.",
+        "Set Who reviews in the tool's details, or Reviews above the tool list for all its tools.",
+      ]);
+    });
+    it("says a secret can't be the key or a fixed value, and can't reach the model elsewhere", () => {
+      expect(copy("AI_SECRET_INPUT", "/spec/steps/0/memory/key")).toEqual([
+        "This value is marked secret, so it can't be the key. Choose another field.",
+        undefined,
+      ]);
+      expect(copy("AI_SECRET_INPUT", "/spec/steps/0/tools/0/fixed")).toEqual([
+        "A tool's fixed value can't be marked secret.",
+        "Choose another field. A secret the action needs comes from its connection.",
+      ]);
+      for (const field of ["instructions", "prompt", "context"])
+        expect(copy("AI_SECRET_INPUT", `/spec/steps/0/${field}`)).toEqual([
+          "This value is marked secret, so it can't reach the model. Choose another field.",
+          undefined,
+        ]);
+    });
+  });
   it("reads correctly for a Fail step and for a step that can fail after the point of no return", () => {
     const view = describeDiagnostic({
       code: "WV-COMP-TXN_AFTER_PIVOT_PURE",
@@ -313,6 +400,79 @@ print(json.dumps(sorted("WV-COMP-" + c for c in codes)))
       );
       expect(codes.length).toBeGreaterThanOrEqual(20);
       expect(codes.filter((code) => !plainCopyCodes.has(code))).toEqual([]);
+    });
+  },
+);
+
+describe.skipIf(!pythonAvailable())(
+  "an AI agent's memory findings, by the compiler's own sentence",
+  () => {
+    // The compiler gives one code for four causes; its sentence says which.
+    const sentences: Record<string, string> = JSON.parse(
+      pythonAvailable()
+        ? execFileSync(
+            python,
+            [
+              "-c",
+              `
+import json
+from firefly_weave.compiler.agents import CONVERSATION_MESSAGES, MESSAGES
+print(json.dumps({**{"conversation_" + k: v for k, v in CONVERSATION_MESSAGES.items()}, "run": MESSAGES["AGENT_MEMORY"]}))
+`,
+            ],
+            {
+              cwd: root,
+              encoding: "utf8",
+              timeout: 180_000,
+              env: {
+                ...process.env,
+                PYTHONPATH: [resolve(root, "src"), process.env.PYTHONPATH]
+                  .filter(Boolean)
+                  .join(delimiter),
+              },
+            },
+          )
+        : "{}",
+    );
+    const copy = (message: string, severity = "error") => {
+      const view = describeDiagnostic({
+        code: "WV-COMP-AGENT_MEMORY",
+        severity,
+        path: "/spec/steps/0/memory/key",
+        message,
+      });
+      return [view.text, view.hint];
+    };
+    it("knows every sentence the compiler gives", () => {
+      expect(Object.keys(sentences).sort()).toEqual([
+        "conversation_key",
+        "conversation_loop",
+        "run",
+      ]);
+    });
+    it("says a key must be text", () => {
+      expect(copy(sentences["conversation_key"])).toEqual([
+        "The key must be text of 1 to 256 characters.",
+        "Choose a field that holds text, such as a sender's ID.",
+      ]);
+    });
+    it("says a loop's items may save their turns out of order", () => {
+      expect(copy(sentences["conversation_loop"], "warning")).toEqual([
+        "Items of this loop run at the same time, so two with the same key may save their turns out of order.",
+        "Set At a time to 1 on the loop if items can share a key.",
+      ]);
+    });
+    it("says agents sharing a run's memory remember in the order they finish", () => {
+      expect(copy(sentences["run"], "warning")).toEqual([
+        "Agents that share this run's memory may run at the same time, so they remember in the order they finish.",
+        "Give the agents different names, or run them one after another.",
+      ]);
+    });
+    it("says a setting the option doesn't use for any other sentence", () => {
+      expect(copy("Definition violates the contract.")).toEqual([
+        "This agent's memory has a setting its option doesn't use.",
+        "Open Memory and choose the option again.",
+      ]);
     });
   },
 );
