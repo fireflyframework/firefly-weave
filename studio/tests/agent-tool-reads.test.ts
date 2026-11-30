@@ -246,12 +246,22 @@ describe("an agent tool's workflow, as Studio reads it", () => {
 });
 
 describe("finding an action's export in the project's action list", () => {
-  /** An editor whose action list has `pages` of rows, read one page per call. */
-  function editor(pages: string[][], failList = false) {
+  /**
+   * An editor whose action list has `pages` of rows, read one page per call.
+   * A page at `failAt` fails as the app's loader fails an extra page: the
+   * list stays ready and keeps its cursor.
+   */
+  function editor(pages: string[][], failList = false, failAt = -1) {
     const asked: string[] = [];
     let read = 0;
-    const e: ToolReadsEditor & { asked: string[] } = {
+    const e: ToolReadsEditor & {
+      asked: string[];
+      appends: number;
+      failAt: number;
+    } = {
       asked,
+      appends: 0,
+      failAt,
       profile: {},
       api: {
         project: "/p",
@@ -271,6 +281,8 @@ describe("finding an action's export in the project's action list", () => {
           return;
         }
         if (!append) read = 0;
+        else e.appends++;
+        if (append && read === e.failAt) return;
         const rows = pages[read].map((uses) => {
           const [name, version] = uses.split("@");
           return { id: `id-${uses}`, name, version };
@@ -313,5 +325,29 @@ describe("finding an action's export in the project's action list", () => {
       state: "failed",
       cause: "unavailable",
     });
+  });
+  it("says it couldn't read the action when an extra page of the list fails, and stops asking for it", async () => {
+    const host = editor([["a@1.0.0"], ["b@1.0.0"], ["c@1.0.0"]], false, 1);
+    const reads = editorToolReads(host);
+    reads.action("c@1.0.0");
+    await settle();
+    expect(reads.action("c@1.0.0")).toEqual({
+      state: "failed",
+      cause: "unavailable",
+    });
+    expect(host.appends).toBe(1);
+    expect(host.asked).toEqual([]);
+  });
+  it("reads on from the failed page on Try again, and finds the version", async () => {
+    const host = editor([["a@1.0.0"], ["b@1.0.0"], ["c@1.0.0"]], false, 1);
+    const reads = editorToolReads(host);
+    reads.action("c@1.0.0");
+    await settle();
+    host.failAt = -1;
+    reads.retry("c@1.0.0");
+    await settle();
+    await settle();
+    expect(reads.action("c@1.0.0").state).toBe("read");
+    expect(host.asked).toEqual(["/p/actions/id-c%401.0.0/export"]);
   });
 });

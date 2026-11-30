@@ -194,6 +194,7 @@ export interface ToolReadsEditor {
 }
 /** Pages of the project's action list read to find one version, at most. */
 const MAX_PAGES = 40;
+const UNREAD_LIST = "Studio couldn't read this project's actions.";
 
 const made = new WeakMap<object, ToolReads>();
 /**
@@ -215,17 +216,28 @@ export function editorToolReads(editor: ToolReadsEditor): ToolReads {
     if (state() !== "ready")
       await editor.loadActionCatalog?.(false, state() === "loading");
     let row = find(uses);
+    if (!row && state() !== "ready") throw new Error(UNREAD_LIST);
     for (
       let page = 0;
       !row && editor.actionNextCursor && page < MAX_PAGES;
       page++
     ) {
+      const cursor = editor.actionNextCursor,
+        length = editor.actionVersions.length;
       await editor.loadActionCatalog?.(true);
+      // A page that failed leaves the list where it was, still ready.
+      if (
+        state() !== "ready" ||
+        (editor.actionNextCursor === cursor &&
+          editor.actionVersions.length === length)
+      )
+        throw new Error(UNREAD_LIST);
       row = find(uses);
     }
-    if (!row && state() !== "ready")
-      throw new Error("Studio couldn't read this project's actions.");
-    return row ? String(row["id"] ?? "") || null : null;
+    if (row) return String(row["id"] ?? "") || null;
+    // Only a list read to its end, every page answered, lacks the version.
+    if (editor.actionNextCursor) throw new Error(UNREAD_LIST);
+    return null;
   };
   reads = new ToolReads({
     scope: () => editor.profile,
