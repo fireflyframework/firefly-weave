@@ -246,6 +246,29 @@ describe("an agent's conversation key", () => {
     } as unknown as Step);
     expect(memoryKeyNote(workflow, step)).toEqual({ warning: WARNING });
   });
+  it("warns when it reads what a signal's sender sent, as for the run's input", () => {
+    const reply = {
+      id: "reply",
+      kind: "signal",
+      name: "reply",
+      timeoutSeconds: 3600,
+      payloadSchema: {
+        type: "object",
+        properties: { sender: { type: "string" } },
+      },
+    } as unknown as Step;
+    const shape = {
+      ...createStep("transform", "shape"),
+      value: { object: { who: { ref: "/steps/reply/output/sender" } } },
+    } as Step;
+    for (const ref of [
+      "/steps/reply/output/sender",
+      "/steps/shape/output/who",
+    ]) {
+      const { workflow, step } = keyed({ ref }, [reply, shape]);
+      expect(memoryKeyNote(workflow, step), ref).toEqual({ warning: WARNING });
+    }
+  });
   it("says nothing of a key another step's output gives", () => {
     const look = {
       id: "look-up",

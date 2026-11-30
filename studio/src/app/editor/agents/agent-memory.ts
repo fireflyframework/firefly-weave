@@ -146,6 +146,9 @@ function keySource(
       seen.add(from.step.id);
       const kind = from.step.kind as string;
       if (kind === "llm" || kind === "agent") return "model";
+      // A signal's payload comes from whoever sends it (a webhook, an email
+      // reply), like the run's input.
+      if (kind === "signal") input = true;
       if (kind === "transform")
         work.push({ expression: from.step["value"], loops: from.loops });
       for (const block of blocksOf(from.step))
