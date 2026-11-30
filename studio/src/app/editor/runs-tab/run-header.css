@@ -166,7 +166,8 @@ button.icon-button.run-copy {
     display: flex;
     width: max-content;
   }
-  .run-caption:has(.run-in-doubt) > span.run-follow-caption::after {
+  .run-caption:has(.run-in-doubt)
+    > span.run-follow-caption:has(+ .run-in-doubt)::after {
     content: none;
   }
 }

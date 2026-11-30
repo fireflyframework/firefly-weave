@@ -302,11 +302,16 @@ test.describe("a recorded run in doubt on a phone", () => {
     const header = runs.canvas.locator(".run-header");
     expect(await splitParts(header)).toEqual([]);
     // "Following this run" has a line of its own, so the next line starts
-    // with the step that failed, never with a separator.
+    // with the step that failed, never with a separator, and no dot ends it.
     expect(await firstDoubtPart(header)).toEqual({
       indent: 0,
       belowFollow: true,
     });
+    expect(
+      await header
+        .locator(".run-follow-caption")
+        .evaluate((line) => getComputedStyle(line, "::after").content),
+    ).toBe("none");
     // Also where both would fit on one line.
     await page.setViewportSize({ width: 470, height: 844 });
     expect(await firstDoubtPart(header)).toEqual({
