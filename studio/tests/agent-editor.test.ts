@@ -117,7 +117,8 @@ describe("an AI agent in the editor", () => {
     for (const [name, step] of Object.entries(AGENT_DEFINITIONS)) {
       const workflow = workflowWith(step);
       const model = new StructuredCanvasAdapter();
-      model.replace(structuredClone(workflow));
+      // Opened from its source, as a stored draft or a file opens.
+      model.setSource(stringify(workflow), "yaml");
       expect(model.error, name).toBe("");
       expect(model.readonly, name).toBe(false);
       expect(stringify(model.definition), name).toBe(stringify(workflow));
