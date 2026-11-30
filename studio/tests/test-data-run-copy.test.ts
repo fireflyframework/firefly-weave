@@ -287,14 +287,17 @@ describe("a read of the platform's test data that failed", () => {
     expect(service.readFailed()).toBe(true);
     expect(service.platformSaveAllowed()).toBe(false);
     expect(service.sessionOnlyWork()).toBe(false);
+    expect(service.changedAfterFailedRead()).toBe(false);
     await service.change(
       { ...FROM_RUNS, pins: { typed: FROM_RUNS.pins!["typed"] } },
       [],
     );
     expect(service.sessionOnlyWork()).toBe(true);
+    expect(service.changedAfterFailedRead()).toBe(true);
     // Read again, and read: saving starts, and nothing is session-only.
     service.syncFrom(null);
     expect(service.readFailed()).toBe(false);
+    expect(service.changedAfterFailedRead()).toBe(false);
     expect(service.platformSaveAllowed()).toBe(true);
     expect(service.sessionOnlyWork()).toBe(false);
   });

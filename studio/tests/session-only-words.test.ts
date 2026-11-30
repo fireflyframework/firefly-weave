@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   keptUntilClosed,
+  readFailedNotice,
   sessionOnlyNotice,
 } from "../src/app/editor/state/session-only";
 
@@ -57,5 +58,16 @@ describe("the words for test data that lasts this session only", () => {
     expect(keptUntilClosed(0)).toBe(
       "Kept the answer until you close or reload Studio.",
     );
+  });
+
+  it("warns that Try again replaces changes made after a failed read", () => {
+    expect(readFailedNotice(false)).toEqual([
+      "Studio couldn't read this draft's test data from the platform.",
+      "Changes to test data stay only until you close or reload Studio.",
+    ]);
+    expect(readFailedNotice(true)).toEqual([
+      "Studio couldn't read this draft's test data from the platform.",
+      "Your changes to test data stay only until you close or reload Studio, and Try again replaces them with the platform's copy.",
+    ]);
   });
 });

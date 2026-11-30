@@ -45,8 +45,16 @@ export function keptUntilClosed(turns: number): string {
   return `Kept the answer and ${turns} ${turns === 1 ? "turn" : "turns"} ${UNTIL}.`;
 }
 
-/** Reading the platform's test data failed (not a 403). */
-export const READ_FAILED: [string, string] = [
-  "Studio couldn't read this draft's test data from the platform.",
-  `Changes to test data stay only ${UNTIL}.`,
-];
+/**
+ * Reading the platform's test data failed (not a 403). Once test data
+ * changed since, Try again replaces those changes when its read succeeds,
+ * and the second line says so.
+ */
+export function readFailedNotice(changed: boolean): [string, string] {
+  return [
+    "Studio couldn't read this draft's test data from the platform.",
+    changed
+      ? `Your changes to test data stay only ${UNTIL}, and Try again replaces them with the platform's copy.`
+      : `Changes to test data stay only ${UNTIL}.`,
+  ];
+}

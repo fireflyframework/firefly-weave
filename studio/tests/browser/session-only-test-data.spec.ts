@@ -169,6 +169,10 @@ test("a failed read of the platform's test data says changes last this session, 
   await routeTestDataCheck(page);
   await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
   expect(await guarded(page)).toBe(true);
+  // From the first change on, it says Try again replaces them.
+  await expect(notice).toContainText(
+    "Your changes to test data stay only until you close or reload Studio, and Try again replaces them with the platform's copy.",
+  );
   // The platform answers again: its copy is read, and saving starts.
   state.refuseRead = undefined;
   await notice.getByRole("button", { name: "Try again" }).click();

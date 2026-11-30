@@ -478,6 +478,11 @@ export class TestDataService {
     this.version();
     return this.readFailure;
   }
+  /** Test data changed since the read failed: a read that succeeds replaces those changes. */
+  changedAfterFailedRead(): boolean {
+    this.version();
+    return this.readFailure && this.changedSinceFailure;
+  }
   /**
    * Why the entry at `pointer` lasts this session only, or null when it is
    * kept on this computer or on the platform.
