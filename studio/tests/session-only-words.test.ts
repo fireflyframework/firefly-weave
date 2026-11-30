@@ -72,6 +72,10 @@ describe("the words for test data that lasts this session only", () => {
     ]);
   });
 
+  it("has nothing to say when a reload loses no test data", () => {
+    expect(reloadLoses({ runs: false, changes: false })).toBeNull();
+  });
+
   it("says what a reload loses, one sentence per cause, and how to keep it", () => {
     expect(reloadLoses({ runs: true, changes: false })).toBe(
       "Reloading loses the test data from runs in this window. To keep it, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.",

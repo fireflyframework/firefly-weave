@@ -1696,7 +1696,9 @@ export class App implements CanvasHost {
   }
   /** The error banner's words: the ended session's own when Reload and pair again shows. */
   get shownError() {
-    return this.error === sessionLostMessage && this.canReloadToPair
+    return this.error === sessionLostMessage &&
+      this.canReloadToPair &&
+      this.testData?.sessionOnlyWork()
       ? sessionLostReloadMessage
       : this.error;
   }
@@ -1704,16 +1706,20 @@ export class App implements CanvasHost {
   private reloadChosen = false;
   async reloadToPair() {
     const service = this.testData;
-    const reload = await this.dialogs.confirm({
-      title: "Reload and pair again?",
-      message: reloadLoses({
-        runs: !!service?.sessionOnlyRunData(),
-        changes: !!service?.changedAfterFailedRead(),
-      }),
-      confirmLabel: "Reload and pair again",
-      cancelLabel: "Cancel",
-      danger: true,
+    const lost = reloadLoses({
+      runs: !!service?.sessionOnlyRunData(),
+      changes: !!service?.changedAfterFailedRead(),
     });
+    // Nothing is lost any more (the run's data was removed since): no question.
+    const reload =
+      lost === null ||
+      (await this.dialogs.confirm({
+        title: "Reload and pair again?",
+        message: lost,
+        confirmLabel: "Reload and pair again",
+        cancelLabel: "Cancel",
+        danger: true,
+      }));
     if (!reload || !this.canReloadToPair) return;
     this.reloadChosen = true;
     location.reload();

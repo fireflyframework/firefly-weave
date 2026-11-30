@@ -597,3 +597,48 @@ test("on a phone the session-ended banner keeps its words wide, the button under
     .poll(async () => (await banner.locator("> span").boundingBox())!.width)
     .toBeGreaterThanOrEqual(200);
 });
+
+test("once nothing lasts this session only, Reload and pair again reloads without asking", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.documents.set("test-data", {
+    revision: 1,
+    document: testData(
+      {},
+      { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
+    ),
+  });
+  unclassified(state, ["/pins/check-customer"]);
+  state.refuse.push({
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  });
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  const details = new StepDetailsPage(page);
+  await setTestInput(page, details, { Name: "Ada" });
+  const banner = page.locator(".error-banner");
+  const reload = banner.getByRole("button", { name: "Reload and pair again" });
+  await expect(reload).toBeVisible({ timeout: 10_000 });
+  // The run's pin goes: nothing lasts this session only any more.
+  await details.open("check-customer");
+  await details.dialog
+    .locator(".pinned-banner")
+    .getByRole("button", { name: "Unpin" })
+    .click();
+  await details.close();
+  await expect(banner).toContainText(
+    "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+  );
+  const loaded = page.waitForEvent("load");
+  await reload.click();
+  await loaded;
+  await expect(
+    page.getByRole("dialog", { name: "Reload and pair again?" }),
+  ).toHaveCount(0);
+});

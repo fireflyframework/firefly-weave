@@ -51,13 +51,17 @@ export function keptUntilClosed(turns: number): string {
 }
 
 /** What a reload loses, one sentence per cause, and how to keep it. */
-export function reloadLoses(lost: { runs: boolean; changes: boolean }): string {
+export function reloadLoses(lost: {
+  runs: boolean;
+  changes: boolean;
+}): string | null {
   const runs = "the test data from runs in this window";
   const changes =
     "your changes to test data since Studio couldn't read the platform's copy";
   // The export's main answer leaves run data out: name the one that keeps it.
   const keepRuns =
     "export your workflow and choose Save anyway when the export asks about data recorded from runs";
+  if (!lost.runs && !lost.changes) return null;
   if (!lost.runs)
     return `Reloading loses ${changes}. To keep them, cancel and export your workflow first.`;
   return lost.changes
