@@ -415,7 +415,11 @@ export function savedAnswer(
     return { problem: text, ...at };
   }
   const text = answersInText(result);
-  const before = data.aiTurns?.[key];
+  // The turns the draft opened with, as `answerDraft` read them: an item's
+  // own, else the step's for every item. Where they and their calls' pins
+  // came from stays with them under any key.
+  const held = answerEntry(data, key);
+  const before = held?.entry;
   const provenance = before?.runId
     ? {
         runId: before.runId,
@@ -434,9 +438,10 @@ export function savedAnswer(
         if (call.from) moves.set(call.from, at);
         const args = parsed(call.args)!.value;
         const output = parsed(call.result)!.value;
-        const earlier = call.from
-          ? data.pins?.[`${key}#${call.from}`]
-          : undefined;
+        const earlier =
+          call.from && held
+            ? data.pins?.[`${held.key}#${call.from}`]
+            : undefined;
         const tool = toolNamed(step, call.tool)!;
         pins[`${key}#${at}`] =
           earlier && wireJson(earlier.output) === wireJson(output)

@@ -694,4 +694,51 @@ describe("an item's own test answer in a loop", () => {
     expect(Object.keys(saved.data.aiTurns ?? {})).toEqual(["assistant[2]"]);
     expect(Object.keys(saved.data.pins ?? {})).toEqual(["assistant[2]#1.1"]);
   });
+
+  it("keeps the run mark of the step's turns it opened with, saved unchanged or edited", () => {
+    const fromRun: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: {
+          turns: [
+            {
+              toolCalls: [
+                { name: "look_up_record", arguments: { record_id: "A" } },
+              ],
+            },
+            { final: { answer: "Done." } },
+          ],
+          ...RUN,
+        },
+      },
+      pins: { "assistant#1.1": pinned({ status: "open" }, RUN) },
+    };
+    const opened = answerDraft(fromRun, "assistant[2]", FIELDS);
+    const [first, final] = opened.turns;
+    if (first?.kind !== "calls") throw new Error("calls expected");
+    const edited: AnswerDraft = {
+      ...opened,
+      turns: [
+        {
+          kind: "calls",
+          calls: [{ ...first.calls[0]!, result: '{ "status": "closed" }' }],
+        },
+        final!,
+      ],
+    };
+    for (const kept of [opened, edited]) {
+      const saved = savedAnswer(
+        fromRun,
+        AGENT,
+        "assistant[2]",
+        kept,
+        TOOLS,
+        FIELDS,
+        NOW,
+      );
+      if ("problem" in saved) throw new Error(saved.problem);
+      expect(saved.data.aiTurns?.["assistant[2]"]).toMatchObject(RUN);
+      expect(saved.data.pins?.["assistant[2]#1.1"]).toMatchObject(RUN);
+    }
+  });
 });
