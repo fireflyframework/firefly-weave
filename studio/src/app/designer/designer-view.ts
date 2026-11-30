@@ -1249,6 +1249,20 @@ const SPLIT_MIN_WIDTH = 1024;
                 </p>
               }
             </form>
+            @if (agentInDetails(h.selected.step)) {
+              <!-- An agent's form lives in step details only; on a phone
+                   they open full screen from here. -->
+              <p class="hint">
+                Its model, tools, memory and reviewers are set in step details.
+              </p>
+              <button
+                type="button"
+                class="primary"
+                (click)="h.openStepDetails(h.selected.step.id)"
+              >
+                Open step details
+              </button>
+            }
             @if (h.selected.step.kind === "action") {
               @defer (on immediate) {
                 <weave-action-inspector [host]="h" />
@@ -1257,9 +1271,10 @@ const SPLIT_MIN_WIDTH = 1024;
               }
             }
             @if (
-              h.selected.step.kind !== "action" ||
-              h.advancedProperties ||
-              !h.inspectorHiddenFields.includes("with")
+              !agentInDetails(h.selected.step) &&
+              (h.selected.step.kind !== "action" ||
+                h.advancedProperties ||
+                !h.inspectorHiddenFields.includes("with"))
             ) {
               <details
                 class="inspector-section"
@@ -1522,6 +1537,10 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
+  /** An AI agent whose form only step details show: the inspector opens them instead. */
+  agentInDetails(step: { kind: string }): boolean {
+    return step.kind === "agent" && this.host().stepDetailsOn();
+  }
   /** What stopped Publish… on the workflow's transactions, or null. */
   readonly unsafe = computed(() => publishSummary(this.host()));
   /** Runs the fix of a transaction's problem, from its row or before publishing. */

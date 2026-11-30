@@ -24,7 +24,7 @@ import { stringify } from "yaml";
 import { openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow } from "./support";
+import { connected, newWorkflow, showView } from "./support";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -370,5 +370,32 @@ test.describe("an AI agent", () => {
     await expect(
       tools.locator('[role="radio"][aria-checked="true"]').first(),
     ).toBeFocused();
+  });
+
+  test("on a phone, the outline's panel names the agent and opens its step details", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openStoredWorkflow(page, {
+      id: "agent-phone",
+      source: workflow("agent-phone", [agent([LOOK_UP])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    const outline = page.getByRole("tree", { name: "Workflow steps" });
+    if (!(await outline.isVisible())) await showView(page, "Outline");
+    await outline.getByRole("treeitem", { name: /assistant/ }).click();
+    // Below 768 px the inspector is a sheet, a dialog named Inspector.
+    const panel = page.locator("#inspector");
+    await expect(panel.getByRole("heading", { level: 2 })).toHaveText(
+      "AI agent",
+    );
+    await expect(panel).not.toContainText("Additional properties preserved");
+    await panel
+      .getByRole("button", { name: "Open step details", exact: true })
+      .click();
+    const details = new StepDetailsPage(page);
+    await expect(details.dialogFor("assistant")).toBeVisible();
+    await expect(details.field("tools")).toBeVisible();
   });
 });

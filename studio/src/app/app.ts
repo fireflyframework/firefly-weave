@@ -1816,7 +1816,9 @@ export class App implements CanvasHost {
     );
   }
   label(kind: string) {
-    return stepKindLabels[kind as Kind] ?? kind;
+    return (
+      stepKindLabels[kind as Kind] ?? (kind === "agent" ? "AI agent" : kind)
+    );
   }
   description(kind: string) {
     return stepKindDescriptions[kind as Kind] ?? "";
