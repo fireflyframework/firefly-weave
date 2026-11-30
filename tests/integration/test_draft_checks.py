@@ -32,6 +32,7 @@ from firefly_weave.compiler.schema_profile import SchemaLimits
 
 pytestmark = pytest.mark.integration
 author = test_definitions.author
+publication_request = test_definitions.publication_request
 store_revision = test_definitions.store_revision
 
 
@@ -156,3 +157,29 @@ async def test_the_older_revisions_of_an_export_after_its_total_are_unavailable(
     ] == [(3, None, {"stage": 3}), (2, True, None), (1, True, None)]
     read = await author[0].get(url, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 3})
+
+
+@pytest.mark.parametrize("path", ["", "/{id}", "/{id}/export", "replay"])
+async def test_a_published_definition_is_imported_in_a_worker_thread(
+    author, headers, project_url, publication_request, monkeypatch, path
+):
+    from held_checks import held
+
+    from firefly_weave.definitions import service
+
+    published = await test_definitions.publish(author, headers, project_url, publication_request)
+    assert published.status_code == 201, published.text
+    if path == "replay":
+        request = lambda: test_definitions.publish(author, headers, project_url, publication_request)  # noqa: E731
+    else:
+        url = project_url + "/workflows" + path.format(id=published.json()["id"])
+        request = lambda: author[0].get(url, headers=headers)  # noqa: E731
+    answered, threads, meanwhile = await held(
+        monkeypatch,
+        service,
+        "import_artifact",
+        request,
+        lambda: author[0].get(f"{project_url}/drafts/{uuid4()}", headers=headers),
+    )
+    assert (answered.status_code, meanwhile.status_code) == (201 if path == "replay" else 200, 404), answered.text
+    assert threads and set(threads) == {"weave-pure"}

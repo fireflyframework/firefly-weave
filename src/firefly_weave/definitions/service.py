@@ -341,7 +341,7 @@ class DefinitionService:
             if prior is not None:
                 pinned = await DefinitionRepository(tx).version(UUID(prior["id"]))
                 try:
-                    import_artifact(pinned["artifact"])
+                    await execute_pure(bind_call(import_artifact, pinned["artifact"]))
                 except UnsupportedIR as error:
                     raise ir_unsupported(error.missing) from None
                 except ValueError:
@@ -557,7 +557,7 @@ class DefinitionService:
                     422, "WV-ACTIVATION", "Activation requires an available workflow with the pinned digest"
                 )
             try:
-                artifact = import_artifact(row["artifact"])
+                artifact = await execute_pure(bind_call(import_artifact, row["artifact"]))
             except UnsupportedIR as error:
                 raise ir_unsupported(error.missing) from None
             spec = row["document"]["spec"]
@@ -578,12 +578,12 @@ class DefinitionService:
             from firefly_weave.runtime.agent_tools import assignment_slots
             from firefly_weave.runtime.kernel import workflow
 
-            nodes = workflow(artifact).graph.nodes
+            ir = await execute_pure(bind_call(workflow, artifact))
+            nodes = ir.graph.nodes
             assignment_pins = await pin_assignments(
                 tx,
                 request.assignment_binding_ids,
-                {node.assignment for node in nodes if isinstance(node, HumanTaskNode)}
-                | assignment_slots(workflow(artifact)),
+                {node.assignment for node in nodes if isinstance(node, HumanTaskNode)} | assignment_slots(ir),
             )
             requirements = spec.get("connections", {})
             required = {slot for slot, requirement in requirements.items() if requirement.get("required", True)}
@@ -606,7 +606,7 @@ class DefinitionService:
             current = rows[0]["revision"] if rows else None
             check_revision(current, expected_revision)
             # Only an AI agent step runs the model turn, on the platform's turn action, policy or not.
-            validate_ai_reserved(workflow(artifact))
+            validate_ai_reserved(ir)
             # New activations only: the policy is read now, after every binding passed current authority,
             # and only for workflows with AI steps, so other activations never depend on it.
             if any(
@@ -751,7 +751,7 @@ class DefinitionService:
                 if row["kind"] != collection:
                     raise CatalogError(404, "WV-NOT-FOUND", "Catalog resource not found")
                 try:
-                    import_artifact(row["artifact"])
+                    await execute_pure(bind_call(import_artifact, row["artifact"]))
                 except UnsupportedIR as error:
                     raise ir_unsupported(error.missing) from None
                 except ValueError:
@@ -884,6 +884,10 @@ class DefinitionService:
             )
             items = []
             readable: list[bool] = []
+            imported: list[ValueError | None] = []
+            if collection in {"Workflow", "Action", "Connector", "DecisionTable"} and rows:
+                # The artifacts of a page are imported in one worker call.
+                imported = await execute_pure(bind_call(_import_page, [row["artifact"] for row in rows[:limit]]))
             if collection == "drafts" and rows:
                 from firefly_weave.compiler.admission import admit_stored
 
@@ -914,7 +918,8 @@ class DefinitionService:
                     items.append(row["payload"])
                 else:
                     try:
-                        import_artifact(row["artifact"])
+                        if (failure := imported[index]) is not None:
+                            raise failure
                         items.append(published(row).model_dump(mode="json"))
                     except UnsupportedIR as error:
                         items.append(
@@ -1128,3 +1133,16 @@ class DefinitionService:
         async with self.transaction(scope, None, mutation=False) as tx:
             self.require(await load_principal(tx.session, actor.id), scope, "catalog.read", context)
             return catalog_lock(await DefinitionRepository(tx).snapshot(await self.compiler_capabilities(tx)))
+
+
+def _import_page(artifacts: list[Any]) -> list[ValueError | None]:
+    """What importing each artifact of a page of definitions raised, or None for one that was imported."""
+    outcomes: list[ValueError | None] = []
+    for artifact in artifacts:
+        try:
+            import_artifact(artifact)
+        except ValueError as error:
+            outcomes.append(error)
+        else:
+            outcomes.append(None)
+    return outcomes
