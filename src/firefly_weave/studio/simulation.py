@@ -390,10 +390,11 @@ def classify_test_data(
 
     Only typed values are classified, each against its own schema: the input, each step mock by its step's output
     fields (a confirm's, cancel's or undo's by that operation's own), each action mock by its action's, each AI agent
-    tool's mock by every schema of the tool's result and a mock of one agent call for secrets by every tool's, each
-    mock inside a called workflow by that workflow's step, each signal payload, each person's answer, each saved AI
-    turn's final answer by its profile's output fields, and each saved tool call's arguments by its tool's input. Both
-    lists are refused before anything is simulated.
+    tool's mock by every schema of the tool's result, each mock inside a called workflow by that workflow's step, each
+    signal payload and each person's answer. A mock of one agent call and an agent's saved turns follow the rule a
+    save applies (``call_verdict``, ``agent_turns_verdict``); an AI task's saved turns have their final answer checked
+    by the profile's output fields and each tool call's arguments by its tool's input. Both lists are refused before
+    anything is simulated.
     """
     from firefly_weave.compiler.agent_tools import (
         action_outputs,
@@ -404,7 +405,13 @@ def classify_test_data(
     )
     from firefly_weave.compiler.platform_catalog import platform_schema_bundle
     from firefly_weave.compiler.schemas import _Failure
-    from firefly_weave.compiler.test_data import pin_target, step_at
+    from firefly_weave.compiler.test_data import (
+        SECRET,
+        agent_turns_verdict,
+        call_verdict,
+        pin_target,
+        step_at,
+    )
     from firefly_weave.operations.debug.ai_turns import tool_values
     from firefly_weave.operations.redaction import classify
 
@@ -415,20 +422,22 @@ def classify_test_data(
     secret: list[str] = []
     unclassified: list[str] = []
 
-    def check(path: str, schema: object, value: JsonValue, *, secrets_only: bool = False) -> None:
-        # ``secrets_only`` for a schema the value may not fit: only a value it marks secret is counted.
+    def check(path: str, schema: object, value: JsonValue) -> None:
         if not isinstance(schema, dict):
             return
         try:
             classify(schema, value, bundle)
         except _Failure as failure:
-            if failure.code == "SECRET_VALUE":
-                secret.append(path)
-            elif not secrets_only:
-                unclassified.append(path)
+            (secret if failure.code == "SECRET_VALUE" else unclassified).append(path)
         except (RecursionError, ArithmeticError):
-            if not secrets_only:
-                unclassified.append(path)
+            unclassified.append(path)
+
+    def refuse(path: str, verdict: str | None) -> None:
+        # A save's verdict: a secret, or a value nothing can classify. One that only misfits is the simulator's.
+        if verdict == SECRET:
+            secret.append(path)
+        elif verdict in ("WV-SCHEMA-CLASSIFICATION", "WV-STUDIO-TESTDATA-UNRESOLVED"):
+            unclassified.append(path)
 
     def mocks_of(workflow: JsonObject, mocks: Mapping[str, JsonValue], *prefix: str) -> None:
         for key, value in mocks.items():
@@ -437,13 +446,10 @@ def classify_test_data(
                 tools = call_tools(step_at(workflow, instance), instance, catalog)
                 if tools is None:
                     check(_pointer(*prefix, key), pin_target(workflow, instance, catalog), value)
-                # A mock of one call is checked for secrets by every schema of every tool, whether it fits that tool
-                # or not, since the saved turns decide which tool the call runs.
-                for schema in (schema for schemas in tools or [] for schema in schemas):
-                    found = len(secret)
-                    check(_pointer(*prefix, key), schema, value, secrets_only=True)
-                    if len(secret) > found:
-                        break
+                else:
+                    # A mock of one call follows the save's rule: refused when any schema of any tool marks it
+                    # secret, whether it fits that tool or not, since the saved turns decide which tool it runs.
+                    refuse(_pointer(*prefix, key), call_verdict(tools, value, bundle))
             elif key.startswith("action:"):
                 # Like a live run: by the Action's output and its connector action's or worker task's output.
                 for schema in action_outputs(catalog, key.removeprefix("action:")):
@@ -479,6 +485,11 @@ def classify_test_data(
     profiles = cast(JsonObject, spec).get("llmProfiles")
     for key, entry in request.scripts.aiTurns.items():
         step = step_at(document, key) or {}
+        if step.get("kind") == "agent":
+            # An agent's saved turns follow the save's rule: closed turns and calls, its remembered messages too.
+            value = cast(JsonValue, entry.model_dump(mode="json", by_alias=True))
+            refuse(_pointer("scripts", "aiTurns", key), agent_turns_verdict(document, key, value, catalog, bundle))
+            continue
         profile = profiles.get(cast(str, step.get("profile"))) if isinstance(profiles, dict) else None
         schema = profile.get("outputSchema") if isinstance(profile, dict) else None
         tools = agent_tools(step)

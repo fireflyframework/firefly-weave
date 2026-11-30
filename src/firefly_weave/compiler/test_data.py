@@ -25,7 +25,7 @@ entry's result; the platform's studio documents refuse secrets and entries it ca
 """
 
 import copy
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -510,16 +510,34 @@ def _targets(
     # An AI agent's recorded turns may call only its tools, with arguments that fit them, and end with an answer that
     # fits its result fields. An AI task's recorded turns are not checked here.
     for key, turns in cast(dict[str, Any], document.get("aiTurns", {})).items():
-        step = _step(workflow, key)
-        recorded = (
-            agent_turns_target(workflow, step, catalog) if step is not None and step.get("kind") == "agent" else None
-        )
-        yield f"/aiTurns/{_escape(key)}", recorded or UNRESOLVED, turns
+        yield f"/aiTurns/{_escape(key)}", _agent_turns(workflow, key, catalog), turns
     for reference, callee in cast(dict[str, Any], document.get("workflows", {})).items():
         called = _document(catalog, "Workflow", reference)
         for key, mock in cast(dict[str, Any], callee["mocks"]).items():
             path = f"/workflows/{_escape(reference)}/mocks/{_escape(key)}"
             yield path, pin_target(called or {}, key, catalog), mock["output"]
+
+
+def _agent_turns(workflow: JsonObject, key: str, catalog: CatalogSnapshot) -> Target:
+    """What the saved turns at ``key`` are checked against; unresolved when they aren't an agent's that can be read."""
+    step = _step(workflow, key)
+    recorded = agent_turns_target(workflow, step, catalog) if step is not None and step.get("kind") == "agent" else None
+    return recorded or UNRESOLVED
+
+
+def agent_turns_verdict(
+    workflow: JsonObject, key: str, entry: JsonValue, catalog: CatalogSnapshot, bundle: dict[str, JsonObject]
+) -> CheckCode | None:
+    """Why an AI agent's saved turns at ``key`` are refused, or None: the rule a save applies, for the simulation."""
+    return _verdict(_agent_turns(workflow, key, catalog), entry, bundle)
+
+
+def call_verdict(
+    tools: Sequence[Sequence[JsonObject]], value: JsonValue, bundle: dict[str, JsonObject]
+) -> CheckCode | None:
+    """Why one AI agent call's result is refused, or None, given every schema of each of the agent's tools: the rule a
+    save applies, for the simulation."""
+    return _call_verdict(ToolResults(tuple(tuple(schemas) for schemas in tools)), value, bundle)
 
 
 def check_test_data(

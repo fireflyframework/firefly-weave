@@ -241,32 +241,36 @@ CALL_CORPUS = [
     {"pin": 4711},
     "plain text",
     None,
+    # Too deep to classify, with nothing secret in it.
+    {"status": "ok", "pad": json.loads("[" * 40 + "]" * 40)},
 ]
 
 
-def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret():
+def simulated(document, snapshot, **request):
     from firefly_weave.studio.local_contracts import SimulationRequest
     from firefly_weave.studio.simulation import classify_test_data
 
+    body = {"source": json.dumps(document), "format": "json", "catalog": "none", "now": "2026-11-30T09:00:00Z"}
+    secret, unclassified = classify_test_data(
+        document, SimulationRequest.model_validate_json(json.dumps({**body, **request})), snapshot
+    )
+    return bool(secret), bool(unclassified)
+
+
+def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret():
     document = workflow(agent(tools=[LOOKUP, REFUND, ASK]), profile=PROFILE)
     snapshot = catalog(TOKEN_ACTION)
 
     def verdicts(value):
-        body = {
-            "source": json.dumps(document),
-            "format": "json",
-            "catalog": "none",
-            "now": "2026-11-30T09:00:00Z",
-            "mocks": {"node:support#1.1": value},
-        }
-        simulated, _ = classify_test_data(document, SimulationRequest.model_validate_json(json.dumps(body)), snapshot)
+        refused = simulated(document, snapshot, mocks={"node:support#1.1": value})
         saved = dict(check_test_data(document, data(pins={"support#1.1": {**PIN, "output": value}}), snapshot))
-        return simulated == ["/mocks/node:support#1.1"], saved["/pins/support#1.1"] == SECRET
+        code = saved["/pins/support#1.1"]
+        return refused, (code == SECRET, code in (UNCLASSIFIED, UNRESOLVED))
 
     found = [verdicts(value) for value in CALL_CORPUS]
 
-    assert [simulated for simulated, _ in found] == [saved for _, saved in found]
-    assert sum(saved for _, saved in found) == 4
+    assert [refused for refused, _ in found] == [saved for _, saved in found]
+    assert [secret for _, (secret, _) in found].count(True) == 4
 
 
 # Saved turns are closed: what no schema classifies (a turn's text, an argument the tool doesn't have) is refused, and
@@ -438,3 +442,32 @@ def test_a_final_or_remembered_answer_the_named_result_fields_dont_have_is_refus
     assert (
         named_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": extra}]) == UNCLASSIFIED
     )
+
+
+TURNS_CORPUS = [
+    {"turns": [{"toolCalls": [LOOKUP_CALL]}, {"final": {"answer": "Shipped."}}], "memory": CLEAN_SEED},
+    # A remembered answer with a field the result fields mark secret.
+    {
+        "turns": [{"final": {"answer": "Shipped."}}],
+        "memory": [{"role": "assistant", "content": {"answer": "Here", "code": "4711"}}],
+    },
+    # A turn's text, which no schema classifies.
+    {"turns": [{"final": {"answer": "Shipped."}, "text": "planted-canary"}]},
+    # An argument the tool doesn't have.
+    {"turns": [{"toolCalls": [{"name": "lookup_order", "arguments": {"id": "A-17", "apiKey": "planted-canary"}}]}]},
+]
+
+
+def test_a_simulation_and_a_save_refuse_the_same_saved_turns():
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    snapshot = catalog()
+
+    def verdicts(entry):
+        refused = simulated(document, snapshot, scripts={"aiTurns": {"support": entry}})
+        code = dict(check_test_data(document, data(aiTurns={"support": entry}), snapshot))["/aiTurns/support"]
+        return refused, (code == SECRET, code in (UNCLASSIFIED, UNRESOLVED))
+
+    found = [verdicts(entry) for entry in TURNS_CORPUS]
+
+    assert [refused for refused, _ in found] == [saved for _, saved in found]
+    assert [saved for _, saved in found] == [(False, False), (True, False), (False, True), (False, True)]
