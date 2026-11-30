@@ -303,6 +303,8 @@ export interface StepKindDescriptor {
   keywords: string;
   /** A `<weave-icon>` name. */
   icon: string;
+  /** The icon of one step when it differs by configuration; `icon` otherwise. */
+  iconOf?(step: Step): string;
   role: NodeRole;
   category: PanelCategory;
   idPrefix: string;
@@ -638,6 +640,12 @@ export class NdvRegistry {
 
   kind(kind: string): StepKindDescriptor | undefined {
     return this.descriptors.get(kind);
+  }
+  /** The `<weave-icon>` of one step, or null when its kind isn't registered. */
+  stepIcon(step: Step): string | null {
+    const descriptor = this.descriptors.get(step.kind);
+    if (!descriptor) return null;
+    return descriptor.iconOf?.(step) ?? descriptor.icon;
   }
   /** Every kind, in registration order. */
   kinds(): StepKindDescriptor[] {

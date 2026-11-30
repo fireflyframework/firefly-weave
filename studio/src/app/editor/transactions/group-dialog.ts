@@ -184,13 +184,15 @@ export class GroupDialog {
   readonly text = computed(() => readsText(this.reads()));
   /** One row a read, the same read of one step once: "notify reads hold › holdId". */
   readonly rows = computed(() => {
-    const kinds = new Map(
+    const steps = new Map(
       [...sequencesOf(this.workflow()).values()]
         .flat()
-        .map((step) => [step.id, step.kind as string]),
+        .map((step) => [step.id, step]),
     );
-    const icon = (id: string) =>
-      ndvRegistry.kind(kinds.get(id) ?? "")?.icon ?? "workflows";
+    const icon = (id: string) => {
+      const step = steps.get(id);
+      return (step && ndvRegistry.stepIcon(step)) ?? "workflows";
+    };
     const rows = new Map<
       string,
       { icon: string; name: string; readIcon: string; read: string }

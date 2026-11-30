@@ -28,6 +28,7 @@ import type {
   ParamSpec,
 } from "../../registry";
 import { isRecord, schemaOf, specOf } from "../shared";
+import { isTextValue } from "../text-template";
 import { wholeMapping } from "./shared";
 
 const literalObject = (value: unknown): boolean =>
@@ -35,17 +36,9 @@ const literalObject = (value: unknown): boolean =>
   (isRecord(value) &&
     ("object" in value || ("literal" in value && isRecord(value["literal"]))));
 
-const textValue = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 1 &&
-  (typeof value["literal"] === "string" ||
-    (isRecord(value["op"]) &&
-      value["op"]["name"] === "concat" &&
-      Array.isArray(value["op"]["args"])));
-
 export const transformForm = (step: Step): FormSpec => ({
   fields: [
-    textValue(step["value"])
+    isTextValue(step["value"])
       ? {
           id: "value-text",
           path: ["value"],

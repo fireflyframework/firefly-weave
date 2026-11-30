@@ -42,6 +42,11 @@ import {
 } from "./forms/flow-forms";
 import { humanForm, humanSettings } from "./forms/human-form";
 import { common, field, isRecord, schemaOf, specOf } from "./shared";
+import {
+  isTextValue,
+  TEXT_TEMPLATE,
+  TEXT_TEMPLATE_ICON,
+} from "./text-template";
 
 const uses = (step: Step) => String(step["uses"] ?? "");
 /** Each case with its index; a malformed entry keeps its index so paths stay true. */
@@ -130,8 +135,16 @@ export const decisionTableKind: StepKindDescriptor = {
   form: decisionTableForm,
 };
 
+const transformCommon = common("transform", "transform", "data");
 export const transformKind: StepKindDescriptor = {
-  ...common("transform", "transform", "data"),
+  ...transformCommon,
+  // A Transform whose value is text reads as a Text template.
+  iconOf: (step) =>
+    isTextValue(step["value"]) ? TEXT_TEMPLATE_ICON : transformCommon.icon,
+  summary: (step, ctx) =>
+    isTextValue(step["value"])
+      ? TEXT_TEMPLATE
+      : transformCommon.summary(step, ctx),
   fields: () => [field("Value", "value")],
   pinnable: false,
   form: transformForm,
