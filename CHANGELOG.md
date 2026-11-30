@@ -322,6 +322,9 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Studio, desktop app, and CLI
 
+- After a step test, Execute no longer reuses the output it returned; pin the
+  output to use it in Execute. Editing a pinned output keeps the run it came
+  from.
 - Studio shows a Text template step as "Text template" with a text cursor icon
   on its tile, in the step details header, the run log, the data pickers, the
   Input pane and the transaction group dialog. An empty Text field says how to
