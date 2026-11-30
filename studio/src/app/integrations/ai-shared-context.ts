@@ -20,11 +20,11 @@ import type { ScopeEntry } from "../forms/core/scope";
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-/** Only compiler-visible complete AI results; no future or sibling branch reads. */
+/** Only compiler-visible complete AI results (AI tasks' and agents'); no future or sibling branch reads. */
 export function availableAiResults(references: ScopeEntry[]): ScopeEntry[] {
   return references.filter(
     (ref) =>
-      ref.stepKind === "llm" &&
+      (ref.stepKind === "llm" || ref.stepKind === "agent") &&
       !!ref.stepId &&
       !ref.optional &&
       ref.path.length === 1 &&

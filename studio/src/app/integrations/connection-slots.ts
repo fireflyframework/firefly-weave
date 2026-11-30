@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 import { StructuredCanvasAdapter, type Step } from "../model";
 import { validVersion } from "../forms/core/identifiers";
 import type { WorkflowSlot } from "./slot-binding";
+import { renameSlotIn, usesSlot } from "../editor/agents/agent-slots";
 
 const namePattern = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
@@ -90,6 +91,12 @@ export function changeSlot(
     model.updateWorkflow(document);
     if (previous && previous !== next?.name) {
       for (const node of model.nodes()) {
+        // An agent's model and its tools may each run on the slot.
+        if (usesSlot(node.step, previous)) {
+          const step = renameSlotIn(node.step, previous, next?.name ?? null);
+          model.update(step.id, JSON.stringify(step));
+          continue;
+        }
         if (
           !["action", "llm"].includes(node.step.kind) ||
           node.step["connection"] !== previous

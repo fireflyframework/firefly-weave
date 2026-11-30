@@ -1,0 +1,206 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// The places outside the agent's own files that treat AI tasks specially
+// treat AI agents the same: copy and paste, stale pins, the run log, shared
+// AI results, the setup the canvas asks for and connection slots.
+import "@angular/compiler";
+import { describe, expect, it } from "vitest";
+import { newAgentStep } from "../src/app/editor/agents/agent-model";
+import {
+  pastedAgentNotes,
+  renameSlotIn,
+  usesSlot,
+} from "../src/app/editor/agents/agent-slots";
+import { takesTestOutput } from "../src/app/editor/debugger/run-log-panel";
+import {
+  aiTaskSetup,
+  deferredToSetup,
+} from "../src/app/editor/ndv/kinds/ai-task-setup";
+import {
+  copySteps,
+  planPaste,
+  readClipboard,
+  type ClipboardContent,
+  type PastePlan,
+} from "../src/app/editor/state/clipboard";
+import { contractOf } from "../src/app/editor/state/pins-stale";
+import { availableAiResults } from "../src/app/integrations/ai-shared-context";
+import { freshWorkflow, type Step, type Workflow } from "../src/app/model";
+
+const settings = {
+  provider: "openai-chat",
+  model: "qwen3:4b",
+  options: { max_tokens: 1024 },
+};
+/** An agent with a model on slot ai and one tool on slot records. */
+function source(): Workflow {
+  const workflow = freshWorkflow();
+  const agent = newAgentStep("assistant", workflow);
+  agent["tools"] = [
+    {
+      name: "look_up",
+      description: "Reads a record.",
+      action: "records.get@1.0.0",
+      connection: "records",
+    },
+    { name: "ask", description: "Asks.", human: {} },
+  ];
+  workflow.spec.steps.push(agent);
+  workflow.spec["llmProfiles"] = { assistant: settings };
+  workflow.spec["connections"] = {
+    ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+    records: { connector: "weave-http@2.0.0", required: true },
+  };
+  return workflow;
+}
+function copied(pins: Record<string, unknown> = {}): ClipboardContent {
+  const reading = readClipboard(
+    copySteps(source(), ["assistant"], pins as never).yaml,
+    // The canvas holds agents once their kind is registered.
+    new Set(["agent"]),
+  );
+  if (!reading.ok) throw new Error(reading.reason);
+  return reading.content;
+}
+function paste(target: Workflow, content = copied()): PastePlan {
+  const planned = planPaste(
+    target,
+    content,
+    { owner: "root", index: 0 },
+    new Set(),
+  );
+  if ("reason" in planned) throw new Error(planned.reason);
+  return planned;
+}
+const toolSlots = (plan: PastePlan) =>
+  (plan.steps[0]["tools"] as Record<string, unknown>[]).map(
+    (tool) => tool["connection"] ?? null,
+  );
+
+describe("copying and pasting an agent", () => {
+  it("carries its settings and every tool's slot", () => {
+    const content = copied();
+    expect(content.llmProfiles).toEqual({ assistant: settings });
+    expect(Object.keys(content.connections).sort()).toEqual(["ai", "records"]);
+  });
+  it("pastes a slot under its name into a draft without it", () => {
+    const planned = paste(freshWorkflow());
+    expect(planned.addConnections).toEqual({
+      ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+      records: { connector: "weave-http@2.0.0", required: true },
+    });
+    expect(planned.renamedSlots).toEqual({});
+    expect(toolSlots(planned)).toEqual(["records", null]);
+  });
+  it("uses the draft's slot of that name when it has the same connector", () => {
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-http@2.0.0", required: false },
+    };
+    const planned = paste(target);
+    expect(planned.renamedSlots).toEqual({});
+    expect(Object.keys(planned.addConnections)).toEqual(["ai"]);
+    expect(toolSlots(planned)).toEqual(["records", null]);
+  });
+  it("gives a slot a new name when the draft's slot of that name is another connector, and the tool points at it", () => {
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-postgresql@1.0.0", required: true },
+    };
+    const planned = paste(target);
+    expect(planned.renamedSlots).toEqual({ records: "records-2" });
+    expect(planned.addConnections["records-2"]).toEqual({
+      connector: "weave-http@2.0.0",
+      required: true,
+    });
+    expect(toolSlots(planned)).toEqual(["records-2", null]);
+    expect(pastedAgentNotes(planned)).toEqual([
+      "records is another connection here. The pasted agent uses records-2; choose its connection.",
+    ]);
+  });
+  it("renames its settings when the draft's settings of that name differ", () => {
+    const target = freshWorkflow();
+    target.spec["llmProfiles"] = { assistant: { ...settings, model: "other" } };
+    const planned = paste(target);
+    expect(planned.renamedProfiles).toEqual({ assistant: "assistant-2" });
+    expect(planned.steps[0]["profile"]).toBe("assistant-2");
+  });
+  it("carries the pins of its calls", () => {
+    const pin = { value: { id: "r1" }, source: "manual" };
+    expect(copied({ "assistant#1.1": pin }).pins).toEqual({
+      "assistant#1.1": pin,
+    });
+  });
+});
+
+describe("AI agents where AI tasks were special", () => {
+  const agent = (): Step => newAgentStep("assistant");
+  it("asks for a model on the canvas until the agent's settings exist", () => {
+    const workflow = freshWorkflow();
+    workflow.spec.steps.push(agent());
+    expect(aiTaskSetup(workflow, workflow.spec.steps[0])).toBe(
+      "Choose a model",
+    );
+    expect(deferredToSetup(workflow, "assistant")).toBe(true);
+    workflow.spec["llmProfiles"] = { assistant: settings };
+    expect(deferredToSetup(workflow, "assistant")).toBe(false);
+  });
+  it("marks the agent's pin stale when its settings change", () => {
+    const sources = (model: string) => ({
+      owned: () => null,
+      profiles: { assistant: { ...settings, model } },
+    });
+    expect(contractOf(agent(), sources("a") as never)).not.toBe(
+      contractOf(agent(), sources("b") as never),
+    );
+  });
+  it("takes test output in the run log, as a model call does", () => {
+    expect(takesTestOutput({ kind: "agent", needsData: false } as never)).toBe(
+      true,
+    );
+  });
+  it("offers an agent's result to an AI step's shared results", () => {
+    const ref = {
+      stepId: "assistant",
+      stepKind: "agent",
+      optional: false,
+      path: ["result"],
+    };
+    expect(availableAiResults([ref] as never)).toEqual([ref]);
+  });
+});
+
+describe("an agent's connection slots", () => {
+  const agent = () => source().spec.steps[0];
+  it("counts the model's slot and each tool's", () => {
+    expect(usesSlot(agent(), "ai")).toBe(true);
+    expect(usesSlot(agent(), "records")).toBe(true);
+    expect(usesSlot(agent(), "crm")).toBe(false);
+  });
+  it("follows a renamed slot, and loses a removed one", () => {
+    const renamed = renameSlotIn(agent(), "records", "records-main");
+    expect(
+      (renamed["tools"] as Record<string, unknown>[])[0]["connection"],
+    ).toBe("records-main");
+    const removed = renameSlotIn(agent(), "records", null);
+    expect(
+      "connection" in (removed["tools"] as Record<string, unknown>[])[0],
+    ).toBe(false);
+    expect(renameSlotIn(agent(), "ai", null)["connection"]).toBeUndefined();
+  });
+});

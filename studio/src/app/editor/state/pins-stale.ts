@@ -22,6 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 import type { Step } from "../../model";
 import { currentVersion, ownedUses } from "../ndv/owned/owned-actions";
 import { ownedRecipes, type CanvasSidecar } from "./canvas-sidecar";
+import { isAiStep } from "../agents/ai-steps";
 import type { Json, StaleReason } from "../ndv/registry";
 import {
   STALE_WORDS,
@@ -106,7 +107,7 @@ export function contractOf(step: Step, sources: ContractSources): string {
     const recipe = uses ? sources.owned(uses) : null;
     return recipe ? fingerprint(recipe) : uses;
   }
-  if (step.kind === "llm") {
+  if (isAiStep(step)) {
     const name = typeof step["profile"] === "string" ? step["profile"] : "";
     return fingerprint(sources.profiles[name] ?? null);
   }

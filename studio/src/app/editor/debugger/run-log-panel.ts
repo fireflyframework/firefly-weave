@@ -91,6 +91,7 @@ import type {
   StudioTestData,
 } from "../state/test-data";
 import { withCalleeMock, withScript } from "../state/test-data-ops";
+import { isAiStep } from "../agents/ai-steps";
 import { transactionSummary } from "../state/run-summary";
 import {
   undoneFor,
@@ -612,7 +613,7 @@ export const opensFirst = (frame: FrameLog): boolean =>
   frame.status !== "completed";
 /** Test output stands in for a task (an action, a model) or for the step the run stopped at. */
 export const takesTestOutput = (step: FrameStep): boolean =>
-  step.needsData || step.kind === "action" || step.kind === "llm";
+  step.needsData || step.kind === "action" || isAiStep(step);
 /** The call's own row when a workflow it called failed: "Failed in notify-customer". */
 export function failedIn(frames: readonly FrameLog[]): string | null {
   const failed = frames.find((frame) => frame.status === "failed");

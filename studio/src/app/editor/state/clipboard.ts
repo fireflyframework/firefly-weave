@@ -57,6 +57,7 @@ import {
   holdsTransaction,
 } from "../transactions/group";
 import { emptyCanvas, type CanvasSidecar } from "./canvas-sidecar";
+import { isAiStep } from "../agents/ai-steps";
 import { instanceStep } from "./instance-keys";
 // Run data as test data reads it: from a run or a test call, or naming a run.
 import { runDerived } from "./test-data-ops";
@@ -232,6 +233,21 @@ const STEP_FIELDS: Record<string, ReadonlySet<string>> = {
     ...ON_ERROR,
   ]),
   fail: new Set(["id", "kind", "code", "message"]),
+  agent: new Set([
+    "id",
+    "kind",
+    "uses",
+    "profile",
+    "connection",
+    "instructions",
+    "prompt",
+    "context",
+    "tools",
+    "memory",
+    "limits",
+    "review",
+    ...ON_ERROR,
+  ]),
   forEach: new Set([
     "id",
     "kind",
@@ -361,10 +377,13 @@ export function stepTree(step: Step): Step[] {
 /** The step an instance key belongs to: `send[2]` and `support#2.1` belong to send and support. */
 export { instanceStep } from "./instance-keys";
 
-/** A step and the steps of its undo: everything that may name a connection slot. */
+/** A step, the steps of its undo and an agent's tools: everything that may name a connection slot. */
 const slotHolders = (step: Step): Record<string, unknown>[] => [
   step,
   ...UNDO_STEPS.map((name) => step[name]).filter(isRecord),
+  ...((step.kind as string) === "agent" && Array.isArray(step["tools"])
+    ? step["tools"].filter(isRecord)
+    : []),
 ];
 
 export function copySteps(
@@ -398,7 +417,7 @@ export function copySteps(
         connections.push([slot, structuredClone(slots[slot])]);
     const profile = step["profile"];
     if (
-      step.kind === "llm" &&
+      isAiStep(step) &&
       typeof profile === "string" &&
       Object.hasOwn(profiles, profile)
     )
@@ -664,6 +683,8 @@ function refSites(
 function brought(
   theirs: Record<string, unknown>,
   ours: Record<string, unknown>,
+  same: (ours: unknown, theirs: unknown) => boolean = (a, b) =>
+    canonicalJson(a) === canonicalJson(b),
 ): { add: Record<string, unknown>; rename: Record<string, string> } {
   const add: [string, unknown][] = [];
   const rename: [string, string][] = [];
@@ -674,7 +695,7 @@ function brought(
       add.push([name, value]);
       continue;
     }
-    if (canonicalJson(ours[name]) === canonicalJson(value)) continue;
+    if (same(ours[name], value)) continue;
     let i = 2;
     while (names.has(`${name}-${i}`) || Object.hasOwn(theirs, `${name}-${i}`))
       i++;
@@ -869,7 +890,16 @@ export function planPaste(
   const profiles = isRecord(workflow.spec["llmProfiles"])
     ? workflow.spec["llmProfiles"]
     : {};
-  const connections = brought(content.connections, slots);
+  // A slot of the same connector is the same connection here, whatever else it says.
+  const connections = brought(
+    content.connections,
+    slots,
+    (ours, theirs) =>
+      isRecord(ours) &&
+      isRecord(theirs) &&
+      typeof ours["connector"] === "string" &&
+      ours["connector"] === theirs["connector"],
+  );
   const llmProfiles = brought(content.llmProfiles, profiles);
   for (const step of steps.flatMap(stepTree)) {
     for (const holder of slotHolders(step)) {
@@ -879,7 +909,7 @@ export function planPaste(
     }
     const profile = step["profile"];
     if (
-      step.kind === "llm" &&
+      isAiStep(step) &&
       typeof profile === "string" &&
       Object.hasOwn(llmProfiles.rename, profile)
     )

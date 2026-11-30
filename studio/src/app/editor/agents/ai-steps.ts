@@ -17,8 +17,6 @@ SPDX-License-Identifier: Apache-2.0
 */
 // The kinds of step that call an AI model. Kept free of imports: the canvas,
 // the clipboard and the run views ask it without loading step details.
-import type { Step } from "../../model";
-
 /** Whether a step calls an AI model: an AI task or an AI agent. */
-export const isAiStep = (step: Pick<Step, "kind">): boolean =>
-  step.kind === "llm" || (step.kind as string) === "agent";
+export const isAiStep = (step: { kind: string }): boolean =>
+  step.kind === "llm" || step.kind === "agent";

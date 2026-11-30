@@ -1774,7 +1774,11 @@ export class StepPropertyGrid implements OnChanges {
       const schema = this.draft.get(["spec", "outputSchema"]);
       return object(schema) ? schema : null;
     }
-    if (this.step.kind === "llm" && field.path[0] === "prompt")
+    if (
+      (this.step.kind === "llm" && field.path[0] === "prompt") ||
+      (this.step.kind === "agent" &&
+        (field.path[0] === "prompt" || field.path[0] === "instructions"))
+    )
       return { type: "string" };
     if (this.step.kind === "humanTask") {
       if (field.path[0] === "title") return { type: "string" };
