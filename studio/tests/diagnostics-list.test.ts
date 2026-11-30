@@ -284,6 +284,52 @@ describe("diagnostic rows", () => {
     });
   });
 
+  it("says an Ask a person tool without Who answers needs one, at its field, never the schema's general sentence", () => {
+    const asked = {
+      ...definition,
+      spec: {
+        ...definition.spec,
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            tools: [
+              { name: "look_up", action: "records.get@1.0.0" },
+              {
+                name: "ask_person",
+                human: { questionSchema: {}, formSchema: {}, assignment: "" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const { problems } = diagnosticRows(
+      [
+        {
+          code: "WV-SCHEMA-INVALID_INSTANCE",
+          severity: "error",
+          path: "/spec/steps/0",
+          message: "Value does not satisfy the declared contract.",
+        },
+      ],
+      asked,
+    );
+    expect(
+      problems.map((row) => [
+        row.view.text,
+        row.view.hint,
+        row.location?.fieldPath,
+      ]),
+    ).toEqual([
+      [
+        "Choose who answers.",
+        "Set Who answers in the tool's details.",
+        "/tools/1/human/assignment",
+      ],
+    ]);
+  });
+
   it("labels case, branch and workflow fields", () => {
     expect(fieldName(["cases", 0, "when"])).toBe("Case 1 condition");
     expect(fieldName(["cases", 1, "output"])).toBe("Case 2 output");

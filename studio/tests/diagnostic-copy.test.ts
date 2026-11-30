@@ -322,6 +322,18 @@ describe("plain-language diagnostic copy", () => {
         .text,
     ).toBe("Something in this definition needs attention.");
   });
+  it("says an Ask a person tool's empty Who answers in the field's words, never the schema's", () => {
+    const view = describeDiagnostic({
+      code: "WV-SCHEMA-INVALID_INSTANCE",
+      severity: "error",
+      path: "/spec/steps/0/tools/1/human/assignment",
+      message: "Value does not satisfy the declared contract.",
+    });
+    expect([view.text, view.hint]).toEqual([
+      "Choose who answers.",
+      "Set Who answers in the tool's details.",
+    ]);
+  });
   it("explains that decision rules cannot use text operators yet", () => {
     const copy = describeDiagnostic({ code: "WV-DECISION-OPERATOR" });
     expect(copy.text).toBe("Decision rules can't combine or join text yet.");

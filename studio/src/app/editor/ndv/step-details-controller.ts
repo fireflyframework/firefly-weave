@@ -233,6 +233,7 @@ import {
   type AgentToolPort,
 } from "../agents/tool-panel";
 import { editorToolRead, editorToolReads } from "../agents/tool-reads";
+import { unansweredPointer } from "../agents/agent-tools";
 import {
   callSources,
   workflowRows,
@@ -2750,10 +2751,15 @@ export class StepDetailsController {
     const out: StepDiagnostic[] = [];
     for (const d of result.diagnostics) {
       if (typeof d["path"] !== "string") continue;
-      const where = locateDiagnostic(
-        d["path"],
-        this.host.diagnosticsDefinition,
+      let where = locateDiagnostic(d["path"], this.host.diagnosticsDefinition);
+      // The schema's finding on an agent without Who answers is that field's.
+      const moved = unansweredPointer(
+        d,
+        this.step(where.stepId),
+        where.stepPointer,
       );
+      if (moved)
+        where = locateDiagnostic(moved, this.host.diagnosticsDefinition);
       const mine = pseudo(target)
         ? where.stepId === "$workflow"
         : where.stepId === target;

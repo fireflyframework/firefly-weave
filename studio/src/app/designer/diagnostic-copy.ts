@@ -547,6 +547,16 @@ const atField: Record<string, Record<string, Copy>> = {
  * whole tool list, a conversation key and a tool's fixed value.
  */
 const atPathEnd: Record<string, [string, Copy][]> = {
+  // Every new Ask a person tool starts without Who answers.
+  "WV-SCHEMA-INVALID_INSTANCE": [
+    [
+      "/human/assignment",
+      {
+        text: "Choose who answers.",
+        hint: "Set Who answers in the tool's details.",
+      },
+    ],
+  ],
   "WV-COMP-AI_SECRET_INPUT": [
     [
       "/memory/key",

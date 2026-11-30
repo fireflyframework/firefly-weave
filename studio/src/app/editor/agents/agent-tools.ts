@@ -805,6 +805,34 @@ export function reviewersStatus(step: Step, reader: ToolReader): string | null {
   return [head, ...rest].join(" ");
 }
 
+/**
+ * Where the schema's finding about an agent step as a whole belongs: the
+ * schema refuses an Ask a person tool without Who answers on the step, so
+ * the finding moves to that tool's Who answers. Null for any other finding.
+ */
+export function unansweredPointer(
+  diagnostic: { code?: unknown; path?: unknown },
+  step: unknown,
+  stepPointer: string,
+): string | null {
+  if (
+    diagnostic.code !== "WV-SCHEMA-INVALID_INSTANCE" ||
+    diagnostic.path !== stepPointer ||
+    !isRecord(step) ||
+    step["kind"] !== "agent"
+  )
+    return null;
+  const index = toolsOf(step as Step).findIndex((tool) => {
+    const human = tool["human"];
+    return (
+      toolTarget(tool) === "human" &&
+      isRecord(human) &&
+      (typeof human["assignment"] !== "string" || !human["assignment"].trim())
+    );
+  });
+  return index < 0 ? null : `${stepPointer}/tools/${index}/human/assignment`;
+}
+
 /** Who reviews a tool's calls: its own reviewers, else the agent's; null when nobody is chosen. */
 export function reviewerOf(step: Step, tool: Record_): string | null {
   for (const review of [tool["review"], step["review"]])

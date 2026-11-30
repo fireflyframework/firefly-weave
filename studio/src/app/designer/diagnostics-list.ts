@@ -29,6 +29,7 @@ import {
   reviewBasis,
   toolReader,
   toolTarget,
+  unansweredPointer,
   type ToolRead,
 } from "../editor/agents/agent-tools";
 import {
@@ -333,10 +334,24 @@ export function diagnosticRows(
 ): { problems: Row[]; notes: Row[] } {
   const problems: Row[] = [],
     notes: Row[] = [];
-  for (const diagnostic of diagnostics) {
-    const path = diagnostic.path;
-    const location =
-      typeof path === "string" ? locateDiagnostic(path, definition) : null;
+  for (const found of diagnostics) {
+    let diagnostic = found;
+    let location =
+      typeof found.path === "string"
+        ? locateDiagnostic(found.path, definition)
+        : null;
+    // The schema's finding on an agent step without Who answers moves there.
+    const moved = location
+      ? unansweredPointer(
+          found,
+          nodeAt(definition, location.stepPointer),
+          location.stepPointer,
+        )
+      : null;
+    if (moved) {
+      diagnostic = { ...found, path: moved };
+      location = locateDiagnostic(moved, definition);
+    }
     // A field's name can depend on its step's kind ("Table version").
     const step =
       location && location.stepId !== WORKFLOW
