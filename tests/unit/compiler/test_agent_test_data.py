@@ -381,3 +381,60 @@ def test_a_call_pin_is_checked_by_tools_that_are_large_only_together():
 
     assert pinned({"f1": "x"}) is None
     assert pinned({"status": "ok", "token": "tok-live-9"}) == SECRET
+
+
+# A tool's input or the result fields may name a bundle schema; what they don't have stays unclassified there too.
+ORDER_SCHEMA = {
+    "$defs": {"Meta": {"type": "object", "properties": {"note": {"type": "string"}}, "additionalProperties": False}},
+    "type": "object",
+    "properties": {"id": {"type": "string"}, "meta": {"$ref": "#/$defs/Meta"}},
+    "required": ["id"],
+    "additionalProperties": False,
+}
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+BUNDLE = {"order.schema.json": ORDER_SCHEMA, "answer.schema.json": ANSWER_SCHEMA}
+
+
+def named_turns(*turns, memory=None):
+    action = order_action("orders-named", "get", input_schema={"$ref": "order.schema.json"})
+    tool = {"name": "lookup_order", "description": "Look up.", "action": "orders-named@1.0.0", "connection": "orders"}
+    document = workflow(agent(tools=[tool]), profile={**PROFILE, "outputSchema": {"$ref": "answer.schema.json"}})
+    entry = {"turns": list(turns), **({"memory": memory} if memory is not None else {})}
+    found = check_test_data(document, data(aiTurns={"support": entry}), catalog(action, schema_bundle=BUNDLE))
+    return dict(found)["/aiTurns/support"]
+
+
+def test_saved_turns_behind_named_references_are_kept_when_every_part_is_declared():
+    call = {"name": "lookup_order", "arguments": {"id": "A-17", "meta": {"note": "rush"}}}
+    seed = [{"role": "assistant", "content": {"answer": "It shipped."}}]
+
+    assert named_turns({"toolCalls": [call]}, {"final": {"answer": "Shipped."}}, memory=seed) is None
+
+
+def test_an_argument_the_tool_doesnt_have_behind_a_named_reference_is_refused():
+    planted = {"name": "lookup_order", "arguments": {"id": "A-17", "apiKey": "planted-canary"}}
+    nested = {"name": "lookup_order", "arguments": {"id": "A-17", "meta": {"note": "x", "apiKey": "planted-canary"}}}
+
+    assert named_turns({"toolCalls": [planted]}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+    assert named_turns({"toolCalls": [nested]}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+    # A reference that names nothing classifies nothing.
+    missing = order_action("orders-missing", "get", input_schema={"$ref": "gone.schema.json"})
+    tool = {"name": "lookup_order", "description": "Look up.", "action": "orders-missing@1.0.0", "connection": "orders"}
+    entry = {"turns": [{"toolCalls": [planted]}]}
+    document = workflow(agent(tools=[tool]), profile=PROFILE)
+    found = dict(check_test_data(document, data(aiTurns={"support": entry}), catalog(missing, schema_bundle=BUNDLE)))
+    assert found["/aiTurns/support"] == UNCLASSIFIED
+
+
+def test_a_final_or_remembered_answer_the_named_result_fields_dont_have_is_refused():
+    extra = {"answer": "Shipped.", "apiKey": "planted-canary"}
+
+    assert named_turns({"final": extra}) == UNCLASSIFIED
+    assert (
+        named_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": extra}]) == UNCLASSIFIED
+    )

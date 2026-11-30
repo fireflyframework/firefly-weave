@@ -35,7 +35,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.llm import llm_output_schema
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import schema_children
-from firefly_weave.compiler.schemas import _Failure, validate_payload
+from firefly_weave.compiler.schemas import _Failure, _resolve, validate_payload
 from firefly_weave.contracts.instance_keys import InvalidInstanceKey, node_of
 from firefly_weave.contracts.studio_documents import StudioTestData
 from firefly_weave.contracts.transactions import split_phase
@@ -293,33 +293,36 @@ def agent_turns_target(workflow: JsonObject, step: JsonObject, catalog: CatalogS
     return AgentTurns(schema, parameters_of, result)
 
 
-def _local(root: JsonObject, reference: str) -> JsonValue:
-    """The node a local reference (``#/$defs/Id``) names in ``root``; None when it names nothing there."""
-    node: JsonValue = root
-    for part in reference.removeprefix("#").split("/")[1:]:
-        key = part.replace("~1", "/").replace("~0", "~")
-        node = node.get(key) if isinstance(node, dict) else None
-    return node
+# The name the walk gives the schema it starts from, among the bundle's names (which never start with "#").
+_ROOT = "#root"
 
 
-def _undeclared(schema: JsonValue, value: JsonValue) -> bool:
+def _undeclared(schema: JsonValue, value: JsonValue, bundle: dict[str, JsonObject]) -> bool:
     """Whether a part of ``value`` sits where ``schema`` allows nothing (``false``), so no schema classifies it.
 
-    It follows local references, properties, additional properties and items. A part under a composed schema
-    (``anyOf``, ``oneOf``, ``allOf``, ``if``, ``not``) or a pattern is left to the classification, which reads every
-    branch. The value was measured by that classification first, so its depth is bounded; the walk is a loop.
+    It follows references as the classification resolves them (local ones inside the document that holds them, and the
+    bundle's named schemas), properties, additional properties and items. A reference it can't follow, or a part
+    deeper than 64, counts as allowing nothing, so the value is refused rather than kept. A part under a
+    composed schema (``anyOf``, ``oneOf``, ``allOf``, ``if``, ``not``) or a pattern is left to the classification, which
+    reads every branch. The value was measured by that classification first, so its depth is bounded; the walk is a
+    loop.
     """
-    root = schema if isinstance(schema, dict) else {}
-    pending: list[tuple[JsonValue, JsonValue, int]] = [(schema, value, 0)]
+    documents: dict[str, object] = {**bundle, _ROOT: schema if isinstance(schema, dict) else {}}
+    pending: list[tuple[JsonValue, JsonValue, str, int]] = [(schema, value, _ROOT, 0)]
     while pending:
-        node, item, depth = pending.pop()
-        if node is False:
+        node, item, document, depth = pending.pop()
+        # Past the depth the classification reads, nothing says the part is declared.
+        if node is False or depth > 64:
             return True
-        if not isinstance(node, dict) or depth > 64:
+        if not isinstance(node, dict):
             continue
         reference = node.get("$ref")
-        if isinstance(reference, str) and reference.startswith("#"):
-            pending.append((_local(root, reference), item, depth + 1))
+        if reference is not None:
+            try:
+                named, _, target = _resolve(reference, document, cast(dict[str, JsonObject], documents))
+            except _Failure:
+                return True
+            pending.append((cast(JsonValue, target), item, named, depth + 1))
         if any(keyword in node for keyword in ("anyOf", "oneOf", "allOf", "if", "not", "patternProperties")):
             continue
         if isinstance(item, dict):
@@ -327,17 +330,24 @@ def _undeclared(schema: JsonValue, value: JsonValue) -> bool:
             declared = properties if isinstance(properties, dict) else {}
             for key, child in item.items():
                 pending.append(
-                    (declared[key] if key in declared else node.get("additionalProperties", True), child, depth + 1)
+                    (
+                        declared[key] if key in declared else node.get("additionalProperties", True),
+                        child,
+                        document,
+                        depth + 1,
+                    )
                 )
         elif isinstance(item, list):
             prefix = node.get("prefixItems")
             leading = prefix if isinstance(prefix, list) else []
             for index, child in enumerate(item):
-                pending.append((leading[index] if index < len(leading) else node.get("items", True), child, depth + 1))
+                pending.append(
+                    (leading[index] if index < len(leading) else node.get("items", True), child, document, depth + 1)
+                )
     return False
 
 
-def _unclassified_turns(target: AgentTurns, entry: JsonValue) -> bool:
+def _unclassified_turns(target: AgentTurns, entry: JsonValue, bundle: dict[str, JsonObject]) -> bool:
     """Whether saved turns hold a value no schema classifies: a turn's text or any other field a turn or a call
     doesn't have, a call to a tool the agent doesn't have, an argument its tool doesn't have, or a part of a final or
     of a remembered answer the result fields don't have."""
@@ -353,15 +363,15 @@ def _unclassified_turns(target: AgentTurns, entry: JsonValue) -> bool:
                     return True
                 name = call.get("name")
                 parameters = target.parameters.get(name) if isinstance(name, str) else None
-                if parameters is None or _undeclared(parameters, call.get("arguments")):
+                if parameters is None or _undeclared(parameters, call.get("arguments"), bundle):
                     return True
-        elif set(turn) != {"final"} or _undeclared(target.result, turn["final"]):
+        elif set(turn) != {"final"} or _undeclared(target.result, turn["final"], bundle):
             return True
     for message in cast(list[JsonValue], recorded.get("memory") or []):
         if (
             isinstance(message, dict)
             and message.get("role") == "assistant"
-            and _undeclared(target.result, message.get("content"))
+            and _undeclared(target.result, message.get("content"), bundle)
         ):
             return True
     return False
@@ -450,7 +460,7 @@ def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) ->
         verdict = _verdict(target.schema, value, bundle)
         if verdict is SECRET or verdict is UNCLASSIFIED:
             return verdict
-        return UNCLASSIFIED if _unclassified_turns(target, value) else verdict
+        return UNCLASSIFIED if _unclassified_turns(target, value, bundle) else verdict
     try:
         classify(target, value, bundle)
     except _Failure as failure:
