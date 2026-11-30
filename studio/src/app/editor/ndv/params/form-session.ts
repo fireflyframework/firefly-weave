@@ -1155,6 +1155,11 @@ export class FormSession {
       ? { step: this.target, phase: phase as UndoPlace["phase"] }
       : null;
   }
+  /** The icon of a step a field reads, as the canvas draws it (a Text template's text cursor). */
+  stepIcon(stepId: string | undefined, kind: string | undefined): string {
+    const step = stepId ? this.controller.step(stepId) : null;
+    return (step && ndvRegistry.stepIcon(step)) ?? kind ?? "action";
+  }
   scope(spec: ParamSpec): ScopeEntry[] {
     const { stepId, field } = this.rootPointer(spec);
     return referenceScope(

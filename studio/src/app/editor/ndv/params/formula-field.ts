@@ -39,7 +39,10 @@ import {
   viewChild,
 } from "@angular/core";
 import { canonicalJson } from "../../../forms/core/json";
-import { ReferenceCombobox } from "../../../forms/ui/reference-combobox";
+import {
+  ReferenceCombobox,
+  type ReferenceOption,
+} from "../../../forms/ui/reference-combobox";
 import { Icon } from "../../../icon";
 import { completeAt } from "../../formula/complete";
 // The editor's class is used only inside @defer, so CodeMirror stays in its own chunk.
@@ -153,7 +156,7 @@ export class RefPill {
           [inputId]="controlId()"
           [ariaLabel]="spec().label"
           [value]="replacing ? '' : loneRef()"
-          [options]="session().scope(spec())"
+          [options]="pickerOptions()"
           [target]="session().expected(spec())"
           [undo]="session().undoPlace(spec())"
           [focusOnMount]="picking()"
@@ -790,12 +793,26 @@ export class FormulaField implements OnInit {
       "Input",
     );
   }
+  /** The data picker's options, each step with the icon the canvas gives it. */
+  pickerOptions(): ReferenceOption[] {
+    const session = this.session();
+    return session
+      .scope(this.spec())
+      .map((entry) =>
+        entry.source === "step"
+          ? {
+              ...entry,
+              stepIcon: session.stepIcon(entry.stepId, entry.stepKind),
+            }
+          : entry,
+      );
+  }
   iconOf(ref: string): string {
     const entry = this.session()
       .formulaScope(this.spec())
       .entries.find((item) => item.ref === ref);
     return entry?.source === "step"
-      ? (entry.stepKind ?? "action")
+      ? this.session().stepIcon(entry.stepId, entry.stepKind)
       : entry?.source === "undo"
         ? "undo"
         : "source";
