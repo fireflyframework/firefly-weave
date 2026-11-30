@@ -941,10 +941,9 @@ export class StepDetailsController {
    * task's answer becomes the turn Execute step replays instead.
    */
   async pinReal(target: string): Promise<string | null> {
-    const real = this.realResult(target);
+    const run = this.shownRun(target);
     const data = this.pickedStepData(target);
-    if (!real || data?.source !== "test-call")
-      return "There's no output from a real run to pin.";
+    if (!run || !data) return "There's no output from a real run to pin.";
     if (this.answerSection(target) === "aiTurns") {
       const answer = isJsonObject(data.value)
         ? data.value["result"]
@@ -954,8 +953,7 @@ export class StepDetailsController {
       const key = this.pinKey(target);
       const kept = await this.keepTurn(key, answer, {
         source: "test-call",
-        runId: real.runId,
-        runEnvironmentId: real.environmentId,
+        ...run,
       });
       if (!kept.ok) return kept.message;
       // A replaced answer's toast offers Undo instead.
@@ -965,10 +963,34 @@ export class StepDetailsController {
         );
       return null;
     }
-    return this.pin(this.pinKey(target), data.value, "test-call", {
-      runId: real.runId,
-      runEnvironmentId: real.environmentId,
-    });
+    return this.pin(this.pinKey(target), data.value, "test-call", run);
+  }
+  /**
+   * The run whose output the step shows, as test data names it; null when it
+   * shows none. Edit output starts from what the step shows, so the editor
+   * reads it when it opens: a value saved from a run's output keeps that run,
+   * edited or not, and the platform reads it back only for people who may
+   * read that run.
+   */
+  shownRun(target: string): Required<Provenance> | null {
+    const real = this.realResult(target);
+    return real && this.pickedStepData(target)?.source === "test-call"
+      ? { runId: real.runId, runEnvironmentId: real.environmentId }
+      : null;
+  }
+  /**
+   * Pins a value set by hand (Edit output, Set test output): with the run it
+   * started from, as Pin output keeps a run's output, else as made by hand.
+   * Null when pinned, else why not.
+   */
+  pinByHand(
+    target: string,
+    value: Json,
+    from: Required<Provenance> | null,
+  ): Promise<string | null> {
+    return from
+      ? this.pin(target, value, "test-call", from)
+      : this.pin(target, value, "manual");
   }
   /** Whether the answer an AI task shows is the one its saved turn holds, which Execute step replays. */
   keptAnswer(target: string): boolean {
@@ -2828,7 +2850,11 @@ export class StepDetailsController {
         },
         setPin: async (value) => {
           // Inside a loop's body: for the item picked.
-          const message = await this.pin(this.pinKey(target), value, "manual");
+          const message = await this.pinByHand(
+            this.pinKey(target),
+            value,
+            this.shownRun(target),
+          );
           return message === null ? { ok: true } : { ok: false, message };
         },
         clearPin: () => this.unpin(target),

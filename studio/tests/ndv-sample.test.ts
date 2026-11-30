@@ -330,6 +330,79 @@ describe("step details read the last execution", () => {
   });
 });
 
+describe("a real run's output pinned by hand", () => {
+  const RUN = "9d8c7b6a-1111-4222-8333-444455556666";
+  const ENVIRONMENT = "4b3a2c1d-1111-4222-8333-444455556666";
+  /** A controller whose lookup ran for real in development (a step test). */
+  function tested() {
+    const made = setup();
+    const results = signal<LastResults | null>({
+      schemaVersion: 1,
+      at: "2026-10-20T10:00:00Z",
+      status: "completed",
+      steps: {
+        lookup: {
+          status: "completed",
+          execution: made.controller.prints().get("lookup")!.execution,
+          output: { customerId: "REAL-c-77" },
+          real: {
+            runId: RUN,
+            environmentId: ENVIRONMENT,
+            environmentName: "development",
+            status: "succeeded",
+          },
+        },
+      },
+    });
+    made.host.execution = { results } as never;
+    return { ...made, results };
+  }
+  it("keeps the run it came from", async () => {
+    const { controller, testData } = tested();
+    expect(controller.pickedStepData("lookup")?.source).toBe("test-call");
+    expect(
+      await controller
+        .ndvContext("lookup")
+        .sample.setPin({ customerId: "REAL-c-77" }),
+    ).toEqual({ ok: true });
+    expect(testData.data().pins?.["lookup"]).toMatchObject({
+      output: { customerId: "REAL-c-77" },
+      source: "test-call",
+      runId: RUN,
+      runEnvironmentId: ENVIRONMENT,
+    });
+  });
+  it("keeps it edited, after the run's result is gone", async () => {
+    const { controller, testData, results } = tested();
+    // Edit output starts from the run's output; an Execute replaces it meanwhile.
+    const from = controller.shownRun("lookup");
+    results.set(null);
+    expect(
+      await controller.pinByHand("lookup", { customerId: "c-edited" }, from),
+    ).toBeNull();
+    expect(testData.data().pins?.["lookup"]).toMatchObject({
+      output: { customerId: "c-edited" },
+      source: "test-call",
+      runId: RUN,
+      runEnvironmentId: ENVIRONMENT,
+    });
+  });
+  it("a value typed by hand with no run shown stays manual", async () => {
+    const { controller, testData } = setup();
+    expect(controller.shownRun("lookup")).toBeNull();
+    expect(
+      await controller.pinByHand(
+        "lookup",
+        { customerId: "c-typed" },
+        controller.shownRun("lookup"),
+      ),
+    ).toBeNull();
+    const pin = testData.data().pins?.["lookup"];
+    expect(pin?.source).toBe("manual");
+    expect(pin?.runId).toBeUndefined();
+  });
+});
+
 describe("test answers for signals and people", () => {
   function answering() {
     const made = setup();

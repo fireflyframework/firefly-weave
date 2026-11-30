@@ -73,7 +73,7 @@ import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
 import { errorResultSource } from "../../step-blocks";
 import { untakenPath } from "../../state/execute-gate";
-import type { ErrorEntry } from "../../state/test-data";
+import type { ErrorEntry, Provenance } from "../../state/test-data";
 import { OutputEditor } from "./output-editor";
 import {
   countLabel,
@@ -440,6 +440,7 @@ import { describeError } from "../../../errors";
               [session]="session()"
               [key]="editKey()"
               [initial]="editText()"
+              [run]="editRun()"
               (saved)="saved()"
               (cancelled)="closeEditor()"
             />
@@ -1876,6 +1877,8 @@ export class OutputPane {
     const value = phase
       ? (pin?.output ?? this.phaseSample(phase))
       : this.event();
+    // Read now: the run's result can be replaced while the editor is open.
+    this.editRun.set(phase ? null : controller.shownRun(target));
     this.editKey.set(key);
     this.editText.set(
       value === undefined ? "{}" : JSON.stringify(value, null, 2),
@@ -1895,6 +1898,8 @@ export class OutputPane {
   }
   readonly editing = signal(false);
   readonly editText = signal("{}");
+  /** The run whose output the editor started from; what it saves keeps it. */
+  readonly editRun = signal<Required<Provenance> | null>(null);
   /** The undo step's key whose output is edited; null for the step's own. */
   readonly editKey = signal<string | null>(null);
   /**
