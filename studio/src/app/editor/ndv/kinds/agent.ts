@@ -31,6 +31,7 @@ import {
   type StepKindDescriptor,
 } from "../registry";
 import { SETUP, profileOf } from "./ai-task-model";
+import { agentForm, agentSettings } from "./forms/agent-forms";
 import { inferredOutput } from "./shared";
 
 export const agentKind: StepKindDescriptor = {
@@ -61,6 +62,8 @@ export const agentKind: StepKindDescriptor = {
   outputSchema: inferredOutput,
   pinnable: true,
   script: "ai-turns",
+  form: agentForm,
+  settings: agentSettings,
 };
 
 export function register(): void {
