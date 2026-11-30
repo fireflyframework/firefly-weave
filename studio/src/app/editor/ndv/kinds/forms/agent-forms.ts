@@ -406,25 +406,35 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
       const fields = paramsFromSchema(input, [...base, "fixed"], {
         idPrefix: `${id}.fixed.`,
       });
-      const children = [...fields.fields, ...(fields.options ?? [])].map(
-        // The model sets every field that isn't fixed, so none is required
-        // here; a value is written into the tool's fixed object, which goes
-        // when its last field does.
-        (child): ParamSpec => ({
+      // The model sets every field that isn't fixed, so none is required
+      // here; a value, nested ones too, is written into the tool's fixed
+      // object expression, which goes when its last field does.
+      const fixedField = (child: ParamSpec): ParamSpec => {
+        const nested = child.children;
+        return {
           ...child,
           required: false,
           write: (step, value) =>
             setFixed(
               step,
               index,
-              String(child.path[child.path.length - 1]),
+              child.path.slice(base.length + 1).map(String),
               value.mode === "mapped"
                 ? value.expression
                 : value.mode === "fixed"
                   ? { literal: value.value }
                   : null,
             ),
-        }),
+          ...(nested
+            ? {
+                children: (step: Step, ctx: KindContext) =>
+                  nested(step, ctx).map(fixedField),
+              }
+            : {}),
+        };
+      };
+      const children = [...fields.fields, ...(fields.options ?? [])].map(
+        fixedField,
       );
       specs.push({
         id: `${id}.fixed`,

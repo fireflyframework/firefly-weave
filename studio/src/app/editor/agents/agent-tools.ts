@@ -477,20 +477,55 @@ export function renameTool(
   return [{ scope: "step", path: ["tools", index, "name"], value: name }];
 }
 
-/** Fixes one input field to a value the model can't see or change; null lets the model decide it. */
+/**
+ * The fields of a fixed object: an object expression's, or a literal
+ * object's as literal values (as an earlier Studio wrote them).
+ */
+function fixedFields(value: unknown): Record_ {
+  if (!isRecord(value)) return {};
+  if (isRecord(value["object"])) return { ...value["object"] };
+  return isRecord(value["literal"])
+    ? Object.fromEntries(
+        Object.entries(value["literal"]).map(([key, item]) => [
+          key,
+          { literal: item },
+        ]),
+      )
+    : {};
+}
+/** `fields` with `value` at `path`, each level an object expression; a level left empty goes. */
+function placeFixed(
+  fields: Record_,
+  path: readonly string[],
+  value: Expression | null,
+): Record_ {
+  const [field, ...rest] = path;
+  const next = { ...fields };
+  const placed = rest.length
+    ? placeFixed(fixedFields(next[field]), rest, value)
+    : null;
+  if (placed && Object.keys(placed).length) next[field] = { object: placed };
+  else if (!rest.length && value) next[field] = value;
+  else delete next[field];
+  return next;
+}
+/**
+ * Fixes one input field to a value the model can't see or change; null lets
+ * the model decide it. A nested field (["address", "city"]) is written inside
+ * its top-level field's object expression, as the tool's schema requires.
+ */
 export function setFixed(
   step: Step,
   index: number,
-  field: string,
+  field: string | readonly string[],
   value: Expression | null,
 ): FormChange[] {
   const tool = { ...toolAt(step, index) };
-  const fixed = tool["fixed"];
-  const object: Record_ = {
-    ...(isRecord(fixed) && isRecord(fixed["object"]) ? fixed["object"] : {}),
-  };
-  if (value) object[field] = value;
-  else delete object[field];
+  const object = placeFixed(
+    fixedFields(tool["fixed"]),
+    typeof field === "string" ? [field] : field,
+    value,
+  );
   if (Object.keys(object).length) tool["fixed"] = { object };
   else delete tool["fixed"];
   return [writeTool(index, tool)];

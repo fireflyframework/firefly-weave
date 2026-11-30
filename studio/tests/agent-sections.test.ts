@@ -18,17 +18,24 @@ SPDX-License-Identifier: Apache-2.0
 // An AI agent's Tools, Memory and Reviewers sections of Parameters: which
 // fields each tool's details show, what each says, and what each choice
 // writes as one undo step.
+import { execFileSync } from "node:child_process";
+import { delimiter, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
 import { toolRow } from "../src/app/editor/agents/agent-tools";
 import { toolList } from "../src/app/editor/agents/tool-list";
+import { agentKind } from "../src/app/editor/ndv/kinds/agent";
 import { agentForm } from "../src/app/editor/ndv/kinds/forms/agent-forms";
+import { stepSubject } from "../src/app/editor/ndv/params/form-env";
 import { fieldRules } from "../src/app/editor/ndv/params/field-rules";
 import {
   ABSENT,
   FormWriteError,
+  applyChange,
+  readParam,
   type FormChange,
 } from "../src/app/editor/ndv/params/value-io";
+import { python, pythonAvailable, repository } from "./python-path";
 import type {
   Json,
   KindContext,
@@ -51,6 +58,23 @@ const action = (sideEffect: string, extra: Record<string, unknown> = {}) => ({
 });
 const DOCS: Record<string, Json> = {
   "records.get@1.0.0": action("read_only"),
+  "records.move@1.0.0": {
+    kind: "Action",
+    spec: {
+      sideEffect: "read_only",
+      inputSchema: {
+        type: "object",
+        properties: {
+          id: { type: "string" },
+          address: {
+            type: "object",
+            properties: { city: { type: "string" } },
+          },
+        },
+      },
+      connection: { connector: "records", required: true },
+    },
+  },
   "records.update@2.0.0": action("non_idempotent"),
 };
 
@@ -136,6 +160,87 @@ describe("an agent's Parameters, in the order of work", () => {
       component: "tools",
       path: ["tools"],
     });
+  });
+});
+
+/** The compiler's schema findings for a workflow, with no actions in its catalog. */
+function schemaFindings(workflow: Workflow): { code: string; path: string }[] {
+  const script = `
+import json, sys
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.catalog import CatalogSnapshot
+result = compile_source(json.load(sys.stdin), format="object", catalog=CatalogSnapshot.empty())
+print(json.dumps([{"code": d.code, "path": d.path} for d in result.diagnostics]))
+`;
+  const found = JSON.parse(
+    execFileSync(python, ["-c", script], {
+      cwd: repository,
+      encoding: "utf8",
+      timeout: 180_000,
+      input: JSON.stringify(workflow),
+      env: {
+        ...process.env,
+        PYTHONPATH: [resolve(repository, "src"), process.env["PYTHONPATH"]]
+          .filter(Boolean)
+          .join(delimiter),
+      },
+    }),
+  ) as { code: string; path: string }[];
+  return found.filter(({ code }) => code.startsWith("WV-SCHEMA"));
+}
+
+describe.skipIf(!pythonAvailable())("a nested fixed field", () => {
+  it("is written inside its top-level field's object, so the compiler accepts the step", () => {
+    const tool = {
+      name: "move",
+      description: "Moves a record.",
+      action: "records.move@1.0.0",
+      connection: "records",
+    };
+    const { workflow, step, ctx } = agent([tool]);
+    // The subject step details write through: the agent's expression roots.
+    let subject = stepSubject(agentKind, step, ctx, null) as any;
+    const write = (id: string, value: string) => {
+      for (const change of field(subject.step, ctx, id).write!(
+        subject.step,
+        fixed(value),
+        ctx,
+      ))
+        subject = applyChange(subject, change);
+    };
+    write("tools.0.fixed.id", "r-1");
+    write("tools.0.fixed.address.city", "Oslo");
+    expect(subject.step.tools[0].fixed).toEqual({
+      object: {
+        id: { literal: "r-1" },
+        address: { object: { city: { literal: "Oslo" } } },
+      },
+    });
+    // The field reads back what was written.
+    expect(
+      readParam(
+        subject,
+        field(subject.step, ctx, "tools.0.fixed.address.city"),
+      ),
+    ).toEqual(fixed("Oslo"));
+    const written = structuredClone(workflow) as Workflow;
+    written.spec.steps[0] = subject.step;
+    expect(schemaFindings(written)).toEqual([]);
+    // Clearing the last nested value removes its object, then the tool's fixed fields.
+    const clear = (id: string) => {
+      for (const change of field(subject.step, ctx, id).write!(
+        subject.step,
+        ABSENT,
+        ctx,
+      ))
+        subject = applyChange(subject, change);
+    };
+    clear("tools.0.fixed.address.city");
+    expect(subject.step.tools[0].fixed).toEqual({
+      object: { id: { literal: "r-1" } },
+    });
+    clear("tools.0.fixed.id");
+    expect("fixed" in subject.step.tools[0]).toBe(false);
   });
 });
 
