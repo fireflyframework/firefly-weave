@@ -94,14 +94,13 @@ const retryDelay = (header: string | null) => {
 };
 /**
  * The platform refused a change before it ran: for capacity, or while it confirms
- * compatibility. A compatibility refusal is sent again only when the platform's next
- * check falls within one pause; a longer restriction fails at once.
+ * compatibility. It is sent again only when the platform's Retry-After falls within
+ * one pause; a refusal that asks for a longer wait stands at once.
  */
 const replayable = (status: number, code: string, retryAfter: string | null) =>
-  capacityRefusal(status, code) ||
-  (status === 503 &&
-    code === "WV-COMPATIBILITY" &&
-    !(Number(retryAfter) > longestPause));
+  (capacityRefusal(status, code) ||
+    (status === 503 && code === "WV-COMPATIBILITY")) &&
+  !(Number(retryAfter) > longestPause);
 /**
  * A signal that aborts when `signal` does, or after `timeout` milliseconds.
  * `dispose` drops the timer and the listener once the request has its answer.

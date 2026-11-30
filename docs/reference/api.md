@@ -321,8 +321,8 @@ accepts it. The rules for using a key:
   HTTP 429 with `WV-OPERATION-CAPACITY` or `WV-REQUEST-CAPACITY`, and HTTP 503
   with `WV-COMPATIBILITY`. For these, Studio sends a read, or a change that
   carries a key, again with the same key, honoring `Retry-After`, for at most
-  four attempts in all. Studio sends a `WV-COMPATIBILITY` refusal again only
-  when its `Retry-After` is 5 seconds or less.
+  four attempts in all. Studio sends a refusal again only when its
+  `Retry-After` is 5 seconds or less; one that asks for a longer wait stands.
 - A `WV-COMPATIBILITY` refusal carries `Retry-After` with the whole seconds
   until the server's next automatic compatibility rescan. An explicit
   compatibility check can lift a restricted verdict sooner.
