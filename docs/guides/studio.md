@@ -1046,6 +1046,22 @@ and the same goes for a field's ⋯ menu:
 - Text fields such as a message can mix both: data you drop into the text is
   kept where you dropped it, between the words you typed.
 
+**Text templates.** **Add a step** › **Data transformation** › **Text
+template** adds a step that builds text. Its tile and the header of its step
+details read **Text template** under its ID, with a text cursor icon, and the
+step keeps that icon in the run log and in later steps' **Input** and data
+lists. Its **Text** field takes words with data between `{{` and `}}`, such as
+`Hello {{ input.name }}`; while it is empty, the line under it says how. Later
+steps read the step's output as text.
+
+On a platform without text templates (`text.concat`), **Text template** stays
+in **Add a step**, dimmed, with the reason. `{{` typed in a text field stays
+text, and the line under the field says "Text templates need a platform that
+supports them (text.concat). Runs use this text as typed, braces included." A
+template saved earlier shows as a formula, such as `concat("Hello ",
+input.name)`, with the reason where its result would be. Both lines offer
+**Update the platform**.
+
 **Drag to map.** Drag a field from **Input** onto any field that takes data; the
 fields it can go to are outlined while you drag, and holding it near the bottom
 of **Parameters** scrolls the form. Dropping onto a number replaces the number,

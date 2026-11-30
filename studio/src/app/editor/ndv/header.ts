@@ -23,6 +23,7 @@ import { getAt, isJsonObject } from "../../forms/core/json";
 import type { Step } from "../../model";
 import { stepCount } from "../transactions/group";
 import { loopSummary } from "./kinds/forms/flow-forms";
+import { isTextValue, TEXT_TEMPLATE } from "./kinds/text-template";
 import {
   EMAIL_CONNECTOR,
   nameOfUses,
@@ -92,6 +93,8 @@ export function headerSubtitle(
     return [kindLabel, loopSummary(step)].filter(Boolean).join(" · ");
   if ((step.kind as string) === "transaction")
     return [kindLabel, stepCount(step)].filter(Boolean).join(" · ");
+  if (step.kind === "transform" && isTextValue(step["value"]))
+    return `${kindLabel} · ${TEXT_TEMPLATE}`;
   const slot = step.kind === "action" ? step["connection"] : undefined;
   if (typeof slot === "string" && slot) {
     // A slot's name reads like a protocol ("http"): name the connection chosen for it, or nothing.

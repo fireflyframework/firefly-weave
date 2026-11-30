@@ -48,6 +48,8 @@ export interface ReferenceOption {
   source: "input" | "step" | "error" | "undo";
   stepId?: string;
   stepKind?: string;
+  /** The step's own icon where it differs from its kind's (a Text template's text cursor). */
+  stepIcon?: string;
   label: string;
   /** "Workflow input › Customer ID" or "check › eligible". */
   breadcrumb: string;
@@ -68,7 +70,7 @@ export interface ViewOption {
 export interface ViewGroup {
   id: string;
   label: string;
-  /** The step kind, for the group's icon; none for the workflow input. */
+  /** The group's icon: the step's own, else its kind's; none for the workflow input. */
   kind?: string;
   /** Plain step kind, for example "Call an integration". */
   detail?: string;
@@ -106,7 +108,7 @@ const ownGroup = (
 ): ViewGroup => ({
   id,
   label: `${undo.step} · this step's output`,
-  kind: option.stepKind,
+  kind: option.stepIcon ?? option.stepKind,
   ...(undo.phase === "compensate"
     ? { note: `Empty when ${undo.step} failed with an unknown outcome.` }
     : {}),
@@ -157,7 +159,7 @@ export function referenceView(
                 : {
                     id,
                     label: option.stepId ?? "Step",
-                    kind: option.stepKind,
+                    kind: option.stepIcon ?? option.stepKind,
                     detail: option.stepKind
                       ? (kindLabels[option.stepKind] ?? option.stepKind)
                       : undefined,
