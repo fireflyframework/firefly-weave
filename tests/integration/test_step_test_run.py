@@ -254,3 +254,11 @@ async def test_a_step_tests_input_and_compile_are_checked_in_a_worker_thread(ste
 
     accepted, threads, _ = await held(monkeypatch, service, check, lambda: step_tests.start(step_tests.tester))
     assert (accepted.status, threads) == ("running", ["weave-pure"])
+
+
+async def test_a_step_tests_compiled_workflow_is_read_in_a_worker_thread(step_tests, monkeypatch):
+    from firefly_weave.step_tests import service
+
+    # The compiled copy and its refusals are read where its compile runs, however large the catalog's actions are.
+    accepted, threads, _ = await held(monkeypatch, service, "workflow_ir", lambda: step_tests.start(step_tests.tester))
+    assert (accepted.status, threads) == ("running", ["weave-pure"])

@@ -524,8 +524,8 @@ class TestTheMemoryOfAWalk:
 
     NAME = "n" * 20_000
 
-    def wide(self, leaf: JsonObject) -> JsonObject:
-        return {"properties": {self.NAME: {"properties": {f"p{i}": copy.copy(leaf) for i in range(500)}}}}
+    def wide(self, leaf: JsonObject, name: str = NAME) -> JsonObject:
+        return {"properties": {name: {"properties": {f"p{i}": copy.copy(leaf) for i in range(500)}}}}
 
     def peak(self, call: Callable[[], object]) -> int:
         """The most memory that a call has at a time, in bytes."""
@@ -559,11 +559,20 @@ class TestTheMemoryOfAWalk:
         assert platform_references(schema) == {PLATFORM: f"/properties/{self.NAME}/properties/p0/items/$ref"}
         assert self.peak(lambda: platform_references(schema)) < 1_000_000
 
+    def misplaced(self, name: str) -> JsonObject:
+        """A wide schema with one unknown keyword, below ``name`` and a name that needs escaping."""
+        bad = self.wide({}, name)
+        bad["properties"][name]["properties"]["~a/b"] = {"items": {"madeUp": 1}}
+        return bad
+
     def test_a_place_is_named_in_full(self):
-        bad = self.wide({})
-        bad["properties"][self.NAME]["properties"]["~a/b"] = {"items": {"madeUp": 1}}
-        (found,) = schemas.validate_schema(bad, {})
-        assert found.path == f"/properties/{self.NAME}/properties/~0a~1b/items/madeUp"
+        name = "n" * 900
+        (found,) = schemas.validate_schema(self.misplaced(name), {})
+        assert found.path == f"/properties/{name}/properties/~0a~1b/items/madeUp"
+
+    def test_a_place_below_a_name_too_long_to_name_is_named_by_the_nearest_place_above(self):
+        (found,) = schemas.validate_schema(self.misplaced(self.NAME), {})
+        assert found.path == "/properties"
 
 
 # Names, patterns and values that few enough schemas share for their checks to meet.

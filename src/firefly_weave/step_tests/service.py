@@ -34,8 +34,10 @@ from firefly_weave.access.authorization import AuthorizationService
 from firefly_weave.access.models import Principal
 from firefly_weave.access.repository import load_principal
 from firefly_weave.access.service import audit
+from firefly_weave.ai_policy import AIPolicy
 from firefly_weave.compiler.api import CompiledArtifact, compile_source
-from firefly_weave.compiler.catalog import FrozenDocument
+from firefly_weave.compiler.catalog import CatalogSnapshot, FrozenDocument
+from firefly_weave.compiler.ir import WorkflowIR
 from firefly_weave.connections.repository import ConnectionRepository
 from firefly_weave.connections.service import ConnectionService, no_credentials
 from firefly_weave.contracts.access import Scope
@@ -96,6 +98,35 @@ def _connection(slots: dict[str, str]) -> CatalogError:
     return CatalogError(
         422, "WV-STEPTEST-CONNECTION", "A connection for this step can't be used", result={"slots": slots}
     )
+
+
+def _checked_copy(artifact: CompiledArtifact, agent: JsonObject | None, catalog: CatalogSnapshot) -> WorkflowIR:
+    """The compiled copy's workflow, once it passes what an activation refuses; raises the first refusal.
+
+    Its size follows the catalog's definitions, as its compile's does, so it is read where the compile runs: in a
+    worker thread. ``agent`` is the draft's agent step, whose compiled copy decides again what its tools run and
+    whether a person reviews their calls; None for any other kind.
+    """
+    ir = workflow_ir(artifact)
+    if agent is not None:
+        refused = copy_refusal(ir, agent_tool_pins(agent, catalog)[0])
+        if refused is not None:
+            raise refused
+    validate_ai_reserved(ir)
+    return ir
+
+
+def _ai_refusal(
+    ir: WorkflowIR,
+    bound: dict[str, BoundConnection],
+    policy: AIPolicy | None,
+    draft: DraftStep,
+    metadata: JsonObject,
+    catalog: CatalogSnapshot,
+) -> CatalogError | None:
+    """Why an AI step can't run on its own, or None: a model the policy doesn't approve raises, then the inputs."""
+    validate_ai_bindings(ir.graph.nodes, bound, policy)
+    return draft_refusal(draft, metadata, catalog)
 
 
 @dataclass(frozen=True)
@@ -231,16 +262,12 @@ class StepTestService:
         if not compiled.ok or compiled.artifact is None:
             raise _mismatch("This step can't run on its own as saved; save the draft and try again")
         # What an activation refuses, a step test refuses too, before it asks which release runs the step.
-        ir = workflow_ir(compiled.artifact)
-        if request.kind == "agent":
-            # The compiled copy decides again what its tools run and whether a person reviews their calls.
-            refused = copy_refusal(ir, agent_tool_pins(step, catalog)[0])
-            if refused is not None:
-                raise refused
-        validate_ai_reserved(ir)
+        agent = step if request.kind == "agent" else None
+        ir = await execute_pure(partial(_checked_copy, compiled.artifact, agent, catalog))
         if uses_ai(ir.graph.nodes):
-            validate_ai_bindings(ir.graph.nodes, bound, self.definitions.ai_policy.current())
-            refused = await execute_pure(partial(draft_refusal, draft, metadata, catalog))
+            # The policy file is read here, as an activation reads it; the checks that use it run in a worker thread.
+            policy = self.definitions.ai_policy.current()
+            refused = await execute_pure(partial(_ai_refusal, ir, bound, policy, draft, metadata, catalog))
             if refused is not None:
                 raise refused
         needed = await repository.release_choices(compiled.artifact)
