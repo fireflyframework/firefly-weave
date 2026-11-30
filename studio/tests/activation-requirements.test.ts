@@ -207,6 +207,103 @@ describe("activation requirements from a published export", () => {
   });
 });
 
+/** An export whose graph holds these nodes, beside the human task above. */
+const withNodes = (...nodes: unknown[]) => ({
+  ...exported,
+  artifact: {
+    executable: {
+      ...exported.artifact.executable,
+      graph: { nodes: [...exported.artifact.executable.graph.nodes, ...nodes] },
+    },
+  },
+});
+const tool = (name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  description: `${name} tool`,
+  parametersRef: "6".repeat(64),
+  target: "action",
+  approval: "auto",
+  ...extra,
+});
+
+describe("an AI agent's people, read from the compiled agent", () => {
+  it("adds no row for a step-level review that no tool uses", () => {
+    // The definition's review stays on the step; the compiler copies it only
+    // to the tools whose calls need one, so a read-only agent has no slot.
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        review: { assignment: "leads" },
+        tools: [tool("look_up_record")],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual(["auditors", "reviewers"]);
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+  it("adds the reviewers a tool inherits and the people a tool asks", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("look_up_record"),
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", expirySeconds: 86400 },
+          }),
+          tool("notify_team", {
+            target: "workflow",
+            approval: "required",
+            review: { assignment: "leads" },
+          }),
+          tool("ask_lead", {
+            target: "human",
+            human: { assignment: "leads", questionSchema: {}, formSchema: {} },
+          }),
+          tool("ask_helper", {
+            target: "human",
+            human: {
+              assignment: "helpers",
+              questionSchema: {},
+              formSchema: {},
+            },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+      "reviewers",
+    ]);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "helpers", reviews: [], answers: ["ask_helper"] },
+      {
+        name: "leads",
+        reviews: ["update_record", "notify_team"],
+        answers: ["ask_lead"],
+      },
+    ]);
+  });
+  it("ignores a name that isn't an assignment name", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "../leads" },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+});
+
 describe("matching environment releases and bindings", () => {
   const [connector] = requirementsFromExport(exported)!.connectors;
   it("offers only releases that bind every action of the exact digest", () => {
@@ -482,6 +579,62 @@ print(json.dumps({"export": {"document": workflow, "artifact": json.loads(result
         releasesFromPython,
       ),
     ).toHaveLength(1);
+  });
+});
+
+// The server pins the human tasks' assignments and `assignment_slots` of the
+// compiled IR; Studio's rows must be exactly that set, or `pin_assignments`
+// refuses the activation.
+describe.skipIf(!available)("parity with the server's assignment slots", () => {
+  it("lists exactly the names the server pins for agents and human tasks", () => {
+    const output = execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, "tests/unit/compiler")
+from test_agent_workflows import CANCEL, LOOKUP, agent, catalog, workflow
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.ir import HumanTaskNode, WorkflowIR
+from firefly_weave.runtime.agent_tools import assignment_slots
+
+ask = {"name": "ask_desk", "description": "Ask the order desk.",
+  "human": {"questionSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
+    "formSchema": {"type": "object", "properties": {"answer": {"type": "string"}}}, "assignment": "order-desk"}}
+# Cancel changes data and takes its step's reviewers; the triage agent's review is used by no tool.
+support = agent(tools=[LOOKUP, CANCEL, ask])
+triage = agent(id="triage", tools=[LOOKUP], review={"assignment": "unused-leads"})
+approve = {"id": "approve", "kind": "humanTask", "assignment": "approvers", "title": {"literal": "Approve"},
+  "context": {"literal": {}}, "formSchema": {"type": "object"}, "decisions": ["approve", "reject"]}
+document = workflow(support, triage, approve)
+result = compile_source(document, format="object", catalog=catalog())
+assert result.artifact is not None, [d.message for d in result.diagnostics]
+ir = WorkflowIR.model_validate(result.artifact.executable)
+server = {n.assignment for n in ir.graph.nodes if isinstance(n, HumanTaskNode)} | assignment_slots(ir)
+print(json.dumps({"export": {"document": document, "artifact": json.loads(result.artifact.to_bytes())},
+  "server": sorted(server)}))
+`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: { ...process.env, PYTHONPATH: resolve(root, "src") },
+      },
+    );
+    const fixture = JSON.parse(output);
+    const requirements = requirementsFromExport(fixture.export)!;
+    expect(fixture.server).toEqual([
+      "approvers",
+      "order-desk",
+      "support-leads",
+    ]);
+    expect(requirements.assignments).toEqual(fixture.server);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "order-desk", reviews: [], answers: ["ask_desk"] },
+      { name: "support-leads", reviews: ["cancel_order"], answers: [] },
+    ]);
   });
 });
 

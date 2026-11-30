@@ -68,12 +68,21 @@ export interface WorkerRequirement {
   versions: string[];
   usedBy: string[];
 }
+/** An assignment name an AI agent's tools use: the tools whose calls it reviews and the questions it answers. */
+export interface AssignmentUse {
+  name: string;
+  reviews: string[];
+  answers: string[];
+}
 export interface ActivationRequirements {
   /** "artifact": exact, from the compiled export; "workflow": best effort from the editor. */
   source: "artifact" | "workflow";
   connectors: ConnectorRequirement[];
   workers: WorkerRequirement[];
+  /** Every assignment name the activation pins: human tasks' and AI agents' tools'. */
   assignments: string[];
+  /** The names AI agents' tools use, as the server's assignment slots; only from a compiled export. */
+  agentAssignments: AssignmentUse[];
   slots: RequirementSlot[];
 }
 export interface ReleaseCapability {
@@ -218,13 +227,15 @@ export function requirementsFromExport(
       workers.set(taskType, requirement);
     }
   }
-  const assignments = unique(
-    list(record(executable["graph"])["nodes"])
-      .map(record)
+  const nodes = list(record(executable["graph"])["nodes"]).map(record);
+  const agentAssignments = agentPeople(nodes);
+  const assignments = unique([
+    ...nodes
       .filter((node) => node["kind"] === "humanTask")
       .map((node) => text(node["assignment"]))
       .filter((name) => namePattern.test(name)),
-  );
+    ...agentAssignments.map((use) => use.name),
+  ]);
   const declared =
     executable["connections"] ??
     record(record(record(exported)["document"])["spec"])["connections"];
@@ -237,8 +248,32 @@ export function requirementsFromExport(
       a.taskType.localeCompare(b.taskType),
     ),
     assignments,
+    agentAssignments,
     slots: slotsFrom(declared),
   };
+}
+
+/**
+ * The assignment names the compiled agents' tools use, as the server's
+ * `assignment_slots` reads them: each tool's reviewers (a tool whose calls
+ * need a review carries them, its own or its step's) and the person each
+ * "Ask a person" tool asks. A step-level review no tool uses is no slot.
+ */
+function agentPeople(nodes: Json[]): AssignmentUse[] {
+  const uses = new Map<string, AssignmentUse>();
+  const add = (name: string, part: "reviews" | "answers", tool: string) => {
+    if (!namePattern.test(name)) return;
+    const use = uses.get(name) ?? { name, reviews: [], answers: [] };
+    if (!use[part].includes(tool)) use[part].push(tool);
+    uses.set(name, use);
+  };
+  for (const node of nodes.filter((item) => item["kind"] === "agent"))
+    for (const tool of list(node["tools"]).map(record)) {
+      const name = text(tool["name"]);
+      add(text(record(tool["review"])["assignment"]), "reviews", name);
+      add(text(record(tool["human"])["assignment"]), "answers", name);
+    }
+  return [...uses.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function slotsFrom(value: unknown): RequirementSlot[] {
@@ -280,6 +315,9 @@ export function requirementsFromWorkflow(
       .filter((taskType) => namePattern.test(taskType))
       .map((taskType) => ({ taskType, versions: [], usedBy: [] })),
     assignments: unique(assignments).filter((name) => namePattern.test(name)),
+    // Whether an agent's tool needs a review depends on what its action does,
+    // which only the compiled version knows: the platform names what is missing.
+    agentAssignments: [],
     slots: [...slots],
   };
 }
