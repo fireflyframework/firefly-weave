@@ -266,10 +266,15 @@ import { SessionOnlyNotice } from "./session-only-notice";
     @let real = recorded ? null : realOf();
     @let stop = recorded ? null : stoppedHere();
     @let agentLog = logFeed();
+    @let actions = moreActions();
     <!-- What the data is (pills and the count) wraps; Pin, Edit and More
-         output actions stay together at the end of the first row. -->
-    <div class="pane-sub pane-output-sub" [class.pane-hidden]="!!agentLog">
-      <div class="pane-sub-info">
+         output actions stay together at the end of the first row. With the
+         agent log, whose totals say what it shows, only the actions stay. -->
+    <div
+      class="pane-sub pane-output-sub"
+      [class.pane-hidden]="!!agentLog && !canPin && !actions"
+    >
+      <div class="pane-sub-info" [class.pane-hidden]="!!agentLog">
         @if (stop) {
           <span class="pill" data-tone="warning"
             ><weave-icon name="schedule" [size]="16" />Stopped here</span
@@ -364,7 +369,6 @@ import { SessionOnlyNotice } from "./session-only-notice";
                       )
         }}</span>
       </div>
-      @let actions = moreActions();
       @if (canPin || actions) {
         <div class="pane-actions" role="group" aria-label="Output actions">
           @if (canPin) {
@@ -390,8 +394,8 @@ import { SessionOnlyNotice } from "./session-only-notice";
             <button
               type="button"
               class="icon-button pane-edit"
-              [attr.aria-label]="agent() ? 'Edit test answer' : 'Edit output'"
-              [title]="agent() ? 'Edit test answer' : 'Edit output'"
+              [attr.aria-label]="agent ? 'Edit test answer' : 'Edit output'"
+              [title]="agent ? 'Edit test answer' : 'Edit output'"
               [attr.aria-pressed]="editing()"
               (click)="setOutput()"
             >
@@ -460,6 +464,51 @@ import { SessionOnlyNotice } from "./session-only-notice";
       [attr.aria-label]="draftEvent() ? eventLabel : null"
       [attr.tabindex]="draftEvent() ? 0 : null"
     >
+      @if (!editing()) {
+        <!-- What the last action said, and an AI agent's stop, above every
+             view: Schema, Table, JSON and the agent log show them alike. -->
+        @if (problem()) {
+          <p class="pane-problem" role="alert">{{ problem() }}</p>
+        }
+        @if (agentStop(); as stop) {
+          <!-- An AI agent's stop: its sentence, and the one action that
+             opens Test answer on the row that fixes it. No live region:
+             step details announce it once. -->
+          <div
+            class="pane-notice pane-agent-stop"
+            [attr.data-tone]="stop.icon === 'failCircle' ? 'danger' : null"
+          >
+            <weave-icon [name]="stop.icon" [size]="16" aria-hidden="true" />
+            <div class="pane-agent-text">
+              <p class="pane-notice-text pane-agent-title">
+                {{ stop.title }}
+              </p>
+              @if (stop.detail) {
+                <p class="pane-notice-text">{{ stop.detail }}</p>
+              }
+              @if (stop.note) {
+                <p class="pane-notice-text pane-agent-note">
+                  {{ stop.note }}
+                </p>
+              }
+              <div class="pane-empty-actions">
+                <button type="button" class="sm" (click)="fixStop(stop)">
+                  {{ stop.action }}
+                </button>
+                @if (stop.sample) {
+                  <button
+                    type="button"
+                    class="sm"
+                    (click)="openAnswer(null, true)"
+                  >
+                    Generate a sample
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        }
+      }
       @if (agentLog) {
         @defer (on immediate) {
           <weave-agent-log
@@ -540,9 +589,6 @@ import { SessionOnlyNotice } from "./session-only-notice";
               (remove)="removeFailure(undo.key)"
               (edit)="openSimulate(undo.phase)"
             />
-          }
-          @if (problem()) {
-            <p class="pane-problem" role="alert">{{ problem() }}</p>
           }
           @if (realRun(); as running) {
             <div class="pane-empty pane-real-running" role="status">
@@ -634,44 +680,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
               }
             }
           }
-          @if (agentStop(); as stop) {
-            <!-- An AI agent's stop: its sentence, and the one action that
-                 opens Test answer on the row that fixes it. No live region:
-                 step details announce it once. -->
-            <div
-              class="pane-notice pane-agent-stop"
-              [attr.data-tone]="stop.icon === 'failCircle' ? 'danger' : null"
-            >
-              <weave-icon [name]="stop.icon" [size]="16" aria-hidden="true" />
-              <div class="pane-agent-text">
-                <p class="pane-notice-text pane-agent-title">
-                  {{ stop.title }}
-                </p>
-                @if (stop.detail) {
-                  <p class="pane-notice-text">{{ stop.detail }}</p>
-                }
-                @if (stop.note) {
-                  <p class="pane-notice-text pane-agent-note">
-                    {{ stop.note }}
-                  </p>
-                }
-                <div class="pane-empty-actions">
-                  <button type="button" class="sm" (click)="fixStop(stop)">
-                    {{ stop.action }}
-                  </button>
-                  @if (stop.sample) {
-                    <button
-                      type="button"
-                      class="sm"
-                      (click)="openAnswer(null, true)"
-                    >
-                      Generate a sample
-                    </button>
-                  }
-                </div>
-              </div>
-            </div>
-          } @else if (notice(); as said) {
+          @if (!agentStop() && notice(); as said) {
             <div
               class="pane-notice"
               role="status"
@@ -1603,17 +1612,12 @@ export class OutputPane {
     const notice = controller.executeNotice();
     return notice?.target === target ? notice : null;
   }
-  /** Whether this step is an AI agent, whose turns its Test answer edits. */
-  agent(): boolean {
-    const { controller, target } = this.session();
-    return (controller.step(target)?.kind as string | undefined) === "agent";
-  }
   /** What the last Execute's stop in this AI agent asks for, and the row of Test answer that gives it; null otherwise. */
   agentStop(): ShownStop | null {
     const said = this.notice();
     const { controller, target } = this.session();
     const step = controller.step(target);
-    if (!said || !step || !this.agent()) return null;
+    if (!said || !step || !this.isAgent()) return null;
     controller.testData.version();
     return agentStopOf(
       said,
@@ -2008,7 +2012,7 @@ export class OutputPane {
   setOutput(phase: Phase | null = null) {
     const { controller, target } = this.session();
     // An AI agent's output is what its turns answer: Test answer edits them.
-    if (!phase && this.agent()) return this.openAnswer(null);
+    if (!phase && this.isAgent()) return this.openAnswer(null);
     const pin = phase && controller.phasePin(target, phase);
     const key =
       phase &&

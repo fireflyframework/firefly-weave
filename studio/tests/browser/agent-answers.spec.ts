@@ -574,6 +574,113 @@ test.describe("an AI agent's Test answer", () => {
       ).toBeFocused();
     });
 
+  // With Agent log chosen, the stop takes its own row above the log, whose
+  // totals stay sticky below it, and Edit test answer stays reachable.
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 360, height: 640 },
+  ])
+    test(`at ${size.width} px with Agent log chosen, the limit stop sits above the log with its action, its changed-limit line and Edit test answer`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const ask = {
+        toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
+      };
+      const pins = Object.fromEntries(
+        [1, 2, 3].map((n) => [
+          `assistant#${n}.1`,
+          {
+            output: { answer: "yes" },
+            source: "manual",
+            pinnedAt: "2026-11-30T10:00:00Z",
+            configHash: "fnv1a64:0000000000000001",
+            contractHash: "fnv1a64:0000000000000002",
+            upstreamHash: "fnv1a64:0000000000000003",
+          },
+        ]),
+      );
+      const { details } = await opened(
+        page,
+        agent([ASK_LEAD], { limits: { ...LIMITS, maxIterations: 2 } }),
+        {
+          aiTurns: {
+            assistant: { turns: [ask, ask, ask, { final: "Done." }] },
+          },
+          pins,
+        },
+      );
+      await execute(page, details, 422);
+      const pane = await showOutput(details);
+      await pane.getByRole("radio", { name: "Agent log" }).click();
+      const log = pane.locator("weave-agent-log");
+      const head = log.locator(".al-head");
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const stop = pane.locator(".pane-agent-stop");
+      await expect(stop).toBeVisible();
+      await expect(stop).toContainText("The agent reached its limit of turns.");
+      // Its own row, above the log's totals.
+      const box = (await stop.boundingBox())!;
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        (await head.boundingBox())!.y,
+      );
+      const pencil = pane.getByRole("button", { name: "Edit test answer" });
+      await expect(pencil).toBeVisible();
+
+      // The turns, open, scroll past: the totals stick, and nothing covers them.
+      await expect(
+        log.getByRole("button", { name: "Collapse all" }),
+      ).toBeVisible();
+      await head.evaluate((element) => {
+        let scroller = element.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        scroller?.scrollBy(0, 2000);
+      });
+      const stuck = (await head.boundingBox())!;
+      expect((await stop.boundingBox())!.y + box.height).toBeLessThanOrEqual(
+        stuck.y + 1,
+      );
+      const covered = await head.evaluate((element) => {
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
+        );
+        return !hit || !element.contains(hit);
+      });
+      expect(covered).toBe(false);
+
+      // Its action works from the log, and its changed-limit line shows there.
+      await stop.getByRole("button", { name: "Open Limits" }).click();
+      await expect(
+        details.dialog.getByLabel("Turns", { exact: true }),
+      ).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("3");
+      await page.keyboard.press("Tab");
+      await showOutput(details);
+      await expect(log.locator(".al-turns")).toBeVisible();
+      await expect(stop).toContainText(
+        "You changed Turns to 3. Execute step to try the new limit.",
+      );
+      await expect(
+        stop.getByRole("button", { name: "Execute step" }),
+      ).toBeVisible();
+
+      // Edit test answer opens Test answer; Cancel brings focus back to it.
+      await pencil.click();
+      const answer = editor(details);
+      await expect(answer.locator(".sd-pane-title")).toHaveText("Test answer");
+      await answer.getByRole("button", { name: "Cancel" }).click();
+      await expect(answer).toHaveCount(0);
+      await expect(log.locator(".al-turns")).toBeVisible();
+      await expect(pencil).toBeFocused();
+    });
+
   test("when Save names a problem, its field takes focus and the sentence under it is in view", async ({
     page,
   }) => {
