@@ -1083,7 +1083,9 @@ def test_the_reviewed_secret_findings_are_where_gitleaks_reads_them_without_a_co
 
 def test_each_accepted_secret_finding_names_its_file_whether_the_scan_path_is_relative_or_absolute():
     # gitleaks matches an accepted path against the file's path as the scan names it: `dir .` in the workflow gives
-    # docs/..., a scan given the checkout's full path gives /home/runner/work/.../docs/.... Both must name the file.
+    # docs/..., a scan given the checkout's full path gives /home/runner/work/.../docs/.... Both must name the file,
+    # and only that file: a path that merely ends or starts with the same characters (xdocs/..., ....md.orig) is
+    # another file, where the reviewed value is not known to be harmless.
     config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
     tracked = (
         subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout.decode().split("\0")
@@ -1094,11 +1096,17 @@ def test_each_accepted_secret_finding_names_its_file_whether_the_scan_path_is_re
             assert named, pattern
             for name in named:
                 assert re.search(pattern, f"/home/runner/work/firefly-weave/firefly-weave/{name}"), (pattern, name)
+                for near_miss in (f"x{name}", f"/checkout/x{name}", f"{name}.orig", f"{name}/x"):
+                    assert re.search(pattern, near_miss) is None, (pattern, near_miss)
 
 
 def test_every_ignored_dependency_advisory_names_why_and_expires():
     # osv-scanner reads osv-scanner.toml next to each lockfile. An entry without a date would hide the advisory for
-    # good, and one with the deprecated ignoreUntil key is read by older releases only.
+    # good, and so would a date years away; one with the deprecated ignoreUntil key is read by older releases only.
+    # An ignore lasts at most 120 days, about one quarter plus a month to land the upgrade, so each advisory is
+    # reviewed again at least that often. The bound only loosens as days pass, so a date that passes once keeps
+    # passing; after it, osv-scanner itself reports the advisory again.
+    latest_expiry = datetime.date.today() + datetime.timedelta(days=120)
     config = tomllib.loads((ROOT / "desktop/src-tauri/osv-scanner.toml").read_text(encoding="utf-8"))
     assert set(config) == {"IgnoredVulns"}
     assert config["IgnoredVulns"]
@@ -1106,6 +1114,7 @@ def test_every_ignored_dependency_advisory_names_why_and_expires():
         assert set(entry) == {"id", "effectiveUntil", "reason"}, entry
         assert re.fullmatch(r"(?:RUSTSEC-\d{4}-\d{4}|GHSA(?:-[0-9a-z]{4}){3})", entry["id"]), entry["id"]
         assert type(entry["effectiveUntil"]) is datetime.date, entry
+        assert entry["effectiveUntil"] <= latest_expiry, entry
         assert len(entry["reason"].split()) >= 10, entry
 
 
