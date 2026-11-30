@@ -123,20 +123,20 @@ class ProviderIngressService:
             activation, envelope = await self.runtime.definitions.runtime_snapshot(
                 actor, tx.scope, source.activation_id, context=AuditContext(), tx=tx
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             pins = await self.runtime.definitions.execution_readiness(
                 actor, tx.scope, activation.request, artifact, capability=capability, context=AuditContext(), tx=tx
             )
             if pins != activation.connector_execution_pins:
                 raise invalid()
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             schema = ir.schemas[ir.input_schema]
         else:
             assert source.run_id is not None
             row = await RuntimeRepository(tx).run(source.run_id)
             if row["state"]["status"] in TERMINAL and not allow_terminal:
                 raise CatalogError(409, "WV-PROVIDER-TERMINAL", "Provider target is terminal")
-            ir = workflow(import_artifact(row["artifact"]))
+            ir = await execute_pure(lambda: workflow(import_artifact(row["artifact"])))
             node = next((n for n in ir.graph.nodes if isinstance(n, SignalNode) and n.name == source.signal), None)
             if node is None:
                 raise invalid()

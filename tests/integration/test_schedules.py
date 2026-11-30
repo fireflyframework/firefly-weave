@@ -725,8 +725,9 @@ async def test_accepted_duration_overflow_keeps_overall_or_terminate_only(
             assert await session.scalar(text("SELECT count(*) FROM run_deadlines")) == 0
 
 
+@pytest.mark.parametrize("name", ["validate", "import_artifact"])
 async def test_a_schedules_input_is_checked_in_a_worker_thread(
-    services, access_db, author, schedule_activation, monkeypatch
+    services, access_db, author, schedule_activation, monkeypatch, name
 ):
     from firefly_weave.triggers import schedules
 
@@ -738,5 +739,5 @@ async def test_a_schedules_input_is_checked_in_a_worker_thread(
             request = schedules.ScheduleRequest(cron="* * * * *", activation_id=schedule_activation, input={"n": 1})
             return await service.save(tx, request, None, actor=actor, context=AuditContext())
 
-    saved, threads, _ = await held(monkeypatch, schedules, "validate", save)
+    saved, threads, _ = await held(monkeypatch, schedules, name, save)
     assert (saved.revision, threads) == (1, ["weave-pure"])

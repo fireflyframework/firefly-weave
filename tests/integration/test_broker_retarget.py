@@ -310,9 +310,18 @@ async def test_a_mover_without_connection_management_is_refused_before_the_route
         await retarget(env, env.second.id, 5, actor=lacking)
 
 
-async def test_a_records_value_is_checked_in_a_worker_thread(kafka, monkeypatch):
+@pytest.mark.parametrize("name", ["validate_payload", "import_artifact"])
+async def test_a_records_value_is_checked_in_a_worker_thread(kafka, monkeypatch, name):
     from firefly_weave.triggers import kafka as broker
 
-    receipt, threads, _ = await held(monkeypatch, broker, "validate_payload", lambda: kafka.consumer.consume(record()))
+    receipt, threads, _ = await held(monkeypatch, broker, name, lambda: kafka.consumer.consume(record()))
     assert receipt.status == "accepted"
+    assert threads and set(threads) == {"weave-pure"}
+
+
+async def test_a_retarget_reads_the_current_input_in_a_worker_thread(kafka, monkeypatch):
+    from firefly_weave.triggers import retarget as rules
+
+    moved, threads, _ = await held(monkeypatch, rules, "import_artifact", lambda: retarget(kafka, kafka.second.id, 1))
+    assert moved.revision == 2
     assert threads and set(threads) == {"weave-pure"}

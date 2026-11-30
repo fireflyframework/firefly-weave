@@ -261,9 +261,12 @@ async def test_a_source_of_a_test_activation_never_moves(mail):
     assert (row["revision"], row["activation_id"]) == (1, test_activation)
 
 
-async def test_a_retargets_input_is_checked_in_a_worker_thread(mail, monkeypatch):
+@pytest.mark.parametrize("name", ["check_compatibility", "import_artifact"])
+async def test_a_retargets_input_is_checked_in_a_worker_thread(mail, monkeypatch, name):
+    from firefly_weave.email import source
     from firefly_weave.triggers import retarget as rules
 
-    moved, threads, _ = await held(monkeypatch, rules, "check_compatibility", lambda: retarget(mail, mail.second.id, 1))
+    module = rules if name == "check_compatibility" else source
+    moved, threads, _ = await held(monkeypatch, module, name, lambda: retarget(mail, mail.second.id, 1))
     assert moved.revision == 2
     assert threads and set(threads) == {"weave-pure"}

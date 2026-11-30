@@ -117,7 +117,7 @@ class KafkaTrigger:
                 context=AuditContext(),
                 tx=tx,
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             pins = await self.runtime.definitions.execution_readiness(
                 actor,
                 tx.scope,
@@ -129,12 +129,12 @@ class KafkaTrigger:
             )
             if pins != activation.connector_execution_pins:
                 raise unavailable()
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             schema = ir.schemas[ir.input_schema]
         else:
             assert route.run_id is not None
             row = await RuntimeRepository(tx).run(route.run_id)
-            ir = workflow(import_artifact(row["artifact"]))
+            ir = await execute_pure(lambda: workflow(import_artifact(row["artifact"])))
             node = next((n for n in ir.graph.nodes if isinstance(n, SignalNode) and n.name == route.signal), None)
             if node is None:
                 raise unavailable()

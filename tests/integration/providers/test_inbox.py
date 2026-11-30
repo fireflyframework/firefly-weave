@@ -703,10 +703,11 @@ async def test_ignored_only_schema_cannot_dispatch_but_can_record_lifecycle(inbo
     assert len(await rows(inbox, access_db)) == 1
 
 
-async def test_a_batchs_events_are_checked_in_a_worker_thread(inbox, access_db, monkeypatch):
+@pytest.mark.parametrize("name", ["validate_payload", "import_artifact"])
+async def test_a_batchs_events_are_checked_in_a_worker_thread(inbox, access_db, monkeypatch, name):
     from firefly_weave.providers import service
 
-    response, threads, _ = await held(monkeypatch, service, "validate_payload", lambda: deliver(inbox, message()))
+    response, threads, _ = await held(monkeypatch, service, name, lambda: deliver(inbox, message()))
     assert response.status_code == 200, response.text
     assert threads and set(threads) == {"weave-pure"}
     assert len(await rows(inbox, access_db)) == 1

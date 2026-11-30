@@ -37,6 +37,7 @@ from firefly_weave.compiler.typecheck import check_compatibility
 from firefly_weave.contracts.email import NormalizedEmail
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.kernel import workflow
 from firefly_weave.runtime.repository import SCOPE, RuntimeRepository
@@ -208,4 +209,4 @@ async def input_digest(tx: Transaction, activation: UUID) -> str:
     )
     if not rows:
         raise not_found()
-    return workflow(import_artifact(rows[0]["artifact"])).input_schema
+    return (await execute_pure(lambda: workflow(import_artifact(rows[0]["artifact"])))).input_schema

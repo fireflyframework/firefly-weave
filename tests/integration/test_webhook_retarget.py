@@ -308,3 +308,17 @@ async def test_an_activation_of_the_workflow_in_another_environment_is_not_found
             {"id": copied, "text_id": str(copied), "environment": elsewhere, "source": env.second.id},
         )
     assert await refused(retarget(env, copied, 1)) == (404, "WV-NOT-FOUND")
+
+
+@pytest.mark.parametrize("module_name", ["service", "retarget"])
+async def test_a_retarget_imports_both_versions_in_a_worker_thread(webhooks, monkeypatch, module_name):
+    import importlib
+
+    from held_checks import held
+
+    module = importlib.import_module(f"firefly_weave.triggers.{module_name}")
+    moved, threads, _ = await held(
+        monkeypatch, module, "import_artifact", lambda: retarget(webhooks, webhooks.second.id, 1)
+    )
+    assert moved.revision == 2
+    assert threads and set(threads) == {"weave-pure"}

@@ -106,11 +106,11 @@ class ScheduleService:
             activation, envelope = await self.runtime.definitions.runtime_snapshot(
                 actor, tx.scope, request.activation_id, context=context, tx=tx
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             await self.runtime.definitions.execution_readiness(
                 actor, tx.scope, activation.request, artifact, capability="run.start", context=context, tx=tx
             )
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             await execute_pure(partial(validate, ir, ir.schemas[ir.input_schema], request.input))
             now = (await repository.now()).astimezone(UTC)
             try:
