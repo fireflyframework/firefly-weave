@@ -24,8 +24,14 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { openStoredWorkflow } from "./canvas-po";
+import {
+  fresh,
+  openDraft,
+  testData as platformTestData,
+} from "./connected-test-data-po";
+import { routeTestDataCheck } from "./support";
 import { executeButton, executions } from "./execute-po";
 import {
   hasPython,
@@ -574,6 +580,72 @@ test.describe("an AI agent's Test answer", () => {
     await expect(answer).toHaveCount(0);
     await expect(said(details)).toHaveText("Test answer saved.");
     expect(check.asked).toHaveLength(1);
+  });
+
+  test("turns from a run the platform couldn't check say they last until Studio closes or reloads", async ({
+    page,
+  }) => {
+    const run = {
+      source: "run",
+      runId: "9d8c7b6a-1111-4222-8333-444455556666",
+      runEnvironmentId: "3f2a9c1e-1111-4222-8333-444455556666",
+    };
+    const state = fresh();
+    state.document = parse(workflow(agent([ASK_LEAD])));
+    state.documents.set("test-data", {
+      revision: 1,
+      document: platformTestData(
+        { message: "Hi" },
+        {
+          aiTurns: {
+            assistant: { turns: [{ final: "From the run." }], ...run },
+          },
+        },
+      ),
+    });
+    // The platform can't check the turns yet, and refuses the next save.
+    state.refuse.push({
+      status: 422,
+      json: {
+        status: 422,
+        code: "WV-STUDIO-DOCUMENT-UNCLASSIFIED",
+        message: "Unclassified",
+        result: { paths: ["/aiTurns/assistant"] },
+      },
+    });
+    await openDraft(page, state);
+    await routeTestDataCheck(page);
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    let answer = editor(details);
+    const notice = answer.locator(".session-only-notice");
+    // Kept on the platform: nothing to say.
+    await expect(answer.getByLabel("Final answer")).toHaveValue(
+      "From the run.",
+    );
+    await expect(notice).toHaveCount(0);
+    await answer.getByLabel("Final answer").fill("From the run, edited.");
+    await answer.getByRole("button", { name: "Save test answer" }).click();
+    await expect(answer).toHaveCount(0);
+    // The platform refused the save of the turns it can't check yet.
+    await expect.poll(() => state.refuse.length).toBe(0);
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    answer = editor(details);
+    await expect(notice.locator("strong")).toHaveText(
+      "These turns stay only until you close or reload Studio.",
+    );
+    await expect(notice).toContainText(
+      "The platform couldn't check them, and data from a run isn't kept on this computer.",
+    );
+    await expect(notice.locator("weave-icon")).toHaveAttribute(
+      "name",
+      "warning",
+    );
   });
 
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({

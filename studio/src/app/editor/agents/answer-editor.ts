@@ -36,6 +36,9 @@ import {
 import { Icon } from "../../icon";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import { Select, type SelectOption } from "../../forms/ui/select";
+import { formatPointer } from "../../forms/core/json";
+import { SessionOnlyNotice } from "../ndv/panes/session-only-notice";
+import { sessionOnlyNotice } from "../state/session-only";
 import type { FormSession } from "../ndv/params/form-session";
 import { resultSchemaOf } from "../ndv/kinds/ai-task-model";
 import { instanceStep } from "../state/instance-keys";
@@ -64,7 +67,7 @@ type Field = AnswerPlace["field"];
   selector: "weave-agent-answer-editor",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [Icon, RowMenu, Select],
+  imports: [Icon, RowMenu, Select, SessionOnlyNotice],
   template: `@let turns = draft().turns;
     <header class="sd-pane-head answer-head">
       <h3 class="sd-pane-title" [id]="ids + '-title'">Test answer</h3>
@@ -78,6 +81,10 @@ type Field = AnswerPlace["field"];
       [attr.aria-labelledby]="ids + '-title'"
       [attr.inert]="saving() ? '' : null"
     >
+      @if (sessionOnly(); as lines) {
+        <!-- Kept turns that closing or reloading Studio loses, above them. -->
+        <weave-session-only-notice [lines]="lines" />
+      }
       @if (!turns.length) {
         <div class="pane-empty answer-empty">
           <span class="pane-empty-icon" aria-hidden="true"
@@ -782,6 +789,15 @@ export class AgentAnswerEditor {
   readonly reviewed = computed(() =>
     this.tools().some((tool) => this.reviews(String(tool["name"] ?? ""))),
   );
+  /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
+  sessionOnly(): readonly [string, string] | null {
+    const data = this.session().controller.testData;
+    const held = answerEntry(data.data(), this.key())?.key;
+    const reason = held
+      ? data.sessionOnly(formatPointer(["aiTurns", held]))
+      : null;
+    return reason ? sessionOnlyNotice("turns", reason) : null;
+  }
   readonly remembers = computed(() => {
     const memory = this.step()?.["memory"];
     return (
