@@ -1187,7 +1187,9 @@ export class AgentAnswerEditor {
   focusEditor() {
     this.focusAt(null);
   }
+  /** Discard from the close question: as Cancel, it waits while a Save is checked. */
   closeEditor() {
+    if (this.saving()) return;
     this.closed.emit(false);
   }
 }

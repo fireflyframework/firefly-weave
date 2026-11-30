@@ -608,6 +608,33 @@ test.describe("an AI agent's Test answer", () => {
     );
   });
 
+  test("on a phone, leaving Output while Save is checked doesn't drop the save, even after Discard", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Generate a sample" }).click();
+    const check = await holdCheck(page);
+    await answer.getByRole("button", { name: "Save test answer" }).click();
+    await expect.poll(() => check.asked.length).toBe(1);
+    // Parameters, from the panes' tabs: the unsaved edit asks first.
+    await details.dialog
+      .getByRole("tablist", { name: "Step details panes" })
+      .getByRole("tab", { name: "Parameters" })
+      .click();
+    const question = page.getByRole("alertdialog", {
+      name: "Save the output changes before closing?",
+    });
+    await question.getByRole("button", { name: "Discard" }).click();
+    check.release();
+    // The save that was under way lands, and says so.
+    await expect(said(details)).toHaveText("Test answer saved.");
+  });
+
   test("Save pressed twice while the first is checked sends the answer once", async ({
     page,
   }) => {
