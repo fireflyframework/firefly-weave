@@ -273,6 +273,11 @@ describe("a view that needs a wider Output", () => {
       input: 240,
       output: 444,
     });
+    // An Output wider than the window allows comes back to its limit.
+    expect(widened({ input: 240, output: 480 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
+    });
   });
 
   it("fits widths that already hold a wide Output, as a resize can leave them", () => {
