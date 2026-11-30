@@ -335,7 +335,9 @@ class StepTestService:
         from firefly_weave.step_tests.repository import StepTestRepository
 
         environment = cast(UUID, scope.environment_id)
-        async with self.uow.open(scope) as tx:
+        # A person's starts here queue for each other before the project's lock: a start that holds the project
+        # longer than that lock's wait is then counted, not answered with a capacity refusal.
+        async with self.uow.open(scope, resource=f"step-test:{actor.id}:{environment}") as tx:
             replay = Idempotency(
                 tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
             )

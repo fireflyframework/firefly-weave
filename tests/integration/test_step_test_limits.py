@@ -222,3 +222,42 @@ async def test_a_start_that_fails_with_any_error_counts_toward_the_minute(step_t
         await step_tests.start(step_tests.tester, key="after")
     assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
     assert await step_tests.nothing_written()
+
+
+async def test_a_start_waits_for_the_same_persons_start_in_progress_and_counts_it(step_tests, monkeypatch):
+    """A start that holds the project longer than its lock's 250 ms wait still meets the next one: they queue."""
+    for click in range(3):
+        await step_tests.start(step_tests.tester, key=f"click-{click}")
+    held, release = asyncio.Event(), asyncio.Event()
+    # The limit's last check runs in the transaction that writes the start, while it holds the project's lock.
+    limit = step_tests.service._limit
+
+    async def hold_first(*args, **options):
+        await limit(*args, **options)
+        if not held.is_set():
+            held.set()
+            await release.wait()
+
+    monkeypatch.setattr(step_tests.service, "_limit", hold_first)
+    first = asyncio.create_task(step_tests.start(step_tests.tester, key="held"))
+    await held.wait()
+    second = asyncio.create_task(step_tests.start(step_tests.tester, key="next"))
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE wait_event_type='Lock' AND wait_event='advisory' AND datname = current_database()"
+    )
+    # Until the second start waits on a lock in this test's database, for at most 10 s.
+    deadline = asyncio.get_running_loop().time() + 10
+    while not await step_tests.scalar(waiting):
+        assert not second.done(), second
+        assert asyncio.get_running_loop().time() < deadline, "the second start never waited on a lock"
+        await asyncio.sleep(0.01)
+    # Three times the project lock's wait: a start that only met there has been refused for capacity by now.
+    await asyncio.wait({second}, timeout=0.75)
+    release.set()
+    accepted = await first
+    with pytest.raises(CatalogError) as busy:
+        await second
+    assert accepted.status == "running"
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
+    assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 4
