@@ -1141,14 +1141,19 @@ test.describe("an AI agent", () => {
     await expect(who.locator("input")).toBeFocused();
     const live = who.getByRole("status");
     await expect(live).toHaveText("");
+    // Leaving Who reviews with no change says nothing.
+    await who.locator("input").press("Tab");
+    await expect(live).toHaveText("");
+    await who.locator("input").focus();
     await who.locator("input").fill("ops");
     await who.locator("input").press("Tab");
     await expect(live).toHaveText(
       "This changes 2 tools: update_record and notify_team. ask_lead still asks leads.",
     );
-    // One undo brings back leads.
+    // One undo brings back leads, and the sentence goes.
     await page.keyboard.press("ControlOrMeta+z");
     await expect(who.locator("input")).toHaveValue("leads");
+    await expect(live).toHaveText("");
   });
 
   test("after Remove, focus goes to the next tool's row, else to Add a tool", async ({

@@ -1417,11 +1417,21 @@ export class FormSession {
   }
 
   // ------------------------------------------------------- what shows
-  /** The field's live sentence, once the person changed it in step details; "" until then. */
+  /**
+   * The field's live sentence, once the person changed it in step details;
+   * "" until then, and again while it holds the value it had when step
+   * details opened (left unchanged, changed back, or undone).
+   */
   status(spec: ParamSpec): string {
-    if (!spec.status || !this.controller.touched(this.target).has(spec.id))
-      return "";
+    if (!spec.status) return "";
     const env = this.controller.env(this.target);
+    const now = JSON.stringify(this.read(spec));
+    // Kept until step details close: the value the field opened with.
+    const kept = env.kind.kept?.(this.target);
+    const key = `opening:${spec.id}`;
+    if (kept && !kept.has(key)) kept.set(key, now);
+    if (!this.controller.touched(this.target).has(spec.id)) return "";
+    if (kept?.get(key) === now) return "";
     return spec.status(env.step, env.kind) ?? "";
   }
   touch(spec: ParamSpec): void {
