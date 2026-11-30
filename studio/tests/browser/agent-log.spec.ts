@@ -356,6 +356,32 @@ test.describe("the agent log of a run", () => {
     );
     expect(platform.reads.at(-1)?.searchParams.get("cursor")).toBe("page-2");
   });
+
+  test("after Show more fails, it waits 5 s with its count before it reads again", async ({
+    page,
+  }) => {
+    const activation = (n: number): AgentLog =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    const first = Array.from({ length: 20 }, (_, n) => activation(n));
+    let more = problem(503, "WV-UNAVAILABLE");
+    const { log } = await openRunLog(page, (route) =>
+      new URL(route.request().url()).searchParams.get("cursor")
+        ? more(route)
+        : route.fulfill({ json: logPage(first, "page-2") }),
+    );
+    const items = log.getByRole("group", { name: "Activations" });
+    await items.getByRole("button", { name: "Show more" }).click();
+    const button = items.getByRole("button", { name: /^Show more/ });
+    await expect(button).toHaveText("Show more in 5 s");
+    await expect(button).toBeDisabled();
+    // The activations already read stay.
+    await expect(items).toContainText("Item 1 of 20");
+    await page.clock.fastForward(5_000);
+    await expect(button).toHaveText("Show more");
+    more = json(logPage([activation(20)]));
+    await button.click();
+    await expect(items).toContainText("Item 1 of 21");
+  });
 });
 
 test.describe("the agent log of a simulation", () => {

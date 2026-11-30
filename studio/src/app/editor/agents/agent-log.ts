@@ -145,7 +145,9 @@ type Read =
               [disabled]="loadingMore() || waiting() > 0"
               (click)="more()"
             >
-              Show more
+              {{
+                waiting() > 0 ? "Show more in " + waiting() + " s" : "Show more"
+              }}
             </button>
           }
         </div>
