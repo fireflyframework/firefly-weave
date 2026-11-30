@@ -348,6 +348,36 @@ describe("the line under a field that takes text templates", () => {
     expect(canonicalJson(typed.spec)).toBe(canonicalJson(empty.spec));
   });
 
+  it("keeps the Text field's line empty while the field is edited, and gives the hint back at rest", async () => {
+    const textTemplate = {
+      kind: "transform",
+      id: "text-template",
+      key: "value",
+      field: "value-text",
+    };
+    const none = { kind: "none", text: "" };
+    // Emptied by select-all and Backspace: the Result panel speaks, not the hint.
+    const empty = setup(op("concat", [{ literal: "" }]), textTemplate);
+    await empty.platform(["text.concat", "text.join"]);
+    empty.session.focusFormula(empty.spec);
+    expect(empty.session.line(empty.spec, null)).toEqual(none);
+    empty.session.leaveFormula(empty.spec);
+    expect(empty.session.line(empty.spec, null)).toEqual({
+      kind: "hint",
+      text: "Type the text. Type {{ to insert data from earlier steps.",
+    });
+    // Holding a whole template: its result shows in the Result panel only.
+    const filled = setup(literalTemplate, textTemplate);
+    await filled.platform(["text.concat", "text.join"]);
+    filled.session.focusFormula(filled.spec);
+    expect(filled.session.line(filled.spec, null)).toEqual(none);
+    filled.session.leaveFormula(filled.spec);
+    expect(filled.session.line(filled.spec, null)).toMatchObject({
+      kind: "preview",
+      text: "= Hello Ada",
+    });
+  });
+
   it("is announced once each time it appears while the person types, and says when it appeared", async () => {
     const f = setup({ literal: "" });
     await f.platform([]);

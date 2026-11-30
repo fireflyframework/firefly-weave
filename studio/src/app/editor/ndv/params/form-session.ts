@@ -1510,7 +1510,11 @@ export class FormSession {
       };
     if (address) return { kind: "preview", text: `= ${address.address}` };
     const value = this.read(spec);
-    if (value.mode === "mapped" && !spec.withholdsValue) {
+    // The Text field while it is edited: its Result panel shows what the
+    // text makes, so the line waits for the field to be left. Its hint reads
+    // the saved text, which isn't what the field shows while it is edited.
+    const editing = !!spec.hintWhileEmpty && this.isFocusedFormula(spec);
+    if (value.mode === "mapped" && !spec.withholdsValue && !editing) {
       const preview = this.controller
         .ndvContext(this.target)
         .evaluate(value.expression, spec.path);
@@ -1535,7 +1539,7 @@ export class FormSession {
           text: spec.hint ?? SLOT_HINT,
         }
       );
-    return spec.hint && !(spec.hintWhileEmpty && !emptyText(value))
+    return spec.hint && !(spec.hintWhileEmpty && (editing || !emptyText(value)))
       ? { kind: "hint", text: spec.hint }
       : { kind: "none", text: "" };
   }

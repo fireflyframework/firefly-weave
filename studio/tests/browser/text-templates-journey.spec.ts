@@ -43,6 +43,7 @@ const CONCAT_REASON =
   "concat needs a platform that supports text templates (text.concat).";
 const JOIN_REASON =
   "join needs a platform that supports joining lists (text.join).";
+const TEXT_HINT = "Type the text. Type {{ to insert data from earlier steps.";
 
 /** A workflow with the input the templates read, and no steps yet. */
 const team = yamlFile(
@@ -64,7 +65,7 @@ spec:
 `,
 );
 
-/** A human task Title of plain text, one holding a template, and a joined list. */
+/** A human task Title of plain text, one holding a template, a joined list and an empty Text template. */
 const saved = yamlFile(
   "notify-team.yaml",
   `apiVersion: weave/v1alpha1
@@ -94,6 +95,9 @@ spec:
     - id: tags-line
       kind: transform
       value: {op: {name: join, args: [{ref: /input/tags}, {literal: ", "}]}}
+    - id: greeting
+      kind: transform
+      value: {op: {name: concat, args: [{literal: ""}]}}
   output: {literal: {}}
 `,
 );
@@ -312,6 +316,35 @@ for (const size of sizes)
       await expect(fields.locator(".param-line")).toContainText(
         "Formulas support exists, coalesce, contains, notContains, in, notIn, startsWith, endsWith, concat and join.",
       );
+    });
+
+    test("the Text field's hint shows at rest, never under the field while it is edited", async ({
+      page,
+    }) => {
+      await languageFeatures(page, ["text.concat", "text.join"]);
+      await openWorkflow(page, saved);
+      const details = new StepDetailsPage(page);
+      await setTestInput(page, details, { Name: "Ada" });
+      await details.openWithKeyboard("greeting");
+      const field = details.field("value-text");
+      const line = fieldLine(details, "value-text");
+      await expect(line).toHaveText(TEXT_HINT);
+      // Edited, the Result panel speaks: no hint under the empty field, and
+      // left as it was, the hint is back.
+      await formulaText(field).click();
+      await expect(line).toHaveAttribute("data-kind", "none");
+      await page.keyboard.press("Tab");
+      await expect(line).toHaveText(TEXT_HINT);
+      // A whole template typed over the text: the Result panel shows what it
+      // makes, and the line under the field says nothing until it is left.
+      await replaceFormula(page, field, "Hi {{ input.name }}!");
+      await expect(
+        field.getByRole("region", { name: "Result of Text" }),
+      ).toContainText("Hi Ada!");
+      await expect(line).toHaveAttribute("data-kind", "none");
+      await expect(line).toHaveText("");
+      await page.keyboard.press("Tab");
+      await expect(line).toHaveText("= Hi Ada!");
     });
 
     test("without text templates, Add a step says what the platform needs", async ({
