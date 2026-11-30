@@ -36,6 +36,7 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
 import { Router } from "@angular/router";
 import { Icon } from "../../../icon";
 import { viewPath } from "../../../operate/operate-routes";
@@ -48,6 +49,7 @@ import { ScriptEditor } from "./script-editor";
 import { pathRows, type PathRow } from "../../state/run-summary";
 import { branchVariables } from "../../state/last-results";
 import { tableCount } from "./table-view";
+import { fitsOneRow } from "./layout";
 import { PinnedBanner } from "./pinned-banner";
 import { FailureBanner } from "./failure-banner";
 import { ErrorBanner } from "./error-banner";
@@ -185,6 +187,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    NgTemplateOutlet,
     Icon,
     DataTree,
     DataTable,
@@ -211,6 +214,10 @@ import { SessionOnlyNotice } from "./session-only-notice";
     @let keepsAnswer = !pin && aiTask();
     @let rows = this.rows();
     @let shown = filter(rows);
+    @let actions = moreActions();
+    <!-- Where the views and the search don't share a row (a touch tablet),
+         Pin, Edit and More join the search on the row under the views. -->
+    @let actionsUp = (canPin || !!actions) && searchWraps();
     <header class="sd-pane-head">
       <h3 class="sd-pane-title">Output</h3>
       @let agent = isAgent();
@@ -239,6 +246,9 @@ import { SessionOnlyNotice } from "./session-only-notice";
           </button>
         }
       </div>
+      @if (actionsUp) {
+        <ng-container [ngTemplateOutlet]="outputActions" />
+      }
       <button
         type="button"
         class="icon-button pane-search-toggle"
@@ -266,13 +276,13 @@ import { SessionOnlyNotice } from "./session-only-notice";
     @let real = recorded ? null : realOf();
     @let stop = recorded ? null : stoppedHere();
     @let agentLog = logFeed();
-    @let actions = moreActions();
     <!-- What the data is (pills and the count) wraps; Pin, Edit and More
-         output actions stay together at the end of the first row. With the
-         agent log, whose totals say what it shows, only the actions stay. -->
+         output actions stay together at the end of the first row, unless
+         they joined the search above. With the agent log, whose totals say
+         what it shows, only the actions stay. -->
     <div
       class="pane-sub pane-output-sub"
-      [class.pane-hidden]="!!agentLog && !canPin && !actions"
+      [class.pane-hidden]="!!agentLog && (actionsUp || (!canPin && !actions))"
     >
       <div class="pane-sub-info" [class.pane-hidden]="!!agentLog">
         @if (stop) {
@@ -369,50 +379,51 @@ import { SessionOnlyNotice } from "./session-only-notice";
                       )
         }}</span>
       </div>
-      @if (canPin || actions) {
-        <div class="pane-actions" role="group" aria-label="Output actions">
-          @if (canPin) {
-            <button
-              type="button"
-              class="icon-button pane-pin"
-              [attr.aria-pressed]="!!pin || kept"
-              [attr.aria-label]="
-                keepsAnswer
-                  ? 'Keep as test data'
-                  : pin
-                    ? 'Unpin output'
-                    : 'Pin output'
-              "
-              [attr.aria-disabled]="
-                pin || kept || realPinnable() ? null : 'true'
-              "
-              [title]="pinTitle(!!pin)"
-              (click)="togglePin()"
-            >
-              <weave-icon [name]="pin || kept ? 'unpin' : 'pin'" [size]="16" />
-            </button>
-            <button
-              type="button"
-              class="icon-button pane-edit"
-              [attr.aria-label]="agent ? 'Edit test answer' : 'Edit output'"
-              [title]="agent ? 'Edit test answer' : 'Edit output'"
-              [attr.aria-pressed]="editing()"
-              (click)="setOutput()"
-            >
-              <weave-icon name="edit" [size]="16" />
-            </button>
-          }
-          @if (actions) {
-            <weave-row-menu
-              class="pane-more"
-              label="More output actions"
-              [items]="actions"
-              [iconSize]="16"
-            />
-          }
-        </div>
+      @if ((canPin || actions) && !actionsUp) {
+        <ng-container [ngTemplateOutlet]="outputActions" />
       }
     </div>
+    <ng-template #outputActions>
+      <div class="pane-actions" role="group" aria-label="Output actions">
+        @if (canPin) {
+          <button
+            type="button"
+            class="icon-button pane-pin"
+            [attr.aria-pressed]="!!pin || kept"
+            [attr.aria-label]="
+              keepsAnswer
+                ? 'Keep as test data'
+                : pin
+                  ? 'Unpin output'
+                  : 'Pin output'
+            "
+            [attr.aria-disabled]="pin || kept || realPinnable() ? null : 'true'"
+            [title]="pinTitle(!!pin)"
+            (click)="togglePin()"
+          >
+            <weave-icon [name]="pin || kept ? 'unpin' : 'pin'" [size]="16" />
+          </button>
+          <button
+            type="button"
+            class="icon-button pane-edit"
+            [attr.aria-label]="agent ? 'Edit test answer' : 'Edit output'"
+            [title]="agent ? 'Edit test answer' : 'Edit output'"
+            [attr.aria-pressed]="editing()"
+            (click)="setOutput()"
+          >
+            <weave-icon name="edit" [size]="16" />
+          </button>
+        }
+        @if (actions) {
+          <weave-row-menu
+            class="pane-more"
+            label="More output actions"
+            [items]="actions"
+            [iconSize]="16"
+          />
+        }
+      </div>
+    </ng-template>
     @if (simulating(); as open) {
       <weave-simulate-failure-dialog
         [opening]="open"
@@ -1026,6 +1037,37 @@ export class OutputPane {
     );
   }
   readonly searching = signal(false);
+  /**
+   * The views and the search don't share the header's row (an AI agent's
+   * four views in a touch tablet's narrow Output): Pin, Edit and More then
+   * join the search on the row under the views. Measured without them, so
+   * where they go never changes the answer.
+   */
+  readonly searchWraps = signal(false);
+  private readonly measureHead = afterEveryRender({
+    read: () => {
+      const head = this.element.nativeElement.querySelector<HTMLElement>(
+        ":scope > .sd-pane-head",
+      );
+      if (!head?.getClientRects().length) return;
+      const style = getComputedStyle(head);
+      const widths = [...head.children]
+        .filter(
+          (item) =>
+            !item.matches(".pane-actions") &&
+            getComputedStyle(item).position !== "absolute",
+        )
+        .map((item) => item.getBoundingClientRect().width);
+      const wraps = !fitsOneRow(
+        head.clientWidth -
+          parseFloat(style.paddingInlineStart) -
+          parseFloat(style.paddingInlineEnd),
+        widths,
+        parseFloat(style.columnGap) || 0,
+      );
+      if (wraps !== untracked(this.searchWraps)) this.searchWraps.set(wraps);
+    },
+  });
   readonly query = signal("");
   readonly countLabel = countLabel;
   readonly sampleCount = sampleCount;

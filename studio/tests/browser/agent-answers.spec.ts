@@ -801,6 +801,46 @@ test.describe("an AI agent's Test answer", () => {
     });
   });
 
+  // A touch tablet's data pane can't fit an agent's four views and the
+  // search on one row: the search ends the row of Pin, Edit test answer and
+  // More under the views, in every view, and nothing takes a row of its own.
+  test.describe("on a 768 px touchscreen", () => {
+    test.use({ hasTouch: true });
+    test("an agent's Output puts its search after its actions, on the row under its views", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const { details } = await opened(page, agent([ASK_LEAD]));
+      const pane = await showOutput(details);
+      const box = async (locator: Locator) => (await locator.boundingBox())!;
+      for (const view of ["Schema", "Agent log"]) {
+        await pane.getByRole("radio", { name: view }).click();
+        const views = await box(
+          pane.getByRole("radiogroup", { name: "Output view" }),
+        );
+        const search = await box(
+          pane.getByRole("button", { name: "Search output" }),
+        );
+        const more = await box(
+          pane.getByRole("button", { name: "More output actions" }),
+        );
+        const edit = await box(
+          pane.getByRole("button", { name: "Edit test answer" }),
+        );
+        expect(search.y).toBeGreaterThanOrEqual(views.y + views.height - 1);
+        expect(Math.abs(search.y - more.y)).toBeLessThan(2);
+        expect(Math.abs(search.y - edit.y)).toBeLessThan(2);
+        expect(search.x).toBeGreaterThanOrEqual(more.x + more.width);
+        expect(search.width).toBeGreaterThanOrEqual(44);
+        if (view === "Agent log") {
+          // The log starts right under that row: no row of actions between.
+          const log = await box(pane.locator("weave-agent-log"));
+          expect(log.y - (search.y + search.height)).toBeLessThan(44);
+        }
+      }
+    });
+  });
+
   test("with Agent log chosen, what Keep as test data can't do yet shows above the log", async ({
     page,
   }) => {

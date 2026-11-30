@@ -31,10 +31,11 @@ weave-trigger-event-pane {
   min-height: 0;
 }
 .sd-pane-head {
+  --sd-head-gap: var(--space-2);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 var(--space-2);
+  gap: 0 var(--sd-head-gap);
   /* One height for every pane's header, whatever its controls: the touch
      height, 4 px above and below, and the 1 px rule. */
   min-height: calc(var(--control-touch) + var(--space-2) + 1px);
@@ -86,7 +87,7 @@ weave-trigger-event-pane {
    views drop their icons. */
 @container (max-width: 379px) {
   .sd-pane-head {
-    column-gap: var(--space-1);
+    --sd-head-gap: var(--space-1);
   }
   .step-details .pane-views button[role="radio"] {
     padding: 0 var(--space-1);
@@ -1465,4 +1466,13 @@ dialog.simulate-failure::backdrop {
   .sd-pane-head:has(> .pane-views.compact)
   > .pane-search-toggle {
   margin-inline-start: auto;
+}
+/* Where the views and the search don't share a row (a touch tablet's data
+   pane), Pin, Edit and More join the search on the row under the views: the
+   four end that row, 8 px apart. */
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .pane-actions
+  + .pane-search-toggle {
+  margin-inline-start: calc(var(--space-2) - var(--sd-head-gap));
 }

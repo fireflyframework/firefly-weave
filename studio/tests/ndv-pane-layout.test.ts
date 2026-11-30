@@ -27,6 +27,7 @@ import {
   clampWidths,
   defaultWidths,
   fitted,
+  fitsOneRow,
   largest,
   widened,
   readFolds,
@@ -297,5 +298,30 @@ describe("a view that needs a wider Output", () => {
       input: RAIL,
       output: 440,
     });
+  });
+});
+
+// Whether a pane header's items share one row, the gap between each two.
+describe("fitsOneRow", () => {
+  it("fits items whose widths and gaps add up to the row exactly", () => {
+    expect(fitsOneRow(280, [190, 44], 46)).toBe(true);
+  });
+
+  it("wraps items one pixel wider than the row", () => {
+    expect(fitsOneRow(279, [190, 44], 46)).toBe(false);
+  });
+
+  it("wraps an agent's four touch views and the search in a 768 px tablet's Output", () => {
+    // A 293 px pane with 16 px padding: 261 px for 236 px of views, a 4 px
+    // gap and the 44 px search.
+    expect(fitsOneRow(261, [236, 44], 4)).toBe(false);
+  });
+
+  it("keeps them on one row in a 360 px phone's Output", () => {
+    expect(fitsOneRow(328, [236, 44], 4)).toBe(true);
+  });
+
+  it("fits nothing in any row", () => {
+    expect(fitsOneRow(0, [], 8)).toBe(true);
   });
 });

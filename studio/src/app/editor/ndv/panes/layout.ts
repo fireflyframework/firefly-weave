@@ -314,3 +314,13 @@ export function writeFolds(
     return false;
   }
 }
+
+/** Whether items of these widths, `gap` apart, share one row of `room` px. */
+export function fitsOneRow(
+  room: number,
+  widths: readonly number[],
+  gap: number,
+): boolean {
+  const used = widths.reduce((sum, width) => sum + width, 0);
+  return used + gap * Math.max(0, widths.length - 1) <= room;
+}
