@@ -1419,3 +1419,50 @@ dialog.simulate-failure::backdrop {
     padding-inline: var(--space-4);
   }
 }
+/* An AI agent's Output offers four views: icons with a tooltip, the chosen
+   one with its word; a narrow pane keeps the icons, the only thing they show. */
+.step-details .pane-views.compact button[role="radio"] {
+  min-width: 30px;
+  padding: 0 7px;
+}
+@container (max-width: 349px) {
+  .pane-views.compact weave-icon {
+    display: inline-flex;
+  }
+}
+/* The agent log replaces Output's data rows and its line about them. */
+.pane-hidden {
+  display: none !important;
+}
+/* Where the pane switch (Input, Parameters, Output) already names the pane,
+   an AI agent's Output keeps its title for screen readers only, so its four
+   views and the search share one row. */
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .sd-pane-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .step-details .pane-views.compact button[role="radio"] {
+    min-width: 44px;
+  }
+}
+/* There the views lead the row and the search ends it, also when it wraps
+   onto a row of its own on a touch tablet. */
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .pane-views {
+  margin-left: 0;
+}
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .pane-search-toggle {
+  margin-inline-start: auto;
+}

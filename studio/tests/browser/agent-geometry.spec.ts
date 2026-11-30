@@ -24,7 +24,15 @@ import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView } from "./support";
+import { connected, newWorkflow, showView, tokenColor } from "./support";
+import {
+  RECORDED,
+  agentLog,
+  call,
+  page as logPage,
+  turn,
+} from "../agent-log-fixture";
+import { json, openRunLog } from "./agent-log-po";
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -500,3 +508,335 @@ for (const size of SIZES)
         }
     }
   });
+
+// The agent log in step details: where its lines stack, how wide Output
+// opens for it, and what its activation picker counts.
+test.describe("the agent log's geometry", () => {
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 768, height: 1024 },
+    { width: 360, height: 640 },
+  ])
+    test(`at ${size.width} px a call's labels sit beside its values from a 300 px log, above them below it`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const { log } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const width = (await log.boundingBox())!.width;
+      const label = (await log.locator(".al-kv dt").first().boundingBox())!;
+      const value = (await log.locator(".al-kv dd").first().boundingBox())!;
+      const beside = Math.abs(label.y - value.y) < 2;
+      expect({ width: Math.round(width), beside }).toEqual({
+        width: Math.round(width),
+        beside: width >= 300,
+      });
+      // A 360 px phone's log is 328 wide: it keeps labels beside values.
+      if (size.width === 360) expect(beside).toBe(true);
+    });
+
+  test("at 1440 px Output opens at 440 px for Agent log, with its header on one row, and goes back for Schema", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    const output = page.locator('[data-region="output"]');
+    expect(
+      Math.round((await output.boundingBox())!.width),
+    ).toBeGreaterThanOrEqual(440);
+    const top = async (selector: string) =>
+      Math.round((await log.locator(selector).boundingBox())!.y);
+    const pill = await top(".al-pill");
+    expect(await top(".al-totals")).toBeLessThanOrEqual(pill + 4);
+    expect(await top(".al-head button")).toBeLessThanOrEqual(pill + 4);
+    await pane.getByRole("radio", { name: "Schema" }).click();
+    await expect
+      .poll(async () => Math.round((await output.boundingBox())!.width))
+      .toBeLessThan(440);
+  });
+
+  for (const touch of [false, true])
+    for (const size of [
+      { width: 768, height: 1024 },
+      { width: 360, height: 640 },
+    ])
+      test(`at ${size.width} px${touch ? " on a touchscreen" : ""} an agent's Output keeps its views and search on one row, its title only for screen readers`, async ({
+        browser,
+      }) => {
+        const context = await browser.newContext({
+          viewport: size,
+          hasTouch: touch,
+        });
+        const page = await context.newPage();
+        const { pane } = await openRunLog(page, json(logPage([RECORDED])));
+        const top = async (locator: Locator) =>
+          Math.round((await locator.boundingBox())!.y);
+        const views = pane.getByRole("radiogroup", { name: "Output view" });
+        const search = pane.getByRole("button", { name: "Search output" });
+        if (touch && size.width === 768) {
+          // Three 44 px icons, the chosen word and the search don't fit the
+          // data pane's row on a touch tablet: the search takes the next
+          // row, inside the pane.
+          const box = (await pane.boundingBox())!;
+          const found = (await search.boundingBox())!;
+          expect(found.x + found.width).toBeLessThanOrEqual(box.x + box.width);
+          // At the end of its row, under the views' end.
+          const head = (await pane.locator(".sd-pane-head").boundingBox())!;
+          expect(found.x + found.width).toBeGreaterThanOrEqual(
+            head.x + head.width - 24,
+          );
+        } else
+          expect(
+            Math.abs((await top(search)) - (await top(views))),
+          ).toBeLessThan(8);
+        // The pane switch names the pane: the title stays for screen readers.
+        await expect(pane.getByRole("heading", { name: "Output" })).toHaveCount(
+          1,
+        );
+        expect(
+          (await pane.locator(".sd-pane-title").boundingBox())!.width,
+        ).toBeLessThanOrEqual(1);
+        if (touch)
+          for (const view of ["Schema", "Table", "JSON"])
+            expect(
+              (await pane.getByRole("radio", { name: view }).boundingBox())!
+                .width,
+            ).toBeGreaterThanOrEqual(44);
+        await context.close();
+      });
+
+  test("in run mode the read-only Model field draws one string, 'Choose a model' in the warning ink", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openRunLog(page, json(logPage([RECORDED])));
+    const field = page.locator("weave-model-field .choice-field").first();
+    const input = field.locator("input");
+    // The input's own text and placeholder stay unpainted: the shown value is the field's only string.
+    for (const part of [null, "::placeholder"])
+      expect(
+        await input.evaluate(
+          (element, pseudo) =>
+            getComputedStyle(element, pseudo).webkitTextFillColor,
+          part,
+        ),
+      ).toBe("rgba(0, 0, 0, 0)");
+    const shown = field.locator(".choice-value-placeholder");
+    await expect(shown).toHaveText("Choose a model");
+    const warning = await tokenColor(page, "--warning-ink");
+    await expect(shown).toHaveCSS("color", warning);
+    // What paints the text, past run mode's text fill for its fields.
+    await expect(shown).toHaveCSS("-webkit-text-fill-color", warning);
+  });
+
+  for (const input of ["as it opens", "at its widest"] as const)
+    test(`at 1100 px Output opens for Agent log inside step details with Input ${input}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const dialog = page.getByRole("dialog", { name: /^Step details: / });
+      if (input === "at its widest") {
+        await pane.getByRole("radio", { name: "Schema" }).click();
+        await dialog.getByRole("separator", { name: "Resize Input" }).focus();
+        await page.keyboard.press("End");
+        await pane.getByRole("radio", { name: "Agent log" }).click();
+        await expect(log.locator(".al-turns")).toBeVisible();
+      }
+      const box = async (selector: string) =>
+        (await dialog.locator(selector).boundingBox())!;
+      const output = await box('[data-region="output"]');
+      const parameters = await box('[data-region="parameters"]');
+      const panes = (await dialog.boundingBox())!;
+      expect(output.x + output.width).toBeLessThanOrEqual(
+        panes.x + panes.width + 1,
+      );
+      expect(parameters.width).toBeGreaterThanOrEqual(368);
+      expect(Math.round(output.width)).toBeGreaterThanOrEqual(400);
+    });
+
+  // Every view that opens Output wider (the agent's log; its Test answer
+  // joins this list) keeps each pane inside the window through any resize,
+  // while it shows and after another view.
+  for (const view of ["Agent log"])
+    test(`at 1100 px resizing either pane while ${view} shows keeps every pane inside the window`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const dialog = page.getByRole("dialog", { name: /^Step details: / });
+      const inside = async (when: string) => {
+        for (const region of ["input", "parameters", "output"]) {
+          const box = (await dialog
+            .locator(`[data-region="${region}"]`)
+            .boundingBox())!;
+          expect(
+            Math.round(box.x + box.width),
+            `${region}'s right edge ${when}`,
+          ).toBeLessThanOrEqual(1100);
+        }
+      };
+      for (const side of ["Output", "Input"])
+        for (const action of ["drag", "End", "ArrowLeft"]) {
+          const separator = dialog.getByRole("separator", {
+            name: `Resize ${side}`,
+          });
+          if (action === "drag") {
+            const box = (await separator.boundingBox())!;
+            await page.mouse.move(
+              box.x + box.width / 2,
+              box.y + box.height / 2,
+            );
+            await page.mouse.down();
+            await page.mouse.move(
+              box.x + box.width / 2 - 3,
+              box.y + box.height / 2,
+            );
+            await page.mouse.up();
+          } else {
+            await separator.focus();
+            await page.keyboard.press(action);
+          }
+          const when = `after ${action} on ${side}`;
+          await inside(`${when}, ${view} shown`);
+          await pane.getByRole("radio", { name: "Schema" }).click();
+          await inside(`${when}, then Schema`);
+          await pane.getByRole("radio", { name: view }).click();
+        }
+    });
+
+  test("Resize Output says the width drawn, and the log's width as its least while the log shows", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    const separator = page
+      .getByRole("dialog", { name: /^Step details: / })
+      .getByRole("separator", { name: "Resize Output" });
+    const output = page.locator('[data-region="output"]');
+    const drawn = async () =>
+      String(Math.round((await output.boundingBox())!.width));
+    await expect(separator).toHaveAttribute("aria-valuenow", await drawn());
+    await expect(separator).toHaveAttribute("aria-valuemin", "440");
+    await pane.getByRole("radio", { name: "Schema" }).click();
+    await expect(separator).toHaveAttribute("aria-valuemin", "240");
+    await expect(separator).toHaveAttribute("aria-valuenow", await drawn());
+  });
+
+  test("in a log under 400 px a turn scrolled into view clears totals on two rows", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const { log } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    expect((await log.boundingBox())!.width).toBeLessThan(400);
+    // 52 px for one row of totals and 8 px of room, 24 more for the second row.
+    await expect(log.locator(".al-turn").first()).toHaveCSS(
+      "scroll-margin-top",
+      "76px",
+    );
+  });
+
+  test("at 360 px the log's totals stick below the pane tabs as the sheet scrolls", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const turns = Array.from({ length: 8 }, (_, index) =>
+      turn({
+        turn: index + 1,
+        calls: [call({ instance_key: `assistant#${index + 1}.1` })],
+      }),
+    );
+    const { log } = await openRunLog(
+      page,
+      json(logPage([agentLog({ turns })])),
+    );
+    await log.getByRole("button", { name: "Expand all" }).click();
+    const head = log.locator(".al-head");
+    // Scroll whatever scrolls the log by 600 px.
+    await head.evaluate((element) => {
+      let scroller = element.parentElement;
+      while (
+        scroller &&
+        !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+      )
+        scroller = scroller.parentElement;
+      scroller?.scrollBy(0, 600);
+    });
+    const tabs = (await page
+      .getByRole("tablist", { name: "Step details panes" })
+      .boundingBox())!;
+    const box = (await head.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(tabs.y + tabs.height - 1);
+    const covered = await head.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+      );
+      return !hit || !element.contains(hit);
+    });
+    expect(covered).toBe(false);
+  });
+
+  test("on a 768 px touchscreen the activation picker's buttons are 44 px", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 768, height: 1024 },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const activation = (n: number) =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    const { log } = await openRunLog(
+      page,
+      json(logPage([activation(0), activation(1)])),
+    );
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    for (const name of ["Previous item", "Next item"]) {
+      const box = (await items.getByRole("button", { name }).boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    await context.close();
+  });
+
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 360, height: 640 },
+  ])
+    test(`at ${size.width} px the activation picker comes first and counts the first activations while more exist`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const activation = (n: number) =>
+        agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+      const { log } = await openRunLog(page, (route) =>
+        new URL(route.request().url()).searchParams.get("cursor")
+          ? route.fulfill({ json: logPage([activation(20)]) })
+          : route.fulfill({
+              json: logPage(
+                Array.from({ length: 20 }, (_, n) => activation(n)),
+                "next",
+              ),
+            }),
+      );
+      const items = log.getByRole("group", { name: "Items of assistant" });
+      await expect(items).toContainText("Item 1 of the first 20");
+      const picker = (await items.boundingBox())!;
+      const head = (await log.locator(".al-head").boundingBox())!;
+      expect(picker.y).toBeLessThan(head.y);
+      // Show more sits at the picker row's end.
+      const row = (await log.locator(".al-items").boundingBox())!;
+      const more = (await log
+        .getByRole("button", { name: "Show more" })
+        .boundingBox())!;
+      expect(more.x + more.width).toBeGreaterThanOrEqual(row.x + row.width - 1);
+      await log.getByRole("button", { name: "Show more" }).click();
+      await expect(items).toContainText("Item 1 of 21");
+    });
+});

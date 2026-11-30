@@ -160,6 +160,33 @@ export function fitted(
   } as PaneWidths;
 }
 
+/**
+ * The widths drawn while Output shows a view that needs at least `output`
+ * (an AI agent's log, its Test answer): Output opens to it where the window
+ * has room beside Parameters' minimum, Input giving way first down to its
+ * own; a folded Input stays its rail. The kept widths don't change.
+ */
+export function widened(
+  drawn: PaneWidths,
+  output: number,
+  total: number,
+  profile: PaneProfile = FORM_PANES,
+  inputFolded = false,
+): PaneWidths {
+  // Fitted every time: widths a resize left wide still fit the window.
+  const wanted = Math.max(drawn.output, output);
+  if (inputFolded)
+    return {
+      ...drawn,
+      output: Math.round(
+        Math.max(
+          MIN_SIDE,
+          Math.min(wanted, total - profile.minMain - drawn.input),
+        ),
+      ),
+    };
+  return fitted({ ...drawn, output: wanted }, "output", total, profile);
+}
 /** What a profile's key holds: proportions, and in table view the folded panes. */
 function readStored(
   key: string,

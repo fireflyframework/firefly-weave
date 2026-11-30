@@ -1019,6 +1019,23 @@ weave-issues-indicator {
   -webkit-text-fill-color: var(--text);
   cursor: default;
 }
+/* A rich select shows its value (or its placeholder) in its own overlay: its
+   input's text and placeholder stay unpainted, so one string shows, and a
+   Model field without a model asks for one in the warning ink. */
+.step-details.step-details[data-run-mode] .choice-field.is-rich input:disabled,
+.step-details.step-details[data-run-mode]
+  .choice-field.is-rich
+  input:disabled::placeholder {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.step-details.step-details[data-run-mode]
+  .param-model
+  .choice-value-placeholder {
+  color: var(--warning-ink);
+  /* Past run mode's text fill for its fields, which paints over color. */
+  -webkit-text-fill-color: var(--warning-ink);
+}
 .step-details.step-details[data-run-mode] .param-resource-modes {
   border: 0;
   background: none;

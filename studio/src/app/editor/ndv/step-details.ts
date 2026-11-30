@@ -55,7 +55,9 @@ import {
   KEY_STEP,
   fitted,
   largest,
+  MIN_SIDE,
   RAIL,
+  widened,
   TABLE_PANES,
   readFolds,
   readWidths,
@@ -198,6 +200,8 @@ import {
 
 /** The narrowest Output pane an AI agent's Test answer opens in, beside Parameters. */
 const ANSWER_WIDTH = 440;
+/** The narrowest Output pane an AI agent's log opens in, beside Parameters. */
+const AGENT_LOG_WIDTH = 440;
 /** An open edit of a step's output: the Output pane's, or an AI agent's Test answer. */
 interface EditPane {
   editDirty(): boolean;
@@ -1197,16 +1201,44 @@ export class StepDetails {
   /** The widths drawn: a folded pane is its rail. */
   private effective(): PaneWidths {
     const w = this.widths();
-    // An AI agent's Test answer opens at 440 when Output was narrower; the
-    // person's width comes back when it closes.
-    const output =
-      this.answering() && w.output && w.output < ANSWER_WIDTH
-        ? ANSWER_WIDTH
-        : w.output;
-    return {
+    const drawn = {
       input: this.folded("input") ? RAIL : w.input,
-      output: this.folded("output") ? RAIL : output,
+      output: this.folded("output") ? RAIL : w.output,
     };
+    if (this.folded("output")) return drawn;
+    // An AI agent's log or Test answer opens Output at 440 where the window
+    // has room, Input giving way first; the person's widths come back with
+    // another view.
+    const needs = this.viewWidth();
+    if (needs)
+      return widened(
+        drawn,
+        needs,
+        this.total,
+        this.profile(),
+        this.folded("input"),
+      );
+    // Outside three columns the Test answer still opens at its width.
+    return this.answering() && w.output && w.output < ANSWER_WIDTH
+      ? { ...drawn, output: ANSWER_WIDTH }
+      : drawn;
+  }
+  /** The width Output's view needs beside Parameters: an agent's log or Test answer, else none. */
+  private viewWidth(): number {
+    if (this.layout() !== "three") return 0;
+    return Math.max(
+      this.agentLogShown() ? AGENT_LOG_WIDTH : 0,
+      this.answering() && this.widths().output ? ANSWER_WIDTH : 0,
+    );
+  }
+  /** Output shows an AI agent's log beside Parameters. */
+  private agentLogShown(): boolean {
+    const controller = this.controller();
+    return (
+      this.layout() === "three" &&
+      controller.agentLogView() &&
+      (controller.step(this.target())?.kind as string | undefined) === "agent"
+    );
   }
   showPane(which: "input" | "parameters" | "output"): boolean {
     const layout = this.layout();
@@ -1218,12 +1250,29 @@ export class StepDetails {
       return which === "parameters" || which === this.dataPane();
     return which === this.pane();
   }
+  /** A side's width on screen, which a separator says. */
+  drawnWidth(side: keyof PaneWidths): number {
+    return this.effective()[side];
+  }
+  /** The narrowest a side draws: Output keeps the width its agent log or Test answer needs, where the window has it. */
+  leastWidth(side: keyof PaneWidths): number {
+    const needs = side === "output" ? this.viewWidth() : 0;
+    return needs ? Math.min(needs, this.maxOf("output")) : MIN_SIDE;
+  }
   maxOf(side: keyof PaneWidths): number {
     return largest(this.effective(), side, this.total, this.profile());
   }
-  /** A side's new width, with the other side as drawn (its rail when folded). */
-  private withSide(side: keyof PaneWidths, next: PaneWidths): PaneWidths {
-    return { ...this.widths(), [side]: next[side] };
+  /**
+   * The widths a resize keeps: both open sides as the resize drew them (it
+   * starts from the widths on screen, which a view may have widened), a
+   * folded side its own width.
+   */
+  private kept(next: PaneWidths): PaneWidths {
+    const kept = this.widths();
+    return {
+      input: this.folded("input") ? kept.input : next.input,
+      output: this.folded("output") ? kept.output : next.output,
+    };
   }
   private setWidths(next: PaneWidths) {
     this.widths.set(next);
@@ -1235,10 +1284,16 @@ export class StepDetails {
     event.preventDefault();
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
+    // A drag starts from the widths on screen; a folded side keeps its own.
+    const drawn = this.effective();
+    const kept = this.widths();
     this.dragging = {
       side,
       x: event.clientX,
-      start: this.widths(),
+      start: {
+        input: this.folded("input") ? kept.input : drawn.input,
+        output: this.folded("output") ? kept.output : drawn.output,
+      },
       pointer: event.pointerId,
       handle,
     };
@@ -1253,10 +1308,7 @@ export class StepDetails {
       output: this.folded("output") ? RAIL : drag.start.output,
     };
     this.widths.set(
-      this.withSide(
-        drag.side,
-        resized(start, drag.side, delta, this.total, this.profile()),
-      ),
+      this.kept(resized(start, drag.side, delta, this.total, this.profile())),
     );
   }
   dragEnd(event?: PointerEvent) {
@@ -1285,7 +1337,7 @@ export class StepDetails {
       next = toEdge(now, side, "max", this.total, profile);
     if (!next) return;
     event.preventDefault();
-    this.setWidths(this.withSide(side, next));
+    this.setWidths(this.kept(next));
   }
   resetWidths() {
     this.setWidths(this.profile().defaults(this.total));

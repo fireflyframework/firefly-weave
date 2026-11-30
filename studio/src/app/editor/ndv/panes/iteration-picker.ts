@@ -48,6 +48,8 @@ export interface PickerLoop {
   known: boolean;
   /** The loop's Up to: no item past it runs. */
   limit: number;
+  /** Only the first `count` items are read, and more exist (an AI agent's activations, a page at a time). */
+  more?: boolean;
 }
 export interface PickerView {
   item: string;
@@ -96,7 +98,7 @@ export function pickerView(loop: PickerLoop): PickerView {
       note: "The list is empty: the steps inside don't run.",
       tone: null,
     };
-  const item = `Item ${number(at)} of ${number(loop.count)}`;
+  const item = `Item ${number(at)} of ${loop.more ? "the first " : ""}${number(loop.count)}`;
   // More items than Up to: the platform fails the run at the loop.
   const over = loop.count > loop.limit;
   return {

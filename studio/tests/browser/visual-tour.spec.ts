@@ -93,6 +93,20 @@ import {
 } from "./formula-po";
 import { showParameters } from "./step-geometry";
 import {
+  RECORDED,
+  agentLog,
+  call as agentLogCall,
+  page as agentLogPage,
+  turn as agentLogTurn,
+} from "../agent-log-fixture";
+import {
+  json as agentLogJson,
+  openRunLog,
+  openSimulatedLog,
+  problem as agentLogProblem,
+  type LogPlatform,
+} from "./agent-log-po";
+import {
   banner,
   openTestDataFixture,
   outputPane,
@@ -6952,6 +6966,104 @@ spec:
       panel.getByRole("list", { name: "Starts" }).getByRole("listitem"),
     ).toHaveCount(20);
     await shot("288-event-starts", { tabs: 0 });
+  },
+  // Output › Agent log of an AI agent in run mode: the recorded run (a
+  // refused call, a value left out, a rejected and an expired review, the
+  // forced last turn), a long log with its problem turn open, a running
+  // agent, several activations, a failed read with its wait, and no turns.
+  async "agent-log"({ page, shot }) {
+    const opened = await openRunLog(
+      page,
+      agentLogJson(agentLogPage([RECORDED])),
+    );
+    const { log, platform } = opened;
+    await expect(log.locator(".al-totals")).toBeVisible();
+    await shot("297-agent-log-recorded", { tabs: 0 });
+    const schema = opened.pane.getByRole("radio", { name: "Schema" });
+    const again = async (answer: LogPlatform["answer"]) => {
+      platform.answer = answer;
+      await schema.click();
+      await opened.pane.getByRole("radio", { name: "Agent log" }).click();
+    };
+    const turns = Array.from({ length: 20 }, (_, index) =>
+      agentLogTurn({
+        turn: index + 1,
+        calls: [
+          agentLogCall({
+            instance_key: `assistant#${index + 1}.1`,
+            ...(index === 12
+              ? {
+                  status: "failed",
+                  error: { code: "HTTP_TIMEOUT" },
+                  output: null,
+                }
+              : {}),
+          }),
+        ],
+      }),
+    );
+    await again(agentLogJson(agentLogPage([agentLog({ turns })])));
+    await expect(log.locator('[data-turn="13"] .al-call')).toBeVisible();
+    await shot("298-agent-log-long", { tabs: 0 });
+    await again(
+      agentLogJson(
+        agentLogPage([
+          agentLog({
+            status: "running",
+            stop: null,
+            ended_at: null,
+            turns: [
+              agentLogTurn({
+                calls: [
+                  agentLogCall({
+                    status: "review",
+                    output: null,
+                    ended_at: null,
+                  }),
+                ],
+              }),
+              agentLogTurn({
+                turn: 2,
+                ended_at: null,
+                input_tokens: null,
+                output_tokens: null,
+              }),
+            ],
+          }),
+        ]),
+      ),
+    );
+    await expect(log.locator('[data-turn="2"]')).toContainText(
+      "The model is answering",
+    );
+    await shot("299-agent-log-running", { tabs: 0 });
+    const items = Array.from({ length: 20 }, (_, n) =>
+      agentLog({
+        instance_key: `assistant[${n}]`,
+        turns: [
+          agentLogTurn({
+            final: { available: true, value: `Answer ${n + 1}`, omissions: [] },
+          }),
+        ],
+      }),
+    );
+    await again(agentLogJson(agentLogPage(items, "page-2")));
+    await expect(
+      log.getByRole("group", { name: "Items of assistant" }),
+    ).toBeVisible();
+    await shot("300-agent-log-activations", { tabs: 0 });
+    await again(agentLogProblem(503, "WV-UNAVAILABLE"));
+    await expect(log.getByRole("alert")).toBeVisible();
+    await shot("301-agent-log-failed", { tabs: 0 });
+    await again(agentLogJson(agentLogPage([agentLog()])));
+    await expect(log).toContainText("This run has no turns.");
+    await shot("302-agent-log-empty", { tabs: 0 });
+  },
+  // Output › Agent log after Execute step: the saved turns, simulated.
+  async "agent-log-simulated"({ page, shot }) {
+    const log = await openSimulatedLog(page);
+    await expect(log.locator(".al-pill")).toHaveText("Simulated");
+    await shot("303-agent-log-simulated", { tabs: 0 });
   },
 };
 

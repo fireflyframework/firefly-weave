@@ -28,6 +28,7 @@ import {
   defaultWidths,
   fitted,
   largest,
+  widened,
   readFolds,
   readWidths,
   resized,
@@ -243,5 +244,58 @@ describe("the table layout", () => {
     expect(
       fitted({ input: 600, output: 300 }, "input", 1392, TABLE_PANES),
     ).toEqual({ input: 512, output: 240 });
+  });
+});
+
+describe("a view that needs a wider Output", () => {
+  // 1,052 px of panes: Parameters keeps 368, so the sides share 684.
+  const total = 1052;
+
+  it("opens Output to the width it needs, Input giving way, never past Parameters' minimum", () => {
+    expect(widened({ input: 294, output: 294 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    // Input at its widest gives way too.
+    expect(widened({ input: 444, output: 240 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+  });
+
+  it("opens only as far as the window allows, and leaves a wide enough Output as it is", () => {
+    expect(widened({ input: 300, output: 300 }, 440, 900)).toEqual({
+      input: 240,
+      output: 292,
+    });
+    // 240 + 444 + Parameters' 368 fill the 1,052 px exactly.
+    expect(widened({ input: 240, output: 444 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
+    });
+    // An Output wider than the window allows comes back to its limit.
+    expect(widened({ input: 240, output: 480 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
+    });
+  });
+
+  it("fits widths that already hold a wide Output, as a resize can leave them", () => {
+    expect(widened({ input: 295, output: 440 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    expect(
+      widened({ input: RAIL, output: 900 }, 440, total, undefined, true),
+    ).toEqual({ input: RAIL, output: 636 });
+  });
+
+  it("keeps a folded Input at its rail", () => {
+    expect(
+      widened({ input: RAIL, output: 300 }, 440, total, undefined, true),
+    ).toEqual({
+      input: RAIL,
+      output: 440,
+    });
   });
 });
