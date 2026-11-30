@@ -5936,6 +5936,202 @@
       }
     },
     {
+      "name": "a text template's output is text",
+      "document": {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {
+          "name": "scope-cases",
+          "version": "1.0.0"
+        },
+        "spec": {
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "name",
+              "tags"
+            ],
+            "additionalProperties": false
+          },
+          "outputSchema": {},
+          "steps": [
+            {
+              "id": "greeting",
+              "kind": "transform",
+              "value": {
+                "op": {
+                  "name": "concat",
+                  "args": [
+                    {
+                      "literal": "Hello "
+                    },
+                    {
+                      "ref": "/input/name"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "tags-line",
+              "kind": "transform",
+              "value": {
+                "op": {
+                  "name": "join",
+                  "args": [
+                    {
+                      "ref": "/input/tags"
+                    },
+                    {
+                      "literal": ", "
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "notify-team",
+              "kind": "transform",
+              "value": {
+                "object": {
+                  "greeting": {
+                    "ref": "/steps/greeting/output"
+                  },
+                  "tags": {
+                    "ref": "/steps/tags-line/output"
+                  }
+                }
+              }
+            }
+          ],
+          "output": {
+            "literal": null
+          }
+        }
+      },
+      "path": "/spec/steps/2/value",
+      "result": {
+        "found": true,
+        "evaluated": true,
+        "truncated": false,
+        "entries": [
+          {
+            "ref": "/input",
+            "source": "input",
+            "path": [],
+            "label": "Workflow input",
+            "breadcrumb": "Workflow input",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "tags": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "tags"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/input/name",
+            "source": "input",
+            "path": [
+              "name"
+            ],
+            "label": "name",
+            "breadcrumb": "Workflow input › name",
+            "schema": {
+              "type": "string"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": false
+          },
+          {
+            "ref": "/input/tags",
+            "source": "input",
+            "path": [
+              "tags"
+            ],
+            "label": "tags",
+            "breadcrumb": "Workflow input › tags",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of text",
+            "optional": false
+          },
+          {
+            "ref": "/steps/greeting/output",
+            "source": "step",
+            "stepId": "greeting",
+            "stepKind": "transform",
+            "path": [],
+            "label": "greeting",
+            "breadcrumb": "greeting",
+            "schema": {
+              "type": "string"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": false
+          },
+          {
+            "ref": "/steps/tags-line/output",
+            "source": "step",
+            "stepId": "tags-line",
+            "stepKind": "transform",
+            "path": [],
+            "label": "tags-line",
+            "breadcrumb": "tags-line",
+            "schema": {
+              "type": "string"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": false
+          }
+        ]
+      }
+    },
+    {
       "name": "a reverse step reads its step's operation key, outcome and transaction, then its step's output, maybe empty",
       "document": {
         "apiVersion": "weave/v1alpha1",

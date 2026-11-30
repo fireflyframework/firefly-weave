@@ -211,7 +211,7 @@ details and **Assignment binding** in the inspector.
 | Move a file | **Connection**, **Path** (**Item ID** on a drive), **Destination**, and **Name** on a drive | | **Retry on fail**, **Timeout**, **On error**, **Result on error** |
 | Decision table | **Table** (with **Edit table** and **New table**), then the table's required inputs | The table's optional inputs | **On error**, **Result on error** |
 | AI task | **Model**, chosen from the models of your AI connections, and **Prompt** | **Context**, **Structured result**, **Max output tokens**, **Temperature**, **Reasoning pattern**, **Share settings with other AI steps** | **Timeout**, **On error**, **Result on error** |
-| Transform | **Fields**, or **Text** for a text template | | **On error**, **Result on error** |
+| Transform | **Fields**, or **Text** for a text template (its tile and header then read **Text template**) | | **On error**, **Result on error** |
 | Decision | Each path's **Runs when** and **Path result**, then **Otherwise** | | **On error**, read-only **Stop the run** |
 | Parallel | **Branches** | **Run at most**, **Branch results** | **On error**, read-only **Stop the run** |
 | Wait for time | **Wait for** | | |

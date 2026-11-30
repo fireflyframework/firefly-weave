@@ -28,6 +28,7 @@ import type {
   ParamSpec,
 } from "../../registry";
 import { isRecord, schemaOf, specOf } from "../shared";
+import { isTextValue, TEXT_FIELD_HINT } from "../text-template";
 import { wholeMapping } from "./shared";
 
 const literalObject = (value: unknown): boolean =>
@@ -35,17 +36,9 @@ const literalObject = (value: unknown): boolean =>
   (isRecord(value) &&
     ("object" in value || ("literal" in value && isRecord(value["literal"]))));
 
-const textValue = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 1 &&
-  (typeof value["literal"] === "string" ||
-    (isRecord(value["op"]) &&
-      value["op"]["name"] === "concat" &&
-      Array.isArray(value["op"]["args"])));
-
-export const transformForm = (step: Step): FormSpec => ({
+export const transformForm = (step: Step, ctx?: KindContext): FormSpec => ({
   fields: [
-    textValue(step["value"])
+    isTextValue(step["value"])
       ? {
           id: "value-text",
           path: ["value"],
@@ -56,6 +49,12 @@ export const transformForm = (step: Step): FormSpec => ({
           templateCapable: true,
           default: "",
           whenRemoved: "default",
+          // While the text is empty: how to add data, where the platform
+          // can fill placeholders. The line hides it once there is text, so
+          // the field stays the same field while the person types.
+          ...(ctx?.features.includes("text.concat")
+            ? { hint: TEXT_FIELD_HINT, hintWhileEmpty: true }
+            : {}),
         }
       : literalObject(step["value"]) || wholeMapping(step["value"])
         ? {

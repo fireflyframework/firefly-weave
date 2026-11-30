@@ -43,7 +43,7 @@ import type {
   StudioTestData,
 } from "../state/test-data";
 import { emptyTestData, fitsTestData } from "../state/test-data-ops";
-import { phaseKey, splitPhase, type Phase } from "../transactions/phase-keys";
+import { phaseKey, type Phase } from "../transactions/phase-keys";
 import { undoChoiceOf } from "../transactions/points";
 import { handledFailures, OVERLAY_FACTS_LIMIT } from "./run-overlay";
 import type { RunRecord } from "./run-record";
@@ -113,16 +113,8 @@ const WAIT_TIMEOUTS: Readonly<Record<string, string>> = {
   humanTask: "WV-HUMAN-EXPIRED",
 };
 export const CODE_LEFT_OUT = "Studio can't simulate this failure's code.";
-/** Why an undo, release or confirm that got stuck is left out, and where to simulate it instead. */
+/** Where to simulate an undo, release or confirm that got stuck, as the list of what was left out says it. */
 const UNDO_LEFT_OUT: Readonly<Record<Phase, string>> = {
-  undo: "Studio can't copy an undo's failure from a run. Use Simulate a failure… › Its undo.",
-  cancel:
-    "Studio can't copy a release's failure from a run. Use Simulate a failure… › Its release.",
-  confirm:
-    "Studio can't copy a confirm's failure from a run. Use Simulate a failure… › Its confirm.",
-};
-/** The same, in the list of what was left out. */
-const UNDO_LEFT_OUT_SHORT: Readonly<Record<Phase, string>> = {
   undo: "use Simulate a failure… › Its undo",
   cancel: "use Simulate a failure… › Its release",
   confirm: "use Simulate a failure… › Its confirm",
@@ -547,9 +539,7 @@ const phraseOf = (item: LeftOut) =>
       ? "a code Studio can't simulate"
       : item.reason === "attempts"
         ? "more than 1,000 attempts"
-        : item.reason === "undo"
-          ? UNDO_LEFT_OUT_SHORT[splitPhase(item.key)?.phase ?? "undo"]
-          : item.detail;
+        : item.detail;
 
 /** "Left out 2 values: send (marked secret), log (not in this draft)."; "" when nothing was. */
 export function leftOutText(

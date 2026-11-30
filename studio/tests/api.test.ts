@@ -146,7 +146,7 @@ describe("capacity rejections", () => {
   it("gives up after a bounded number of attempts with the plain error", async () => {
     const fetch = vi
       .fn()
-      .mockImplementation(async () => busy("WV-OPERATION-CAPACITY", "30"));
+      .mockImplementation(async () => busy("WV-OPERATION-CAPACITY", "5"));
     vi.stubGlobal("fetch", fetch);
     const client = api();
     await expect(client.request("/studio/api/runs")).rejects.toMatchObject({
@@ -156,6 +156,69 @@ describe("capacity rejections", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(4);
     expect(client.wait).toHaveBeenCalledWith(5000);
+  });
+  it("lets a refusal whose Retry-After is over 5 s stand, read or keyed change", async () => {
+    const lasting = vi
+      .fn()
+      .mockImplementation(async () => busy("WV-REQUEST-CAPACITY", "30"));
+    vi.stubGlobal("fetch", lasting);
+    const client = api();
+    await expect(client.request("/studio/api/runs")).rejects.toMatchObject({
+      status: 429,
+      code: "WV-REQUEST-CAPACITY",
+      retryAfter: 30,
+    });
+    expect(lasting).toHaveBeenCalledTimes(1);
+    expect(client.wait).not.toHaveBeenCalled();
+    const longer = vi
+      .fn()
+      .mockImplementation(async () => busy("WV-OPERATION-CAPACITY", "5.5"));
+    vi.stubGlobal("fetch", longer);
+    const keyed = api();
+    await expect(
+      keyed.mutate("/studio/api/runs", "POST", {}, undefined, "run-key"),
+    ).rejects.toMatchObject({ status: 429, retryAfter: 5.5 });
+    expect(longer).toHaveBeenCalledTimes(1);
+    expect(keyed.wait).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["an HTTP date", "Wed, 21 Oct 2026 07:28:00 GMT"],
+    ["empty", ""],
+    ["negative", "-1"],
+  ])(
+    "lets a refusal stand when its Retry-After is %s, which Studio can't read",
+    async (_kind, retryAfter) => {
+      const fetch = vi
+        .fn()
+        .mockImplementation(async () =>
+          busy("WV-REQUEST-CAPACITY", retryAfter),
+        );
+      vi.stubGlobal("fetch", fetch);
+      const client = api();
+      await expect(client.request("/studio/api/runs")).rejects.toMatchObject({
+        status: 429,
+        code: "WV-REQUEST-CAPACITY",
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(client.wait).not.toHaveBeenCalled();
+    },
+  );
+  it("replays a refusal without Retry-After after a second", async () => {
+    const bare = new Response(
+      JSON.stringify({ code: "WV-STUDIO-BUSY", message: "Studio is busy" }),
+      { status: 429, headers: { "Content-Type": "application/json" } },
+    );
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(bare)
+      .mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetch);
+    const client = api();
+    await expect(client.request("/studio/api/runs")).resolves.toEqual({
+      items: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(client.wait).toHaveBeenCalledWith(1000);
   });
   it("recovers paired session bootstrap after local admission is temporarily full", async () => {
     const session = {

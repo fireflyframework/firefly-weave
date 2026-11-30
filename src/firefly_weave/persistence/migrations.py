@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from firefly_weave.settings import Settings, operations_from_env
 
-SCHEMA_VERSION = "0049_unsettled_transactions"
+SCHEMA_VERSION = "0050_usage_charge_per_statement"
 
 
 async def check_schema(connection: AsyncConnection) -> None:

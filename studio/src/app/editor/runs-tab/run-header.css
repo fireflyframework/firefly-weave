@@ -127,49 +127,37 @@ button.icon-button.run-copy {
     display: inline-flex;
   }
 }
-/* One line that ends in an ellipsis when it doesn't fit. */
+/* The caption wraps only at the spaces between its parts, so each part
+   stays whole: the step, the code, when it started and how long it took.
+   Only a part longer than the whole line ends in an ellipsis. */
 .run-caption {
   display: block;
   margin: 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
   font: var(--type-caption);
+  line-height: 18px;
   color: var(--muted);
 }
 .run-caption > * {
-  margin-right: 4px;
   vertical-align: middle;
 }
-.run-caption
-  > span:not(.run-version, .run-test)
-  + span:not(.run-version, .run-test)::before {
-  content: "·";
-  margin-right: 4px;
-  color: var(--subtle);
+.run-caption > :not(.run-in-doubt) {
+  white-space: nowrap;
 }
-/* "Following this run" leads the caption only below 480 px; above, what
-   follows it leads, with no separator before it. */
-@media (min-width: 480px) {
-  .run-caption
-    > span.run-follow-caption
-    + span:not(.run-version, .run-test)::before {
-    content: none;
-  }
+/* A dot ends each part that another part follows, so no line starts with
+   one; the no-break space keeps it on its part's line. */
+.run-caption
+  > span:not(.run-version, .run-test):has(
+    + span:not(.run-version, .run-test)
+  )::after {
+  content: "\00a0·";
+  color: var(--subtle);
+  font-weight: 400;
 }
 .run-failed-at {
   color: var(--danger-ink);
-}
-/* A transaction in doubt: the caption wraps, but only between its parts, so
-   the step, the transaction and the code each stay whole. */
-.run-caption:has(.run-in-doubt) {
-  white-space: normal;
-  line-height: 18px;
-}
-/* When it started and how long it ran stay whole too. */
-.run-caption:has(.run-in-doubt) > span:not(.run-in-doubt) {
-  white-space: nowrap;
 }
 /* Below 480 px "Following this run" leads a caption in doubt on a line of its
    own, so the next line starts with the step that failed, not a separator. */
@@ -179,8 +167,7 @@ button.icon-button.run-copy {
     width: max-content;
   }
   .run-caption:has(.run-in-doubt)
-    > span.run-follow-caption
-    + span.run-in-doubt::before {
+    > span.run-follow-caption:has(+ .run-in-doubt)::after {
     content: none;
   }
 }

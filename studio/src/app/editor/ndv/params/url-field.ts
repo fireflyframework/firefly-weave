@@ -182,7 +182,9 @@ export class UrlField {
   }
   iconOf(ref: string): string {
     const entry = this.entryOf(ref);
-    return entry?.source === "step" ? (entry.stepKind ?? "action") : "source";
+    return entry?.source === "step"
+      ? this.session().stepIcon(entry.stepId, entry.stepKind)
+      : "source";
   }
 
   begin() {

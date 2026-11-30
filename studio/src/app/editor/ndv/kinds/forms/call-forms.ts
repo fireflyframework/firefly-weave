@@ -342,6 +342,8 @@ export function callForm(step: Step, ctx: KindContext): FormSpec {
         label: "Business key",
         mapping: "both",
         templateCapable: true,
+        // Studio never shows a business key, in a run or with test data.
+        withholdsValue: true,
         maxLength: 200,
         hint: "Your own reference for the run it starts, such as an order number.",
       },

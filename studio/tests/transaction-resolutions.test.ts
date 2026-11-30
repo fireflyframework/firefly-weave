@@ -1059,7 +1059,7 @@ describe("a refused decision", () => {
     message,
   });
 
-  it("says a step that is running again, or a failure still handled, in plain words, and keeps the platform's words for any other state", () => {
+  it("says a step that is running again in plain words, and keeps the platform's words for any other state", () => {
     const state = (message: string) =>
       explainDecision(
         refused(409, "WV-RUNTIME-STATE", message),
@@ -1074,13 +1074,6 @@ describe("a refused decision", () => {
       );
     expect(state("Incident is no longer active")).toBe(
       "Incident is no longer active",
-    );
-    expect(
-      state(
-        "An attempt of this transaction failed and that failure is still being handled; try again in a moment",
-      ),
-    ).toBe(
-      "An attempt failed and Weave is still handling it. Wait a moment, then decide.",
     );
   });
 

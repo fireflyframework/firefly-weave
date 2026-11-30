@@ -553,8 +553,8 @@ describe("transform", () => {
         fresh("transform", {
           value: {
             op: {
-              name: "join",
-              args: [{ ref: "/input/names" }, { literal: ", " }],
+              name: "coalesce",
+              args: [{ ref: "/input/names" }, { literal: [] }],
             },
           },
         }),

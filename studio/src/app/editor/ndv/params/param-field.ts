@@ -22,11 +22,13 @@ SPDX-License-Identifier: Apache-2.0
 // conditions, resources, connections, schemas and URLs have components of
 // their own.
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
   ElementRef,
   inject,
+  Injector,
   input,
   signal,
   viewChild,
@@ -85,6 +87,8 @@ const UNIT_CODE: Record<string, string> = {
   hours: "h",
   days: "d",
 };
+/** Text in parts for the screen: odd parts were between backticks (a function name), and show as code. */
+export const codeParts = (text: string): string[] => text.split("`");
 
 @Component({
   selector: "weave-param-field",
@@ -170,6 +174,7 @@ export class ParamField {
   private readonly resource = viewChild(ResourceField);
   private readonly conditions = viewChild(ConditionsField);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
   private readonly lifetime = inject(DestroyRef);
@@ -431,8 +436,9 @@ export class ParamField {
   }
   /** A notice's text in parts: odd parts were between backticks, and read as code. */
   noticeParts(): string[] {
-    return (this.spec().hint ?? "").split("`");
+    return codeParts(this.spec().hint ?? "");
   }
+  readonly codeParts = codeParts;
   /** An unfinished condition row, once the rows were left. */
   conditionsProblem(): string {
     return this.conditions()?.draftProblem() ?? "";
@@ -756,11 +762,20 @@ export class ParamField {
         : String(this.fixedValue() ?? "");
   }
   text(event: Event) {
-    const value = (event.target as HTMLInputElement).value;
-    const spec = this.spec();
-    if (value === "" && !spec.required)
-      return this.session().write(spec, ABSENT);
-    this.session().write(spec, { mode: "fixed", value });
+    const appeared = this.session().typeText(
+      this.spec(),
+      (event.target as HTMLInputElement).value,
+    );
+    // Why the braces stay text shows under the field as it appears; on a
+    // short window that can be below the fold. Focus and caret stay here.
+    if (appeared)
+      afterNextRender(
+        () =>
+          this.element.nativeElement.ownerDocument
+            .getElementById(this.ids().line)
+            ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+        { injector: this.injector },
+      );
   }
   /** Identifiers are typed freely and stored normalized when the field is left. */
   identifierLeft(event: Event) {
