@@ -23,6 +23,7 @@ import {
   activationPins,
   agentToolsUnread,
   aiStepsFromExport,
+  draftAgentNames,
   assignmentCandidates,
   assignmentLabel,
   assignmentPreselect,
@@ -408,6 +409,23 @@ describe("activating without the version's export", () => {
       },
     };
     expect(agentToolsUnread(draft([loop]))).toBe(true);
+  });
+  it("lists the names the draft's agents use, so no human task's binding is chosen for them", () => {
+    const agent = {
+      id: "assistant",
+      kind: "agent",
+      review: { assignment: "leads" },
+      tools: [
+        { name: "a", review: { assignment: "auditors" } },
+        { name: "b", human: { assignment: "helpers" } },
+      ],
+    };
+    expect(draftAgentNames(draft([agent]))).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+    ]);
+    expect(draftAgentNames(null)).toEqual([]);
   });
   it("says nothing for an agent without tools or a workflow without agents", () => {
     expect(

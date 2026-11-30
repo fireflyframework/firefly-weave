@@ -593,6 +593,28 @@ export function agentToolsUnread(definition: unknown): boolean {
   );
 }
 
+/**
+ * The assignment names the draft's agents use (their reviews and the people
+ * their tools ask), whether a tool needs them or not. Without the version's
+ * export Studio can't tell, so it chooses nobody for these names.
+ */
+export function draftAgentNames(definition: unknown): string[] {
+  const steps = record(record(definition)["spec"])["steps"];
+  const names: string[] = [];
+  for (const step of allSteps(
+    list(steps).filter((item) => record(item) === item) as Step[],
+  )) {
+    if ((step.kind as string) !== "agent") continue;
+    names.push(text(record(step["review"])["assignment"]));
+    for (const tool of list(step["tools"]).map(record))
+      names.push(
+        text(record(tool["review"])["assignment"]),
+        text(record(tool["human"])["assignment"]),
+      );
+  }
+  return unique(names.filter(Boolean));
+}
+
 /** A plain label for a release in a picker. */
 export function releaseLabel(release: ReleaseView): string {
   const versions = unique(
@@ -1150,6 +1172,11 @@ export class ActivationPinsPicker implements OnInit {
         usedBy.length ? `Used by ${usedBy.join(", ")}` : otherwise;
       const rows: PinRow[] = [];
       const kept: ActivationRequirements = { ...requirements, connectors: [] };
+      const draftNames = draftAgentNames(this.definition()).map((name) => ({
+        name,
+        reviews: [],
+        answers: [],
+      }));
       for (const original of requirements.connectors) {
         const requirement = resolveConnector(original, versionList);
         // From the editor, only connectors published here can need a pin.
@@ -1212,11 +1239,11 @@ export class ActivationPinsPicker implements OnInit {
         const people = requirements.agentAssignments.find(
           (use) => use.name === name,
         );
-        const value = assignmentPreselect(
-          name,
-          candidates,
-          requirements.agentAssignments,
-        );
+        // Without the export, a name the draft's agents use is theirs too.
+        const value = assignmentPreselect(name, candidates, [
+          ...requirements.agentAssignments,
+          ...(exact ? [] : draftNames),
+        ]);
         rows.push({
           kind: "assignment",
           key: name,

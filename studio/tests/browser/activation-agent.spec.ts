@@ -241,6 +241,20 @@ test("without the version's export, the dialog says it can't list who reviews an
   await expect(dialog.getByLabel(/^leads/)).toHaveCount(0);
 });
 
+test("without the version's export, a human task's name an agent also uses is left to the person", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await platform(page, { exportStatus: 404 });
+  // The draft's agent is reviewed by the same people as its human task.
+  const shared = agentSource.replace(
+    "      tools:\n",
+    "      review:\n        assignment: reviewers\n      tools:\n",
+  );
+  const dialog = await openActivation(page, captured.contracts, true, shared);
+  await expect(dialog.getByLabel(/^reviewers/)).toHaveValue("");
+});
+
 test("an agent's model and tools name the connection rows they need", async ({
   page,
 }) => {
