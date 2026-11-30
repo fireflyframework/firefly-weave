@@ -513,6 +513,9 @@ type Field = AnswerPlace["field"];
       min-block-size: 3lh;
       max-block-size: 240px;
       resize: vertical;
+      /* One line sits in the middle of the control's height (44 px on
+         touch), and more lines grow from there. */
+      padding-block: calc((var(--sd-control, 36px) - 1lh - 2px) / 2);
     }
     @supports (field-sizing: content) {
       textarea.param-input {

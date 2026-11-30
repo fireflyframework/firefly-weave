@@ -481,6 +481,34 @@ test.describe("an AI agent's Test answer", () => {
     }
   });
 
+  test("one line of JSON sits in the middle of its field", async ({ page }) => {
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Generate a sample" }).click();
+    for (const label of ["Arguments", "The person's answer", "Final answer"]) {
+      const [top, bottom, height, line] = await answer
+        .getByLabel(label)
+        .evaluate((field) => {
+          const style = getComputedStyle(field);
+          return [
+            parseFloat(style.paddingTop),
+            parseFloat(style.paddingBottom),
+            field.getBoundingClientRect().height,
+            parseFloat(style.lineHeight),
+          ];
+        });
+      expect(Math.abs(top! - bottom!), label).toBeLessThanOrEqual(1);
+      expect(height, label).toBeLessThanOrEqual(37);
+      expect(
+        Math.abs(height! - line! - top! - bottom! - 2),
+        label,
+      ).toBeLessThanOrEqual(1);
+    }
+  });
+
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({
     page,
   }) => {
