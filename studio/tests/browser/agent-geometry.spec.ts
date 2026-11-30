@@ -17,8 +17,8 @@ SPDX-License-Identifier: Apache-2.0
 */
 // An agent's open tool at four sizes: its sticky back line sits flush with
 // the top of what scrolls, never covers a field that takes focus (label
-// included), and keeps the tool's name in view; a tool's action line takes
-// one line and gives way first.
+// included), and keeps the tool's name in view; a tool's action line shows
+// whole in the list and gives way first on the back line.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
@@ -271,7 +271,7 @@ for (const size of SIZES)
   });
 
 for (const size of SIZES)
-  test(`at ${size.width} px a tool's action line takes one line and gives way first, its whole text in its title`, async ({
+  test(`at ${size.width} px a tool's action line shows whole in the list, its status on its own line below a 900 px form, and gives way first on the back line`, async ({
     page,
   }) => {
     const tools = await openAgent(page, size);
@@ -282,14 +282,25 @@ for (const size of SIZES)
           const row = span.closest(".agent-tool-open, .agent-tool-back")!;
           const status = row.querySelector(".agent-tool-effect");
           const name = row.querySelector(".agent-tool-name")!;
+          const shown = status?.textContent?.trim()
+            ? status.getBoundingClientRect()
+            : null;
           return {
             title: span.getAttribute("title"),
             text: span.textContent!.trim(),
             height: box.height,
             lineHeight: parseFloat(getComputedStyle(span).lineHeight),
-            // Room to the row's status, when it has one.
-            gap: status?.textContent?.trim()
-              ? status.getBoundingClientRect().left - box.right
+            // Cut by an ellipsis or a clamp.
+            cut:
+              span.scrollWidth > span.clientWidth + 0.5 ||
+              span.scrollHeight > span.clientHeight + 0.5,
+            // Room to the row's status, when it has one beside the line.
+            gap: shown ? shown.left - box.right : null,
+            // The status on its own line: under the action line, at its
+            // start.
+            statusUnder: shown
+              ? shown.top >= box.bottom - 0.5 &&
+                Math.abs(shown.left - box.left) <= 1
               : null,
             // The name has all the room it needs before the action line
             // gets any: cut only where it can't fit on its own.
@@ -300,14 +311,26 @@ for (const size of SIZES)
           };
         }),
       );
-    // In the list: one line each, 12 px from the row's status.
+    const form = await tools.evaluate(
+      (field) => field.closest(".sd-pane")!.getBoundingClientRect().width,
+    );
+    // In the list, the whole action line shows: the version tells tools of
+    // one action apart, and touch has no tooltip. Below a 900 px form the
+    // row's status takes its own line under it; from 900 px it sits beside
+    // the one-line action line, 12 px from it.
     await expect(tools.locator(".agent-tool-row")).toHaveCount(2);
     const rows = await lines(tools.locator(".agent-tool-list"));
     expect(rows).toHaveLength(2);
+    expect(rows.some((row) => row.statusUnder !== null)).toBe(true);
     for (const row of rows) {
       expect(row.title).toBe(row.text);
-      expect(row.height).toBeLessThanOrEqual(row.lineHeight + 1);
-      if (row.gap !== null) expect(row.gap).toBeGreaterThanOrEqual(12 - 0.5);
+      if (form < 900) {
+        expect(row.cut, `${row.text} at a ${form} px form`).toBe(false);
+        if (row.statusUnder !== null) expect(row.statusUnder).toBe(true);
+      } else {
+        expect(row.height).toBeLessThanOrEqual(row.lineHeight + 1);
+        if (row.gap !== null) expect(row.gap).toBeGreaterThanOrEqual(12 - 0.5);
+      }
     }
     // On the back line the tool's whole name shows: the action line gives
     // way, beside it from a 480 px form, under it below.
@@ -316,8 +339,5 @@ for (const size of SIZES)
     expect(line.title).toBe(line.text);
     expect(line.height).toBeLessThanOrEqual(line.lineHeight + 1);
     expect(line.nameRoom).toBe(true);
-    const form = await tools.evaluate(
-      (field) => field.closest(".sd-pane")!.getBoundingClientRect().width,
-    );
     expect(line.under).toBe(form < 480);
   });

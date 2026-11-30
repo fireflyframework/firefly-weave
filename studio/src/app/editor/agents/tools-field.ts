@@ -368,6 +368,34 @@ const KIND_ICON: Record<string, string> = {
       width: 36px;
       height: 36px;
     }
+    /* Below a 900 px form the row's status takes its own line under the
+       action line, which then shows whole, over two lines at most: its
+       version tells tools of one action apart, and touch has no tooltip. */
+    @container (max-width: 899px) {
+      .agent-tool-open {
+        display: grid;
+        grid-template-columns: 28px minmax(0, 1fr);
+        column-gap: 10px;
+        align-items: center;
+      }
+      .agent-tool-open .agent-tool-tile {
+        grid-row: 1 / span 2;
+      }
+      .agent-tool-open .agent-tool-effect {
+        grid-column: 2;
+        margin-inline-start: 0;
+      }
+      .agent-tool-open .agent-tool-effect:empty {
+        display: none;
+      }
+      .agent-tool-open .agent-tool-what {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
     .agent-tool-back {
       position: sticky;
       /* Under step details' own sticky bars in the sheet; 0 elsewhere. */
