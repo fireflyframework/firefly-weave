@@ -42,7 +42,7 @@ import type {
 } from "./execution";
 import { instanceStep } from "./instance-keys";
 import type { LastResults } from "./last-results";
-import type { StudioTestData } from "./test-data";
+import type { DataSource, StudioTestData } from "./test-data";
 
 type JsonObject = { [key: string]: Json };
 
@@ -138,6 +138,10 @@ export interface ExecuteParts {
   now: Date;
 }
 
+/** Test data that came from a run or a test call (its values are a real run's). */
+export const fromRun = (entry: { source?: DataSource } | undefined): boolean =>
+  entry?.source === "run" || entry?.source === "test-call";
+
 /**
  * The host request for one execution. A step's mock is its pin (under its
  * instance key, then its step ID), otherwise its last result, however old,
@@ -146,7 +150,21 @@ export interface ExecuteParts {
  * Nothing else is sent.
  */
 export function executeRequest(parts: ExecuteParts): ExecuteRequest {
+  return executeBody(parts).request;
+}
+
+/**
+ * The request, and whether it carries a run's data: test data from a run or
+ * a test call, or a replayed last result that is real or was made from one.
+ * What a value flows into isn't tracked, so every result of such an
+ * execution counts as made from that run.
+ */
+export function executeBody(parts: ExecuteParts): {
+  request: ExecuteRequest;
+  runData: boolean;
+} {
   const { testData, results, workflow } = parts;
+  let runData = false;
   const steps = new Map<string, Step>();
   /** The steps a transaction holds, each to that transaction. */
   const inside = new Map<string, Step>();
@@ -211,6 +229,7 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       splitPhase(key) || !inside.has(step.id) || !undoChoiceOf(step)
         ? undefined
         : (entry.effect ?? (outcome === "unknown" ? "unknown" : undefined));
+    runData ||= fromRun(entry);
     errors[`node:${key}`] = {
       code,
       ...(outcome === undefined ? {} : { outcome }),
@@ -229,8 +248,10 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       sent(key) &&
       !Object.hasOwn(failures, key) &&
       (splitPhase(key) ? !!undoes(key) : mocked(steps.get(instanceStep(key))))
-    )
+    ) {
+      runData ||= fromRun(pin);
       mocks[`node:${key}`] = pin.output;
+    }
   // A mock of an agent wins over its saved turns, so its last result would
   // hide them: while it has turns, they run.
   const turns = testData.aiTurns ?? {};
@@ -249,6 +270,7 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       Object.hasOwn(pins, step)
     )
       continue;
+    runData ||= !!result.real || !!result.fromRun;
     mocks[`node:${key}`] = result.output;
   }
   // Every workflow it reaches goes, so the host runs it from its source here
@@ -269,12 +291,27 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       ...reached.sources[reference],
       mocks: Object.fromEntries(
         Object.entries(testData.workflows?.[reference]?.mocks ?? {}).map(
-          ([key, mock]) => [`node:${key}`, mock.output],
+          ([key, mock]) => {
+            runData ||= fromRun(mock);
+            return [`node:${key}`, mock.output];
+          },
         ),
       ) as Record<MockKey, Json>,
     };
   const input = testData.input?.value;
-  return {
+  if (input !== undefined) runData ||= fromRun(testData.input);
+  const aiTurns = Object.fromEntries(
+    Object.entries(testData.aiTurns ?? {}).filter(([key]) => !fails(key)),
+  );
+  const scripts = [
+    ...Object.values(testData.signals ?? {}),
+    ...Object.values(testData.humans ?? {}),
+    ...Object.values(aiTurns),
+  ];
+  runData ||= scripts.some((script) =>
+    fromRun(script as { source?: DataSource }),
+  );
+  const request: ExecuteRequest = {
     source: parts.source,
     format: parts.format,
     ...(parts.definitions.length ? { definitions: parts.definitions } : {}),
@@ -288,14 +325,13 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
     scripts: {
       signals: { ...(testData.signals ?? {}) },
       humans: { ...(testData.humans ?? {}) },
-      aiTurns: Object.fromEntries(
-        Object.entries(testData.aiTurns ?? {}).filter(([key]) => !fails(key)),
-      ),
+      aiTurns,
       autoAdvanceWaits: true,
     },
     target: parts.target,
     now: parts.now.toISOString(),
   };
+  return { request, runData };
 }
 
 /**
