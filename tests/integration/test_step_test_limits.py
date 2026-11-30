@@ -59,3 +59,36 @@ async def test_two_starts_at_once_count_each_other(step_tests):
     refused = [result for result in results if isinstance(result, CatalogError)]
     assert len(refused) == 1 and refused[0].code == "WV-STEPTEST-BUSY", results
     assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 4
+
+
+async def test_a_start_waits_for_the_same_persons_start_in_progress_and_counts_it(step_tests, monkeypatch):
+    """A start that holds the project longer than its lock's 250 ms wait still meets the next one: they queue."""
+    for click in range(3):
+        await step_tests.start(step_tests.tester, key=f"click-{click}")
+    held, release = asyncio.Event(), asyncio.Event()
+    admit = step_tests.service.admit
+
+    async def hold_first(*args, **options):
+        admitted = await admit(*args, **options)
+        if not held.is_set():
+            held.set()
+            await release.wait()
+        return admitted
+
+    monkeypatch.setattr(step_tests.service, "admit", hold_first)
+    first = asyncio.create_task(step_tests.start(step_tests.tester, key="held"))
+    await held.wait()
+    second = asyncio.create_task(step_tests.start(step_tests.tester, key="next"))
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND wait_event='advisory'"
+    while not await step_tests.scalar(waiting):
+        assert not second.done(), second
+        await asyncio.sleep(0.01)
+    # Three times the project lock's wait: a start that only met there has been refused for capacity by now.
+    await asyncio.wait({second}, timeout=0.75)
+    release.set()
+    accepted = await first
+    with pytest.raises(CatalogError) as busy:
+        await second
+    assert accepted.status == "running"
+    assert (busy.value.status, busy.value.code) == (429, "WV-STEPTEST-BUSY")
+    assert await step_tests.scalar("SELECT count(*) FROM test_activation_details") == 4
