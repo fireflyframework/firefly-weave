@@ -30,6 +30,8 @@ export const KEY_EMPTY =
   "Choose what identifies the conversation, such as a sender's ID.";
 export const KEY_FROM_INPUT =
   "Whoever sends this field chooses whose conversation the agent reads and adds to. Use it only when the trigger verifies the sender, such as a signed webhook, and that sender checked this value.";
+export const KEY_FROM_MODEL =
+  "An AI model wrote this value, so it proves no one's identity, and the text the model read can steer it to any conversation. Choose a field the trigger verified instead.";
 export const KEY_FIXED =
   "This key is fixed text, so every run shares one conversation. Choose a field instead.";
 
@@ -98,20 +100,29 @@ function placed(workflow: Workflow): Map<string, Placed> {
  * Whether the key reads the run's input: directly, through a transform's
  * value, through the output of any block of a step (a decision's paths, a
  * parallel step's branches, a loop's body, a transaction, an error path), or
- * through the item of a loop whose items read it. An AI task's or an agent's
- * answer counts too: the input can steer what a model writes. An action's or
- * a called workflow's answer is that step's own, not the sender's.
+ * through the item of a loop whose items read it; or whether a model wrote
+ * it (an AI task's or an agent's answer), which says the most, since the
+ * text a model reads can steer it. An action's or a called workflow's answer
+ * is that step's own, not the sender's.
  */
-function readsInput(workflow: Workflow, step: Step, key: unknown): boolean {
+function keySource(
+  workflow: Workflow,
+  step: Step,
+  key: unknown,
+): "input" | "model" | null {
   const steps = placed(workflow);
   const seen = new Set<string>();
   const work: { expression: unknown; loops: Step[] }[] = [
     { expression: key, loops: steps.get(step.id)?.loops ?? [] },
   ];
+  let input = false;
   while (work.length) {
     const { expression, loops } = work.pop()!;
     for (const ref of refsOf(expression)) {
-      if (ref === "/input" || ref.startsWith("/input/")) return true;
+      if (ref === "/input" || ref.startsWith("/input/")) {
+        input = true;
+        continue;
+      }
       const item = /^\/item(?:\/|$)/.test(ref)
         ? loops[0]
         : (() => {
@@ -134,7 +145,7 @@ function readsInput(workflow: Workflow, step: Step, key: unknown): boolean {
       if (!from || seen.has(from.step.id)) continue;
       seen.add(from.step.id);
       const kind = from.step.kind as string;
-      if (kind === "llm" || kind === "agent") return true;
+      if (kind === "llm" || kind === "agent") return "model";
       if (kind === "transform")
         work.push({ expression: from.step["value"], loops: from.loops });
       for (const block of blocksOf(from.step))
@@ -146,7 +157,7 @@ function readsInput(workflow: Workflow, step: Step, key: unknown): boolean {
           });
     }
   }
-  return false;
+  return input ? "input" : null;
 }
 
 /** What the agent's conversation key says: blocked, a warning, or nothing. */
@@ -161,5 +172,10 @@ export function memoryKeyNote(workflow: Workflow, step: Step): KeyNote {
       ? { blocked: KEY_EMPTY }
       : { warning: KEY_FIXED };
   }
-  return readsInput(workflow, step, key) ? { warning: KEY_FROM_INPUT } : {};
+  const source = keySource(workflow, step, key);
+  return source === "model"
+    ? { warning: KEY_FROM_MODEL }
+    : source === "input"
+      ? { warning: KEY_FROM_INPUT }
+      : {};
 }

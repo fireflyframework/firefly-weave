@@ -48,6 +48,8 @@ function keyed(
 }
 const WARNING =
   "Whoever sends this field chooses whose conversation the agent reads and adds to. Use it only when the trigger verifies the sender, such as a signed webhook, and that sender checked this value.";
+const MODEL_WROTE =
+  "An AI model wrote this value, so it proves no one's identity, and the text the model read can steer it to any conversation. Choose a field the trigger verified instead.";
 const EMPTY = "Choose what identifies the conversation, such as a sender's ID.";
 
 describe("an agent's conversation key", () => {
@@ -168,14 +170,36 @@ describe("an agent's conversation key", () => {
       });
     }
   });
-  // The UX designer writes this case's own sentence; until then it says the input's.
-  it("warns when the key reads an AI step's answer (own sentence pending)", () => {
+  it("warns that a model wrote a key read through an AI step's answer", () => {
     const ask = {
       ...createStep("llm", "ask"),
       prompt: { literal: "Who is it?" },
     } as unknown as Step;
-    const { workflow, step } = keyed({ ref: "/steps/ask/output/text" }, [ask]);
-    expect(memoryKeyNote(workflow, step)).toHaveProperty("warning");
+    const both = {
+      ...createStep("transform", "both"),
+      value: {
+        object: {
+          sender: { ref: "/input/sender" },
+          guess: { ref: "/steps/ask/output/text" },
+        },
+      },
+    } as Step;
+    for (const key of [
+      { ref: "/steps/ask/output/text" },
+      // Read with the input, only the model's sentence shows.
+      { ref: "/steps/both/output" },
+      {
+        op: {
+          name: "text.concat",
+          args: [{ ref: "/input/sender" }, { ref: "/steps/ask/output/text" }],
+        },
+      },
+    ]) {
+      const { workflow, step } = keyed(key, [ask, both]);
+      expect(memoryKeyNote(workflow, step), JSON.stringify(key)).toEqual({
+        warning: MODEL_WROTE,
+      });
+    }
   });
   it("stays silent for an action's answer, a called workflow's and a transform of literal data", () => {
     const act = {
