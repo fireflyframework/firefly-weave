@@ -203,8 +203,10 @@ let sequence = 0;
           <span>{{ detail() }}</span>
           <span class="pill choice-measure-tag">{{ tag() }}</span>
         </span>
+        <!-- Read as the input's description only: hidden, so a screen reader
+             moving line by line doesn't read it again after the field. -->
         @if (selected() && spoken(); as text) {
-          <span class="sr-only" [id]="id + '-detail'">{{ text }}</span>
+          <span hidden [id]="id + '-detail'">{{ text }}</span>
         }
       }
       <button

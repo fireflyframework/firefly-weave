@@ -765,6 +765,26 @@ test.describe("the Model field's row", () => {
     );
     expect(await clippedText(details.dialog)).toEqual([]);
   });
+
+  test("a screen reader hears where the data goes once, as the field's description", async ({
+    page,
+  }) => {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", chosen),
+      platform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const model = details.field("model");
+    await expect(
+      model.getByRole("combobox", { name: "Model" }),
+    ).toHaveAccessibleDescription(/^on ollama-local · Ollama, Calls tools/);
+    // Not a second time as text after the field.
+    expect(await model.locator(".choice-field").ariaSnapshot()).not.toContain(
+      "ollama-local",
+    );
+  });
 });
 
 /** Studio connected to Production with one AI connection, the step's model chosen there. */
