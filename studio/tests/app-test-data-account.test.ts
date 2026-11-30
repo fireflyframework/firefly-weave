@@ -30,6 +30,7 @@ vi.hoisted(() =>
 import { App } from "../src/app/app";
 import { StudioApi } from "../src/app/api";
 import { StructuredCanvasAdapter } from "../src/app/model";
+import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
 import type { StoreBackend } from "../src/app/editor/state/browser-store";
 import { TestDataService } from "../src/app/editor/state/test-data-service";
 import {
@@ -112,6 +113,8 @@ async function fixture(principal = "ann") {
     executionPlace: null,
     testDataKey: "",
     testDataOpening: Promise.resolve(),
+    testDataBefore: signal(null),
+    testDataTicket: 0,
     runSession: signal(null),
     playback: signal(null),
     executeRefusal: signal(null),
@@ -148,6 +151,21 @@ async function fixture(principal = "ann") {
     closeRecord() {},
     catalogAfterIdentity() {},
     renewedStatus() {},
+    refreshConnectionStatus: async () => undefined,
+    paired: true,
+    sessionLost: false,
+    identityFailure: null,
+    connectionStatus: null,
+    stepDataPrincipal: "",
+    // What navigating into the designer touches besides the test data.
+    router: { navigateByUrl: async () => true },
+    requireTestData: async () => service,
+    releaseWizard() {},
+    scheduleFit() {},
+    stepDetails: {},
+    records: [],
+    // No run is open in the Runs tab.
+    runView: signal(null),
   });
   return { app, service, keep };
 }
@@ -170,5 +188,57 @@ describe("the open workflow's test data follows the account", () => {
     } as never);
     await opened(app);
     expect(service.data().input?.value).toEqual({ name: "Ada" });
+  });
+  it("an account whose sign-in expires stops showing its test data", async () => {
+    const { app, service, keep } = await fixture("ann");
+    await keep("ann", { name: "Ada" });
+    app.openTestData();
+    await opened(app);
+    app.wizardAccountProblem("expired");
+    await opened(app);
+    expect(service.data().input).toBeUndefined();
+  });
+  it("another platform shows none of the account's test data", async () => {
+    const { app, service, keep } = await fixture("ann");
+    await keep("ann", { name: "Ada" });
+    app.openTestData();
+    await opened(app);
+    app.applyConnection({
+      session: { ...app.api.session, profile: { ...PROFILE, name: "Globex" } },
+    } as never);
+    await opened(app);
+    expect(service.data().input).toBeUndefined();
+  });
+  it("an account known while the designer was away opens its test data on the way back", async () => {
+    const { app, service, keep } = await fixture("ann");
+    await keep("ann", { name: "Ada" });
+    // Opened before the account was known: in memory.
+    app.identity = null;
+    app.openTestData();
+    await opened(app);
+    Object.assign(app, { view: "connect" });
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("ann"),
+    } as never);
+    await app.navigate("designer");
+    await opened(app);
+    expect(service.data().input?.value).toEqual({ name: "Ada" });
+  });
+  it("while another account's test data opens, step details show none of the previous one's", async () => {
+    const { app, keep } = await fixture("ann");
+    await keep("ann", { name: "Ada" });
+    await keep("bob", { name: "Bo" });
+    app.openTestData();
+    await opened(app);
+    const details = new StepDetailsController(app);
+    expect(details.testEvent()).toEqual({ name: "Ada" });
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("bob"),
+    } as never);
+    expect(details.testEvent()).toBeUndefined();
+    await opened(app);
+    expect(details.testEvent()).toEqual({ name: "Bo" });
   });
 });

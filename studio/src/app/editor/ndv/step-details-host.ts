@@ -126,6 +126,8 @@ export interface StepDetailsHost {
   /** Every step's fingerprints now (memoized on the workflow, the canvas and the test input). */
   /** Null while the shell's copy isn't ready: step details compute their own. */
   testDataPrints?(): ReadonlyMap<string, StepFingerprints> | null;
+  /** True while the test data of another workflow or account opens: what shows belongs to the one before. */
+  openingTestData?(): boolean;
   /** Executes on the Studio host and keeps the last results; null until it loads. */
   readonly execution?: ExecutionService | null;
   /** Runs one execution (Execute step, Execute previous steps, Execute workflow). */

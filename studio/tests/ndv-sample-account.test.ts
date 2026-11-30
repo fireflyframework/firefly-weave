@@ -77,6 +77,8 @@ async function fixture() {
     loginWatcher: { stop() {} },
     // No run is open in the Runs tab.
     runView: signal(null),
+    // No test data is opening.
+    testDataBefore: signal(null),
   });
   const controller = new StepDetailsController(app);
   await controller.setTestEvent({ name: "private sample" });
