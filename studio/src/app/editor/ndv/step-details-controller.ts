@@ -1718,6 +1718,20 @@ export class StepDetailsController {
       return "A simulation is running. Stop it to edit.";
     return null;
   }
+  /**
+   * The note above step details while they show a run: why nothing changes,
+   * and, for a step that version doesn't have or a version Studio couldn't
+   * read, that the values are the draft's.
+   */
+  runNote(target: string): string | null {
+    const reason = this.readOnlyReason(target);
+    const run = this.run();
+    if (!reason || !run || this.ran(target) || !this.step(target))
+      return reason;
+    return run.workflow()
+      ? `${reason} This run's version didn't have this step, so these are the draft's values.`
+      : `${reason} Studio couldn't read this run's version, so these are the draft's values.`;
+  }
   env(target: string): FormEnv {
     return formEnv(
       this.subject(target),

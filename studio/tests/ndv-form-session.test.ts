@@ -2176,4 +2176,24 @@ describe("step details on the Runs tab", () => {
     // The draft has hold outside any transaction: nothing to hold.
     expect(holdDefault(onRun("hold", null))).toBeNull();
   });
+
+  /** The read-only note above step details of `target` on a run of `version`. */
+  const note = (target: string, version: object | null) =>
+    onRun(target, version).controller.runNote(target);
+  const LOOKING =
+    "You're looking at run 1c0d7f8a. Go back to editing to change this step.";
+
+  it("end their note by saying the values are the draft's for a step the run's version doesn't have", () => {
+    expect(note("added", ran)).toBe(
+      `${LOOKING} This run's version didn't have this step, so these are the draft's values.`,
+    );
+    // A step the run's version has shows its values, and the note says nothing more.
+    expect(note("note", ran)).toBe(LOOKING);
+  });
+
+  it("end their note by saying the values are the draft's when Studio couldn't read the run's version", () => {
+    expect(note("note", null)).toBe(
+      `${LOOKING} Studio couldn't read this run's version, so these are the draft's values.`,
+    );
+  });
 });
