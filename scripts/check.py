@@ -19,7 +19,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import re
 import runpy
@@ -45,6 +47,77 @@ RELEASE_TESTS = (
 # A unit or contract test that takes longer, setup and teardown included, counts as hung. The slowest takes 135 s on a
 # busy machine, and a property test that fails may spend another 300 s shrinking its example before it says so.
 TEST_TIMEOUT_SECONDS = 600
+
+# Where pytest finds the unit and contract tests, and its default python_files patterns, which this project keeps.
+UNIT_PATHS = ("tests/unit", "tests/contracts")
+UNIT_FILES = ("test_*.py", "*_test.py")
+# About 13,600 tests: 44 to 60 minutes on one worker of a shared CI runner, so the limit leaves room for a slow
+# runner and then for one hung test to reach its own limit.
+UNIT_SECONDS = 5400
+
+
+def unit_files(root: Path) -> list[str]:
+    """Every unit and contract test file, as pytest's default file patterns find them."""
+    return sorted(
+        {
+            path.relative_to(root).as_posix()
+            for directory in UNIT_PATHS
+            for pattern in UNIT_FILES
+            for path in (root / directory).rglob(pattern)
+            if path.is_file()
+        }
+    )
+
+
+def unit_parts(root: Path, count: int) -> list[list[str]]:
+    """Split the test files into parts by a hash of each file's path, the same way on every machine.
+
+    A file goes whole to one part, so its tests keep their order and its module's setup runs once. Its part depends on
+    its path alone: editing, adding or removing another file moves no file, so a part's command runs the same tests
+    after a local edit. A split by file size balanced the parts' times no better, since a file's size says little about
+    how long its tests take, and an edit to one file moved two thirds of the others.
+    """
+    parts: list[list[str]] = [[] for _ in range(count)]
+    for name in unit_files(root):
+        parts[int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") % count].append(name)
+    return parts
+
+
+def unit_limit(count: int) -> int:
+    """A part's stage limit in seconds: twice its share of the whole suite's, for an uneven split or a slow runner,
+    and never less than two hung tests' own limits."""
+    if count == 1:
+        return UNIT_SECONDS
+    return 60 * math.ceil(max(2 * UNIT_SECONDS / count, 2 * TEST_TIMEOUT_SECONDS) / 60)
+
+
+def unit_stage(root: Path, python: str, part: tuple[int, int]) -> tuple[str, list[str], int]:
+    """The unit and contract test stage, or one part of it: pytest skips the other parts' files.
+
+    A file that pytest collects but the split does not know, such as one a changed python_files setting adds, is
+    skipped by no part: every part runs it rather than none."""
+    number, count = part
+    parts = unit_parts(root, count) if count > 1 else []
+    others = [name for index, files in enumerate(parts, 1) if index != number for name in files]
+    return (
+        "unit-contracts",
+        [
+            *(python, "-m", "pytest", *UNIT_PATHS, "-q", "--tb=short", "--show-capture=no"),
+            *(f"--ignore={name}" for name in others),
+            # One xdist worker: when it exits at the limit, pytest is still there to name the test it was
+            # running. PYTEST_ADDOPTS="-n 4" starts more. The first hung test ends the run.
+            *("--dist", "load", "--tx", "popen", "--max-worker-restart", "0"),
+            *("-o", f"faulthandler_timeout={TEST_TIMEOUT_SECONDS}", "-o", "faulthandler_exit_on_timeout=true"),
+        ],
+        unit_limit(count),
+    )
+
+
+def duration(seconds: int) -> str:
+    minutes, rest = divmod(seconds, 60)
+    if rest or not minutes:
+        return f"{seconds} second" + "s" * (seconds != 1)
+    return f"{minutes} minute" + "s" * (minutes != 1)
 
 
 def worker_stages() -> list[tuple[str, list[str], int]]:
@@ -173,9 +246,24 @@ def release_prerequisites(root: Path, context: str | None) -> None:
         raise ValueError("Every required release gate must exist")
 
 
-def run(root: Path, evidence: Path, *, release: bool, context: str | None, integration: bool = False) -> int:
+def run(
+    root: Path,
+    evidence: Path,
+    *,
+    release: bool,
+    context: str | None,
+    integration: bool = False,
+    unit_part: tuple[int, int] | None = None,
+    skip_unit: bool = False,
+) -> int:
+    """Run the selected checks. ``unit_part`` (number, count) runs only that part of the unit and contract tests, and
+    ``skip_unit`` every other offline check: CI runs them on separate runners."""
     if release and integration:
         raise ValueError("Select either integration or release checks")
+    if (unit_part is not None or skip_unit) and (release or integration or (unit_part is not None and skip_unit)):
+        raise ValueError("Select a part of the offline checks only for the offline checks")
+    if unit_part is not None and not 1 <= unit_part[0] <= unit_part[1]:
+        raise ValueError("Select a part from 1 to the number of parts")
     root, evidence = real_path(root), real_path(evidence)
     evidence.mkdir(mode=0o700)
     python = sys.executable
@@ -194,9 +282,12 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
             4800,
         ),
     ]
+    unit = unit_stage(root, python, unit_part or (1, 1))
     stages = (
         integration_stages
         if integration
+        else [unit]
+        if unit_part is not None
         else [
             ("source", [python, "scripts/source_coverage.py", "--strict"], 60),
             ("docs", [python, "scripts/check_docs.py"], 60),
@@ -208,19 +299,7 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
                 60,
             ),
             ("types", [python, "-m", "mypy"], 120),
-            (
-                "unit-contracts",
-                [
-                    *(python, "-m", "pytest", "tests/unit", "tests/contracts", "-q", "--tb=short", "--show-capture=no"),
-                    # One xdist worker: when it exits at the limit, pytest is still there to name the test it was
-                    # running. PYTEST_ADDOPTS="-n 4" starts more. The first hung test ends the run.
-                    *("--dist", "load", "--tx", "popen", "--max-worker-restart", "0"),
-                    *("-o", f"faulthandler_timeout={TEST_TIMEOUT_SECONDS}", "-o", "faulthandler_exit_on_timeout=true"),
-                ],
-                # About 13,600 tests: 35 to 60 minutes on a shared CI runner, so the limit leaves room for a slow
-                # runner and then for one hung test to reach its own limit.
-                5400,
-            ),
+            *([] if skip_unit else [unit]),
             *worker_stages(),
             ("prepare", [python, "scripts/prepare_release.py", "--output", str(evidence / "release")], 300),
             (
@@ -280,7 +359,8 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
             release_prerequisites(root, context)
             os.environ["WEAVE_D5_EVIDENCE"] = str(evidence)
         for name, command, timeout in stages:
-            print("Running " + name, flush=True)
+            which = f" (part {unit_part[0]} of {unit_part[1]})" if unit_part is not None else ""
+            print("Running " + name + which, flush=True)
             started = time.monotonic()
             log = evidence / (name + ".log")
             try:
@@ -308,9 +388,15 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
                         os.environ[variable] = images["images"][closure]
                 results[name] = {"status": "passed", "seconds": round(time.monotonic() - started, 3)}
             except BaseException:
-                results[name] = {"status": "failed", "seconds": round(time.monotonic() - started, 3)}
+                seconds = time.monotonic() - started
+                results[name] = {"status": "failed", "seconds": round(seconds, 3)}
                 failed = True
-                print(f"Stage {name} failed.", flush=True)
+                # run_command stops a stage at its limit with the same error as any other failure.
+                reason = ""
+                if seconds >= timeout:
+                    results[name]["time_limit"] = timeout
+                    reason = f": it reached its limit of {duration(timeout)} and was stopped"
+                print(f"Stage {name} failed{reason}.", flush=True)
                 stacks = dumped_stacks(log) if name == "unit-contracts" else []
                 for line in (*failing_tests(log, root), *stacks):
                     print(line, flush=True)
@@ -321,7 +407,14 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
     finally:
         with os.fdopen(os.open(evidence / "checks.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as stream:
             json.dump(
-                {"release": release, "integration": integration, "complete": not failed, "stages": results},
+                {
+                    "release": release,
+                    "integration": integration,
+                    "unit_part": None if unit_part is None else f"{unit_part[0]}/{unit_part[1]}",
+                    "skip_unit_tests": skip_unit,
+                    "complete": not failed,
+                    "stages": results,
+                },
                 stream,
                 indent=2,
                 sort_keys=True,
@@ -331,11 +424,30 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
     return int(failed)
 
 
+def part(value: str) -> tuple[int, int]:
+    """N/COUNT, such as 2/4: part N of COUNT, from 1."""
+    match = re.fullmatch(r"([1-9]\d?)/([1-9]\d?)", value)
+    if match is None or int(match[1]) > int(match[2]):
+        raise argparse.ArgumentTypeError("expected N/COUNT with 1 <= N <= COUNT <= 99, such as 2/4")
+    return int(match[1]), int(match[2])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--release", action="store_true")
     mode.add_argument("--integration", action="store_true", help="Prepare test-only fixtures and run integration")
+    mode.add_argument(
+        "--unit-part",
+        type=part,
+        metavar="N/COUNT",
+        help="Run only part N of COUNT of the unit and contract tests, as one CI job does",
+    )
+    mode.add_argument(
+        "--skip-unit-tests",
+        action="store_true",
+        help="Run every offline check but the unit and contract tests, which CI runs in parts",
+    )
     parser.add_argument("--docker-context")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
@@ -353,7 +465,15 @@ if __name__ == "__main__":
         parser.exit(2, "Run the check command from the project root.\n")
     try:
         raise SystemExit(
-            run(root, args.evidence, release=args.release, context=args.docker_context, integration=args.integration)
+            run(
+                root,
+                args.evidence,
+                release=args.release,
+                context=args.docker_context,
+                integration=args.integration,
+                unit_part=args.unit_part,
+                skip_unit=args.skip_unit_tests,
+            )
         )
     except (OSError, ValueError):
         parser.exit(2, "Evidence directory must be new with an existing, nonsymlinked parent.\n")
