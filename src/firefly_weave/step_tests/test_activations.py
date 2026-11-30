@@ -27,6 +27,7 @@ import copy
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -67,6 +68,7 @@ from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.definitions.service import DefinitionService, project_scope
 from firefly_weave.human_tasks.service import pin_assignments
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.idempotency import lock
 from firefly_weave.persistence.uow import UnitOfWork
@@ -232,11 +234,9 @@ class TestActivationService:
             document = synthetic_document(draft, activation_id)
             definitions = DefinitionRepository(tx)
             catalog = await definitions.snapshot(await self.definitions.compiler_capabilities(tx))
-            compiled = compile_source(
-                document,
-                format="object",
-                catalog=catalog,
-                action_validators=self.definitions.registry.action_validators(),
+            validators = self.definitions.registry.action_validators()
+            compiled = await execute_pure(
+                partial(compile_source, document, format="object", catalog=catalog, action_validators=validators)
             )
             if not compiled.ok or compiled.artifact is None:
                 raise CatalogError(

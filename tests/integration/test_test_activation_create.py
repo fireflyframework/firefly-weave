@@ -22,6 +22,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 from transaction_platform import build, workflow
 
@@ -289,3 +290,22 @@ async def test_connections_for_slots_the_draft_doesnt_have_are_refused_and_nothi
     assert (error.status, error.code) == (422, "WV-STEPTEST-CONNECTION")
     assert error.result == {"slots": {"crm": "The draft has no such slot."}}
     assert await nothing_written(env)
+
+
+@pytest.mark.parametrize(
+    ("uses", "refusal"),
+    [("notify.send-message@1.0.0", None), ("notify.unknown-action@1.0.0", "WV-TESTACTIVATION-COMPILE")],
+)
+async def test_a_draft_is_compiled_for_its_test_activation_in_a_worker_thread(drafts, monkeypatch, uses, refusal):
+    from firefly_weave.step_tests import test_activations
+
+    env, threads = drafts, []
+    created = env.create(env.tester, workflow("notify-moves", [{**NOTIFY, "uses": uses}]))
+    if refusal is None:
+        result, _, _ = await held(monkeypatch, test_activations, "compile_source", lambda: created, threads=threads)
+        assert result.side_effect == "idempotent"
+    else:
+        error = await refused(held(monkeypatch, test_activations, "compile_source", lambda: created, threads=threads))
+        assert (error.status, error.code) == (422, refusal)
+        assert await nothing_written(env)
+    assert threads == ["weave-pure"]

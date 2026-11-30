@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -187,3 +188,11 @@ async def test_everything_is_written_in_one_transaction(step_tests, monkeypatch)
     with pytest.raises(CatalogError):
         await step_tests.start(step_tests.tester)
     assert await step_tests.nothing_written()
+
+
+@pytest.mark.parametrize("check", ["input_refusal", "compile_source"])
+async def test_a_step_tests_input_and_compile_are_checked_in_a_worker_thread(step_tests, monkeypatch, check):
+    from firefly_weave.step_tests import service
+
+    accepted, threads, _ = await held(monkeypatch, service, check, lambda: step_tests.start(step_tests.tester))
+    assert (accepted.status, threads) == ("running", ["weave-pure"])
