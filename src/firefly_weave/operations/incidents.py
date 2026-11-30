@@ -19,6 +19,7 @@
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, Final, Literal, cast, get_args
 from uuid import UUID, uuid4
 
@@ -43,6 +44,7 @@ from firefly_weave.contracts.step_errors import confirmable
 from firefly_weave.contracts.transactions import IN_DOUBT_CODES, split_phase
 from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.fact_positions import RunPosition
 from firefly_weave.operations.fact_reads import FactReadRepository, incident_of, transaction_facts
 from firefly_weave.operations.facts import task_fact_update
@@ -288,9 +290,12 @@ class IncidentService:
                         )
                     try:
                         if agent_schema is not None:
-                            validate(ir, agent_schema, request.output)
+                            await execute_pure(partial(validate, ir, agent_schema, request.output))
                         else:
-                            validate_action(ir, definition, "output", request.output, node=cast(ActionNode, node))
+                            action = cast(ActionNode, node)
+                            await execute_pure(
+                                partial(validate_action, ir, definition, "output", request.output, node=action)
+                            )
                     except ValueError as error:
                         raise CatalogError(
                             422, "WV-RUNTIME-OUTPUT", "Reconciled output violates the pinned schema"
@@ -654,11 +659,12 @@ class IncidentService:
             try:
                 if isinstance(node, CallWorkflowNode):
                     schema = cast(JsonObject, called_workflow(ir, node)[1]["outputSchema"])
-                    validate(ir, call_output_schema(node.mode, node.on_failure, schema), request.output)
+                    shape = call_output_schema(node.mode, node.on_failure, schema)
+                    await execute_pure(partial(validate, ir, shape, request.output))
                 else:
                     dependency = next(d for d in ir.dependencies if d.kind == "Action" and d.digest == node.dependency)
                     definition = cast(ActionDefinition, load_definition(dependency.document))
-                    validate_action(ir, definition, "output", request.output, node=node)
+                    await execute_pure(partial(validate_action, ir, definition, "output", request.output, node=node))
             except ValueError as error:
                 raise CatalogError(422, "WV-RUNTIME-OUTPUT", "The step's output violates its schema") from error
             tasks = await repository.rows(
@@ -712,7 +718,8 @@ class IncidentService:
                 )
             output = cast(JsonObject, called_workflow(ir, node)[1]["outputSchema"])
             try:
-                validate(ir, call_output_schema(node.mode, node.on_failure, output), request.output)
+                shape = call_output_schema(node.mode, node.on_failure, output)
+                await execute_pure(partial(validate, ir, shape, request.output))
             except ValueError as error:
                 raise CatalogError(422, "WV-RUNTIME-OUTPUT", "Reconciled output violates the pinned schema") from error
         return calls[0]
