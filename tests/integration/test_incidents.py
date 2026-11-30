@@ -1056,3 +1056,30 @@ async def test_a_reconciled_output_is_checked_in_a_worker_thread(
     assert (response.status_code, meanwhile.status_code, threads) == (status, 200, ["weave-pure"]), response.text
     if status == 422:
         assert response.json()["code"] == "WV-RUNTIME-OUTPUT"
+
+
+@pytest.mark.parametrize("worker_runtime_fixture", ["string"], indirect=True)
+@pytest.mark.parametrize("request_name", ["list", "resolve"])
+async def test_an_incident_request_reads_its_run_in_a_worker_thread(
+    client, operation_headers, env_url, failed_run, monkeypatch, request_name
+):
+    from firefly_weave.operations import incidents
+
+    item = await incident_for(client, operation_headers, env_url, failed_run)
+    if request_name == "list":
+        request = lambda: client.get(f"{env_url}/runs/{failed_run.id}/incidents", headers=operation_headers)  # noqa: E731
+    else:
+        request = lambda: client.post(  # noqa: E731
+            f"{env_url}/incidents/{item['id']}/resolve",
+            headers={**operation_headers, "If-Match": str(item["revision"])},
+            json={
+                "kind": "accept_reconciled_result",
+                "reason": "provider result",
+                "receipt_id": str(uuid4()),
+                "output": "delivered",
+                "evidence_reference": "provider:result",
+            },
+        )
+    response, threads, _ = await held(monkeypatch, incidents, "view_of", request)
+    assert response.status_code == 200, response.text
+    assert threads and set(threads) == {"weave-pure"}

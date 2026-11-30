@@ -30,16 +30,17 @@ from firefly_weave.access.audit import AuditContext
 from firefly_weave.access.models import Principal
 from firefly_weave.access.service import AccessService, audit
 from firefly_weave.api.transport import encode_cursor, encode_cursor_v2
-from firefly_weave.compiler.api import import_artifact
+from firefly_weave.compiler.api import CompiledArtifact, import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.expressions import measure_value
-from firefly_weave.compiler.ir import ActionNode, AgentNode, CallWorkflowNode
+from firefly_weave.compiler.ir import ActionNode, AgentNode, CallWorkflowNode, WorkflowIR
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.definitions import ActionDefinition, load_definition
 from firefly_weave.contracts.incident_queries import IncidentQuery
 from firefly_weave.contracts.instance_keys import node_of
 from firefly_weave.contracts.operations import IncidentResolution, IncidentView
 from firefly_weave.contracts.public import UnavailableResource
+from firefly_weave.contracts.runtime import RunView
 from firefly_weave.contracts.step_errors import confirmable
 from firefly_weave.contracts.transactions import IN_DOUBT_CODES, split_phase
 from firefly_weave.contracts.values import JsonObject
@@ -122,7 +123,7 @@ class IncidentService:
         async with self.runtime.definitions.transaction(scope, tx, mutation=False) as tx:
             self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "incident.read", context)
             repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
-            view_of(await repository.run(run_id))
+            await execute_pure(partial(view_of, await repository.run(run_id)))
             records = {
                 row["incident_key"]: row
                 for row in await repository.rows(
@@ -156,7 +157,7 @@ class IncidentService:
                 raise CatalogError(404, "WV-NOT-FOUND", "Incident not found")
             row = await repository.run(rows[0]["run_id"], lock=True)
             self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "incident.resolve", context)
-            view_of(row)
+            await execute_pure(partial(view_of, row))
             incident = (await repository.rows(f"SELECT * FROM incidents WHERE {SCOPE} AND id=:id", id=incident_id))[0]
             if request.kind != "accept_reconciled_result" and "output" in request.model_fields_set:
                 raise CatalogError(422, "WV-RUNTIME-OUTPUT", "Output is only valid for reconciled-result acceptance")
@@ -187,11 +188,10 @@ class IncidentService:
                 raise CatalogError(409, "WV-INCIDENT-REVISION", "Incident revision changed")
             await settle(repository, row)
             row = await repository.run(row["id"])
-            previous = view_of(row)
+            # The run's view, artifact and workflow are read in one worker call.
+            previous, artifact, ir = await execute_pure(partial(_read, row))
             if incident["status"] != "active" or previous.state.status != "suspended":
                 raise CatalogError(409, "WV-RUNTIME-STATE", "Incident is no longer active")
-            artifact = import_artifact(row["artifact"])
-            ir = workflow(artifact)
             # A run-wide incident has no step; a step incident names its instance key.
             step = None if incident["node_id"] is None else node_of(incident["node_id"])
             node = next((n for n in ir.graph.nodes if n.id == step), None)
@@ -776,3 +776,10 @@ class IncidentService:
     async def _require_current(self, actor: Principal, scope: Scope, tx: Transaction, context: AuditContext) -> None:
         """`incident.read` on the principal stored now, in the read transaction; the token was checked first."""
         self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "incident.read", context)
+
+
+def _read(row: dict[str, Any]) -> tuple[RunView, CompiledArtifact, WorkflowIR]:
+    """A stored run's view, artifact and workflow, read together in a worker thread."""
+    view = view_of(row)
+    artifact = import_artifact(row["artifact"])
+    return view, artifact, workflow(artifact)
