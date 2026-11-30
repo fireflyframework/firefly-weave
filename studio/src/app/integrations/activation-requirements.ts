@@ -256,6 +256,36 @@ export function requirementsFromExport(
   };
 }
 
+/** An AI step of the published version: the slot its model runs on, its provider and model. */
+export interface ExactAiStep {
+  slot: string;
+  step: string;
+  provider: string;
+  model: string;
+}
+
+/**
+ * The AI steps of a published version, read from its compiled graph (AI
+ * tasks and agents alike carry `llmProfile`), so activation checks the
+ * models this version runs, not the editor's. Null when the response isn't
+ * a compiled export.
+ */
+export function aiStepsFromExport(exported: unknown): ExactAiStep[] | null {
+  const graph = record(
+    record(record(record(exported)["artifact"])["executable"])["graph"],
+  );
+  if (!Array.isArray(graph["nodes"])) return null;
+  return graph["nodes"]
+    .map(record)
+    .filter((node) => text(node["connection"]) && "llmProfile" in node)
+    .map((node) => ({
+      slot: text(node["connection"]),
+      step: text(node["id"]),
+      provider: text(record(node["llmProfile"])["provider"]),
+      model: text(record(node["llmProfile"])["model"]),
+    }));
+}
+
 /**
  * The assignment names the compiled agents' tools use, as the server's
  * `assignment_slots` reads them: each tool's reviewers (a tool whose calls
@@ -882,6 +912,8 @@ export class ActivationPinsPicker implements OnInit {
    * the server checks even after the workflow was edited since publishing.
    */
   exactSlots = signal<RequirementSlot[] | null>(null);
+  /** The published version's AI steps once its export is read; null when they come from the editor. */
+  exactAiSteps = signal<ExactAiStep[] | null>(null);
   loading = signal(true);
   source = signal<"artifact" | "workflow">("workflow");
   rows = signal<PinRow[]>([]);
@@ -1030,6 +1062,8 @@ export class ActivationPinsPicker implements OnInit {
         requirements = exported.ok
           ? requirementsFromExport(exported.value)
           : null;
+        if (requirements && exported.ok)
+          this.exactAiSteps.set(aiStepsFromExport(exported.value));
         if (!requirements)
           this.notice.set(
             "Studio couldn't read this version's requirements, so these pins come from the editor. The platform checks them when you activate.",

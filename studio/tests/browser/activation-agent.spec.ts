@@ -61,6 +61,45 @@ const agent = {
   ],
 };
 
+/** A draft whose agent runs its model on `ai` and its tools on `records`. */
+const agentSource = source
+  .replace(
+    "  connections:\n",
+    `  connections:
+    ai:
+      connector: weave-agentic-provider@1.0.0
+    records:
+      connector: weave-http@2.0.0
+  llmProfiles:
+    assistant:
+      provider: openai-chat
+      model: qwen3:4b
+`,
+  )
+  .replace(
+    "  output:\n",
+    `    - id: assistant
+      kind: agent
+      uses: weave-agentic-turn@1.0.0
+      profile: assistant
+      connection: ai
+      instructions:
+        literal: Answer the request.
+      prompt:
+        literal: Hello
+      tools:
+        - name: look_up_record
+          description: Read a record.
+          action: get-pet@1.0.0
+          connection: records
+        - name: update_record
+          description: Change a record.
+          action: get-pet@1.0.0
+          connection: records
+  output:
+`,
+  );
+
 /** The version's export holds the agent; every name has exactly one binding. */
 async function withAgent(page: Page) {
   const captured = await platform(page, { nodes: [agent] });
@@ -208,48 +247,11 @@ test("an agent's model and tools name the connection rows they need", async ({
   await page.setViewportSize({ width: 1440, height: 900 });
   // From the editor's slots: the export is refused here.
   const captured = await platform(page, { exportStatus: 404 });
-  const withAgentStep = source
-    .replace(
-      "  connections:\n",
-      `  connections:
-    ai:
-      connector: weave-agentic-provider@1.0.0
-    records:
-      connector: weave-http@2.0.0
-  llmProfiles:
-    assistant:
-      provider: openai-chat
-      model: qwen3:4b
-`,
-    )
-    .replace(
-      "  output:\n",
-      `    - id: assistant
-      kind: agent
-      uses: weave-agentic-turn@1.0.0
-      profile: assistant
-      connection: ai
-      instructions:
-        literal: Answer the request.
-      prompt:
-        literal: Hello
-      tools:
-        - name: look_up_record
-          description: Read a record.
-          action: get-pet@1.0.0
-          connection: records
-        - name: update_record
-          description: Change a record.
-          action: get-pet@1.0.0
-          connection: records
-  output:
-`,
-    );
   const dialog = await openActivation(
     page,
     captured.contracts,
     true,
-    withAgentStep,
+    agentSource,
   );
   // The workflow's own slot was chosen for the person and stays folded.
   const needs = dialog.locator(".slot-need");
@@ -262,4 +264,138 @@ test("an agent's model and tools name the connection rows they need", async ({
     "Used by assistant · slot records",
   ]);
   await expect(dialog.getByLabel(/^AI model of assistant/)).toBeVisible();
+});
+
+const ollamaRevision = "0f8fad5b-d9cb-469f-a165-700000000001";
+const openaiRevision = "0f8fad5b-d9cb-469f-a165-700000000002";
+/** Two AI connections here: Ollama on this computer, OpenAI in the cloud. */
+async function aiConnections(page: Page, modelsStatus = 200) {
+  const ai = [
+    ["ollama-local", ollamaRevision, "openai-chat", "http://127.0.0.1:11434"],
+    [
+      "openai-dev",
+      openaiRevision,
+      "openai-responses",
+      "https://api.openai.com",
+    ],
+  ].map(([name, revisionId, provider, origin]) => ({
+    // The platform's connection IDs are UUIDs; the revision's is unique enough.
+    connection_id: revisionId.replace("0f8fad5b", "1f8fad5b"),
+    revision_id: revisionId,
+    name,
+    connector: "weave-agentic-provider@1.0.0",
+    label: name,
+    enabled: true,
+    provider,
+    endpoint_origin: origin,
+  }));
+  await page.route(
+    "**/environments/development/bindable-connections?*",
+    (route) =>
+      new URL(route.request().url()).searchParams
+        .get("connector")
+        ?.startsWith("weave-agentic-provider")
+        ? route.fulfill({ json: { items: ai, next_cursor: null } })
+        : route.fallback(),
+  );
+  await page.route("**/environments/development/ai/endpoints", (route) =>
+    route.fulfill({
+      json: {
+        policy: "loaded",
+        endpoints: [
+          {
+            id: "ollama",
+            label: "Ollama",
+            url: "http://127.0.0.1:11434",
+            providers: ["openai-chat"],
+            compat: "ollama",
+            credential: "none",
+            models: "served",
+            context_tokens: null,
+            development_only: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**/environments/development/ai/models?*", (route) =>
+    modelsStatus !== 200
+      ? route.fulfill({ status: modelsStatus, json: { code: "WV-INTERNAL" } })
+      : route.fulfill({
+          json: {
+            approval: "served",
+            discovery: "served",
+            discovered_at: null,
+            models: [
+              {
+                name: "qwen3:4b",
+                approved: false,
+                available: true,
+                tools: "yes",
+              },
+            ],
+          },
+        }),
+  );
+}
+
+test("an AI step's connection says what activation would refuse, as advice", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await platform(page, { exportStatus: 404 });
+  await aiConnections(page);
+  const dialog = await openActivation(
+    page,
+    captured.contracts,
+    true,
+    agentSource,
+  );
+  const model = dialog.getByLabel(/^AI model of assistant/);
+  const submit = dialog.getByRole("button", { name: "Activate version" });
+  await selectChoice(model, openaiRevision);
+  const provider =
+    "assistant needs an Ollama connection. openai-dev is an OpenAI connection.";
+  await expect(model).toHaveAccessibleDescription(provider);
+  // Advice only: the platform decides, so Activate never waits for it.
+  await expect(submit).not.toHaveAttribute("aria-disabled");
+  await expect(model).toHaveValue(openaiRevision);
+  await selectChoice(model, ollamaRevision);
+  // The environment by its name; these fixtures name only the workspace.
+  await expect(model).toHaveAccessibleDescription(
+    /^qwen3:4b isn't approved for ollama-local in (.* )?development\. Ask an administrator to approve it\.$/,
+  );
+  await submit.click();
+  await expect.poll(() => captured.body).not.toBeNull();
+  expect(captured.body).toMatchObject({
+    connection_revision_ids: { ai: ollamaRevision },
+  });
+});
+
+test("a model list Studio couldn't read says so and never holds Activate", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await platform(page, { exportStatus: 404 });
+  await aiConnections(page, 500);
+  const dialog = await openActivation(
+    page,
+    captured.contracts,
+    true,
+    agentSource,
+  );
+  await selectChoice(
+    dialog.getByLabel(/^AI model of assistant/),
+    ollamaRevision,
+  );
+  await expect(dialog).toContainText(
+    "Studio couldn't list this connection's models.",
+  );
+  const submit = dialog.getByRole("button", { name: "Activate version" });
+  await expect(submit).not.toHaveAttribute("aria-disabled");
+  await submit.click();
+  await expect.poll(() => captured.body).not.toBeNull();
+  expect(captured.body).toMatchObject({
+    connection_revision_ids: { ai: ollamaRevision },
+  });
 });

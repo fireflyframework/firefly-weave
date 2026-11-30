@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   activationPins,
   agentToolsUnread,
+  aiStepsFromExport,
   assignmentCandidates,
   assignmentLabel,
   assignmentPreselect,
@@ -305,6 +306,46 @@ describe("an AI agent's people, read from the compiled agent", () => {
       }),
     )!;
     expect(requirements.agentAssignments).toEqual([]);
+  });
+});
+
+describe("the AI steps of the published version", () => {
+  it("reads each AI step's slot, provider and model from the compiled graph", () => {
+    expect(
+      aiStepsFromExport(
+        withNodes(
+          {
+            kind: "agent",
+            id: "assistant",
+            connection: "ai",
+            llmProfile: { provider: "openai-chat", model: "qwen3:4b" },
+            tools: [],
+          },
+          {
+            kind: "action",
+            id: "summarize",
+            connection: "ai-cloud",
+            llmProfile: { provider: "openai-responses", model: "gpt-5-mini" },
+          },
+        ),
+      ),
+    ).toEqual([
+      {
+        slot: "ai",
+        step: "assistant",
+        provider: "openai-chat",
+        model: "qwen3:4b",
+      },
+      {
+        slot: "ai-cloud",
+        step: "summarize",
+        provider: "openai-responses",
+        model: "gpt-5-mini",
+      },
+    ]);
+  });
+  it("reads nothing from what isn't a compiled export", () => {
+    expect(aiStepsFromExport({ items: [] })).toBeNull();
   });
 });
 

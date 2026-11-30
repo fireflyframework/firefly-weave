@@ -24,6 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 import { relativeTime } from "../../format";
 import type { Step } from "../../model";
 import { isAiStep } from "../agents/ai-steps";
+import { shownText } from "../agents/agent-log-model";
 import type { BindableItem } from "../connections/connections-api";
 import type { DevBinding } from "../connections/dev-bindings";
 import { allSteps } from "../ndv/step-walk";
@@ -64,8 +65,9 @@ export interface SlotNeed {
   step?: string;
   /** The agent tool that needs it. */
   tool?: string;
-  /** The model an AI step runs on it. */
+  /** The model an AI step runs on it, and its provider. */
   model?: string;
+  provider?: string;
 }
 export interface ConnectionNeeds {
   /** The environment's name, as messages say it. */
@@ -203,11 +205,13 @@ export function aiSlotNeeds(
       if (slot) others.add(slot.name);
       continue;
     }
+    const profile = record(profiles[text(step["profile"])]);
     if (slot)
       aiSteps.push({
         ...slot,
         step: step.id,
-        model: text(record(profiles[text(step["profile"])])["model"]),
+        provider: text(profile["provider"]),
+        model: text(profile["model"]),
       });
     for (const tool of steps(step["tools"])) {
       const used = declared.get(text(tool["connection"]));
@@ -265,6 +269,69 @@ export function slotWords(
     };
   }
   return null;
+}
+
+/** An AI step's model, as its settings name it. */
+export interface AiStepModel {
+  step: string;
+  provider: string;
+  model: string;
+}
+/** An AI connection the person can bind, and who serves its models ("Ollama"). */
+export interface AiConnectionFacts {
+  name: string;
+  provider: string;
+  word: string;
+}
+/** What a connection's model list says about one model. */
+export interface ModelList {
+  approval: string;
+  models: { name: string; approved: boolean }[];
+}
+
+/**
+ * Who serves a step's provider, as people know it: the word of the
+ * connections here that use it, when they agree; otherwise the provider's
+ * own family.
+ */
+export function providerWord(
+  provider: string,
+  connections: readonly Pick<AiConnectionFacts, "provider" | "word">[],
+): string {
+  const words = new Set(
+    connections
+      .filter((connection) => connection.provider === provider)
+      .map((connection) => connection.word),
+  );
+  if (words.size === 1) return [...words][0];
+  if (provider === "anthropic") return "Anthropic";
+  if (provider.startsWith("azure-")) return "Azure OpenAI";
+  return provider === "openai-responses" ? "OpenAI" : "OpenAI compatible";
+}
+
+/**
+ * Why the platform would refuse this AI step on the chosen connection, as
+ * activation checks it: another provider, or a model the connection's policy
+ * doesn't approve. Null when it fits, and whenever Studio can't tell (the
+ * model isn't listed, or the platform doesn't say what it approves).
+ */
+export function aiConnectionProblem(
+  step: AiStepModel,
+  stepWord: string,
+  connection: AiConnectionFacts,
+  models: ModelList | null,
+  environment: string,
+): string | null {
+  // Connection names come from other people, model names from a provider:
+  // both are text, with direction marks and invisible characters escaped.
+  const name = shownText(connection.name);
+  if (step.provider && connection.provider !== step.provider)
+    return `${shownText(step.step)} needs an ${stepWord} connection. ${name} is an ${connection.word} connection.`;
+  if (!models || models.approval === "unknown") return null;
+  const listed = models.models.find((model) => model.name === step.model);
+  return listed && !listed.approved
+    ? `${shownText(step.model)} isn't approved for ${name} in ${environment}. Ask an administrator to approve it.`
+    : null;
 }
 
 /** "3 chosen for you · Review", or null when Studio chose none. */

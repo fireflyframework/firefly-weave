@@ -21,10 +21,12 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { BindableItem } from "../src/app/editor/connections/connections-api";
 import {
+  aiConnectionProblem,
   aiSlotNeeds,
   chosenSummary,
   connectionRows,
   missingFeatures,
+  providerWord,
   slotWords,
   type ConnectionNeeds,
 } from "../src/app/editor/activation/activation-rows";
@@ -362,6 +364,7 @@ describe("the connections of AI steps and agent tools", () => {
         connector: "weave-agentic-provider@1.0.0",
         required: true,
         step: "assistant",
+        provider: "openai-chat",
         model: "qwen3:4b",
       },
     ]);
@@ -402,5 +405,88 @@ describe("the connections of AI steps and agent tools", () => {
         detail: "Used by assistant · slot records",
       },
     ]);
+  });
+});
+
+describe("an AI step's connection, checked before activating", () => {
+  const step = {
+    step: "assistant",
+    provider: "openai-chat",
+    model: "qwen3:4b",
+  };
+  const ollama = {
+    name: "ollama-local",
+    provider: "openai-chat",
+    word: "Ollama",
+  };
+  const openai = {
+    name: "openai-dev",
+    provider: "openai-responses",
+    word: "OpenAI",
+  };
+  const models = (approved: boolean, approval = "served") => ({
+    approval,
+    models: [{ name: "qwen3:4b", approved, available: true, tools: "yes" }],
+  });
+  it("says the step needs another provider's connection", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", openai, null, "development"),
+    ).toBe(
+      "assistant needs an Ollama connection. openai-dev is an OpenAI connection.",
+    );
+  });
+  it("says the model isn't approved for the chosen connection", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", ollama, models(false), "development"),
+    ).toBe(
+      "qwen3:4b isn't approved for ollama-local in development. Ask an administrator to approve it.",
+    );
+  });
+  it("finds nothing when the connection serves the approved model", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", ollama, models(true), "development"),
+    ).toBeNull();
+  });
+  it("never guesses when the platform can't tell or doesn't list the model", () => {
+    expect(
+      aiConnectionProblem(
+        step,
+        "Ollama",
+        ollama,
+        models(false, "unknown"),
+        "development",
+      ),
+    ).toBeNull();
+    expect(
+      aiConnectionProblem(
+        { ...step, model: "llama3:8b" },
+        "Ollama",
+        ollama,
+        models(false),
+        "development",
+      ),
+    ).toBeNull();
+  });
+  it("shows names other people wrote as text, direction marks escaped", () => {
+    expect(
+      aiConnectionProblem(
+        { ...step, model: "qwen\u202e3" },
+        "Ollama",
+        { ...ollama, name: "local\u202ecod.exe" },
+        {
+          approval: "served",
+          models: [{ name: "qwen\u202e3", approved: false }],
+        },
+        "development",
+      ),
+    ).toBe(
+      "qwen\\u202e3 isn't approved for local\\u202ecod.exe in development. Ask an administrator to approve it.",
+    );
+  });
+  it("names a step's provider by the connections that serve it here", () => {
+    expect(providerWord("openai-chat", [ollama, openai])).toBe("Ollama");
+    expect(providerWord("anthropic", [])).toBe("Anthropic");
+    expect(providerWord("azure-chat", [])).toBe("Azure OpenAI");
+    expect(providerWord("openai-responses", [])).toBe("OpenAI");
   });
 });
