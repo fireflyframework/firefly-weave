@@ -67,6 +67,13 @@ test.describe("the agent log of a run", () => {
     await expect(log.locator(".al-totals")).toHaveText(
       "3 turns · 4 tool calls · 2,858 tokens",
     );
+    // The totals keep one line: in a narrow log they take a row of their own.
+    const lines = await log.locator(".al-totals").evaluate((totals) => {
+      const range = document.createRange();
+      range.selectNodeContents(totals);
+      return new Set([...range.getClientRects()].map((box) => box.top)).size;
+    });
+    expect(lines).toBe(1);
     await expect(log.locator(".al-memory")).toHaveText(
       "MemoryLoaded 2 messages from earlier runs",
     );

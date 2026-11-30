@@ -412,13 +412,18 @@ type Read =
       gap: var(--space-2);
       min-width: 0;
     }
+    /* Pill, totals, then Expand all on one row; in a log under 420 px the
+       pill and the button share the first row and the totals take the
+       next one whole. */
     .al-head {
       position: sticky;
       top: 0;
       z-index: 1;
-      display: flex;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "pill totals toggle";
       align-items: center;
-      gap: var(--space-2);
+      gap: 2px var(--space-2);
       min-height: 44px;
       background: var(--surface);
       border-bottom: 1px solid var(--line);
@@ -426,16 +431,25 @@ type Read =
       color: var(--muted);
     }
     .al-pill {
-      flex: none;
+      grid-area: pill;
     }
     .al-totals {
-      flex: 1;
+      grid-area: totals;
       min-width: 0;
-      padding-block: 4px;
       overflow-wrap: anywhere;
     }
     .al-head button {
-      flex: none;
+      grid-area: toggle;
+      justify-self: end;
+    }
+    @container (max-width: 420px) {
+      .al-head {
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-areas:
+          "pill toggle"
+          "totals totals";
+        padding-block: 6px;
+      }
     }
     .al-items {
       display: flex;
