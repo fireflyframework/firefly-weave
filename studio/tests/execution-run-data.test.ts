@@ -247,9 +247,24 @@ describe("results of an execution that ran on a run's data", () => {
     ended_at: "2026-10-26T12:00:01Z",
     duration_ms: 1000,
   };
+  /** What a host answers: each step's mock where it got one, else a simulated value; `shape` copies `ask`. */
+  const echo = (body: unknown): ExecuteResponse => {
+    const mocks = (body as { mocks: Record<string, unknown> }).mocks;
+    const out = (id: string) => mocks[`node:${id}`] ?? { simulated: id };
+    return {
+      status: "completed",
+      compile: COMPILE,
+      trace: [
+        entry("ask", 0, out("ask")),
+        entry("check", 1, out("check")),
+        entry("support", 2, out("support")),
+        entry("shape", 3, { copy: out("ask") }),
+      ],
+    };
+  };
   for (const step of ["ask", "check", "support"])
-    it(`stay off this computer when ${step}'s real result is replayed, and through a second execution`, async () => {
-      const { service, sent, execute, kept } = fixture();
+    it(`keep no value of ${step}'s real result, through two executions`, async () => {
+      const { service, sent, kept } = fixture();
       await service.open("d-1");
       service.recordTestCall(
         step,
@@ -257,22 +272,13 @@ describe("results of an execution that ran on a run's data", () => {
         { id: "env-local", name: "local" },
         print(1).execution,
       );
-      // The host answers with the real result replayed as the step's mock.
-      await execute(answer("REAL-7f3"));
-      expect((sent[0]!.body as { mocks: object }).mocks).toHaveProperty(
-        `node:${step}`,
-        { real: "REAL-7f3" },
-      );
-      expect(kept()).not.toContain("REAL-7f3");
-      // The next execution replays what the first one made of it.
-      await execute(answer("REAL-7f3-AGAIN"));
-      expect((sent[1]!.body as { mocks: object }).mocks).toHaveProperty(
-        `node:${step}`,
-      );
-      expect(kept()).not.toContain("REAL-7f3");
-      expect(service.results()?.steps["shape"]?.output).toEqual({
-        copy: "REAL-7f3-AGAIN",
-      });
+      for (const round of [0, 1]) {
+        const done = service.execute({ mode: "workflow" });
+        await new Promise((settled) => setTimeout(settled, 0));
+        sent[round]!.answer(echo(sent[round]!.body));
+        await done;
+        expect(kept()).not.toContain("REAL-7f3");
+      }
     });
 
   it("an execution on test data alone, none of it from a run, keeps its results again", async () => {

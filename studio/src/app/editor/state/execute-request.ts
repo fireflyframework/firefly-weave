@@ -41,7 +41,7 @@ import type {
   TraceEntry,
 } from "./execution";
 import { instanceStep } from "./instance-keys";
-import type { LastResults } from "./last-results";
+import type { LastResult, LastResults } from "./last-results";
 import type { StudioTestData } from "./test-data";
 import { runDerived } from "./test-data-ops";
 
@@ -98,9 +98,16 @@ const isCall = (step: Step | undefined) =>
  */
 const mocked = (step: Step | undefined): boolean =>
   !!step && (MOCKED_KINDS.has(step.kind) || isCall(step));
-/** A last result stands in for these: not a call, whose called workflow runs here again. */
-const replayed = (step: Step | undefined): boolean =>
-  !!step && MOCKED_KINDS.has(step.kind);
+/**
+ * Whether a last result stands in for its step: one of these kinds, not a
+ * call, whose called workflow runs here again. An agent's real result from
+ * a step test never does: its values would come back as a simulated result,
+ * without the run they came from. The one rule for replaying a result.
+ */
+const replayed = (step: Step | undefined, result: LastResult): boolean =>
+  !!step &&
+  MOCKED_KINDS.has(step.kind) &&
+  !((step.kind as string) === "agent" && result.real);
 
 /** The most called workflows the host runs in one test. */
 export const CALLEE_LIMIT = 50;
@@ -261,7 +268,7 @@ export function executeBody(parts: ExecuteParts): {
       result.output === undefined ||
       !sent(key) ||
       fails(key) ||
-      !replayed(steps.get(step)) ||
+      !replayed(steps.get(step), result) ||
       scripted(key, step) ||
       Object.hasOwn(pins, key) ||
       Object.hasOwn(pins, step)

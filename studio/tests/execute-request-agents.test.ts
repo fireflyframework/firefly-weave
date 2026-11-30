@@ -151,6 +151,24 @@ describe("an execution request with an AI agent", () => {
     });
   });
 
+  it("never replays an agent's real result from a step test", () => {
+    const real = {
+      runId: "9d8c7b6a-1111-4222-8333-444455556666",
+      environmentId: "env-local",
+      environmentName: "local",
+      status: "succeeded" as const,
+    };
+    const results = lastResults({
+      support: { ...result({ marker: "REAL-OUTPUT-7f3" }), real },
+      "triage[0]": { ...result({ marker: "REAL-OUTPUT-8a1" }), real },
+      "triage[1]": result(OUTPUT),
+    });
+
+    expect(executeRequest(parts({ results })).mocks).toEqual({
+      "node:triage[1]": OUTPUT,
+    });
+  });
+
   it("sends a call's pin only when its agent runs", () => {
     const testData: StudioTestData = {
       ...EMPTY,
