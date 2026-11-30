@@ -80,6 +80,16 @@ for (const [width, height] of [
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height });
+    // The Studio host's connection probe isn't part of these fixtures; any
+    // other console error fails the test.
+    const errors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        !message.location().url.endsWith("/studio/connection/test")
+      )
+        errors.push(`${message.text()} ${message.location().url}`);
+    });
     const detail = await openReview(page);
     const effect = detail.locator("#review-effect");
     await expect(effect).toHaveText(
@@ -144,4 +154,5 @@ for (const [width, height] of [
         path: testInfo.outputPath(`review-${width}-${scheme}.png`),
       });
     }
+    expect(errors).toEqual([]);
   });

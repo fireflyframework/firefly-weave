@@ -93,6 +93,16 @@ for (const [width, height] of [
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height });
+    // The fixtures answer some reads with 404 on purpose (the connector's
+    // descriptor, the host's probe); any other console error fails the test.
+    const errors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        !message.text().startsWith("Failed to load resource")
+      )
+        errors.push(`${message.text()} ${message.location().url}`);
+    });
     const captured = await withAgent(page);
     const dialog = await openActivation(page, captured.contracts);
     // A human task's only binding is still chosen; the agent's names never are.
@@ -150,6 +160,7 @@ for (const [width, height] of [
         helpers: helpersBinding,
       },
     });
+    expect(errors).toEqual([]);
   });
 
 test("without the version's export, the dialog says it can't list who reviews an agent's calls", async ({
