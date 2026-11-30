@@ -21,6 +21,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -245,3 +246,11 @@ async def test_test_calls_turned_off_while_a_start_is_checked_write_nothing(step
         await step_tests.start(step_tests.tester)
     assert (off.value.status, off.value.code) == (403, "WV-STEPTEST-DISABLED")
     assert await step_tests.nothing_written()
+
+
+@pytest.mark.parametrize("check", ["input_refusal", "compile_source"])
+async def test_a_step_tests_input_and_compile_are_checked_in_a_worker_thread(step_tests, monkeypatch, check):
+    from firefly_weave.step_tests import service
+
+    accepted, threads, _ = await held(monkeypatch, service, check, lambda: step_tests.start(step_tests.tester))
+    assert (accepted.status, threads) == ("running", ["weave-pure"])

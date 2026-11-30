@@ -47,6 +47,7 @@ from firefly_weave.contracts.instance_keys import instance_view, node_of
 from firefly_weave.contracts.language_features import MAX_CALL_DEPTH
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError, capacity_rejected
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction, isolated, refused_for_now
 from firefly_weave.runtime.call_outcomes import STOPPED, call_result, refusal, screened
 from firefly_weave.runtime.models import CallIntent, RuntimeEvent, Transition
@@ -245,7 +246,7 @@ async def deliver_calls(
         run=view.id,
     )
     delivered = 0
-    ir = workflow(artifact) if rows else None
+    ir = await execute_pure(partial(workflow, artifact)) if rows else None
     transactions = shapes(ir) if ir is not None else None
     for row in rows:
         assert ir is not None
@@ -586,13 +587,19 @@ class CallService:
         count(repository, row["mode"], "rejected")
         if row["mode"] != "wait":
             return 1
-        view = view_of(caller)
+
+        def read() -> tuple[Any, Any, Any]:
+            """The caller's view, artifact and workflow."""
+            view = view_of(caller)
+            artifact = import_artifact(caller["artifact"])
+            return view, artifact, workflow(artifact)
+
+        # The calling run is read in one worker call.
+        view, artifact, ir = await execute_pure(read)
         if view.state.status in TERMINAL or row["node_id"] not in view.state.active:
             return 1
         from firefly_weave.runtime.transactions import in_transaction, shapes
 
-        artifact = import_artifact(caller["artifact"])
-        ir = workflow(artifact)
         data: JsonObject = {"node_id": row["node_id"], "generation": row["generation"], "code": code}
         kind = "incident_opened"
         inside = in_transaction(shapes(ir), row["node_id"])

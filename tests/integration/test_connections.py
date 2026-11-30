@@ -20,6 +20,7 @@ import json
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -529,3 +530,20 @@ async def test_public_connection_test_resolves_secrets_off_event_loop(connection
         result = await service.test_connection(actor, scope, revision.id, context=AuditContext())
     assert result.ok
     assert threads and all(thread != event_thread for thread in threads)
+
+
+@pytest.mark.parametrize("name", ["validate_payload", "readiness_issues"])
+async def test_a_connections_configuration_is_checked_in_a_worker_thread(connections, monkeypatch, name):
+    from firefly_weave.connections import service as module
+
+    service, _, actor, scope, request = connections
+    monkeypatch.setenv("WEAVE_CONNECTION_SECRET_TEST", "canary-value-never-export")
+    revision = await service.create_revision(actor, scope, request, context=AuditContext())
+
+    async def check() -> object:
+        if name == "validate_payload":
+            return await service.read(actor, scope, revision.id, context=AuditContext())
+        return await service.revalidate(actor, scope, revision, "connection.manage", AuditContext())
+
+    _, threads, _ = await held(monkeypatch, module, name, check)
+    assert threads and set(threads) == {"weave-pure"}

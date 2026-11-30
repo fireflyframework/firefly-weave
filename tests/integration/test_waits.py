@@ -20,6 +20,7 @@ import asyncio
 
 import pytest
 import test_definitions as catalog_tests
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.models import Grant
@@ -266,3 +267,24 @@ async def test_restricted_deadline_scan_never_runs_duration_continuation(service
     async with access_db[1]() as owner:
         state = await owner.scalar(text("SELECT state FROM runs"))
         assert state["status"] == "timed_out" and not state.get("unavailable", False)
+
+
+@pytest.mark.parametrize("name", ["view_of", "import_artifact"])
+async def test_a_due_deadline_reads_its_run_in_a_worker_thread(
+    services, waiting_run, author, access_db, monkeypatch, name
+):
+    from firefly_weave.persistence.uow import UnitOfWork
+    from firefly_weave.runtime import service as runs
+    from firefly_weave.runtime import waits
+    from firefly_weave.runtime.deadlines import DeadlineService
+
+    service = services(access_db[0]).resolve(DeadlineService)
+    async with access_db[1].begin() as session:
+        await session.execute(text("UPDATE run_deadlines SET deadline=clock_timestamp()-interval '1 second'"))
+
+    async def tick() -> int:
+        async with UnitOfWork(access_db[0]).open(author[2]) as tx:
+            return await service.tick(tx, 100)
+
+    ticked, threads, _ = await held(monkeypatch, runs if name == "view_of" else waits, name, tick)
+    assert (ticked, set(threads)) == (1, {"weave-pure"})

@@ -21,6 +21,7 @@ from uuid import UUID
 
 import pytest
 import test_definitions as catalog_tests
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -722,3 +723,21 @@ async def test_accepted_duration_overflow_keeps_overall_or_terminate_only(
         async with access_db[1]() as session:
             assert await session.scalar(text("SELECT state->>'status' FROM runs")) == "cancelled"
             assert await session.scalar(text("SELECT count(*) FROM run_deadlines")) == 0
+
+
+@pytest.mark.parametrize("name", ["validate", "import_artifact"])
+async def test_a_schedules_input_is_checked_in_a_worker_thread(
+    services, access_db, author, schedule_activation, monkeypatch, name
+):
+    from firefly_weave.triggers import schedules
+
+    actor = await access_db[2].load_principal(author[1].id)
+    service = services(access_db[0]).resolve(schedules.ScheduleService)
+
+    async def save():
+        async with UnitOfWork(access_db[0]).open(author[2]) as tx:
+            request = schedules.ScheduleRequest(cron="* * * * *", activation_id=schedule_activation, input={"n": 1})
+            return await service.save(tx, request, None, actor=actor, context=AuditContext())
+
+    saved, threads, _ = await held(monkeypatch, schedules, name, save)
+    assert (saved.revision, threads) == (1, ["weave-pure"])

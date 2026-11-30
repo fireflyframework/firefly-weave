@@ -19,6 +19,7 @@ import hashlib
 import json
 import secrets
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -44,6 +45,7 @@ from firefly_weave.definitions.models import CatalogError, capacity_rejected
 from firefly_weave.email.mime import parse_message
 from firefly_weave.email.service import EmailService, unavailable
 from firefly_weave.email.transport import IMAPTransport
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.kernel import workflow
@@ -178,13 +180,13 @@ class EmailSourceService:
             activation, envelope = await self.runtime.definitions.runtime_snapshot(
                 actor, scope, activation_id, context=context, tx=tx
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             await self.runtime.definitions.execution_readiness(
                 actor, scope, activation.request, artifact, capability="run.start", context=context, tx=tx
             )
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             bundle = {d.reference: d.document for d in ir.dependencies if d.kind == "Schema"}
-            email_rule(ir.schemas[ir.input_schema], bundle)
+            await execute_pure(partial(email_rule, ir.schemas[ir.input_schema], bundle))
             [moved] = await repository.rows(
                 f"UPDATE email_sources SET activation_id=:activation,principal_id=:principal,revision=revision+1,"
                 f"generation=generation+1,lease_until=NULL WHERE {SCOPE} AND id=:id RETURNING {VIEW_COLUMNS}",

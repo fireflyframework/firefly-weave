@@ -20,7 +20,8 @@ import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from functools import partial
+from typing import Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from sqlalchemy import text
@@ -29,6 +30,7 @@ from firefly_weave.contracts.catalog import Activation
 from firefly_weave.contracts.integration_events import EventMetadata, IntegrationEvent
 from firefly_weave.contracts.operations import RecordedResolution, TaskTiming
 from firefly_weave.contracts.runtime import RunView, StartRunRequest, UnavailableRunAcknowledgment
+from firefly_weave.contracts.values import JsonValue
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.operations.facts import FactRepository, RunStartFacts, author_instance, task_fact_update
 from firefly_weave.operations.outbox import OutboxService
@@ -277,7 +279,11 @@ class RuntimeRepository:
         elif isinstance(view, RunView) and settlement_ends_the_run(event, result):
             # Settlement work that ends the run is a stop: it spends the run's reserve, so it works at a full quota.
             await self.execute("SELECT weave_control_begin('run',:id)", id=view.id)
-        await require_run_files(self.tx, view.id, result.model_dump(mode="json"))
+        from firefly_weave.operations.execution import execute_pure
+
+        # What is written of the transition is made in one worker call, before anything of it is written.
+        written = await execute_pure(partial(_written, view, event, result, safe_response))
+        await require_run_files(self.tx, view.id, written.files)
         # Terminal control of an unavailable run never reads its stored state, so its iterations are counted here.
         stopped = await self.stopped_iterations(view.id) if isinstance(view, TerminalControl) else 0
         await self.execute(
@@ -287,19 +293,19 @@ class RuntimeRepository:
             id=event.id,
             sequence=event.sequence,
             type=event.type,
-            data=json.dumps(event.data),
+            data=written.data,
             created=event.timestamp,
             hash=request_hash,
-            transition=result.model_dump_json(),
-            response=(safe_response or view).model_dump_json(),
+            transition=written.transition,
+            response=written.response,
         )
         await self.execute(
             f"UPDATE runs SET state=cast(:state AS jsonb) WHERE {SCOPE} AND id=:run",
-            state=result.state.model_dump_json(),
+            state=written.state,
             run=view.id,
         )
         incidents = await self.project_incidents(view, at=event.timestamp)
-        for change in result.steps:
+        for change, output in zip(result.steps, written.outputs, strict=True):
             await self.execute(
                 "INSERT INTO step_instances "
                 "VALUES(:tenant,:project,:environment,:run,:node,:status,cast(:output AS jsonb)) "
@@ -307,7 +313,7 @@ class RuntimeRepository:
                 run=view.id,
                 node=change.node_id,
                 status=change.status,
-                output=json.dumps(change.output),
+                output=output,
             )
         for command in result.commands:
             if isinstance(command, TaskIntent):
@@ -392,7 +398,7 @@ class RuntimeRepository:
                     awaited = command.node_id in result.state.active
                     await settle_work(self, view.id, command.node_id, event.timestamp, awaited=awaited)
             await project_transactions(self, view, result, event, incidents)
-            await self.record_evidence(view, event, result, task_timing)
+            await self.record_evidence(view, event, result, task_timing, digest=written.digest)
         if event.type == "task_completed":
             await self.execute(
                 task_fact_update(
@@ -800,9 +806,18 @@ class RuntimeRepository:
         await block_attempts(self.tx, row["id"], tasks)
 
     async def record_evidence(
-        self, view: RunView, event: RuntimeEvent, result: Transition, task_timing: TaskTiming | None
+        self,
+        view: RunView,
+        event: RuntimeEvent,
+        result: Transition,
+        task_timing: TaskTiming | None,
+        *,
+        digest: str | None = None,
     ) -> None:
-        """Bind optional safe facts in the accepted-event transaction, never amend old rows."""
+        """Bind optional safe facts in the accepted-event transaction, never amend old rows.
+
+        ``digest`` is the transition's digest when the caller made it already.
+        """
         from firefly_weave.compiler.api import import_artifact
         from firefly_weave.contracts.operations import (
             CallFact,
@@ -823,10 +838,31 @@ class RuntimeRepository:
         from firefly_weave.runtime.kernel import workflow
 
         row = await self.run(view.id)
-        if unavailable(row):
+
+        def read() -> tuple[Any, Any, str, str, Any] | None:
+            """The run's artifact, its workflow, its lock and transition digests, and its input as evidence keeps it."""
+            if unavailable(row):
+                return None
+            artifact = import_artifact(row["artifact"])
+            ir = workflow(artifact)
+            initial = (
+                project(
+                    row["request"]["input"],
+                    ir.schemas[ir.input_schema],
+                    {d.reference: d.document for d in ir.dependencies if d.kind == "Schema"},
+                )
+                if event.type == "started"
+                else None
+            )
+            return artifact, ir, lock_digest(artifact), digest or transition_digest(result), initial
+
+        from firefly_weave.operations.execution import execute_pure
+
+        # The artifact, the digests and the input's projection are made in one worker call.
+        evidence_parts = await execute_pure(read)
+        if evidence_parts is None:
             return
-        artifact = import_artifact(row["artifact"])
-        ir = workflow(artifact)
+        artifact, ir, locked, expected, initial = evidence_parts
         sources = await self.rows(
             "SELECT format FROM definition_sources WHERE tenant_id=:tenant AND project_id=:project "
             "AND version_id=:version AND source_hash=:hash ORDER BY format LIMIT 2",
@@ -847,16 +883,10 @@ class RuntimeRepository:
             run_id=view.id,
             scope=self.tx.scope,
             artifact_digest=artifact.digest,
-            lock_digest=lock_digest(artifact),
+            lock_digest=locked,
             source=source,
-            expected_transition_digest=transition_digest(result),
-            initial_input=project(
-                row["request"]["input"],
-                ir.schemas[ir.input_schema],
-                {d.reference: d.document for d in ir.dependencies if d.kind == "Schema"},
-            )
-            if event.type == "started"
-            else None,
+            expected_transition_digest=expected,
+            initial_input=initial,
         )
 
         def task_fact(task: dict[str, Any]) -> TaskFact:
@@ -1041,3 +1071,41 @@ class RuntimeRepository:
             sequence=event.sequence,
             evidence=evidence.model_dump_json(),
         )
+
+
+@dataclass(frozen=True)
+class _Written:
+    """What persistence writes of one transition, as JSON, with the file references it holds."""
+
+    data: str
+    transition: str
+    response: str
+    state: str
+    outputs: list[str]
+    files: list[JsonValue]
+    digest: str | None
+
+
+def _written(
+    view: RunView | TerminalControl,
+    event: RuntimeEvent,
+    result: Transition,
+    safe_response: UnavailableRunAcknowledgment | None,
+) -> _Written:
+    from firefly_weave.files.authority import references
+    from firefly_weave.operations.exports import transition_digest
+
+    files = [
+        reference.model_dump(mode="json", by_alias=True)
+        for reference in references(result.model_dump(mode="json")).values()
+    ]
+    return _Written(
+        data=json.dumps(event.data),
+        transition=result.model_dump_json(),
+        response=(safe_response or view).model_dump_json(),
+        state=result.state.model_dump_json(),
+        outputs=[json.dumps(change.output) for change in result.steps],
+        files=cast(list[JsonValue], files),
+        # Evidence records the digest of the transition of a run that is not under terminal control.
+        digest=transition_digest(result) if isinstance(view, RunView) else None,
+    )

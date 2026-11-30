@@ -903,14 +903,20 @@ class FactReadRepository(FactRepository):
 
     async def outputs(self, run_id: UUID, rows: list[dict[str, Any]]) -> dict[str, SafeProjection]:
         from firefly_weave.compiler.api import import_artifact
+        from firefly_weave.operations.execution import execute_pure
         from firefly_weave.operations.redaction import project
         from firefly_weave.runtime.kernel import workflow
         from firefly_weave.runtime.repository import RuntimeRepository
 
         await self.metadata(run_id)
         retained = await RuntimeRepository(self.tx).run(run_id)
-        admission.require_available(retained)
-        ir = workflow(import_artifact(retained["artifact"]))
+
+        def readable() -> Any:
+            admission.require_available(retained)
+            return workflow(import_artifact(retained["artifact"]))
+
+        # The run's workflow is read, and its outputs are projected below, in worker calls.
+        ir = await execute_pure(readable)
         bundle = {
             dependency.reference: dependency.document for dependency in ir.dependencies if dependency.kind == "Schema"
         }
@@ -940,17 +946,23 @@ class FactReadRepository(FactRepository):
         )
         if any(output["oversized"] for output in outputs):
             raise CatalogError(429, "WV-PAGE-LIMIT", "Selected page exceeds the logical byte limit")
-        for output in outputs:
-            identity = author_instance(output["node_id"])
-            if identity is None:
-                continue
-            node = nodes.get(identity.node_id)
-            schemas = output_schemas(ir, node) if node is not None else []
-            if schemas:
-                projections = [project(output["output"], schema, bundle) for schema in schemas]
-                result[output["node_id"]] = next(
-                    (projection for projection in projections if not projection.available), projections[0]
-                )
+
+        def projected() -> dict[str, SafeProjection]:
+            found: dict[str, SafeProjection] = {}
+            for output in outputs:
+                identity = author_instance(output["node_id"])
+                if identity is None:
+                    continue
+                node = nodes.get(identity.node_id)
+                schemas = output_schemas(ir, node) if node is not None else []
+                if schemas:
+                    projections = [project(output["output"], schema, bundle) for schema in schemas]
+                    found[output["node_id"]] = next(
+                        (projection for projection in projections if not projection.available), projections[0]
+                    )
+            return found
+
+        result.update(await execute_pure(projected))
         return result
 
 

@@ -28,6 +28,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -68,6 +69,7 @@ from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.definitions.service import DefinitionService, project_scope
 from firefly_weave.human_tasks.service import pin_assignments
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.idempotency import lock
 from firefly_weave.persistence.uow import Transaction, UnitOfWork
@@ -284,11 +286,9 @@ class TestActivationService:
         document = synthetic_document(draft, activation_id)
         definitions = DefinitionRepository(tx)
         catalog = await definitions.snapshot(await self.definitions.compiler_capabilities(tx))
-        compiled = compile_source(
-            document,
-            format="object",
-            catalog=catalog,
-            action_validators=self.definitions.registry.action_validators(),
+        validators = self.definitions.registry.action_validators()
+        compiled = await execute_pure(
+            partial(compile_source, document, format="object", catalog=catalog, action_validators=validators)
         )
         if not compiled.ok or compiled.artifact is None:
             raise CatalogError(
@@ -299,7 +299,7 @@ class TestActivationService:
             )
         artifact = compiled.artifact
         executable = artifact.executable
-        ir = workflow(artifact)
+        ir = await execute_pure(partial(workflow, artifact))
         resolve = pinned_call_tree(definitions, scope)
         callee_effects: dict[str, SideEffect] = {}
         for reference, identifier in bindings.workflow_activation_ids.items():

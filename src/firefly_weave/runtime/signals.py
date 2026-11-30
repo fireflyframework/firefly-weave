@@ -64,7 +64,7 @@ class SignalService:
             repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
             row = await repository.run(run_id, lock=True)
             self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "run.signal", context)
-            view_of(row)
+            await execute_pure(partial(view_of, row))
             try:
                 measure_value(payload)
             except ValueError as error:
@@ -84,7 +84,7 @@ class SignalService:
             await repository.require_work(run_id, row["state"])
             if row["state"]["status"] in TERMINAL:
                 raise CatalogError(409, "WV-SIGNAL-TERMINAL", "Run is terminal")
-            ir = workflow(import_artifact(row["artifact"]))
+            ir = await execute_pure(lambda: workflow(import_artifact(row["artifact"])))
             node = next((n for n in ir.graph.nodes if isinstance(n, SignalNode) and n.name == name), None)
             if node is None:
                 raise CatalogError(422, "WV-SIGNAL-NAME", "Unknown signal name")

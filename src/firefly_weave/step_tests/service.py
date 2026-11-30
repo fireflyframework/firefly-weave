@@ -188,9 +188,8 @@ class StepTestService:
             )
 
         schemas = {name: document.value for name, document in catalog.schemas.items()}
-        refused = input_refusal(
-            cast(JsonObject, cast(JsonObject, synthesized.workflow["spec"])["inputSchema"]), synthesized.input, schemas
-        )
+        input_schema = cast(JsonObject, cast(JsonObject, synthesized.workflow["spec"])["inputSchema"])
+        refused = await execute_pure(partial(input_refusal, input_schema, synthesized.input, schemas))
         if refused is not None:
             raise refused
 
@@ -225,8 +224,9 @@ class StepTestService:
         final = copy.deepcopy(synthesized.workflow)
         metadata = cast(JsonObject, final["metadata"])
         metadata["version"] = test_version(cast(str, metadata["version"]), activation_id)
-        compiled = compile_source(
-            final, format="object", catalog=catalog, action_validators=self.definitions.registry.action_validators()
+        validators = self.definitions.registry.action_validators()
+        compiled = await execute_pure(
+            partial(compile_source, final, format="object", catalog=catalog, action_validators=validators)
         )
         if not compiled.ok or compiled.artifact is None:
             raise _mismatch("This step can't run on its own as saved; save the draft and try again")

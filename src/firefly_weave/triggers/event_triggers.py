@@ -27,6 +27,7 @@ the trigger's own reserve, so it works at a full quota.
 
 import json
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -49,6 +50,7 @@ from firefly_weave.contracts.event_triggers import (
 from firefly_weave.contracts.public import Page
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.repository import DefinitionRepository
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.repository import SCOPE, RuntimeRepository
 from firefly_weave.runtime.service import RuntimeService
@@ -142,7 +144,7 @@ class EventTriggerService:
                 actor,
                 scope,
                 activation.request,
-                import_artifact(artifact),
+                await execute_pure(partial(import_artifact, artifact)),
                 capability="run.start",
                 context=context,
                 tx=tx,
@@ -235,7 +237,7 @@ class EventTriggerService:
                 actor,
                 scope,
                 activation.request,
-                import_artifact(artifact),
+                await execute_pure(partial(import_artifact, artifact)),
                 capability="run.start",
                 context=context,
                 tx=tx,

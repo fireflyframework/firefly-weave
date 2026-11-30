@@ -21,6 +21,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from typing import Literal
 from urllib.parse import unquote, urlencode, urljoin, urlsplit
 
@@ -36,6 +37,7 @@ from firefly_weave.connectors.egress import EgressDenied, EgressPolicy, origin
 from firefly_weave.contracts.connectors import ActionContext, BoundConnection, ConnectionTestResult, ConnectorFailure
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonObject, JsonValue, validate_json_value
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.private_origins import PrivateOrigins, Purpose
 
 
@@ -111,7 +113,8 @@ class HttpConnector:
         invocation = context.invocation
         config = HttpConfig.model_validate(invocation.config)
         connection = invocation.connection
-        if validate_payload(invocation.input_schema, input, invocation.schema_bundle) or set(input) - {"query", "body"}:
+        checked = partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)
+        if await execute_pure(checked) or set(input) - {"query", "body"}:
             raise ConnectorFailure("HTTP_INPUT", "not_started")
         if invocation.action == "read" and config.method not in {"GET", "HEAD"}:
             raise ConnectorFailure("HTTP_CONFIG", "not_started")
@@ -190,7 +193,9 @@ class HttpConnector:
                         raise ConnectorFailure("HTTP_OUTPUT", "failed") from None
                     if credential_value and _contains_credential(result, credential_value):
                         raise ConnectorFailure("HTTP_SENSITIVE_OUTPUT", "failed")
-                    issues = validate_payload(invocation.output_schema, result, invocation.schema_bundle)
+                    issues = await execute_pure(
+                        partial(validate_payload, invocation.output_schema, result, invocation.schema_bundle)
+                    )
                     # The authenticated completion boundary owns classified rejection receipts.
                     # Return transient material there; never turn it into an accepted failure hash.
                     if issues and issues[0].code != "WV-SCHEMA-SECRET_VALUE":

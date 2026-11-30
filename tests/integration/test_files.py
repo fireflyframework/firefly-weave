@@ -267,3 +267,56 @@ async def test_file_http_transfer_and_run_admission_are_authorized_and_retained(
     assert purged.status_code == 200, purged.text
     assert (await client.delete(path, headers=headers)).status_code == 200
     assert (await client.get(path, headers=headers)).status_code == 404
+
+
+async def test_a_run_start_whose_input_files_were_never_admitted_writes_nothing(
+    author, access_db, provisioned, headers, env_url, project_url, publication_request, monkeypatch
+):
+    from sqlalchemy import text
+
+    from firefly_weave.files import authority
+
+    client, actor, scope = author
+    root = "/api/v1" + env_url
+    for role in ("file_manager", "operator"):
+        await access_db[2].grant(provisioned[0], actor.id, Grant(role=role, scope=scope))
+    create = metadata().model_dump(mode="json", by_alias=True)
+    created = await client.post(root + "/files", json=create, headers={**headers, "Idempotency-Key": "file"})
+    assert created.status_code == 201, created.text
+    reference = created.json()["file"]
+    path = root + "/files/" + reference["id"]
+    sent = await client.post(
+        path + "/chunks", headers=headers, json=chunk(b"invoice").model_dump(mode="json", by_alias=True)
+    )
+    assert sent.status_code == 200, sent.text
+    finished = await client.post(path + "/finish", headers=headers, json={})
+    assert (finished.status_code, finished.json()["state"]) == (200, "ready"), finished.text
+    published = await client.post(
+        project_url + "/workflows", headers={**headers, "Idempotency-Key": "flow"}, json=publication_request
+    )
+    assert published.status_code == 201, published.text
+    activation = await client.post(
+        env_url + "/activations",
+        headers={**headers, "Idempotency-Key": "activation"},
+        json={
+            "version_id": published.json()["id"],
+            "artifact_digest": published.json()["digest"],
+            "scope": scope.model_dump(mode="json"),
+        },
+    )
+    assert activation.status_code == 201, activation.text
+
+    async def forgotten(*args, **options) -> None:
+        """A start that leaves its input's files unadmitted, so only the check of what is written can refuse it."""
+
+    monkeypatch.setattr(authority, "admit_files", forgotten)
+    started = await client.post(
+        root + "/runs",
+        headers={**headers, "Idempotency-Key": "run"},
+        json={"activation_id": activation.json()["id"], "input": {"invoice": reference}},
+    )
+    assert started.status_code == 422, started.text
+    assert started.json()["code"] == "WV-FILE-REFERENCE", started.text
+    async with access_db[1]() as session:
+        for table in ("runs", "run_events", "weave_run_files"):
+            assert await session.scalar(text(f"SELECT count(*) FROM {table}")) == 0

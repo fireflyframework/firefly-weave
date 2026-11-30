@@ -16,7 +16,7 @@
 
 """Secret admission for authoring, including incomplete drafts; no graph execution."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import cast
 
 from firefly_weave.compiler.catalog import CatalogSnapshot, ResourceKind
@@ -31,6 +31,7 @@ from firefly_weave.compiler.schemas import (
     pattern_total,
     shared_checks,
     timed,
+    total_issue,
 )
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.operations.redaction import Classification
@@ -137,6 +138,30 @@ def admit_authoring(
     limits = SchemaLimits()
     with pattern_total(limits), shared_checks(), check_total(limits, counted=total), timed():
         _admit(document, _Admission(catalog, limits), unresolved_literals=unresolved_literals, incomplete=incomplete)
+
+
+def admit_stored(documents: Sequence[JsonObject], catalog: CatalogSnapshot, *, needs_first: bool = False) -> list[bool]:
+    """Whether each stored draft can be read, as ``admit_authoring`` reads one, with one total of time for them all.
+
+    Drafts saved before the limits of one definition can each take its whole CPU time to read. A page of drafts or an
+    export shares that time: once it is spent, the documents left are not read and answer as unreadable. With
+    ``needs_first``, the others are of no use when the first can't be read, as for an export, which is refused when its
+    newest revision can't be read: they are then not read either, and answer as unreadable.
+    """
+    readable: list[bool] = []
+    with check_total(SchemaLimits(), counted=False):
+        for document in documents:
+            if total_issue() is not None or (needs_first and readable and not readable[0]):
+                readable.append(False)
+                continue
+            try:
+                admit_authoring(document, catalog, incomplete=True)
+            except (_Failure, ValueError):
+                readable.append(False)
+            else:
+                # A check that reached the shared time is not read as a pass, whatever it answered.
+                readable.append(total_issue() is None)
+    return readable
 
 
 class _Admission:

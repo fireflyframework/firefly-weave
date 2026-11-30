@@ -110,7 +110,7 @@ class WebhookService:
             self.runtime.require(actor, scope, "trigger.manage", context)
             self.runtime.require(actor, scope, "run.start" if request.kind == "run" else "run.signal", context)
             self.secrets.check(scope, request.secret_ref)
-            if validate_schema(request.payload_schema, {}):
+            if await execute_pure(partial(validate_schema, request.payload_schema, {})):
                 raise CatalogError(422, "WV-TRIGGER-SCHEMA", "Invalid trigger payload schema")
             if request.activation_id is not None:
                 activation, artifact = await self.runtime.definitions.runtime_snapshot(
@@ -120,7 +120,7 @@ class WebhookService:
                     actor,
                     scope,
                     activation.request,
-                    import_artifact(artifact),
+                    await execute_pure(partial(import_artifact, artifact)),
                     capability="run.start",
                     context=context,
                     tx=tx,
@@ -218,14 +218,14 @@ class WebhookService:
             activation, envelope = await self.runtime.definitions.runtime_snapshot(
                 actor, scope, activation_id, context=context, tx=tx
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             await self.runtime.definitions.execution_readiness(
                 actor, scope, activation.request, artifact, capability="run.start", context=context, tx=tx
             )
             payload_rule(
                 current.payload_schema,
                 current_input=await input_digest(tx, current.activation_id),
-                new_input=workflow(artifact).input_schema,
+                new_input=(await execute_pure(partial(workflow, artifact))).input_schema,
             )
             moved = current.model_copy(
                 update={"activation_id": activation_id, "principal_id": actor.id, "revision": current.revision + 1}

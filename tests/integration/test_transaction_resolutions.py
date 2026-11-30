@@ -23,6 +23,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from stuck_transactions import (
     CONFIRMS,
     FINISHED,
@@ -362,6 +363,29 @@ async def test_retry_a_called_undo_starts_a_new_child_generation(platform):
     await platform.scan()
     await platform.complete(await platform.lease("hold#cancel"))
     assert (await platform.record(run.id))["state"] == "compensated"
+
+
+async def test_the_output_of_a_step_that_happened_is_checked_in_a_worker_thread(platform, reconciler, monkeypatch):
+    from firefly_weave.operations import incidents
+
+    run, incident = await pivot_unknown(platform, NOTIFY)
+    threads: list[str] = []
+    with pytest.raises(CatalogError) as refused:
+        await held(
+            monkeypatch,
+            incidents,
+            "validate_action",
+            lambda: resolve(
+                platform,
+                incident,
+                "accept_reconciled_result",
+                actor=reconciler,
+                output={"x": 1},
+                evidence_reference="T",
+            ),
+            threads=threads,
+        )
+    assert (refused.value.status, refused.value.code, threads) == (422, "WV-RUNTIME-OUTPUT", ["weave-pure"])
 
 
 async def age(platform, incident) -> tuple[datetime, bool]:

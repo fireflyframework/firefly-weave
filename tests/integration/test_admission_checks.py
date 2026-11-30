@@ -14,21 +14,26 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run, signal and webhook requests whose payload is checked in a worker thread, beside another request."""
+"""Requests whose payload, or a schema they bring, is checked in a worker thread, beside another request."""
 
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import uuid4
 
 import pytest
+import test_broker_retarget
 import test_runs
 import test_waits
 import test_webhooks
+from held_checks import held
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 
+from firefly_weave.access.audit import AuditContext
 from firefly_weave.app import make_app
+from firefly_weave.definitions.models import CatalogError
 from firefly_weave.runtime import service as runs
 from firefly_weave.runtime import signals
 from firefly_weave.settings import Settings
@@ -40,6 +45,9 @@ publication_request = test_runs.publication_request
 start_request = test_runs.start_request
 waiting_run = test_waits.waiting_run
 webhook_setup = test_webhooks.webhook_setup
+kafka = test_broker_retarget.kafka
+# A schema the check admits, and one the request models take but the check refuses.
+SCHEMAS = [({"type": "integer"}, None), ({"type": "nonsense"}, 422)]
 
 
 @pytest.fixture
@@ -162,3 +170,186 @@ async def test_a_webhooks_payload(answered, webhook_setup, access_db, scheduler_
     async with access_db[1]() as session:
         assert await session.scalar(text("SELECT count(*) FROM trigger_receipts")) == (status == 202)
         assert await session.scalar(text("SELECT count(*) FROM runs")) == (status == 202)
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [("firefly_weave.operations.exports", "transition_digest"), ("firefly_weave.runtime.models", "Transition")],
+    ids=["evidence digest", "transition record"],
+)
+async def test_a_runs_records_are_written_from_a_worker_thread(
+    client, headers, env_url, start_request, monkeypatch, module, name
+):
+    import importlib
+
+    owner = importlib.import_module(module)
+    if name == "Transition":
+        # The stored transition is the JSON of the kernel's result.
+        owner, name = owner.Transition, "model_dump_json"
+    started, threads, meanwhile = await held(
+        monkeypatch,
+        owner,
+        name,
+        lambda: client.post(env_url + "/runs", headers={**headers, "Idempotency-Key": "run"}, json=start_request),
+        lambda: client.get(env_url + "/runs", headers=headers),
+    )
+    assert (started.status_code, meanwhile.status_code) == (201, 200), (started.text, meanwhile.text)
+    assert threads and set(threads) == {"weave-pure"}
+
+
+REQUESTS = {
+    "read": ("GET", "", None, 200),
+    "calls": ("GET", "/calls", None, 200),
+    "transactions": ("GET", "/transactions", None, 200),
+    "signal": ("POST", "/signals", test_waits.EVENT, 202),
+    "pause": ("POST", "/pause", {"expected_revision": 0, "reason": "Review"}, 200),
+    "cancel": ("POST", "/cancel", {"reason": "Stop"}, 200),
+}
+
+
+@pytest.mark.parametrize("request_name", REQUESTS)
+async def test_a_run_request_reads_the_run_in_a_worker_thread(
+    client, headers, env_url, waiting_run, monkeypatch, request_name
+):
+    method, path, body, status = REQUESTS[request_name]
+    module = signals if request_name == "signal" else runs
+    answered, threads, meanwhile = await held(
+        monkeypatch,
+        module,
+        "view_of",
+        lambda: client.request(
+            method, f"{env_url}/runs/{waiting_run}{path}", headers={**headers, "Idempotency-Key": "one"}, json=body
+        ),
+        # Another run's read that reads no run: it isn't found.
+        lambda: client.get(f"{env_url}/runs/{uuid4()}", headers=headers),
+    )
+    assert (answered.status_code, meanwhile.status_code) == (status, 404), answered.text
+    assert threads and set(threads) == {"weave-pure"}
+
+
+async def test_a_run_start_imports_its_artifact_in_a_worker_thread(
+    client, headers, env_url, start_request, monkeypatch
+):
+    started, threads, meanwhile = await held(
+        monkeypatch,
+        runs,
+        "import_artifact",
+        lambda: client.post(env_url + "/runs", headers={**headers, "Idempotency-Key": "run"}, json=start_request),
+        lambda: client.get(env_url + "/runs", headers=headers),
+    )
+    assert (started.status_code, meanwhile.status_code) == (201, 200), started.text
+    assert threads and set(threads) == {"weave-pure"}
+
+
+@pytest.mark.parametrize("name", ["view_of", "validate_action", "action_schemas"])
+async def test_a_workers_result_is_checked_in_a_worker_thread(
+    queued_task, transaction_factory, task_service, worker_ids, monkeypatch, name
+):
+    async def complete() -> object:
+        async with transaction_factory() as tx:
+            lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+            return await task_service.complete(tx, lease.proof, uuid4(), 9)
+
+    receipt, threads, _ = await held(monkeypatch, runs, name, complete)
+    assert receipt.status == "completed"
+    assert threads and set(threads) == {"weave-pure"}
+
+
+async def test_a_workers_lease_is_checked_against_its_run_in_a_worker_thread(
+    queued_task, transaction_factory, task_service, worker_ids, monkeypatch
+):
+    from firefly_weave.runtime import admission
+
+    async def complete() -> object:
+        async with transaction_factory() as tx:
+            lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+            return await task_service.complete(tx, lease.proof, uuid4(), 9)
+
+    receipt, threads, _ = await held(monkeypatch, admission, "require_available", complete)
+    assert receipt.status == "completed"
+    assert threads and set(threads) == {"weave-pure"}
+
+
+async def answer(request: Awaitable[Any]) -> Any:
+    """What a service answers, or the catalog error it refuses with."""
+    try:
+        return await request
+    except CatalogError as error:
+        return error
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_webhooks_payload_schema_is_checked_in_a_worker_thread(webhook_setup, monkeypatch, schema, status):
+    from firefly_weave.triggers.models import TriggerRequest
+
+    service, trigger, scope, actor = webhook_setup
+    request = TriggerRequest(
+        name="second", kind="run", activation_id=trigger.activation_id, secret_ref="webhook", payload_schema=schema
+    )
+    created, threads, read = await held(
+        monkeypatch,
+        webhooks,
+        "validate_schema",
+        lambda: answer(service.create(actor, scope, request, context=AuditContext())),
+        lambda: service.read(actor, scope, trigger.id, context=AuditContext()),
+    )
+    assert (read.id, threads) == (trigger.id, ["weave-pure"])
+    if status is None:
+        assert (created.name, created.payload_schema) == ("second", schema)
+    else:
+        assert (created.status, created.code) == (status, "WV-TRIGGER-SCHEMA")
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_kafka_triggers_payload_schema_is_checked_in_a_worker_thread(kafka, monkeypatch, schema, status):
+    from firefly_weave.contracts.broker import BrokerTriggerRequest
+    from firefly_weave.triggers import kafka as broker
+
+    request = BrokerTriggerRequest.model_validate(
+        {
+            **kafka.route.model_dump(include=set(BrokerTriggerRequest.model_fields)),
+            "name": "audit",
+            "payload_schema": schema,
+        }
+    )
+    created, threads, read = await held(
+        monkeypatch,
+        broker,
+        "validate_schema",
+        lambda: answer(kafka.service.create(kafka.creator, kafka.scope, request, context=AuditContext())),
+        lambda: kafka.service.read(kafka.creator, kafka.scope, kafka.route.id, context=AuditContext()),
+    )
+    assert (read.id, threads) == (kafka.route.id, ["weave-pure"])
+    if status is None:
+        assert (created.name, created.payload_schema) == ("audit", schema)
+    else:
+        assert (created.status, created.code) == (status, "WV-BROKER-SCHEMA")
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_releases_capability_schemas_are_checked_in_a_worker_thread(worker_setup, monkeypatch, schema, status):
+    from firefly_weave.compiler import schemas
+    from firefly_weave.contracts.workers import ReleaseRequest
+
+    _, _, workers, actor, scope, _, instances = worker_setup
+    capability = {"taskVersion": "1.0.0", "sideEffect": "read_only", "timeoutSeconds": 30}
+    request = ReleaseRequest(
+        image_digest="sha256:" + "c" * 64,
+        capabilities=[
+            {**capability, "taskType": "first", "inputSchema": {}, "outputSchema": {}},
+            {**capability, "taskType": "second", "inputSchema": {"type": "integer"}, "outputSchema": schema},
+        ],
+    )
+    registered, threads, read = await held(
+        monkeypatch,
+        schemas,
+        "validate_schema",
+        lambda: answer(workers.register_release(actor, scope, request, context=AuditContext())),
+        lambda: workers.read(actor, scope, instances[0].release_id, releases=True, context=AuditContext()),
+    )
+    # Both schemas of both capabilities are checked, none of them on the event loop.
+    assert (read.id, threads) == (instances[0].release_id, ["weave-pure"] * 4)
+    if status is None:
+        assert [c.output_schema for c in registered.capabilities] == [{}, schema]
+    else:
+        assert (registered.status, registered.code) == (status, "WV-CAPABILITY-SCHEMA")

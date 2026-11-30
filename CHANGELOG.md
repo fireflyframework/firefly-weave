@@ -53,10 +53,6 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Runs, incidents, and workers
 
-- Run input, signal payloads, and webhook payloads are checked in a worker
-  thread. Another request that changes the same project while a check runs waits
-  up to 250 ms, then answers HTTP 429 `WV-OPERATION-CAPACITY`, and can be sent
-  again.
 - Undoing a transaction with **Continue** whose block can never complete,
   because every way through it reaches a Fail step, now fails the run with
   `WV-TXN-ROLLED-BACK`, as without the setting. Continue has nothing to go on
@@ -73,6 +69,11 @@ SPDX-License-Identifier: Apache-2.0
   code, and line, counts it in the new `weave.recovery_failures` metric, and
   tries it again after 5 seconds, doubling up to 5 minutes. The loop's health
   doesn't show these failures, so alert on the metric.
+- Run input, signal payloads, webhook payloads, and a worker's result and lease
+  are checked in a worker thread, and so are the schemas of a new webhook
+  trigger, Kafka trigger, or worker release. Another request that changes the
+  same project while a check runs waits up to 250 ms, then answers HTTP 429
+  `WV-OPERATION-CAPACITY`, and can be sent again.
 - Two decisions sent at once on one incident no longer answer HTTP 429
   `WV-OPERATION-CAPACITY` when the first takes more than 250 ms: the later one
   waits up to 2 seconds for it, then answers HTTP 409 `WV-INCIDENT-REVISION`. A
