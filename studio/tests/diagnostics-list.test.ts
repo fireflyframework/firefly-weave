@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import {
   diagnosticRows,
   fieldName,
+  listedResult,
   suggestedChange,
   withPointer,
 } from "../src/app/designer/diagnostics-list";
@@ -251,6 +252,40 @@ describe("diagnostic rows", () => {
           "Set Who reviews in the tool's details, or choose Try again there.",
         ],
       ]);
+    });
+    it("counts only what Problems lists: a dropped review is no error of the check", () => {
+      const found = findings("AGENT_REVIEW", "");
+      const definition = agentWith({});
+      const options = { toolRead: (_k: string, uses: string) => reads[uses] };
+      const lookUp = found[1];
+      const result = {
+        validationOk: false,
+        errorCount: 1,
+        diagnostics: [lookUp],
+      };
+      const { problems, notes } = diagnosticRows(
+        result.diagnostics,
+        definition,
+        false,
+        options,
+      );
+      expect(listedResult(result, [...problems, ...notes])).toEqual({
+        validationOk: true,
+        errorCount: 0,
+        diagnostics: [],
+      });
+      // Another error the check counted keeps it failed, listed or not.
+      const more = {
+        validationOk: false,
+        errorCount: 3,
+        diagnostics: [found[0], lookUp],
+      };
+      const both = diagnosticRows(more.diagnostics, definition, false, options);
+      expect(listedResult(more, both.problems)).toEqual({
+        validationOk: false,
+        errorCount: 2,
+        diagnostics: [found[0]],
+      });
     });
     it("points to Reviewers in the form once the agent has that option, empty", () => {
       expect(

@@ -103,10 +103,13 @@ import {
   Injector,
   afterEveryRender,
   afterNextRender,
+  effect,
   signal,
+  untracked,
   viewChild,
   inject,
   ChangeDetectorRef,
+  type EffectRef,
   type Type,
 } from "@angular/core";
 import type { FileAccess } from "./forms/core/file-reference";
@@ -996,6 +999,9 @@ export class App implements CanvasHost {
     null;
   /** The last check result already shown, so a stale one never returns. */
   private shownResult: unknown = null;
+  /** The shown result as Problems lists it, and what keeps it current. */
+  private listed: Validation | null = null;
+  private listing: EffectRef | null = null;
   /** The findings shown come from Validate against the project's catalog, not the check after each edit. */
   diagnosticsFromCatalog = false;
   /** Whether step details show an agent's Reviewers option, still empty; step details set it. */
@@ -3615,81 +3621,91 @@ export class App implements CanvasHost {
     this.diagnostics = result;
     this.diagnosticsDefinition = definition;
     this.diagnosticSteps = new Map();
+    this.listing?.destroy();
+    this.listing = null;
+    this.listed = null;
     if (!result?.diagnostics?.some((d) => typeof d["path"] === "string"))
       return;
-    void Promise.all([
-      import("./designer/diagnostic-location"),
-      import("./designer/diagnostic-copy"),
-      import("./editor/agents/agent-tools"),
-    ]).then(
-      ([
-        { locateDiagnostic },
-        { describeDiagnostic },
-        { unansweredPointer },
-      ]) => {
+    void import("./designer/diagnostics-list").then(
+      ({ diagnosticRows, listedResult, reviewOptionsOf }) => {
         if (this.diagnostics !== result) return;
-        const steps = new Map<
-          string,
-          {
-            errors: number;
-            warnings: number;
-            errorMessages: string[];
-            warningMessages: string[];
-            errorAt?: (string | number)[];
-            warningAt?: (string | number)[];
-          }
-        >();
-        for (const found of result.diagnostics) {
-          if (typeof found["path"] !== "string") continue;
-          let location = locateDiagnostic(found["path"], definition);
-          // In Problems' words and place: the tile's name and badge say
-          // what Problems says (an agent's Who answers included).
-          const moved = unansweredPointer(
-            found,
-            location.stepPointer
-              .split("/")
-              .slice(1)
-              .reduce<unknown>(
-                (node, segment) =>
-                  node && typeof node === "object"
-                    ? (node as Record<string, unknown>)[
-                        segment.replace(/~1/g, "/").replace(/~0/g, "~")
-                      ]
-                    : undefined,
+        // Problems' own rows, again whenever a read of a tool's action
+        // ends: the tile's badge and the strip's count say what Problems
+        // lists, in its words and places.
+        this.listing = effect(
+          () => {
+            const rows = diagnosticRows(
+              result.diagnostics,
+              definition,
+              this.stepDetailsOn(),
+              reviewOptionsOf(this),
+            );
+            untracked(() => {
+              if (this.diagnostics !== result) return;
+              this.diagnosticSteps = this.stepProblems(
+                rows.problems,
                 definition,
-              ),
-            location.stepPointer,
-          );
-          if (moved) location = locateDiagnostic(moved, definition);
-          const d = { ...found, path: moved ?? found["path"] };
-          const text = describeDiagnostic(d).text;
-          const { stepId } = location;
-          if (stepId === "$workflow") continue;
-          // An AI task without a model shows "Choose a model" instead.
-          if (isAiWorkflow(definition) && deferredToSetup(definition, stepId))
-            continue;
-          const at = [...location.field, ...location.dataPath];
-          const entry = steps.get(stepId) ?? {
-            errors: 0,
-            warnings: 0,
-            errorMessages: [],
-            warningMessages: [],
-          };
-          if (d.severity === "warning") {
-            entry.warnings++;
-            entry.warningMessages.push(text);
-            entry.warningAt ??= at;
-          } else if (d.severity !== "info") {
-            entry.errors++;
-            entry.errorMessages.push(text);
-            entry.errorAt ??= at;
-          }
-          steps.set(stepId, entry);
-        }
-        this.diagnosticSteps = steps;
-        this.cdr.markForCheck();
+              );
+              this.listed = listedResult(result, [
+                ...rows.problems,
+                ...rows.notes,
+              ]);
+              // Publish's refusal words its own count.
+              const snapshot = this.validation?.snapshot;
+              if (this.summarize && snapshot?.result === result)
+                this.validationView = this.summarize(
+                  this.listedSnapshot(snapshot),
+                  this.validationContext(),
+                );
+              this.cdr.markForCheck();
+            });
+          },
+          { injector: this.injector },
+        );
       },
     );
+  }
+  /** The check as Problems lists it, once its rows are known. */
+  private listedSnapshot(snapshot: ValidationSnapshot): ValidationSnapshot {
+    return this.listed && snapshot.result === this.diagnostics
+      ? { ...snapshot, result: this.listed }
+      : snapshot;
+  }
+  /** Errors and warnings per step, in Problems' words and places. */
+  private stepProblems(
+    rows: readonly {
+      location: DiagnosticLocation | null;
+      view: { text: string; severity: string };
+    }[],
+    definition: unknown,
+  ) {
+    const steps: typeof this.diagnosticSteps = new Map();
+    for (const { location, view } of rows) {
+      if (!location) continue;
+      const { stepId } = location;
+      if (stepId === "$workflow") continue;
+      // An AI task without a model shows "Choose a model" instead.
+      if (isAiWorkflow(definition) && deferredToSetup(definition, stepId))
+        continue;
+      const at = [...location.field, ...location.dataPath];
+      const entry = steps.get(stepId) ?? {
+        errors: 0,
+        warnings: 0,
+        errorMessages: [],
+        warningMessages: [],
+      };
+      if (view.severity === "warning") {
+        entry.warnings++;
+        entry.warningMessages.push(view.text);
+        entry.warningAt ??= at;
+      } else if (view.severity !== "info") {
+        entry.errors++;
+        entry.errorMessages.push(view.text);
+        entry.errorAt ??= at;
+      }
+      steps.set(stepId, entry);
+    }
+    return steps;
   }
   /** The validation service, created once its module has loaded. */
   private async validator() {
@@ -3799,7 +3815,10 @@ export class App implements CanvasHost {
         }
       this.showDiagnostics(snapshot.result as Validation, definition);
     }
-    this.validationView = this.summarize!(snapshot, this.validationContext());
+    this.validationView = this.summarize!(
+      this.listedSnapshot(snapshot),
+      this.validationContext(),
+    );
     this.cdr.markForCheck();
   }
   /** Checks `source` after a pause; the Source tab passes the text being typed. */

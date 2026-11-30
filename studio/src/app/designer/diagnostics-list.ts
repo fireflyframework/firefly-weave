@@ -64,7 +64,9 @@ export interface SuggestedChange {
   value: unknown;
 }
 
-interface Row {
+export interface Row {
+  /** The finding as the check reported it. */
+  finding: DiagnosticInput;
   view: DiagnosticView;
   location: DiagnosticLocation | null;
   where: string;
@@ -398,6 +400,7 @@ export function diagnosticRows(
     );
     const event = stepDetails ? eventProblem(diagnostic, definition) : null;
     const row: Row = {
+      finding: found,
       view: event?.text
         ? { ...view, text: event.text, hint: event.hint }
         : view,
@@ -414,6 +417,50 @@ export function diagnosticRows(
     (view.severity === "info" ? notes : problems).push(row);
   }
   return { problems, notes };
+}
+
+/** What Problems reads of the editor for an agent's review findings. */
+export function reviewOptionsOf(editor: ProblemsEditor): ReviewOptions {
+  return {
+    toolRead: editorToolRead(editor),
+    catalogChecked: editor.diagnosticsFromCatalog,
+    reviewersAdded: (step) => editor.agentReviewersAdded?.(step) ?? false,
+  };
+}
+
+/** A check result: its findings and what the compiler counted. */
+interface CheckResult {
+  diagnostics: readonly DiagnosticInput[];
+  errorCount: number;
+  validationOk: boolean;
+}
+/**
+ * `result` as Problems lists it in `rows`: a finding Problems drops (an
+ * agent's review of an action that only reads data) is neither listed nor
+ * counted, so the strip's count says what Problems lists.
+ */
+export function listedResult<R extends CheckResult>(
+  result: R,
+  rows: readonly Row[],
+): R {
+  const listed = new Set(rows.map((row) => row.finding));
+  const kept = result.diagnostics.filter((d) => listed.has(d));
+  if (kept.length === result.diagnostics.length) return result;
+  const isError = (d: DiagnosticInput) =>
+    d.severity !== "warning" && d.severity !== "info";
+  const dropped = result.diagnostics.filter(
+    (d) => !listed.has(d) && isError(d),
+  ).length;
+  const errorCount = Math.max(0, result.errorCount - dropped);
+  return {
+    ...result,
+    diagnostics: kept,
+    errorCount,
+    // Only the dropped findings made the check fail.
+    validationOk:
+      result.validationOk ||
+      (dropped > 0 && errorCount === 0 && !kept.some(isError)),
+  };
 }
 
 const severityLabels = { error: "Error", warning: "Warning", info: "Note" };
@@ -588,12 +635,7 @@ export class DiagnosticsList {
   );
   private reviewOptions(): ReviewOptions {
     const editor = this.editor();
-    if (!editor) return {};
-    return {
-      toolRead: editorToolRead(editor),
-      catalogChecked: editor.diagnosticsFromCatalog,
-      reviewersAdded: (step) => editor.agentReviewersAdded?.(step) ?? false,
-    };
+    return editor ? reviewOptionsOf(editor) : {};
   }
   severity(value: keyof typeof severityLabels) {
     return severityLabels[value];

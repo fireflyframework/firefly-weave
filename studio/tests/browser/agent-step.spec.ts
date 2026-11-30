@@ -1063,6 +1063,81 @@ test.describe("an AI agent", () => {
     ).not.toContainText("declared contract");
   });
 
+  for (const [label, catalog, said] of [
+    [
+      "a read-only action",
+      [{ id: "act-get", document: actionDocument("records.get", "read_only") }],
+      null,
+    ],
+    [
+      "a version the project doesn't have",
+      [],
+      "records.get@1.0.0 isn't in this project.",
+    ],
+  ] as const)
+    test(`the tile's badge and Problems' header say what Problems lists for ${label}`, async ({
+      page,
+    }) => {
+      await useNewEditor(page);
+      await connected(page, { catalog: catalog as never });
+      let served = false;
+      await page.route("**/actions/act-get/export", async (route) => {
+        await route.fulfill({
+          json: {
+            id: "act-get",
+            document: actionDocument("records.get", "read_only"),
+          },
+        });
+        served = true;
+      });
+      await failClosedChecks(page);
+      await newWorkflow(page);
+      const source = parse(
+        workflow(
+          "agent-tile",
+          [
+            agent([
+              {
+                name: "look_up_record",
+                description: "Reads a record.",
+                action: "records.get@1.0.0",
+                connection: "records",
+              },
+            ]),
+          ],
+          { records: { connector: "weave-http@2.0.0", required: true } },
+        ),
+      );
+      source.spec.llmProfiles = {
+        assistant: { provider: "ollama", model: "qwen3:4b" },
+      };
+      await applySource(page, stringify(source));
+      const badges = page.getByRole("button", {
+        name: /^Show issues for assistant/,
+      });
+      const headline = problems(page).locator(".diagnostics-headline");
+      if (said) {
+        // Studio reads the list to its end: the tile waits for that answer.
+        const row = problems(page).locator(".diagnostic-text");
+        await expect(row).toHaveText([said]);
+        await expect(badges).toHaveCount(1);
+        await expect(badges).toHaveAccessibleName(
+          `Show issues for assistant: ${said}`,
+        );
+        await expect(headline).toContainText("1 error");
+      } else {
+        // The platform never asks for a review of a read-only action.
+        await expect(
+          problems(page).getByRole("button", { name: "Diagnostics" }),
+        ).toBeVisible();
+        await expect.poll(() => served).toBe(true);
+        await expect(problems(page).locator(".diagnostic-text")).toHaveCount(0);
+        await expect(badges).toHaveCount(0);
+        await expect(headline).toContainText("Checked locally");
+        await expect(headline).not.toContainText("error");
+      }
+    });
+
   test("on a phone, the outline's panel names the agent and opens its step details", async ({
     page,
   }) => {
