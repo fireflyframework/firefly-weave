@@ -60,8 +60,13 @@ function fake(ids: Record<string, string> = {}): Fake {
   return host;
 }
 const settle = () => new Promise((done) => setTimeout(done, 0));
-const failing = (status: number) => () =>
-  Promise.reject(new ApiError(status, { detail: "refused" }));
+const failing = (status: number, code?: string) => () =>
+  Promise.reject(
+    new ApiError(
+      status,
+      code ? { code, message: "refused" } : { detail: "refused" },
+    ),
+  );
 
 describe("an agent tool's action, as Studio reads it", () => {
   it("is read at once when Studio already holds its document, with no request", () => {
@@ -90,7 +95,7 @@ describe("an agent tool's action, as Studio reads it", () => {
     });
   });
 
-  it("couldn't be read when the platform fails, may not be read with a 403, and isn't in the project with a 404", async () => {
+  it("couldn't be read when the platform fails, may not be read with a 403, and isn't in the project with the platform's own 404", async () => {
     const host = fake({
       "records.update@2.0.0": "id-2",
       "records.secret@1.0.0": "id-3",
@@ -98,7 +103,7 @@ describe("an agent tool's action, as Studio reads it", () => {
     });
     host.answers.set("id-2", failing(500));
     host.answers.set("id-3", failing(403));
-    host.answers.set("id-4", failing(404));
+    host.answers.set("id-4", failing(404, "WV-NOT-FOUND"));
     const reads = new ToolReads(host);
     reads.action("records.update@2.0.0");
     reads.action("records.secret@1.0.0");
@@ -115,6 +120,20 @@ describe("an agent tool's action, as Studio reads it", () => {
     expect(reads.action("records.gone@1.0.0")).toEqual({ state: "missing" });
     // A failure isn't asked again by itself.
     expect(host.calls).toEqual(["id-2", "id-3", "id-4"]);
+  });
+
+  it("couldn't be read when a 404 isn't the platform's not-found answer", async () => {
+    const host = fake({ "records.get@1.0.0": "id-1" });
+    host.answers.set("id-1", () =>
+      Promise.reject(new ApiError(404, { detail: "Not Found" })),
+    );
+    const reads = new ToolReads(host);
+    reads.action("records.get@1.0.0");
+    await settle();
+    expect(reads.action("records.get@1.0.0")).toEqual({
+      state: "failed",
+      cause: "unavailable",
+    });
   });
 
   it("isn't in the project when the project's action list doesn't have its version", async () => {
@@ -375,6 +394,24 @@ describe("finding an action's export in the project's action list", () => {
     await settle();
     expect(reads.action("a44@1.0.0")).toEqual({ state: "unfound" });
     expect(host.appends).toBe(40);
+    expect(host.asked).toEqual([]);
+  });
+  it("couldn't be read when the list names the version without an ID, and asks for no export", async () => {
+    const host = editor([["a@1.0.0"]]);
+    const load = host.loadActionCatalog!;
+    host.loadActionCatalog = async (append, force) => {
+      await load(append, force);
+      (host as { actionVersions: unknown[] }).actionVersions = [
+        { name: "a", version: "1.0.0" },
+      ];
+    };
+    const reads = editorToolReads(host);
+    reads.action("a@1.0.0");
+    await settle();
+    expect(reads.action("a@1.0.0")).toEqual({
+      state: "failed",
+      cause: "no-definition",
+    });
     expect(host.asked).toEqual([]);
   });
 });

@@ -132,7 +132,7 @@ export function readView(
           ? [`${uses} isn't in this project.`]
           : [
               `Studio couldn't find ${uses} in this project.`,
-              "Remove the tool and add it again from Add a tool.",
+              "Validate checks it against the whole project.",
             ],
       again: null,
       retrying: false,

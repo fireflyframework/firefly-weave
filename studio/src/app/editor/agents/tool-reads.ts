@@ -38,9 +38,10 @@ export interface ToolReadsHost {
   /** The Action documents Studio holds, by `name@version`. */
   documents(): ReadonlyMap<string, Record<string, unknown>>;
   /**
-   * The export ID of `uses` in the project's action list, null when the
-   * whole list doesn't have that version, or `unlisted` when Studio stopped
-   * reading the list before its end.
+   * The export ID of `uses` in the project's action list, empty when the
+   * list names the version without one, null when the whole list doesn't
+   * have that version, or UNLISTED when Studio stopped reading the list
+   * before its end.
    */
   actionId(uses: string): Promise<string | null | typeof UNLISTED>;
   /** `GET {project}/actions/{id}/export`. */
@@ -145,15 +146,23 @@ export class ToolReads {
     try {
       const id = await this.host.actionId(uses);
       if (id === null || id === UNLISTED) outcome = id;
+      else if (!id) outcome = "no-definition";
       else {
         const answer = await this.host.exportAction(id);
         const document = isRecord(answer) ? answer["document"] : null;
         outcome = isRecord(document) ? { document } : "no-definition";
       }
     } catch (error) {
-      const status = describeError(error).status;
+      // Only the platform's own not-found answer says the version isn't
+      // there; any other 404 (a proxy, a platform without the route) is no
+      // answer.
+      const { status, code } = describeError(error);
       outcome =
-        status === 404 ? null : status === 403 ? "forbidden" : "unavailable";
+        status === 404 && code === "WV-NOT-FOUND"
+          ? null
+          : status === 403
+            ? "forbidden"
+            : "unavailable";
     }
     // Studio moved to another account or project while this read ran.
     if (scope !== this.scope || this.host.scope() !== scope) return;
@@ -254,7 +263,7 @@ export function editorToolReads(editor: ToolReadsEditor): ToolReads {
         throw new Error(UNREAD_LIST);
       row = find(uses);
     }
-    if (row) return String(row["id"] ?? "") || null;
+    if (row) return String(row["id"] ?? "");
     // Only a list read to its end, every page answered, lacks the version.
     return editor.actionNextCursor ? UNLISTED : null;
   };

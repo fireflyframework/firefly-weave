@@ -432,7 +432,10 @@ test.describe("an AI agent", () => {
     await page.route("**/actions/act-update/export", (route) =>
       route.fulfill({
         status,
-        json: { code: "WV-UNAVAILABLE", message: "No answer" },
+        json: {
+          code: status === 404 ? "WV-NOT-FOUND" : "WV-UNAVAILABLE",
+          message: "No answer",
+        },
       }),
     );
     await newWorkflow(page);

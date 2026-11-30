@@ -668,7 +668,7 @@ describe("what an open tool says in its target's place after a read", () => {
     expect(lines({ state: "unfound" })).toEqual([
       [
         "Studio couldn't find records.far@1.0.0 in this project.",
-        "Remove the tool and add it again from Add a tool.",
+        "Validate checks it against the whole project.",
       ],
       null,
     ]);

@@ -229,7 +229,7 @@ describe("diagnostic rows", () => {
     ];
     const UNFOUND = [
       "Studio couldn't find records.far@1.0.0 in this project.",
-      "Remove the tool and add it again from Add a tool.",
+      "Validate checks it against the whole project.",
     ];
 
     it("says who reviews nobody: none while reading or for an action that reads data, the couldn't-read words after a failed read", () => {

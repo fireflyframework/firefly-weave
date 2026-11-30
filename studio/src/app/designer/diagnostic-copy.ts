@@ -659,7 +659,7 @@ const MISSING_TOOL: Copy = {
 };
 const UNFOUND_TOOL: Copy = {
   text: "Studio couldn't find this tool's version in this project.",
-  hint: "Remove the tool and add it again from Add a tool.",
+  hint: "Validate checks it against the whole project.",
 };
 const byCause: Record<string, Record<string, Copy>> = {
   "WV-COMP-AGENT_UNREVIEWED_EFFECT": {
