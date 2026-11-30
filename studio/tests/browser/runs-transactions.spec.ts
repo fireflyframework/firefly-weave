@@ -162,6 +162,10 @@ test.describe("a recorded run's transactions at 1440x900", () => {
     await expect(header.locator(".run-in-doubt")).toHaveText(
       "Failed at submit: REQUEST_REFUSED · transaction move is in doubt · WV-TXN-UNDO-STUCK",
     );
+    // It waits for someone: its time says how long it has been on hold.
+    await expect(header.locator(".run-caption > span").last()).toHaveText(
+      /^on hold for 12 min( \d+ s)?$/,
+    );
     // The caption wraps only between whole parts: when it started and how
     // long it ran never split.
     expect(await splitParts(header)).toEqual([]);

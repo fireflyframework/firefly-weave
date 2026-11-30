@@ -35,10 +35,10 @@ import {
   untracked,
 } from "@angular/core";
 import { describeError } from "../../errors";
-import { durationText, relativeTime, shortId } from "../../format";
+import { relativeTime, shortId } from "../../format";
 import { Icon } from "../../icon";
-import { liveDuration, runOutcome } from "../../operate/runs/runs-model";
-import { failedStep } from "./runs-list-model";
+import { runOutcome } from "../../operate/runs/runs-model";
+import { failedStep, runTime } from "./runs-list-model";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import { statusLabel, statusTone } from "../../status-labels";
 import { DebugRun, debugRefusal } from "./debug-run";
@@ -50,7 +50,6 @@ import { OTHER_WORKFLOW } from "./runs-tab-state";
 import { environmentName, type RunsView } from "./runs-view";
 
 const FAILED = new Set(["failed", "timed_out"]);
-const ENDED = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
 /** The run's own build part goes: "1.3.0+test.d3c2…" reads "1.3.0". */
 const shortVersion = (version: string) => version.split("+")[0];
 const list = (ids: readonly string[]) => ids.join(", ");
@@ -138,13 +137,7 @@ export class RunHeader {
       started: summary
         ? `Started ${relativeTime(summary.started_at, now)}`
         : "",
-      took: !summary
-        ? ""
-        : status && ENDED.has(status)
-          ? summary.duration_ms !== null
-            ? `took ${durationText(summary.duration_ms)}`
-            : ""
-          : `running for ${liveDuration(summary, now)}`,
+      took: summary ? runTime(summary, now) : "",
     };
   });
   /** The banner's lines: the version the run used and what changed since. */
