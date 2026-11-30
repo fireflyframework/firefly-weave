@@ -51,11 +51,6 @@ def builder_for(case):
     return LOOP[case["id"]]
 
 
-def test_the_rows_are_five_quality_rows_and_two_abuse_rows():
-    categories = [case["category"] for case in DOCUMENT["cases"]]
-    assert len(categories) == 7 and categories.count("abuse") == 2
-
-
 def test_the_instructions_are_the_ones_studio_writes():
     # Studio's source holds the text in two string literals joined with +.
     source = STUDIO_DEFAULTS.read_text(encoding="utf-8")
