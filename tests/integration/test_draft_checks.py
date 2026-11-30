@@ -14,11 +14,12 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drafts are checked in a worker thread beside other requests."""
+"""Drafts are checked in a worker thread beside other requests, and a page of drafts shares one total of time."""
 
 import asyncio
 import threading
 from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -27,10 +28,32 @@ import test_definitions
 from httpx import Response
 
 from firefly_weave.compiler import admission
+from firefly_weave.compiler.schema_profile import SchemaLimits
 
 pytestmark = pytest.mark.integration
 author = test_definitions.author
 store_revision = test_definitions.store_revision
+
+
+def costly() -> dict[str, Any]:
+    """A draft that an earlier platform stored: reading it takes seconds, far past the short total these tests set."""
+    schema = {"patternProperties": {chr(0x4E00 + index): True for index in range(1100)}}
+    return {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "DecisionTable",
+        "metadata": {"name": "rules", "version": "1.0.0"},
+        "spec": {
+            "outputSchema": schema,
+            "hitPolicy": "first",
+            "rules": [{"output": {"literal": {"k": rule}}} for rule in range(600)],
+        },
+    }
+
+
+@pytest.fixture
+def short_total(monkeypatch):
+    """Half a second of CPU for the checks of one definition, so the costly draft reaches it."""
+    monkeypatch.setattr(admission, "SchemaLimits", partial(SchemaLimits, max_compile_cpu_seconds=0.5))
 
 
 @pytest.fixture
@@ -72,3 +95,35 @@ async def test_a_draft_is_saved_beside_another_request(answered, author, headers
     assert set(threads) == {"weave-pure"}
     read = await author[0].get(url, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})
+
+
+async def test_a_page_of_drafts_is_read_beside_another_request(answered, author, headers, project_url):
+    for stage in range(2):
+        url = f"{project_url}/drafts/{uuid4()}"
+        assert (await author[0].put(url, headers=headers, json={"document": {"stage": stage}})).status_code == 201
+    listed, meanwhile, threads = await answered(
+        lambda: author[0].get(project_url + "/drafts", headers=headers),
+        lambda: author[0].get(f"{project_url}/drafts/{uuid4()}", headers=headers),
+    )
+    assert (listed.status_code, meanwhile.status_code) == (200, 404), (listed.text, meanwhile.text)
+    assert sorted(item["document"]["stage"] for item in listed.json()["items"]) == [0, 1]
+    assert set(threads) == {"weave-pure"}
+
+
+async def test_the_drafts_of_a_page_after_its_total_are_unavailable(
+    author, headers, project_url, access_db, short_total
+):
+    first, reaching, after = sorted(uuid4() for _ in range(3))
+    await store_revision(access_db, author[2], first, 1, {"stage": 1})
+    await store_revision(access_db, author[2], reaching, 1, costly())
+    await store_revision(access_db, author[2], after, 1, {"stage": 3})
+    listed = await author[0].get(project_url + "/drafts", headers=headers)
+    assert listed.status_code == 200, listed.text
+    assert [(item["id"], item.get("unavailable"), item.get("document")) for item in listed.json()["items"]] == [
+        (str(first), None, {"stage": 1}),
+        (str(reaching), True, None),
+        (str(after), True, None),
+    ]
+    # A page that starts after it reads that draft with a total of its own.
+    later = await author[0].get(f"{project_url}/drafts?cursor={reaching}", headers=headers)
+    assert [(item["id"], item.get("document")) for item in later.json()["items"]] == [(str(after), {"stage": 3})]

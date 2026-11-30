@@ -889,24 +889,26 @@ class DefinitionService:
                 sql, kind=collection, environment=scope.environment_id, cursor=cursor, limit=limit + 1
             )
             items = []
-            snapshot: CatalogSnapshot | None = None
+            readable: list[bool] = []
             if collection == "drafts" and rows:
+                from firefly_weave.compiler.admission import admit_stored
+
                 try:
                     snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
                 except ValueError:
                     # Without a catalog no draft can be classified, so each one is listed as unavailable.
-                    snapshot = None
-            for row in rows[:limit]:
+                    readable = [False] * len(rows[:limit])
+                else:
+                    # The drafts of a page are read in one worker call, with one total of time for the page.
+                    documents = [row["document"] for row in rows[:limit]]
+                    readable = await execute_pure(bind_call(admit_stored, documents, snapshot))
+            for index, row in enumerate(rows[:limit]):
                 if collection == "drafts":
-                    from firefly_weave.compiler.admission import admit_authoring
-                    from firefly_weave.compiler.schemas import _Failure
-
                     try:
-                        if snapshot is None:
-                            raise ValueError("The catalog is unavailable")
-                        admit_authoring(row["document"], snapshot, incomplete=True)
+                        if not readable[index]:
+                            raise ValueError("The draft can't be read")
                         items.append(Draft.model_validate(row).model_dump(mode="json"))
-                    except (_Failure, ValueError):
+                    except ValueError:
                         items.append(
                             UnavailableDraft(
                                 id=row["id"],
