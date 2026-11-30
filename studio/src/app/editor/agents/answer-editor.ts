@@ -379,7 +379,12 @@ type Field = AnswerPlace["field"];
         </label>
       }
       <div class="answer-buttons">
-        <button type="button" class="primary answer-save" (click)="save()">
+        <button
+          type="button"
+          class="primary answer-save"
+          [attr.aria-disabled]="saving() || null"
+          (click)="save()"
+        >
           Save test answer
         </button>
         <button type="button" class="answer-cancel" (click)="cancel()">
@@ -494,11 +499,20 @@ type Field = AnswerPlace["field"];
       gap: var(--space-1);
       min-width: 0;
     }
+    /* Each field grows with what it holds; without field-sizing it keeps
+       three lines and the person can resize it. */
     textarea.param-input {
-      field-sizing: content;
-      min-height: var(--sd-control, 36px);
-      max-height: 240px;
-      resize: none;
+      width: 100%;
+      min-block-size: 3lh;
+      max-block-size: 240px;
+      resize: vertical;
+    }
+    @supports (field-sizing: content) {
+      textarea.param-input {
+        field-sizing: content;
+        min-block-size: var(--sd-control, 36px);
+        resize: none;
+      }
     }
     .answer-json {
       font-family: var(--font-mono);
@@ -648,6 +662,8 @@ export class AgentAnswerEditor {
   /** Every problem shows: after a Save, or when a stop opened the editor. */
   private readonly checked = signal(false);
   readonly refused = signal("");
+  /** Save test answer is being checked and kept. */
+  readonly saving = signal(false);
 
   readonly problems = computed(() => {
     const step = this.step();
@@ -1026,12 +1042,14 @@ export class AgentAnswerEditor {
   }
   /** Keeps the answer; false while it is refused (the words say why). */
   async saveEdit(): Promise<boolean> {
+    // A second press while the first is checked sends nothing.
+    if (this.saving()) return false;
     this.checked.set(true);
     const session = this.session();
-    const outcome = await session.controller.keepAnswer(
-      this.key(),
-      this.draft(),
-    );
+    this.saving.set(true);
+    const outcome = await session.controller
+      .keepAnswer(this.key(), this.draft())
+      .finally(() => this.saving.set(false));
     if (this.session() !== session) return false;
     if (outcome.ok) {
       this.initial = JSON.stringify(this.draft());
