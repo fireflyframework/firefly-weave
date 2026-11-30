@@ -54,6 +54,10 @@ describe("the agent log's totals and memory line", () => {
       source: { kind: "test", environment: "development" },
     });
     expect(test.pill).toBe("From development");
+    const turned = platformLog(RECORDED, {
+      source: { kind: "test", environment: "prod\u202eved" },
+    });
+    expect(turned.pill).toBe("From prod\\u202eved");
   });
 
   it("says what memory the agent started with", () => {

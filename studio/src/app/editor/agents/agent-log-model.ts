@@ -455,7 +455,7 @@ function pill(source: LogSource): string {
     case "simulated":
       return "Simulated";
     case "test":
-      return `From ${source.environment}`;
+      return `From ${shownText(source.environment)}`;
     case "run":
       return `Run ${shortRun(source.runId)}`;
   }
