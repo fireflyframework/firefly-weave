@@ -442,6 +442,38 @@ test.describe("the agent log of a run", () => {
     expect(platform.reads).toHaveLength(3);
   });
 
+  test("says quietly when a re-read failed and leaves Show more alone", async ({
+    page,
+  }) => {
+    const running = agentLog({
+      instance_key: "assistant[0]",
+      status: "running",
+      stop: null,
+      ended_at: null,
+      turns: [turn({ calls: [call()] })],
+    });
+    let refreshFails = true;
+    const { log } = await openRunLog(page, (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/agents/assistant%5B0%5D/log"))
+        return refreshFails
+          ? problem(503, "WV-UNAVAILABLE")(route)
+          : route.fulfill({ json: logPage([running]) });
+      return route.fulfill({ json: logPage([running], "page-2") });
+    });
+    const more = log.getByRole("button", { name: /^Show more/ });
+    await expect(more).toHaveText("Show more");
+    await page.clock.fastForward(5_000);
+    const quiet = log.getByRole("status").filter({ hasText: "refresh" });
+    await expect(quiet).toHaveText("Couldn't refresh. Trying again in 10 s.");
+    await expect(more).toHaveText("Show more");
+    await expect(more).not.toHaveAttribute("aria-disabled", "true");
+    await expect(log.locator(".al-totals")).toBeVisible();
+    refreshFails = false;
+    await page.clock.fastForward(10_000);
+    await expect(quiet).toHaveCount(0);
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {

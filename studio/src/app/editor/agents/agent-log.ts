@@ -143,11 +143,13 @@ type Read =
             <button
               type="button"
               class="tertiary sm"
-              [disabled]="loadingMore() || waiting() > 0"
+              [disabled]="loadingMore() || moreIn.left() > 0"
               (click)="more()"
             >
               {{
-                waiting() > 0 ? "Show more in " + waiting() + " s" : "Show more"
+                moreIn.left() > 0
+                  ? "Show more in " + moreIn.left() + " s"
+                  : "Show more"
               }}
             </button>
           }
@@ -175,12 +177,12 @@ type Read =
               <button
                 type="button"
                 class="sm"
-                [disabled]="waiting() > 0"
+                [disabled]="retryIn.left() > 0"
                 (click)="retry()"
               >
                 {{
-                  waiting() > 0
-                    ? "Try again in " + waiting() + " s"
+                  retryIn.left() > 0
+                    ? "Try again in " + retryIn.left() + " s"
                     : "Try again"
                 }}
               </button>
@@ -192,6 +194,17 @@ type Read =
         }
       }
       @if (log && s === "log") {
+        @if (refreshFailed()) {
+          <p class="al-refresh" role="status">
+            {{
+              refreshIn.left() > 0
+                ? "Couldn't refresh. Trying again in " +
+                  refreshIn.left() +
+                  " s."
+                : "Couldn't refresh. Trying again…"
+            }}
+          </p>
+        }
         <div class="al-memory" [attr.title]="log.memory.title">
           <weave-icon name="memory" [size]="16" /><b>Memory</b
           ><span>{{ log.memory.text }}</span>
@@ -511,6 +524,11 @@ type Read =
     .al-failed button {
       margin-top: var(--space-2);
     }
+    .al-refresh {
+      margin: 0;
+      font: var(--type-small);
+      color: var(--muted);
+    }
     .al-memory {
       display: flex;
       align-items: center;
@@ -781,18 +799,22 @@ export class AgentLogPanel {
   private readonly read = signal<Read>({ kind: "loading" });
   readonly picked = signal(0);
   readonly loadingMore = signal(false);
-  /** Seconds left before Try again or Show more may read again. */
-  readonly waiting = signal(0);
+  /** The waits after a failed read: Try again, Show more and a re-read each have their own. */
+  readonly retryIn = new Countdown();
+  readonly moreIn = new Countdown();
+  readonly refreshIn = new Countdown();
+  /** The last re-read of the picked activation failed; the next one waits. */
+  readonly refreshFailed = signal(false);
   private readonly toggled = signal<ReadonlyMap<number, boolean>>(new Map());
   private readonly openedValues = signal<ReadonlySet<string>>(new Set());
   private readonly wholeValues = signal<ReadonlySet<string>>(new Set());
   /** Every read made since the feed last changed; an older answer is dropped. */
   private generation = 0;
   private failures = 0;
+  private moreFailures = 0;
   /** Re-reads of the picked activation since it was picked: each waits twice as long. */
   private refreshes = 0;
   private liveTimer: ReturnType<typeof setTimeout> | null = null;
-  private ticker: ReturnType<typeof setInterval> | null = null;
 
   /** What identifies one log: another run, key, account or environment starts over. */
   private readonly identity = computed(() => {
@@ -901,18 +923,26 @@ export class AgentLogPanel {
     this.openedValues.set(new Set());
     this.wholeValues.set(new Set());
     this.refreshes = 0;
+    this.refreshFailed.set(false);
+    this.refreshIn.clear();
     this.followPicked();
   }
   short(id: string): string {
     return id.slice(0, 8);
   }
   retry(): void {
-    if (this.waiting() > 0) return;
+    if (this.retryIn.left() > 0) return;
     void this.load();
   }
   more(): void {
     const read = this.read();
-    if (read.kind !== "ready" || !read.cursor || this.waiting() > 0) return;
+    if (
+      read.kind !== "ready" ||
+      !read.cursor ||
+      this.loadingMore() ||
+      this.moreIn.left() > 0
+    )
+      return;
     void this.load(read.cursor);
   }
 
@@ -920,7 +950,9 @@ export class AgentLogPanel {
     this.stop();
     this.generation += 1;
     this.failures = 0;
-    this.waiting.set(0);
+    this.moreFailures = 0;
+    for (const wait of [this.retryIn, this.moreIn, this.refreshIn])
+      wait.clear();
     this.loadingMore.set(false);
     this.read.set({ kind: "loading" });
     this.pick(0);
@@ -928,9 +960,8 @@ export class AgentLogPanel {
   }
   private stop(): void {
     if (this.liveTimer) clearTimeout(this.liveTimer);
-    if (this.ticker) clearInterval(this.ticker);
     this.liveTimer = null;
-    this.ticker = null;
+    for (const wait of [this.retryIn, this.moreIn, this.refreshIn]) wait.stop();
   }
   /** The platform refused: the log says so, reads no more, and the run's data must go. */
   private refuse(): void {
@@ -949,7 +980,8 @@ export class AgentLogPanel {
     try {
       const page = await readAgentLog(feed.api, feed.runId, feed.key, cursor);
       if (generation !== this.generation) return;
-      this.failures = 0;
+      if (cursor) this.moreFailures = 0;
+      else this.failures = 0;
       const current = this.read();
       this.read.set({
         kind: "ready",
@@ -965,9 +997,14 @@ export class AgentLogPanel {
       this.loadingMore.set(false);
       const failure = logFailure(error);
       if (failure.kind === "refused") return this.refuse();
-      this.failures += 1;
-      if (!cursor) this.read.set({ kind: "failed", message: failure.message });
-      this.wait(retryWait(this.failures));
+      if (cursor) {
+        this.moreFailures += 1;
+        this.moreIn.start(retryWait(this.moreFailures));
+      } else {
+        this.failures += 1;
+        this.read.set({ kind: "failed", message: failure.message });
+        this.retryIn.start(retryWait(this.failures));
+      }
       return;
     }
     if (!cursor) this.followPicked();
@@ -985,18 +1022,19 @@ export class AgentLogPanel {
     const log = read.kind === "ready" ? read.items[this.picked()] : undefined;
     if (!log || (log.status !== "running" && log.status !== "waiting")) {
       this.refreshes = 0;
+      this.refreshFailed.set(false);
+      this.refreshIn.clear();
       return;
     }
     this.refreshes += 1;
     const generation = this.generation;
     const key = log.instance_key;
-    this.liveTimer = setTimeout(
-      () => {
-        this.liveTimer = null;
-        if (generation === this.generation) void this.refresh(key);
-      },
-      retryWait(this.refreshes) * 1000,
-    );
+    const seconds = retryWait(this.refreshes);
+    if (this.refreshFailed()) this.refreshIn.start(seconds);
+    this.liveTimer = setTimeout(() => {
+      this.liveTimer = null;
+      if (generation === this.generation) void this.refresh(key);
+    }, seconds * 1000);
   }
 
   /** Reads one activation again and puts it in its place; a failure tries again after the next wait. */
@@ -1010,6 +1048,8 @@ export class AgentLogPanel {
       const fresh =
         page.items.find((item) => item.instance_key === key) ??
         (page.items.length === 1 ? page.items[0] : undefined);
+      this.refreshFailed.set(false);
+      this.refreshIn.clear();
       const current = this.read();
       if (fresh && current.kind === "ready")
         this.read.set({
@@ -1021,24 +1061,34 @@ export class AgentLogPanel {
     } catch (error) {
       if (generation !== this.generation) return;
       if (logFailure(error).kind === "refused") return this.refuse();
+      this.refreshFailed.set(true);
     }
     this.followPicked();
   }
+}
 
-  /** Counts `seconds` down for Try again and Show more. */
-  private wait(seconds: number): void {
-    if (this.ticker) clearInterval(this.ticker);
-    const generation = this.generation;
+/** Seconds left of a wait, counted down each second; nothing reads when it ends. */
+class Countdown {
+  readonly left = signal(0);
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  start(seconds: number): void {
+    this.stop();
     const until = Date.now() + seconds * 1000;
-    this.waiting.set(seconds);
+    this.left.set(seconds);
     this.ticker = setInterval(() => {
-      if (generation !== this.generation) return;
       const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-      this.waiting.set(left);
-      if (left > 0) return;
-      if (this.ticker) clearInterval(this.ticker);
-      this.ticker = null;
+      this.left.set(left);
+      if (!left) this.stop();
     }, 1000);
+  }
+  /** Stops counting; what is left stays. */
+  stop(): void {
+    if (this.ticker) clearInterval(this.ticker);
+    this.ticker = null;
+  }
+  clear(): void {
+    this.stop();
+    this.left.set(0);
   }
 }
 
