@@ -555,6 +555,27 @@ test.describe("an AI agent's Test answer", () => {
     );
   });
 
+  test("Save pressed twice while the first is checked sends the answer once", async ({
+    page,
+  }) => {
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Generate a sample" }).click();
+    const check = await holdCheck(page);
+    const save = answer.getByRole("button", { name: "Save test answer" });
+    await save.click();
+    await expect.poll(() => check.asked.length).toBe(1);
+    await expect(save).toHaveAttribute("aria-disabled", "true");
+    await save.click({ force: true });
+    check.release();
+    await expect(answer).toHaveCount(0);
+    await expect(said(details)).toHaveText("Test answer saved.");
+    expect(check.asked).toHaveLength(1);
+  });
+
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({
     page,
   }) => {
