@@ -22,7 +22,9 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { AgentCall } from "../src/app/editor/agents/agent-log-api";
 import {
+  emojiPattern,
   platformLog,
+  shownProse,
   simulatedLog,
   type LogCall,
   type LogValue,
@@ -606,6 +608,59 @@ describe("text a model, a tool or a person wrote", () => {
     expect(text.text).toBe("a".repeat(16_383));
     expect(text.full).toBe("a".repeat(16_383) + "\\u202e" + "b".repeat(100));
     expect(text.size).toBe("16 KB");
+  });
+});
+
+describe("emoji in a final answer", () => {
+  const answer = (value: string) =>
+    shown(
+      platformLog(
+        agentLog({
+          turns: [turn({ final: { available: true, value, omissions: [] } })],
+        }),
+        { source: RUN },
+      ).turns[0].final,
+    )!.text;
+  const ENGLAND =
+    "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+
+  it("shows whole recommended emoji as written, selectors, joiners and tags included", () => {
+    const written =
+      "I ❤️ it \u{1f469}‍\u{1f4bb} 1️⃣ " +
+      `\u{1f3f3}️‍\u{1f308} ${ENGLAND} ` +
+      "\u{1f469}\u{1f3fb}‍❤️‍\u{1f48b}‍\u{1f468}\u{1f3fc}";
+    expect(answer(written)).toBe(written);
+  });
+
+  it.each([
+    ["1︎2️", "1\\ufe0e2\\ufe0f"],
+    ["⭐️", "⭐\\ufe0f"],
+    ["❤︎", "❤\\ufe0e"],
+    ["❤️️", "❤️\\ufe0f"],
+    ["a︎", "a\\ufe0e"],
+    ["葛\u{e0100}", "葛\\u{e0100}"],
+    ["a‍b", "a\\u200db"],
+    ["\u{1f600}‍\u{1f600}", "\u{1f600}\\u200d\u{1f600}"],
+    ["\u{1f469}‍", "\u{1f469}\\u200d"],
+    [`${ENGLAND}\u{e0041}`, `${ENGLAND}\\u{e0041}`],
+    ["‮\\u202e", "\\u202e\\\\u202e"],
+  ])("escapes what no recommended emoji holds: %j", (written, seen) => {
+    expect(answer(written)).toBe(seen);
+  });
+
+  it("keeps today's escapes in a call's arguments", () => {
+    expect(
+      shown(
+        one({ arguments: { available: true, value: "❤️", omissions: [] } })
+          .arguments,
+      )?.line,
+    ).toBe('"❤\\ufe0f"');
+  });
+
+  it("falls back to today's escapes where the engine refuses the pattern", () => {
+    const refused = emojiPattern("gvx");
+    expect(refused).toBeNull();
+    expect(shownProse("I ❤️ it", refused)).toBe("I ❤\\ufe0f it");
   });
 });
 

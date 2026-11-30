@@ -137,6 +137,44 @@ function escapeCharacters(text: string, keepLines = false): string {
 }
 
 /**
+ * The pattern a final answer is shown with: a whole recommended emoji
+ * (`\p{RGI_Emoji}`, a closed list, its selectors, joiners and tags included)
+ * is kept, and every other unsafe character is escaped. Built only when
+ * asked, with the `v` flag a string can carry: an engine without it (WebKit
+ * on macOS 11) gets null, and final answers keep the strict rule, instead of
+ * a module that fails to load.
+ */
+export function emojiPattern(flags = "gv"): RegExp | null {
+  try {
+    return new RegExp(
+      "(\\p{RGI_Emoji})|(?![\\n\\t])[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]",
+      flags,
+    );
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+let prose: RegExp | null | undefined;
+/** The final answers' pattern, built once on first use; a refusal is kept too. */
+function prosePattern(): RegExp | null {
+  if (prose === undefined) prose = emojiPattern();
+  return prose;
+}
+/** A final answer as the log shows it: shownText's rule, with whole recommended emoji kept. */
+export function shownProse(
+  text: string,
+  pattern: RegExp | null = prosePattern(),
+): string {
+  if (!pattern) return shownText(text, true);
+  return text
+    .replace(/\\/g, "\\\\")
+    .replace(pattern, (match: string, emoji: string | undefined) =>
+      emoji === undefined ? escape(match) : emoji,
+    );
+}
+
+/**
  * Text as the log shows it: a backslash as two, so text that spells an
  * escape never looks like one, and control, separator, direction and
  * invisible characters escaped.
@@ -183,7 +221,7 @@ function shownValue(value: unknown, prose: boolean): LogValue {
   const asText = prose && typeof value === "string";
   const raw = asText ? (value as string) : (JSON.stringify(value) ?? "null");
   const escape = (text: string) =>
-    asText ? shownText(text, true) : escapeCharacters(text);
+    asText ? shownProse(text) : escapeCharacters(text);
   const fit = fitBytes(raw, SHOWN_BYTES);
   const cut = fit < raw.length;
   const full = escape(raw);
