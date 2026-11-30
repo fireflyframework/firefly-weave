@@ -557,14 +557,14 @@ export function explainDecision(
       message: `You need ${offer.needs.join(" and ")} in this environment. Ask an administrator in Settings › People and access.`,
     };
   // The same code says an incident is no longer active.
-  if (refused.code === "WV-RUNTIME-STATE") {
-    const message = /still running|has not ended/.test(refused.message)
-      ? "The step is running again. Wait for it to finish, then decide."
-      : /still being handled/.test(refused.message)
-        ? "An attempt failed and Weave is still handling it. Wait a moment, then decide."
-        : null;
-    if (message) return { ...refused, message };
-  }
+  if (
+    refused.code === "WV-RUNTIME-STATE" &&
+    /still running|has not ended/.test(refused.message)
+  )
+    return {
+      ...refused,
+      message: "The step is running again. Wait for it to finish, then decide.",
+    };
   if (
     refused.code === "WV-RUNTIME-OUTPUT" &&
     NEVER_COMPLETES.test(refused.message)
