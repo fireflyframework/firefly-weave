@@ -70,7 +70,21 @@ export type AnswerTools = Pick<
 export interface AnswerPlace {
   turn: number;
   call?: number;
-  field: "tool" | "args" | "result" | "final" | "end" | "add" | "approve";
+  /** A row's field; `add` is Add a turn, `approve` the review box, `sample` opens with Generate a sample. */
+  field:
+    | "tool"
+    | "args"
+    | "result"
+    | "final"
+    | "end"
+    | "add"
+    | "approve"
+    | "sample";
+}
+/** The Test answer editor, opened for a step on a row (a stop's), or on its first turn when `at` is null. */
+export interface AnswerOpening {
+  target: string;
+  at: AnswerPlace | null;
 }
 export interface AnswerProblem extends AnswerPlace {
   text: string;
@@ -501,6 +515,8 @@ export interface AnswerStop {
   title: string;
   detail: string | null;
   action: string;
+  /** What leads the sentence: a person for a review or a question, a failure for turns that don't fit. */
+  icon: "info" | "user" | "failCircle";
   /** Generate a sample is offered beside the action. */
   sample?: true;
   at: AnswerPlace;
@@ -526,11 +542,13 @@ export function answerStop(
   const saved = answerEntry(data, agent)?.entry.turns ?? [];
   if (call === null) {
     if (blocked.reason !== "missing_mock") return null;
-    return turn === 0 && !saved.length
+    // The first turn has no answer: the simulator found no saved turns.
+    return turn === 0
       ? {
           title: `${step.id} has no test answer.`,
           detail: "Say what the model does, turn by turn.",
           action: "Add a turn",
+          icon: "info",
           sample: true,
           at: { turn: 0, field: "add" },
         }
@@ -538,6 +556,7 @@ export function answerStop(
           title: ENDS_EARLY,
           detail: null,
           action: `Add turn ${turn + 1}`,
+          icon: "info",
           at: { turn, field: "final" },
         };
   }
@@ -554,6 +573,7 @@ export function answerStop(
       title: `${name} waits for a review.`,
       detail: who ? `In a real run, ${who} would review it.` : null,
       action: "Approve reviews",
+      icon: "user",
       at: { ...at, field: "approve" },
     };
   }
@@ -563,6 +583,7 @@ export function answerStop(
       title: `${name} waits for an answer.`,
       detail: who ? `In a real run, ${who} would answer it.` : null,
       action: `Answer ${name}`,
+      icon: "user",
       at: { ...at, field: "result" },
     };
   }
@@ -571,6 +592,44 @@ export function answerStop(
     title: needsResult(name),
     detail: null,
     action: "Add the result",
+    icon: "info",
     at: { ...at, field: "result" },
   };
+}
+
+/**
+ * What Execute says when it refuses saved turns that don't fit the agent
+ * (it names no place): the turn that calls a tool the agent doesn't have,
+ * else a sentence to check each turn, opening Test answer on its first.
+ */
+export function answerMisfit(
+  data: StudioTestData,
+  step: Step,
+  key: string,
+  tools: AnswerTools,
+  result: Json | null,
+): Omit<AnswerStop, "at"> & { at: AnswerPlace | null } {
+  const draft = answerDraft(data, key, result);
+  const unknown = answerProblems(draft, step, tools, result).find(
+    (problem) => problem.field === "tool",
+  );
+  const turn = unknown ? draft.turns[unknown.turn] : undefined;
+  const name =
+    turn?.kind === "calls" ? turn.calls[unknown!.call ?? 0]?.tool : undefined;
+  const title = "The saved turns don't fit this agent.";
+  return unknown && name !== undefined
+    ? {
+        title,
+        detail: `Turn ${unknown.turn + 1} calls ${name}, which isn't one of its tools.`,
+        action: `Open turn ${unknown.turn + 1}`,
+        icon: "failCircle",
+        at: { turn: unknown.turn, call: unknown.call, field: "tool" },
+      }
+    : {
+        title,
+        detail: "Check each turn's tool and arguments.",
+        action: "Open Test answer",
+        icon: "failCircle",
+        at: null,
+      };
 }

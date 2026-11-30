@@ -69,6 +69,16 @@ import {
 } from "../../transactions/phase-keys";
 import { phaseOperation, PHASES } from "../../transactions/phases";
 import { sampleFromSchema } from "./sample";
+import { resultSchemaOf } from "../kinds/ai-task-model";
+import {
+  answerMisfit,
+  answerStop,
+  type AnswerPlace,
+  type AnswerStop,
+} from "../../agents/agent-answers";
+
+/** An AI agent's stop as the pane shows it; a refusal may open Test answer on no row. */
+type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
 import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
 import { errorResultSource } from "../../step-blocks";
@@ -365,8 +375,8 @@ import { describeError } from "../../../errors";
             <button
               type="button"
               class="icon-button pane-edit"
-              aria-label="Edit output"
-              title="Edit output"
+              [attr.aria-label]="agent() ? 'Edit test answer' : 'Edit output'"
+              [title]="agent() ? 'Edit test answer' : 'Edit output'"
               [attr.aria-pressed]="editing()"
               (click)="setOutput()"
             >
@@ -592,7 +602,43 @@ import { describeError } from "../../../errors";
               }
             }
           }
-          @if (notice(); as said) {
+          @if (agentStop(); as stop) {
+            <!-- An AI agent's stop: its sentence, and the one action that
+                 opens Test answer on the row that fixes it. -->
+            <div
+              class="pane-notice pane-agent-stop"
+              role="status"
+              [attr.data-tone]="stop.icon === 'failCircle' ? 'danger' : null"
+            >
+              <weave-icon [name]="stop.icon" [size]="16" aria-hidden="true" />
+              <div class="pane-agent-text">
+                <p class="pane-notice-text pane-agent-title">
+                  {{ stop.title }}
+                </p>
+                @if (stop.detail) {
+                  <p class="pane-notice-text">{{ stop.detail }}</p>
+                }
+                <div class="pane-empty-actions">
+                  <button
+                    type="button"
+                    class="sm"
+                    (click)="openAnswer(stop.at)"
+                  >
+                    {{ stop.action }}
+                  </button>
+                  @if (stop.sample) {
+                    <button
+                      type="button"
+                      class="sm"
+                      (click)="openAnswer(null, true)"
+                    >
+                      Generate a sample
+                    </button>
+                  }
+                </div>
+              </div>
+            </div>
+          } @else if (notice(); as said) {
             <div
               class="pane-notice"
               role="status"
@@ -1499,6 +1545,39 @@ export class OutputPane {
     const notice = controller.executeNotice();
     return notice?.target === target ? notice : null;
   }
+  /** Whether this step is an AI agent, whose turns its Test answer edits. */
+  agent(): boolean {
+    const { controller, target } = this.session();
+    return (controller.step(target)?.kind as string | undefined) === "agent";
+  }
+  /** What the last Execute's stop in this AI agent asks for, and the row of Test answer that gives it; null otherwise. */
+  agentStop(): ShownStop | null {
+    const said = this.notice();
+    const { controller, target } = this.session();
+    const step = controller.step(target);
+    if (!said || !step || !this.agent()) return null;
+    controller.testData.version();
+    // Saved turns that don't fit: Execute refused them without a place.
+    if (said.code === "WV-DEBUG-MOCK-OUTPUT")
+      return answerMisfit(
+        controller.testData.data(),
+        step,
+        controller.pinKey(target),
+        controller.kindContext(),
+        resultSchemaOf(this.session().host.model.definition, step),
+      );
+    if (!said.reason || !said.instanceKey) return null;
+    return answerStop(
+      { reason: said.reason, nodeId: target, instanceKey: said.instanceKey },
+      step,
+      controller.testData.data(),
+    );
+  }
+  /** Opens Test answer on a row; `sample` first fills it with Generate a sample. */
+  openAnswer(at: AnswerPlace | null, sample = false) {
+    const { controller, target } = this.session();
+    controller.openAnswer(target, sample ? { turn: 0, field: "sample" } : at);
+  }
   readonly noPinYet = "Set test output or generate a sample to pin it.";
   readonly problem = signal("");
   pinned() {
@@ -1862,6 +1941,8 @@ export class OutputPane {
    */
   setOutput(phase: Phase | null = null) {
     const { controller, target } = this.session();
+    // An AI agent's output is what its turns answer: Test answer edits them.
+    if (!phase && this.agent()) return this.openAnswer(null);
     const pin = phase && controller.phasePin(target, phase);
     const key =
       phase &&

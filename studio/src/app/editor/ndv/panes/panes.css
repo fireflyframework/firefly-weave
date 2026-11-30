@@ -766,6 +766,34 @@ weave-input-pane.is-compact .pane-source-field::before {
 .pane-notice .pane-empty-actions {
   justify-content: flex-start;
 }
+/* An AI agent's stop: an icon, the sentence in bold, then why and the one action. */
+.pane-agent-stop {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.pane-agent-stop > weave-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.pane-agent-stop[data-tone="danger"] {
+  border-color: var(--danger-bd);
+  background: var(--danger-bg);
+}
+.pane-agent-stop[data-tone="danger"] > weave-icon {
+  color: var(--danger-ink);
+}
+.pane-agent-text {
+  flex: 1;
+  min-width: 0;
+}
+.pane-agent-title {
+  font-weight: 600;
+}
+.pane-agent-text .pane-empty-actions {
+  margin-top: var(--space-2);
+}
 /* On a phone the empty state's answers stack, of equal width. */
 @media (max-width: 480px) {
   .pane-empty-actions {

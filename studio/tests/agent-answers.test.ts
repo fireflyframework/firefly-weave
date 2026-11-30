@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   addTurn,
   answerDraft,
+  answerMisfit,
   answerProblems,
   answerStop,
   sampleAnswer,
@@ -546,6 +547,7 @@ describe("where a blocked Execute opens the Test answer editor", () => {
       title: "assistant has no test answer.",
       detail: "Say what the model does, turn by turn.",
       action: "Add a turn",
+      icon: "info",
       sample: true,
       at: { turn: 0, field: "add" },
     });
@@ -558,6 +560,7 @@ describe("where a blocked Execute opens the Test answer editor", () => {
       title: "look_up_record needs a result for this call.",
       detail: null,
       action: "Add the result",
+      icon: "info",
       at: { turn: 0, call: 0, field: "result" },
     });
   });
@@ -569,6 +572,7 @@ describe("where a blocked Execute opens the Test answer editor", () => {
       title: "update_record waits for a review.",
       detail: "In a real run, editors would review it.",
       action: "Approve reviews",
+      icon: "user",
       at: { turn: 1, call: 0, field: "approve" },
     });
   });
@@ -579,6 +583,7 @@ describe("where a blocked Execute opens the Test answer editor", () => {
         title: "ask_lead waits for an answer.",
         detail: "In a real run, leads would answer it.",
         action: "Answer ask_lead",
+        icon: "user",
         at: { turn: 2, call: 0, field: "result" },
       },
     );
@@ -591,6 +596,7 @@ describe("where a blocked Execute opens the Test answer editor", () => {
       title: "The saved turns end before the agent answers.",
       detail: null,
       action: "Add turn 4",
+      icon: "info",
       at: { turn: 3, field: "final" },
     });
   });
@@ -603,5 +609,84 @@ describe("where a blocked Execute opens the Test answer editor", () => {
         saved,
       ),
     ).toBeNull();
+  });
+
+  it("in a loop reads the item's key: its own turns, else the step's for every item", () => {
+    expect(
+      answerStop(blocked("human", "assistant[2]#2.1.review"), AGENT, saved),
+    ).toMatchObject({
+      title: "update_record waits for a review.",
+      at: { turn: 1, call: 0, field: "approve" },
+    });
+    const own: StudioTestData = {
+      ...saved,
+      aiTurns: {
+        ...saved.aiTurns,
+        "assistant[2]": {
+          turns: [{ toolCalls: [{ name: "ask_lead", arguments: {} }] }],
+        },
+      },
+    };
+    expect(
+      answerStop(blocked("human", "assistant[2]#1.1"), AGENT, own),
+    ).toMatchObject({ title: "ask_lead waits for an answer." });
+  });
+});
+
+describe("when Execute refuses saved turns that don't fit the agent", () => {
+  const turns = (name: string): StudioTestData => ({
+    ...empty(),
+    aiTurns: {
+      assistant: {
+        turns: [
+          { toolCalls: [{ name, arguments: { record_id: "R" } }] },
+          { final: { answer: "Done." } },
+        ],
+      },
+    },
+  });
+
+  it("names the turn that calls a tool the agent doesn't have, and opens it", () => {
+    expect(
+      answerMisfit(turns("find_record"), AGENT, "assistant", TOOLS, FIELDS),
+    ).toEqual({
+      title: "The saved turns don't fit this agent.",
+      detail: "Turn 1 calls find_record, which isn't one of its tools.",
+      action: "Open turn 1",
+      icon: "failCircle",
+      at: { turn: 0, call: 0, field: "tool" },
+    });
+  });
+
+  it("asks to check each turn when Studio can't tell which one", () => {
+    expect(
+      answerMisfit(turns("look_up_record"), AGENT, "assistant", TOOLS, FIELDS),
+    ).toEqual({
+      title: "The saved turns don't fit this agent.",
+      detail: "Check each turn's tool and arguments.",
+      action: "Open Test answer",
+      icon: "failCircle",
+      at: null,
+    });
+  });
+});
+
+describe("an item's own test answer in a loop", () => {
+  it("is kept under the item's key, with its calls' pins under the item's call keys", () => {
+    const saved = savedAnswer(
+      empty(),
+      AGENT,
+      "assistant[2]",
+      draft([
+        callTurn("look_up_record", '{ "record_id": "R-3" }', "{}"),
+        finalTurn('{ "answer": "Item 3." }'),
+      ]),
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(Object.keys(saved.data.aiTurns ?? {})).toEqual(["assistant[2]"]);
+    expect(Object.keys(saved.data.pins ?? {})).toEqual(["assistant[2]#1.1"]);
   });
 });

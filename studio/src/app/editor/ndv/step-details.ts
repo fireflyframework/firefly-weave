@@ -164,6 +164,9 @@ import { SettingsTab } from "./settings/settings-tab";
 import { pendingStopsOf } from "../activation/stored-resources";
 import { handOverLinkedRun } from "../runs-tab/run-links";
 import { EventStartsTab } from "../triggers/event-starts-tab";
+import { AgentAnswerEditor } from "../agents/answer-editor";
+import type { AnswerOpening } from "../agents/agent-answers";
+
 import { retryOn, settingsChanged } from "./settings/settings-rules";
 import { stepNotesOf, type TriggerIntent } from "../state/canvas-sidecar";
 import {
@@ -186,6 +189,16 @@ import {
   type StepDetailsRequest,
   type StepDetailsTab,
 } from "./step-details-service";
+
+/** The narrowest Output pane an AI agent's Test answer opens in, beside Parameters. */
+const ANSWER_WIDTH = 440;
+/** An open edit of a step's output: the Output pane's, or an AI agent's Test answer. */
+interface EditPane {
+  editDirty(): boolean;
+  saveEdit(): Promise<boolean>;
+  focusEditor(): void;
+  closeEditor(): void;
+}
 
 interface MapMenu {
   drag: DragRef;
@@ -246,7 +259,12 @@ export function noticeOf(
     case "done": {
       const blocked = outcome.response.blocked;
       if (blocked && blocked.nodeId === target)
-        return { target, message: blocked.message, reason: blocked.reason };
+        return {
+          target,
+          message: blocked.message,
+          reason: blocked.reason,
+          instanceKey: blocked.instanceKey,
+        };
       if (outcome.response.status === "failed")
         return {
           target,
@@ -296,7 +314,12 @@ export function noticeOf(
           reason: null,
           input: true,
         };
-      return { target, message: outcome.message, reason: null };
+      return {
+        target,
+        message: outcome.message,
+        reason: null,
+        code: outcome.code,
+      };
     }
     case "busy":
       return {
@@ -362,6 +385,7 @@ const visible = (element: HTMLElement): boolean =>
     EventStartsTab,
     SettingsTab,
     IssuesIndicator,
+    AgentAnswerEditor,
   ],
   templateUrl: "./step-details.html",
   styleUrls: ["./step-details.css", "./panes/panes.css"],
@@ -578,6 +602,39 @@ export class StepDetails {
   readonly widths = signal<PaneWidths>({ input: 0, output: 0 });
   private readonly inputPane = viewChild(InputPane);
   private readonly outputPane = viewChild(OutputPane);
+  /**
+   * The open Test answer editor, queried by name: naming its class here
+   * would load it with step details instead of on first use.
+   */
+  private readonly answerEditor = viewChild<EditPane>("answerEditor");
+  /** Where an unsaved edit of the output is: the Test answer editor, else the Output pane's. */
+  private editPane(): EditPane | undefined {
+    return this.answerEditor() ?? this.outputPane();
+  }
+  /** An AI agent's Test answer editor, open for this step; null while it's closed. */
+  answering(): AnswerOpening | null {
+    const opened = this.controller().answering();
+    return opened && opened.target === this.target() ? opened : null;
+  }
+  /** The editor closed: a save returns to Execute step, Cancel to the Output pane's pencil. */
+  answerClosed(saved: boolean) {
+    const controller = this.controller();
+    controller.answering.set(null);
+    if (saved) {
+      controller.executeNotice.set(null);
+      this.say("Test answer saved.");
+    }
+    // Execute step after a save where it shows; else, and after Cancel, the pencil.
+    setTimeout(() => {
+      const root = this.dialog().nativeElement;
+      const execute = root.querySelector<HTMLElement>(".sd-execute > button");
+      const target =
+        saved && execute && visible(execute)
+          ? execute
+          : root.querySelector<HTMLElement>("#sd-region-output .pane-edit");
+      target?.focus({ preventScroll: true });
+    });
+  }
   private readonly panes = viewChild<ElementRef<HTMLElement>>("panes");
   private total = 0;
   private dragging: {
@@ -600,10 +657,12 @@ export class StepDetails {
           () => resolve(false),
         ),
       );
-    this.details.outputEditDirty = () => !!this.outputPane()?.editDirty();
+    this.details.outputEditDirty = () => !!this.editPane()?.editDirty();
     this.lifetime.onDestroy(() => {
       this.details.askBeforeLeaving = null;
       this.details.outputEditDirty = null;
+      // Step details open again on Output, not on a Test answer left open.
+      this.controller().answering.set(null);
       // A question still open when step details goes keeps editing.
       this.guarding()?.keep?.();
     });
@@ -611,6 +670,10 @@ export class StepDetails {
       this.details.opening();
       const request = this.request();
       untracked(() => {
+        // Another step opens on its Output pane, not on an earlier Test answer.
+        const answering = this.controller().answering();
+        if (answering && answering.target !== request.target)
+          this.controller().answering.set(null);
         this.chosenTab.set(request.tab);
         this.startsRead.set(null);
         this.renaming.set(null);
@@ -1036,14 +1099,14 @@ export class StepDetails {
   readonly guarding = signal<{ next(): void; keep?(): void } | null>(null);
   /** Runs `next` at once when no output edit is unsaved; otherwise asks first. */
   guard(next: () => void, keep?: () => void) {
-    if (!this.outputPane()?.editDirty()) return next();
+    if (!this.editPane()?.editDirty()) return next();
     this.guarding.set({ next, keep });
   }
   async answerGuard(answer: GuardAnswer) {
     const pending = this.guarding();
     this.guarding.set(null);
     if (!pending) return;
-    const pane = this.outputPane();
+    const pane = this.editPane();
     if (answer === "save" && !(await pane?.saveEdit())) answer = "keep";
     if (answer === "keep") {
       pending.keep?.();
@@ -1111,9 +1174,15 @@ export class StepDetails {
   /** The widths drawn: a folded pane is its rail. */
   private effective(): PaneWidths {
     const w = this.widths();
+    // An AI agent's Test answer opens at 440 when Output was narrower; the
+    // person's width comes back when it closes.
+    const output =
+      this.answering() && w.output && w.output < ANSWER_WIDTH
+        ? ANSWER_WIDTH
+        : w.output;
     return {
       input: this.folded("input") ? RAIL : w.input,
-      output: this.folded("output") ? RAIL : w.output,
+      output: this.folded("output") ? RAIL : output,
     };
   }
   showPane(which: "input" | "parameters" | "output"): boolean {
