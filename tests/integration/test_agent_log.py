@@ -20,6 +20,7 @@ import json
 
 import pytest
 import test_agent_runtime as runtime
+from held_checks import held
 from sqlalchemy import event, text
 
 from firefly_weave.access.authorization import AccessDenied
@@ -351,3 +352,11 @@ async def test_a_turns_recorded_input_gives_its_tools_flag_memory_and_result_cod
             },
         ),
     ]
+
+
+async def test_the_log_reads_the_runs_workflow_in_a_worker_thread(agent, monkeypatch):
+    from firefly_weave.compiler import api
+
+    page, threads, _ = await held(monkeypatch, api, "import_artifact", lambda: read(agent))
+    assert page.items
+    assert threads and set(threads) == {"weave-pure"}
