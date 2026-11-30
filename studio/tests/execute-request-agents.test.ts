@@ -162,4 +162,17 @@ describe("an execution request with an AI agent", () => {
       "node:support#1.1": { status: "shipped" },
     });
   });
+
+  it("keeps a simulated failure of an agent in test data and doesn't send it", () => {
+    const testData: StudioTestData = {
+      ...EMPTY,
+      errors: { support: { code: "WV-AGENT-ITERATIONS" } },
+      aiTurns: { support: TURNS },
+    };
+
+    const request = executeRequest(parts({ testData }));
+
+    expect(request.errors).toBeUndefined();
+    expect(request.scripts.aiTurns).toEqual({ support: TURNS });
+  });
 });

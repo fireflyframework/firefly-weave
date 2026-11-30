@@ -42,6 +42,9 @@ const ANSWERED: Record<string, string> = {
     "In its Test answer, check Let it expire instead; On error decides what happens next.",
 };
 
+const AGENT_FAILURE =
+  "Studio can't simulate this step's failure yet. Save more turns than its limit to see it fail.";
+
 /**
  * Whether Simulate a failure applies to `step`: undefined leaves the menu
  * item out (the step can't fail on its own), null offers it, and a text
@@ -66,6 +69,9 @@ export function simulateBlock(
   if (inCall)
     return "Studio can't simulate a failure inside a called workflow yet. Simulate it on the call step.";
   if (Object.hasOwn(ANSWERED, kind)) return ANSWERED[kind];
+  // The host refuses a failure at an agent or one of its turns, and the
+  // whole Execute with it.
+  if (kind === "agent") return AGENT_FAILURE;
   const handled =
     step["onError"] === "continue" || step["onError"] === "errorOutput";
   if (HANDLED_ONLY.has(kind) && !handled && !inTransaction)
