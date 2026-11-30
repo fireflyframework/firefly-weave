@@ -71,11 +71,7 @@ import { phaseOperation, PHASES } from "../../transactions/phases";
 import { sampleFromSchema } from "./sample";
 import { resultSchemaOf } from "../kinds/ai-task-model";
 import {
-  answerEntry,
-  answerMisfit,
-  answerStop,
-  refusedTurns,
-  limitStop,
+  agentStopOf,
   type AnswerPlace,
   type ShownStop,
 } from "../../agents/agent-answers";
@@ -1574,35 +1570,13 @@ export class OutputPane {
     const step = controller.step(target);
     if (!said || !step || !this.agent()) return null;
     controller.testData.version();
-    // The simulated agent used every turn its limit allows.
-    if (said.code === "WV-AGENT-ITERATIONS") return limitStop(step);
-    // Test data Execute refused: the agent's words only when its own turns
-    // are what was refused, by their pointer or, with none, as far as
-    // Studio can tell; a secret keeps the platform's words.
-    const data = controller.testData.data();
-    const key = controller.pinKey(target);
-    const refused =
-      !said.reason && !said.instanceKey
-        ? refusedTurns(
-            said.code,
-            said.paths,
-            answerEntry(data, key)?.key ?? null,
-          )
-        : null;
-    if (refused)
-      return answerMisfit(
-        data,
-        step,
-        key,
-        controller.kindContext(),
-        resultSchemaOf(this.session().host.model.definition, step),
-        refused === "named",
-      );
-    if (!said.reason || !said.instanceKey) return null;
-    return answerStop(
-      { reason: said.reason, nodeId: target, instanceKey: said.instanceKey },
+    return agentStopOf(
+      said,
       step,
       controller.testData.data(),
+      controller.pinKey(target),
+      controller.kindContext(),
+      resultSchemaOf(this.session().host.model.definition, step),
     );
   }
   /** Opens Test answer on a row; `sample` first fills it with Generate a sample. */

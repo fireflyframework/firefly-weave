@@ -798,3 +798,46 @@ export function answerMisfit(
       }
     : null;
 }
+
+/** What the last Execute said about an agent: why it stopped, failed or was refused, and where. */
+export interface StopNotice {
+  reason: Blocked["reason"] | null;
+  instanceKey?: string;
+  code?: string;
+  paths?: string[];
+}
+/**
+ * The stop the agent `step` shows for an Execute, as its Output pane and
+ * step details' announcement give it; null when the platform's own words
+ * stand. `key` is where its answer is kept (the item picked in a loop).
+ */
+export function agentStopOf(
+  notice: StopNotice,
+  step: Step,
+  data: StudioTestData,
+  key: string,
+  tools: AnswerTools,
+  result: Json | null,
+): ShownStop | null {
+  // The simulated agent used every turn its limit allows.
+  if (notice.code === "WV-AGENT-ITERATIONS") return limitStop(step);
+  const refused =
+    !notice.reason && !notice.instanceKey
+      ? refusedTurns(
+          notice.code,
+          notice.paths,
+          answerEntry(data, key)?.key ?? null,
+        )
+      : null;
+  if (refused)
+    return answerMisfit(data, step, key, tools, result, refused === "named");
+  if (!notice.reason || !notice.instanceKey) return null;
+  return answerStop(
+    { reason: notice.reason, nodeId: step.id, instanceKey: notice.instanceKey },
+    step,
+    data,
+  );
+}
+/** A stop as a screen reader hears it: the sentence, then why. */
+export const stopWords = (stop: ShownStop): string =>
+  stop.detail ? `${stop.title} ${stop.detail}` : stop.title;

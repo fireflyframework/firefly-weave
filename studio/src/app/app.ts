@@ -7758,7 +7758,13 @@ export class App implements CanvasHost {
           : outcome.kind === "conflict"
             ? "A definition on this computer differs from the project's catalog, so the test run didn't start."
             : "The test run didn't start.";
-      this.runAnnouncement.set({ text, urgent: true });
+      // Step details open on an AI agent say its stop in their own words.
+      const agentDetails =
+        !!target.stepId &&
+        this.stepDetails.request()?.target === target.stepId &&
+        (this.model.nodes().find((node) => node.step.id === target.stepId)?.step
+          .kind as string | undefined) === "agent";
+      if (!agentDetails) this.runAnnouncement.set({ text, urgent: true });
       // Execute workflow reports in the run log, as a run that stops does.
       if (target.mode === "workflow") {
         this.executeRefusal.set(text);

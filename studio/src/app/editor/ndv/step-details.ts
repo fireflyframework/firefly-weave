@@ -165,7 +165,12 @@ import { pendingStopsOf } from "../activation/stored-resources";
 import { handOverLinkedRun } from "../runs-tab/run-links";
 import { EventStartsTab } from "../triggers/event-starts-tab";
 import { AgentAnswerEditor } from "../agents/answer-editor";
-import type { AnswerOpening } from "../agents/agent-answers";
+import {
+  agentStopOf,
+  stopWords,
+  type AnswerOpening,
+} from "../agents/agent-answers";
+import { resultSchemaOf } from "./kinds/ai-task-model";
 
 import { retryOn, settingsChanged } from "./settings/settings-rules";
 import { stepNotesOf, type TriggerIntent } from "../state/canvas-sidecar";
@@ -1916,7 +1921,21 @@ export class StepDetails {
     controller.executeNotice.set(notice);
     if (undo && outcome.kind === "done" && askOnce(outcome.response))
       this.phaseAsked.set(undo);
-    if (outcome.kind === "done") {
+    // An AI agent's stop is said in its own words, never the raw ones.
+    const step = controller.step(id);
+    const stop =
+      notice && (step?.kind as string | undefined) === "agent"
+        ? agentStopOf(
+            notice,
+            step!,
+            controller.testData.data(),
+            controller.pinKey(id),
+            controller.kindContext(),
+            resultSchemaOf(workflow, step!),
+          )
+        : null;
+    if (stop) this.say(stopWords(stop));
+    else if (outcome.kind === "done") {
       const blocked = outcome.response.blocked;
       this.say(
         blocked

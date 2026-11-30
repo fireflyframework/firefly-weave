@@ -495,6 +495,13 @@ test.describe("an AI agent's Test answer", () => {
       await expect(stop).toContainText(
         "It made 2 turns without a final answer.",
       );
+      // A screen reader hears the stop's words, and no raw refusal beside them.
+      await expect(said(details)).toHaveText(
+        "The agent reached its limit of turns. It made 2 turns without a final answer.",
+      );
+      await expect(
+        page.getByText("The simulation couldn't use this test data"),
+      ).toHaveCount(0);
       await stop.getByRole("button", { name: "Open Limits" }).click();
       await expect(
         details.dialog.getByLabel("Turns", { exact: true }),
