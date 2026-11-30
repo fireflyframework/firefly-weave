@@ -189,10 +189,10 @@ test.describe("an AI agent's Test answer", () => {
     await expect(turns).toHaveCount(2);
     await expect(turns.nth(0)).toContainText("ask_lead");
     await expect(answer.getByLabel("Arguments")).toHaveValue(
-      '{ "question": "text" }',
+      '{ "question": "Sample question" }',
     );
     await expect(answer.getByLabel("The person's answer")).toHaveValue(
-      '{ "answer": "text" }',
+      '{ "answer": "Sample answer" }',
     );
     await expect(turns.nth(1)).toContainText("Final answer");
 
@@ -208,9 +208,14 @@ test.describe("an AI agent's Test answer", () => {
       assistant: {
         turns: [
           {
-            toolCalls: [{ name: "ask_lead", arguments: { question: "text" } }],
+            toolCalls: [
+              {
+                name: "ask_lead",
+                arguments: { question: "Sample question" },
+              },
+            ],
           },
-          { final: "text" },
+          { final: "Sample answer." },
         ],
         source: "manual",
       },

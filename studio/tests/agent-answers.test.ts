@@ -296,22 +296,47 @@ describe("Generate a sample", () => {
     const calls = sample.turns.flatMap((turn) =>
       turn.kind === "calls" ? turn.calls : [],
     );
+    // A text reads as a stand-in: "Sample" and its field's name.
     expect(calls.map((call) => [call.tool, JSON.parse(call.args)])).toEqual([
-      ["look_up_record", { record_id: "text" }],
-      ["update_record", { record_id: "text", status: "text" }],
-      ["ask_lead", { question: "text" }],
+      ["look_up_record", { record_id: "Sample record_id" }],
+      [
+        "update_record",
+        { record_id: "Sample record_id", status: "Sample status" },
+      ],
+      ["ask_lead", { question: "Sample question" }],
     ]);
     expect(JSON.parse(calls[2]!.result)).toEqual({ decision: "yes" });
     const final = sample.turns[3];
     expect(final?.kind === "final" && JSON.parse(final.final)).toEqual({
-      answer: "text",
+      answer: "Sample answer",
     });
     expect(answerProblems(sample, AGENT, TOOLS, FIELDS)).toEqual([]);
   });
 
-  it("answers at once for an agent with no tools", () => {
+  it("answers at once for an agent with no tools, in words that read as a sample", () => {
     const alone = { ...AGENT, tools: [] } as unknown as Step;
-    expect(sampleAnswer(alone, TOOLS, TEXT).turns).toEqual([finalTurn("text")]);
+    expect(sampleAnswer(alone, TOOLS, TEXT).turns).toEqual([
+      finalTurn("Sample answer."),
+    ]);
+  });
+
+  it("takes a field's example or default before its name, and keeps a text its bounds would refuse", () => {
+    const shaped: Json = {
+      type: "object",
+      required: ["id", "tier", "short"],
+      properties: {
+        id: { type: "string", examples: ["REF-1029"] },
+        tier: { type: "string", default: "gold" },
+        short: { type: "string", maxLength: 4 },
+      },
+    };
+    const alone = { ...AGENT, tools: [] } as unknown as Step;
+    const final = sampleAnswer(alone, TOOLS, shaped).turns[0];
+    expect(final?.kind === "final" && JSON.parse(final.final)).toEqual({
+      id: "REF-1029",
+      tier: "gold",
+      short: "text",
+    });
   });
 });
 

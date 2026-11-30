@@ -171,9 +171,45 @@ const requiredOf = (schema: Json | null): string[] =>
         (name): name is string => typeof name === "string",
       )
     : [];
+const SAMPLE_ANSWER = "Sample answer.";
+/**
+ * A made-up text that reads as one: the field's example, else "Sample" and
+ * the field's name, or "Sample answer." for a whole answer in words. A text
+ * the schema fixes (const, enum, default, format) or whose bounds would
+ * refuse the words stays as the sample made it.
+ */
+function standIn(schema: unknown, value: Json, name: string | null): Json {
+  if (!isRecord(schema)) return value;
+  if (typeof value === "string") {
+    const fixed = ["const", "enum", "default", "format"].some(
+      (key) => key in schema,
+    );
+    if (schema["type"] !== "string" || fixed) return value;
+    const examples = schema["examples"];
+    const words =
+      Array.isArray(examples) && typeof examples[0] === "string"
+        ? examples[0]
+        : name
+          ? `Sample ${name}`
+          : SAMPLE_ANSWER;
+    const min = Number(schema["minLength"] ?? 0);
+    const max = Number(schema["maxLength"] ?? Infinity);
+    return words.length >= min && words.length <= max ? words : value;
+  }
+  const properties = schema["properties"];
+  if (!isRecord(value) || !isRecord(properties)) return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      standIn(properties[key], item as Json, key),
+    ]),
+  );
+}
 const sample = (schema: Json | null): Json | undefined => {
   try {
-    return schema ? (sampleFromSchema(schema) as Json) : undefined;
+    return schema
+      ? standIn(schema, sampleFromSchema(schema) as Json, null)
+      : undefined;
   } catch {
     return undefined;
   }
@@ -343,7 +379,7 @@ export function sampleAnswer(
   result: Json | null,
 ): AnswerDraft {
   const text = answersInText(result);
-  const final = sample(result) ?? (text ? "text" : {});
+  const final = sample(result) ?? (text ? SAMPLE_ANSWER : {});
   return {
     turns: [
       ...toolsOf(step).map(
