@@ -342,6 +342,20 @@ describe("the line under an agent after a run", () => {
     expect(agentRunLine(output(9, 12, 1_150_000, 50_000))).toBe(
       "9 turns · 12 tool calls · 1.2M tokens",
     );
+    // At each boundary: whole below it, shortened from it.
+    expect(agentRunLine(output(1, 0, 9_999, 0))).toBe(
+      "1 turn · 0 tool calls · 9,999 tokens",
+    );
+    expect(agentRunLine(output(1, 0, 10_000, 0))).toBe(
+      "1 turn · 0 tool calls · 10.0k tokens",
+    );
+    // 999,949 still reads in thousands; 999,950 would round to 1000.0k.
+    expect(agentRunLine(output(1, 0, 999_949, 0))).toBe(
+      "1 turn · 0 tool calls · 999.9k tokens",
+    );
+    expect(agentRunLine(output(1, 0, 999_950, 0))).toBe(
+      "1 turn · 0 tool calls · 1.0M tokens",
+    );
   });
   it("leaves the tokens out of a simulated run, which counts none", () => {
     expect(agentRunLine(output(3, 2, 0, 0))).toBe("3 turns · 2 tool calls");

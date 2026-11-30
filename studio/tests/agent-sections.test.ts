@@ -279,6 +279,20 @@ describe("a tool's details", () => {
       "records",
     );
   });
+  it("write a field mapped from the run's data into the tool's fixed object", () => {
+    const { step, ctx } = agent([READ]);
+    const id = field(step, ctx, "tools.0.fixed.id");
+    const written = (
+      valueOf(
+        id.write!(
+          step,
+          { mode: "mapped", expression: { ref: "/input/id" } } as never,
+          ctx,
+        ),
+      ) as FormChange
+    ).value as Record<string, unknown>;
+    expect(written["fixed"]).toEqual({ object: { id: { ref: "/input/id" } } });
+  });
   it("rename a tool as the platform checks names", () => {
     const { step, ctx } = agent([READ, CHANGE]);
     const name = field(step, ctx, "tools.0.name");
@@ -668,6 +682,30 @@ describe("the tool list", () => {
       ],
     );
   });
+  it("asks nothing of an optional connection, asks who answers a person, and says no effect for a changing tool set to run without a review", () => {
+    const optional = agent([
+      { ...READ, action: "records.optional@1.0.0", connection: undefined },
+    ]);
+    const ctx: KindContext = {
+      ...optional.ctx,
+      actionContract: (uses) =>
+        uses === "records.optional@1.0.0"
+          ? action("read_only", {
+              connection: { connector: "records", required: false },
+            })
+          : null,
+    };
+    expect(toolList(optional.step, ctx).rows[0].problem).toBeNull();
+    const asked = agent([PERSON]);
+    expect(toolList(asked.step, asked.ctx).rows[0].problem).toBe(
+      "Choose who answers.",
+    );
+    const auto = agent([{ ...CHANGE, approval: "auto" }]);
+    expect(toolList(auto.step, auto.ctx).rows[0]).toMatchObject({
+      effect: "",
+      problem: "This tool changes data but is set to run without a review.",
+    });
+  });
   it("says a reviewed tool needs someone to review it when the agent has nobody", () => {
     const { step, ctx } = agent([CHANGE]);
     expect(toolList(step, ctx).rows[0]).toMatchObject({
@@ -765,6 +803,13 @@ describe("an agent's Memory", () => {
       scope: "run",
       key: "triage",
     });
+    // The option already chosen, chosen again, keeps its key as it is.
+    expect(choose(back, "conversation")["memory"]).toMatchObject({
+      scope: "conversation",
+      key: { ref: "/input/sender" },
+      ttlSeconds: 7200,
+    });
+    expect(choose(named, "run")["memory"]).toMatchObject({ key: "triage" });
   });
   it("shows the name for a run and the key, time to forget and note across runs", () => {
     const run = agent([], {
@@ -999,6 +1044,34 @@ describe("a secret value an agent would read", () => {
         templated.ctx,
       ),
     ).toEqual({ kind: "error", text: SECRET });
+  });
+  it("is refused when it reads an earlier step's output field marked secret", () => {
+    const made = agent([], { prompt: { ref: "/steps/fetch/output/token" } });
+    made.workflow.spec.steps.unshift({
+      id: "fetch",
+      kind: "action",
+      uses: "vault.read@1.0.0",
+      with: { literal: {} },
+    } as never);
+    const ctx: KindContext = {
+      ...made.ctx,
+      actionContract: (uses) =>
+        uses === "vault.read@1.0.0"
+          ? {
+              kind: "Action",
+              spec: {
+                outputSchema: {
+                  type: "object",
+                  properties: { token: { type: "string", "x-secret": true } },
+                },
+              },
+            }
+          : null,
+    };
+    expect(field(made.step, ctx, "prompt").note!(made.step, ctx)).toEqual({
+      kind: "error",
+      text: SECRET,
+    });
   });
   it("can't be the conversation key", () => {
     const { step, ctx } = secretInput({
