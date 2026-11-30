@@ -254,7 +254,7 @@ for (const size of sizes)
       const combobox = model.getByRole("combobox", { name: "Model" });
       await combobox.click();
       const list = page.getByRole("listbox", { name: "Model options" });
-      await expect(list.getByText("Ollama · ollama-gpu")).toBeVisible();
+      await expect(list.getByText("ollama-gpu · Ollama")).toBeVisible();
       await list
         .getByRole("option", { name: /^qwen3:4b/ })
         .nth(1)
