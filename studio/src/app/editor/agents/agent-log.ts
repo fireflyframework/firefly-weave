@@ -1111,28 +1111,37 @@ export class AgentLogPanel {
     const feed = this.feed();
     if (feed.kind !== "platform") return;
     const generation = this.generation;
+    let fresh: Listed | undefined;
+    let failed = false;
     try {
       const page = await readAgentLog(feed.api, feed.runId, key);
       if (generation !== this.generation) return;
-      const fresh =
-        page.items.find((item) => item.instance_key === key) ??
-        (page.items.length === 1 ? page.items[0] : undefined);
-      this.refreshFailed.set(false);
-      this.refreshIn.clear();
-      const current = this.read();
-      if (fresh && current.kind === "ready")
-        this.read.set({
-          ...current,
-          items: current.items.map((item) =>
-            item.instance_key === key ? fresh : item,
-          ),
-        });
+      // Only the activation asked for, never another key in its place.
+      fresh = page.items.find((item) => item.instance_key === key);
     } catch (error) {
       if (generation !== this.generation) return;
       if (logFailure(error).kind === "refused") return this.refuse();
-      this.refreshFailed.set(true);
+      failed = true;
     }
+    const current = this.read();
+    if (fresh && current.kind === "ready")
+      this.read.set({
+        ...current,
+        items: current.items.map((item) =>
+          item.instance_key === key ? fresh : item,
+        ),
+      });
+    // Another activation was picked meanwhile: its own re-reads already run,
+    // and this answer neither marks nor delays them.
+    if (this.pickedKey() !== key) return;
+    this.refreshFailed.set(failed);
+    if (!failed) this.refreshIn.clear();
     this.followPicked();
+  }
+  private pickedKey(): string | null {
+    const read = this.read();
+    const item = read.kind === "ready" ? read.items[this.picked()] : undefined;
+    return item ? item.instance_key : null;
   }
 }
 

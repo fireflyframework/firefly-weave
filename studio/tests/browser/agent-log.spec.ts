@@ -614,6 +614,52 @@ test.describe("the agent log of a run", () => {
     );
   });
 
+  for (const outcome of ["answers", "fails"] as const)
+    test(`leaves a newly picked activation alone when the last one's re-read ${outcome}`, async ({
+      page,
+    }) => {
+      const live = (key: string) =>
+        agentLog({
+          instance_key: key,
+          status: "running",
+          stop: null,
+          ended_at: null,
+          turns: [turn({ calls: [call({ instance_key: `${key}#1.1` })] })],
+        });
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let heldOnce = false;
+      const { log, platform } = await openRunLog(page, async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith("/assistant%5B0%5D/log") && !heldOnce) {
+          heldOnce = true;
+          await held;
+          if (outcome === "fails") return problem(503, "WV-UNAVAILABLE")(route);
+        }
+        return route.fulfill({
+          json: logPage([live("assistant[0]"), live("assistant[1]")]),
+        });
+      });
+      const items = log.getByRole("group", { name: "Activations" });
+      await expect(items).toContainText("Item 1 of 2");
+      await page.clock.fastForward(5_000);
+      await expect.poll(() => platform.reads.length).toBe(2);
+      await items.getByRole("button", { name: "Next item" }).click();
+      release();
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+      await expect(log.locator(".al-refresh")).toHaveCount(0);
+      // The picked activation is read 5 s after it was picked, not later.
+      await page.clock.fastForward(5_000);
+      await expect
+        .poll(
+          () =>
+            platform.reads.filter((url) =>
+              url.pathname.endsWith("/assistant%5B1%5D/log"),
+            ).length,
+        )
+        .toBe(1);
+    });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {
