@@ -363,6 +363,19 @@ def test_stored_drafts_whose_check_answers_after_their_shared_time_ran_out_are_u
     assert admission.admit_stored([workflow([]), workflow([])], EMPTY) == [False, False]
 
 
+def test_a_page_of_drafts_reads_the_others_when_its_first_can_t_be_read(monkeypatch):
+    first = workflow([])
+
+    def refuses_the_first(document: JsonObject, catalog: CatalogSnapshot, *, incomplete: bool) -> None:
+        if document is first:
+            raise ValueError("this draft can't be read")
+
+    monkeypatch.setattr(admission, "admit_authoring", refuses_the_first)
+    assert admission.admit_stored([first, workflow([])], EMPTY) == [False, True]
+    # An export needs its newest revision, so it doesn't read the others.
+    assert admission.admit_stored([first, workflow([])], EMPTY, needs_first=True) == [False, False]
+
+
 class TestOneCompile:
     def compiled(self, document: JsonObject, **limits: int):
         return compile_source(document, format="object", catalog=EMPTY, schema_limits=SchemaLimits(**limits))

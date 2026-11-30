@@ -315,7 +315,8 @@ async def test_a_run_start_whose_input_files_were_never_admitted_writes_nothing(
         headers={**headers, "Idempotency-Key": "run"},
         json={"activation_id": activation.json()["id"], "input": {"invoice": reference}},
     )
-    assert (started.status_code, started.json()["code"]) == (422, "WV-FILE-REFERENCE"), started.text
+    assert started.status_code == 422, started.text
+    assert started.json()["code"] == "WV-FILE-REFERENCE", started.text
     async with access_db[1]() as session:
         for table in ("runs", "run_events", "weave_run_files"):
             assert await session.scalar(text(f"SELECT count(*) FROM {table}")) == 0
