@@ -94,7 +94,11 @@ import { isPlatformEventInput } from "../../triggers/platform-event";
 import { referenceScope, WORKFLOW } from "../../../forms/core/scope";
 import type { FormSession } from "../params/form-session";
 import { usageLine } from "../kinds/ai-task-model";
-import { CANT_SAMPLE, pinSubject } from "../step-details-controller";
+import {
+  CANT_SAMPLE,
+  pinSubject,
+  type RunOrigin,
+} from "../step-details-controller";
 import { ndvRegistry, type Json } from "../registry";
 import {
   asRunViewsApi,
@@ -440,6 +444,7 @@ import { describeError } from "../../../errors";
               [session]="session()"
               [key]="editKey()"
               [initial]="editText()"
+              [run]="editRun()"
               (saved)="saved()"
               (cancelled)="closeEditor()"
             />
@@ -1876,6 +1881,8 @@ export class OutputPane {
     const value = phase
       ? (pin?.output ?? this.phaseSample(phase))
       : this.event();
+    // Read now: the run's result can be replaced while the editor is open.
+    this.editRun.set(controller.shownRun(target, phase));
     this.editKey.set(key);
     this.editText.set(
       value === undefined ? "{}" : JSON.stringify(value, null, 2),
@@ -1895,6 +1902,8 @@ export class OutputPane {
   }
   readonly editing = signal(false);
   readonly editText = signal("{}");
+  /** The run whose output the editor started from; what it saves keeps it. */
+  readonly editRun = signal<RunOrigin | null>(null);
   /** The undo step's key whose output is edited; null for the step's own. */
   readonly editKey = signal<string | null>(null);
   /**

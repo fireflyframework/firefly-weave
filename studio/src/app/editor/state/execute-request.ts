@@ -41,7 +41,7 @@ import type {
   TraceEntry,
 } from "./execution";
 import { instanceStep } from "./instance-keys";
-import type { LastResults } from "./last-results";
+import { replayable, type LastResults } from "./last-results";
 import type { StudioTestData } from "./test-data";
 
 type JsonObject = { [key: string]: Json };
@@ -132,8 +132,9 @@ export interface ExecuteParts {
 
 /**
  * The host request for one execution. A step's mock is its pin (under its
- * instance key, then its step ID), otherwise its last result, however old;
- * scripts and AI turns come from test data. Nothing else is sent.
+ * instance key, then its step ID), otherwise its simulated last result,
+ * however old, never one from a real run; scripts and AI turns come from
+ * test data. Nothing else is sent.
  */
 export function executeRequest(parts: ExecuteParts): ExecuteRequest {
   const { testData, results, workflow } = parts;
@@ -224,7 +225,7 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
   for (const [key, result] of Object.entries(results?.steps ?? {})) {
     const step = instanceStep(key);
     if (
-      result.output === undefined ||
+      !replayable(result) ||
       !sent(key) ||
       fails(key) ||
       !replayed(steps.get(step)) ||
