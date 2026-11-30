@@ -112,6 +112,13 @@ SUITES: dict[str, dict[str, Any]] = {
         "capability": "kubernetes-operations",
     },
 }
+# On Linux, Studio keeps each sign-in in the Secret Service. Before each Studio part, the run stores, reads back and
+# clears an item under these attributes, so a store that stopped answering fails the stage with this reason instead
+# of every sign-in timing out.
+SECRET_PROBE = ("firefly-weave-acceptance", "secret-service-probe")
+SECRET_PROBE_LABEL = "Firefly Weave acceptance probe"
+SECRET_PROBE_SECONDS = 30
+SECRET_SERVICE_DOWN = "the Secret Service did not answer; Studio can't keep its sign-in"
 EGRESS_CHAIN = "WEAVE-ACCEPTANCE"
 # The cluster profiles and the tool that makes each one's cluster, weave-acc-<run-id>: prepare creates it without
 # connecting it, and each cluster journey connects its own namespace.
@@ -784,9 +791,43 @@ def write_enablement(plan: Plan, enablement: acceptance_journeys.Enablement) -> 
     return path
 
 
+def secret_service_ready(recorder: Recorder) -> str | None:
+    """None when the Secret Service, where Studio keeps its sign-ins on Linux, stores a probe item, reads it back and
+    clears it; otherwise why not. macOS and Windows keep sign-ins in a store the run does not start: None there."""
+    if sys.platform != "linux":
+        return None
+    value = secrets.token_hex(16)
+    reason: str | None = None
+    try:
+        stored = recorder.run(
+            ["secret-tool", "store", "--label", SECRET_PROBE_LABEL, *SECRET_PROBE],
+            input=value,
+            check=False,
+            timeout=SECRET_PROBE_SECONDS,
+        )
+        if stored.returncode != 0:
+            reason = f"secret-tool store exited {stored.returncode}"
+        else:
+            found = recorder.run(["secret-tool", "lookup", *SECRET_PROBE], check=False, timeout=SECRET_PROBE_SECONDS)
+            if found.returncode != 0:
+                reason = f"secret-tool lookup exited {found.returncode}"
+            elif found.stdout.strip() != value:
+                reason = "secret-tool lookup read back another value"
+    except StageFailed as error:
+        reason = str(error)
+    try:
+        cleared = recorder.run(["secret-tool", "clear", *SECRET_PROBE], check=False, timeout=SECRET_PROBE_SECONDS)
+        if cleared.returncode != 0 and reason is None:
+            reason = f"secret-tool clear exited {cleared.returncode}"
+    except StageFailed as error:
+        reason = reason or str(error)
+    return None if reason is None else f"{SECRET_SERVICE_DOWN} ({reason})"
+
+
 def run(plan: Plan, recorder: Recorder) -> None:
     """pytest journeys, then the browser suites, then the Studio journeys; every part runs, and the stage
-    fails once at the end naming each part that failed."""
+    fails once at the end naming each part that failed. Each Studio part first checks the Secret Service its
+    sign-ins need: once it does not answer, the Studio parts left are not started."""
     failed: list[str] = []
     others = sorted(
         str(path.relative_to(ROOT))
@@ -799,11 +840,22 @@ def run(plan: Plan, recorder: Recorder) -> None:
         except StageFailed as error:
             failed.append(str(error))
     enablement = acceptance_journeys.Enablement.load(JOURNEYS)
+
+    def studio_ready() -> bool:
+        reason = secret_service_ready(recorder)
+        if reason:
+            failed.append(reason)
+        return reason is None
+
+    ready = True
     for name, suite in SUITES.items():
         if plan.profile not in suite["profiles"]:
             continue
         if "capability" in suite and not enablement.capabilities.get(suite["capability"]):
             continue
+        ready = studio_ready()
+        if not ready:
+            break
         result = recorder.run(
             [
                 "npx",
@@ -827,16 +879,17 @@ def run(plan: Plan, recorder: Recorder) -> None:
         if result.returncode != 0:
             failed.append(f"the {name} suite")
     write_enablement(plan, enablement)
-    result = recorder.run(
-        ["npx", "playwright", "test", "--config", STUDIO_JOURNEYS_CONFIG, "--retries", "0"],
-        cwd=ROOT / "studio",
-        env=_studio_env(plan, "journeys"),
-        timeout=6000,
-        check=False,
-        capture=False,
-    )
-    if result.returncode != 0:
-        failed.append("the Studio journeys")
+    if ready and studio_ready():
+        result = recorder.run(
+            ["npx", "playwright", "test", "--config", STUDIO_JOURNEYS_CONFIG, "--retries", "0"],
+            cwd=ROOT / "studio",
+            env=_studio_env(plan, "journeys"),
+            timeout=6000,
+            check=False,
+            capture=False,
+        )
+        if result.returncode != 0:
+            failed.append("the Studio journeys")
     if failed:
         raise StageFailed("Failed: " + "; ".join(failed))
 
