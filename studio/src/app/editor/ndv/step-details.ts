@@ -202,6 +202,9 @@ import {
 const ANSWER_WIDTH = 440;
 /** The narrowest Output pane an AI agent's log opens in, beside Parameters. */
 const AGENT_LOG_WIDTH = 440;
+/** Two layouts that draw alike. */
+const sameWidths = (a: PaneWidths, b: PaneWidths): boolean =>
+  a.input === b.input && a.output === b.output;
 /** An open edit of a step's output: the Output pane's, or an AI agent's Test answer. */
 interface EditPane {
   editDirty(): boolean;
@@ -660,6 +663,8 @@ export class StepDetails {
     side: keyof PaneWidths;
     x: number;
     start: PaneWidths;
+    /** The person's widths as the drag started. */
+    stored: PaneWidths;
     pointer: number;
     handle: HTMLElement;
   } | null = null;
@@ -1294,6 +1299,7 @@ export class StepDetails {
         input: this.folded("input") ? kept.input : drawn.input,
         output: this.folded("output") ? kept.output : drawn.output,
       },
+      stored: kept,
       pointer: event.pointerId,
       handle,
     };
@@ -1307,9 +1313,10 @@ export class StepDetails {
       input: this.folded("input") ? RAIL : drag.start.input,
       output: this.folded("output") ? RAIL : drag.start.output,
     };
-    this.widths.set(
-      this.kept(resized(start, drag.side, delta, this.total, this.profile())),
-    );
+    const next = resized(start, drag.side, delta, this.total, this.profile());
+    // A drag that ends where it started leaves the person's widths as they
+    // were, so they come back with another view.
+    this.widths.set(sameWidths(next, start) ? drag.stored : this.kept(next));
   }
   dragEnd(event?: PointerEvent) {
     const drag = this.dragging;
@@ -1337,6 +1344,9 @@ export class StepDetails {
       next = toEdge(now, side, "max", this.total, profile);
     if (!next) return;
     event.preventDefault();
+    // A key that moves nothing on screen saves nothing: the person's widths
+    // come back with another view.
+    if (sameWidths(next, now)) return;
     this.setWidths(this.kept(next));
   }
   resetWidths() {

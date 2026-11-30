@@ -754,6 +754,62 @@ test.describe("the agent log's geometry", () => {
         }
     });
 
+  test("at 1100 px a resize that moves nothing while the log shows keeps the person's widths for Schema", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: /^Step details: / });
+    const separator = dialog.getByRole("separator", { name: "Resize Output" });
+    const widths = async () => {
+      const width = async (region: string) =>
+        Math.round(
+          (await dialog.locator(`[data-region="${region}"]`).boundingBox())!
+            .width,
+        );
+      return { input: await width("input"), output: await width("output") };
+    };
+    const schema = async () => {
+      await pane.getByRole("radio", { name: "Schema" }).click();
+      await expect(separator).toHaveAttribute("aria-valuemin", "240");
+    };
+    const agentLog = async () => {
+      await pane.getByRole("radio", { name: "Agent log" }).click();
+      await expect(log.locator(".al-turns")).toBeVisible();
+      await expect(separator).not.toHaveAttribute("aria-valuemin", "240");
+    };
+    // The person's widths, as Schema draws them.
+    await schema();
+    const own = await widths();
+    await agentLog();
+    const drawn = await widths();
+    // Output is as wide as the log can draw it: End and ArrowLeft move nothing.
+    await separator.focus();
+    for (const key of ["End", "ArrowLeft"]) {
+      await page.keyboard.press(key);
+      await expect(separator).toHaveAttribute(
+        "aria-valuenow",
+        String(drawn.output),
+      );
+    }
+    // A drag that ends where it started.
+    const box = (await separator.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y);
+    await page.mouse.move(x, y);
+    await page.mouse.up();
+    await expect(separator).toHaveAttribute(
+      "aria-valuenow",
+      String(drawn.output),
+    );
+    await schema();
+    await expect.poll(widths).toEqual(own);
+  });
+
   test("Resize Output says the width drawn, and the log's width as its least while the log shows", async ({
     page,
   }) => {
