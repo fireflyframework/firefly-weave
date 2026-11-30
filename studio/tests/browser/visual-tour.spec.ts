@@ -1720,6 +1720,46 @@ async function apiAuthoring(page: Page) {
   await offline(page);
 }
 
+/**
+ * Text templates: a Transform of fields, a Text template, a human task Title
+ * of plain text and one holding a template, for the text template scenes.
+ */
+const TEXT_TEMPLATES = yamlFile(
+  "greet-team.yaml",
+  `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: greet-team, version: 1.0.0}
+spec:
+  inputSchema:
+    type: object
+    required: [name, email]
+    properties:
+      name: {type: string, title: Name}
+      email: {type: string, title: Email}
+      tags: {type: array, title: Tags, items: {type: string}}
+  outputSchema: {}
+  steps:
+    - id: transform-1
+      kind: transform
+      value: {object: {name: {ref: /input/name}}}
+    - id: text-template
+      kind: transform
+      value: {op: {name: concat, args: [{literal: "Hello "}, {ref: /input/name}]}}
+    - id: review
+      kind: humanTask
+      assignment: reviewers
+      title: {literal: Review request}
+      formSchema: {type: object, properties: {}}
+      decisions: [approve, reject]
+    - id: notify-team
+      kind: humanTask
+      assignment: reviewers
+      title: {op: {name: concat, args: [{literal: "Hello "}, {ref: /input/name}]}}
+      formSchema: {type: object, properties: {}}
+      decisions: [approve, reject]
+  output: {literal: {}}
+`,
+);
 /** An empty workflow and two steps, kept on this computer, for the Add a step and notes scenes. */
 const tourEmpty = `apiVersion: weave/v1alpha1
 kind: Workflow
@@ -6482,6 +6522,162 @@ spec:
     );
     await expect(recordedFrame(canvas)).toHaveText("In doubt · action needed");
     await shot("296-transaction-runs", { tabs: 0 });
+  },
+  // A Text template beside a Transform: the text cursor and "Text template".
+  async "text-template-canvas"({ page, shot, size }) {
+    await withLanguageFeatures(page);
+    await openStepFixture(page, TEXT_TEMPLATES);
+    await fitCanvas(page);
+    const canvas = new CanvasPage(page);
+    // Below 768 px the whole workflow doesn't fit at a readable size: the
+    // canvas pans to the Text template as the keyboard moves to it.
+    if (size.width < 768) {
+      await canvas.tileBody("transform-1").focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(canvas.tileBody("text-template")).toBeFocused();
+    }
+    await expect(
+      canvas.tile("text-template").locator(".tile-icon"),
+    ).toHaveAttribute("data-icon", "textTemplate");
+    await shot("297-text-template-canvas", { tabs: 0 });
+  },
+  // The Text template beside a Transform at 60 % (labels whole) and at 30 %
+  // (labels hidden, the two icons tell the steps apart).
+  async "text-template-zoom"({ page, shot, size }) {
+    only(size, "1440x900", "1920x1080");
+    await withLanguageFeatures(page);
+    await openStepFixture(page, TEXT_TEMPLATES);
+    const canvas = new CanvasPage(page);
+    const zoomTo = async (percent: number) => {
+      await canvas.root
+        .getByRole("button", { name: /^Reset zoom to 100%/ })
+        .click();
+      while ((await canvas.zoomPercent()) > percent)
+        await canvas.root.getByRole("button", { name: "Zoom out" }).click();
+    };
+    await zoomTo(60);
+    await canvas.tileBody("text-template").focus();
+    await expect(
+      canvas.tile("text-template").locator(".tile-label span").first(),
+    ).toHaveText("Text template");
+    await shot("305-text-template-zoom-60", { tabs: 0 });
+    await zoomTo(30);
+    await shot("306-text-template-zoom-30", { tabs: 0 });
+  },
+  // Its step details: the template with a pill, "= Hello Ada" under it.
+  async "text-template-details"({ page, shot }) {
+    await withLanguageFeatures(page);
+    const details = await openStepFixture(page, TEXT_TEMPLATES);
+    await setTestInput(page, details, {
+      Name: "Ada",
+      Email: "ada@example.test",
+    });
+    await details.openWithKeyboard("text-template");
+    await showParameters(page, details.dialog);
+    await expect(
+      details.field("value-text").locator(".param-line").first(),
+    ).toHaveText("= Hello Ada");
+    await shot("298-text-template-details", { tabs: 0 });
+  },
+  // The Text field while it is edited (Result panel), then at rest with a
+  // dropped field and a joined list.
+  async "text-template-joined"({ page, shot }) {
+    await withLanguageFeatures(page);
+    const details = await openStepFixture(page, TEXT_TEMPLATES);
+    await setTestInput(page, details, {
+      Name: "Ada",
+      Email: "ada@example.test",
+    });
+    await details.openWithKeyboard("text-template");
+    await showParameters(page, details.dialog);
+    const field = details.field("value-text");
+    await replaceFormula(
+      page,
+      field,
+      'Hello {{ input.name }} {{ input.email }} {{ join(input.tags, ", ") }}',
+    );
+    await expect(
+      field.getByRole("region", { name: "Result of Text" }),
+    ).toContainText("Hello Ada ada@example.test");
+    await shot("303-text-template-editing", { tabs: 0 });
+    await page.keyboard.press("Tab");
+    await expect(field.locator(".param-line").first()).toContainText(
+      "= Hello Ada ada@example.test",
+    );
+    await shot("304-text-template-joined", { tabs: 0 });
+  },
+  // A later step's data picker heads the Text template's group with its icon.
+  async "text-template-picker"({ page, shot }) {
+    await withLanguageFeatures(page);
+    const details = await openStepFixture(page, TEXT_TEMPLATES);
+    await details.openWithKeyboard("review");
+    await showParameters(page, details.dialog);
+    const title = details.field("title");
+    await title.getByRole("button", { name: "Field menu for Title" }).click();
+    await page.getByRole("menuitem", { name: "Use data…" }).click();
+    await title.getByRole("combobox", { name: "Title" }).focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(
+      page
+        .getByRole("listbox", { name: "Title suggestions" })
+        .getByRole("group", { name: /^text-template/ })
+        .locator(".ref-combo-group weave-icon"),
+    ).toHaveAttribute("data-icon", "textTemplate");
+    await shot("299-text-template-picker", { tabs: 0 });
+  },
+  // A URL placeholder that reads a Text template: its pill draws the text cursor.
+  async "text-template-url-pill"({ page, shot, size }) {
+    // Placeholders in the URL are built into the action by the Studio host.
+    test.skip(!hasPython, "Needs the repository's Python environment.");
+    // Below 600 px the path value's row is narrower than a long step ID's
+    // pill, so its editor scrolls sideways whatever the pill's icon.
+    only(size, "600x500", "768x1024", "1280x720", "1440x900", "1920x1080");
+    await withLanguageFeatures(page);
+    const details = await openStepFixture(page, TEXT_TEMPLATES, apiAuthoring);
+    await addCommonStep(page, "Call an API", "Add a step after notify-team");
+    await showParameters(page, details.dialog);
+    const url = details.field("url");
+    await url.getByRole("textbox", { name: "URL" }).fill("/greetings/{text}");
+    const row = details.dialog.locator('[data-param="url.path.text"]');
+    await row.getByRole("textbox").first().press("=");
+    await expect(formulaText(row)).toBeFocused();
+    await page.keyboard.insertText("steps.text-template.output");
+    await page.keyboard.press("Tab");
+    await expect(
+      url.locator(
+        '.param-url-view weave-ref-pill weave-icon[data-icon="textTemplate"]',
+      ),
+    ).toHaveCount(1);
+    await shot("302-text-template-url-pill", { tabs: 0 });
+  },
+  // An older platform: {{ typed in a Title stays text, and the line says why.
+  async "text-template-older-braces"({ page, shot }) {
+    await withLanguageFeatures(page, []);
+    const details = await openStepFixture(page, TEXT_TEMPLATES);
+    await details.openWithKeyboard("review");
+    await showParameters(page, details.dialog);
+    const title = details.field("title");
+    await title.getByRole("textbox", { name: "Title" }).focus();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" {{ name");
+    await expect(title.locator(".param-line").first()).toContainText(
+      "Runs use this text as typed, braces included.",
+    );
+    await shot("300-text-template-older-braces", { tabs: 0 });
+  },
+  // An older platform: a saved template shows its formula and why there is
+  // no result, on the line and in Result while it is edited.
+  async "text-template-older-saved"({ page, shot }) {
+    await withLanguageFeatures(page, []);
+    const details = await openStepFixture(page, TEXT_TEMPLATES);
+    await details.openWithKeyboard("notify-team");
+    await showParameters(page, details.dialog);
+    const title = details.field("title");
+    await formulaText(title).click();
+    await expect(title.locator(".formula-result-message code")).toHaveText(
+      "concat",
+    );
+    await shot("301-text-template-older-saved", { tabs: 0 });
   },
   async "call-step"({ page, shot }) {
     const details = await openCallStep(page);
