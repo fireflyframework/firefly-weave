@@ -16,10 +16,9 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // The connection slots an AI agent uses: its model's, and each tool's. Kept
-// small, without step details: the connection list, slot renames and the
-// paste notice read it.
+// small, without step details: the connection list, slot renames and paste
+// read it.
 import type { Step } from "../../model";
-import type { PastePlan } from "../state/clipboard";
 
 type Record_ = Record<string, unknown>;
 const isRecord = (value: unknown): value is Record_ =>
@@ -56,16 +55,4 @@ export function renameSlotIn(
   move(copy);
   for (const tool of toolsOf(copy)) move(tool);
   return copy;
-}
-
-/** What a paste says when an agent's slot took a new name: its connection is chosen again. */
-export function pastedAgentNotes(plan: PastePlan): string[] {
-  const used = new Set<string>();
-  for (const step of plan.steps)
-    for (const [previous, next] of Object.entries(plan.renamedSlots))
-      if (usesSlot(step, next)) used.add(previous);
-  return [...used].map(
-    (previous) =>
-      `${previous} is another connection here. The pasted agent uses ${plan.renamedSlots[previous]}; choose its connection.`,
-  );
 }

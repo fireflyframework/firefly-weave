@@ -21,11 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 import "@angular/compiler";
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
-import {
-  pastedAgentNotes,
-  renameSlotIn,
-  usesSlot,
-} from "../src/app/editor/agents/agent-slots";
+import { renameSlotIn, usesSlot } from "../src/app/editor/agents/agent-slots";
 import { takesTestOutput } from "../src/app/editor/debugger/run-log-panel";
 import {
   aiTaskSetup,
@@ -33,6 +29,7 @@ import {
 } from "../src/app/editor/ndv/kinds/ai-task-setup";
 import {
   copySteps,
+  pastedAgentNotes,
   planPaste,
   readClipboard,
   type ClipboardContent,

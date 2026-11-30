@@ -58,6 +58,7 @@ import {
 } from "../transactions/group";
 import { emptyCanvas, type CanvasSidecar } from "./canvas-sidecar";
 import { isAiStep } from "../agents/ai-steps";
+import { usesSlot } from "../agents/agent-slots";
 import { instanceStep } from "./instance-keys";
 // Run data as test data reads it: from a run or a test call, or naming a run.
 import { runDerived } from "./test-data-ops";
@@ -996,4 +997,16 @@ export function unreadableMessage(list: readonly Unreadable[]): string {
       ? `${shown(first.target)} isn't in this workflow`
       : `${shown(first.target)} runs later or on another path`;
   return `${list.length === 1 ? "1 reference" : `${list.length} references`} can't be read here (${why}).`;
+}
+
+/** What a paste says when an agent's slot took a new name: its connection is chosen again. */
+export function pastedAgentNotes(plan: PastePlan): string[] {
+  const used = new Set<string>();
+  for (const step of plan.steps)
+    for (const [previous, next] of Object.entries(plan.renamedSlots))
+      if (usesSlot(step, next)) used.add(previous);
+  return [...used].map(
+    (previous) =>
+      `${previous} is another connection here. The pasted agent uses ${plan.renamedSlots[previous]}; choose its connection.`,
+  );
 }

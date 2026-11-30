@@ -30,7 +30,7 @@ import { triggerChoiceTarget } from "./editor/triggers/trigger-target";
 import type { AddStepRequest } from "./editor/add-step/add-step-host";
 import type { ToolPanelRequest } from "./editor/agents/tool-panel";
 import { isAiStep } from "./editor/agents/ai-steps";
-import { pastedAgentNotes, usesSlot } from "./editor/agents/agent-slots";
+import { usesSlot } from "./editor/agents/agent-slots";
 import type { AlertWatch } from "./operate/alerts/alert-watch";
 import { EarlyKeys, type EarlyKey } from "./editor/add-step/early-keys";
 import { placeMark } from "./editor/add-step/place";
@@ -4497,12 +4497,15 @@ export class App implements CanvasHost {
     const opened = model.opened;
     const moved = () => this.model !== model || model.opened !== opened;
     if (!(await this.ensureApplied()) || moved()) return null;
-    const [{ planPaste }, { withOwnedAction }, { reservedActionNames }] =
-      await Promise.all([
-        import("./editor/state/clipboard"),
-        import("./editor/ndv/owned/owned-store"),
-        import("./editor/ndv/owned/insert-owned"),
-      ]);
+    const [
+      { planPaste, pastedAgentNotes },
+      { withOwnedAction },
+      { reservedActionNames },
+    ] = await Promise.all([
+      import("./editor/state/clipboard"),
+      import("./editor/ndv/owned/owned-store"),
+      import("./editor/ndv/owned/insert-owned"),
+    ]);
     if (moved()) return null;
     const planned = planPaste(
       this.model.definition,
