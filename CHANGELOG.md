@@ -627,8 +627,8 @@ SPDX-License-Identifier: Apache-2.0
   the files and the new commits, and trivy over the lockfiles (development
   dependencies included), Dockerfiles and Kubernetes manifests, both pinned to
   checksummed releases. A high or critical finding fails it; the reviewed false
-  positives are listed in `.github/gitleaks.toml`, each anchored to its exact
-  block.
+  positives are listed in `.gitleaks.toml` at the repository root, each anchored
+  to its exact block, so local scans and pre-commit hooks read them too.
 - Every third-party action is pinned by commit, each job gets only the token
   permissions it needs, and the release gate runs in its own workflow, started by
   hand.
