@@ -58,6 +58,7 @@ import type { App } from "../app";
 import { DialogService } from "../dialog";
 import { workflowTestItem } from "../editor/activation/execute-in-environment";
 import { connectionsPort } from "../editor/connections/connections-port";
+import { READ_FAILED } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
@@ -137,6 +138,20 @@ const SPLIT_MIN_WIDTH = 1024;
       .test-data-notice weave-icon {
         flex: none;
         color: var(--warning-ink);
+      }
+      /* Two lines and Try again: the icon on the first line, the button at the end. */
+      .test-data-unread {
+        align-items: flex-start;
+      }
+      .test-data-unread weave-icon {
+        margin-top: 2px;
+      }
+      .test-data-unread p {
+        flex: 1;
+        margin: 0;
+      }
+      .test-data-unread button {
+        flex: none;
       }
       /* The Runs tab: the list and the run edge to edge, nothing to edit
          beside them. */
@@ -487,6 +502,19 @@ const SPLIT_MIN_WIDTH = 1024;
     @if (h.testData?.notice(); as said) {
       <div class="notice test-data-notice" data-tone="warning" role="status">
         <weave-icon name="lock" [size]="16" /><span>{{ said }}</span>
+      </div>
+    }
+    <!-- Reading the platform's test data failed: changes last this session only. -->
+    @if (h.testData?.readFailed()) {
+      <div class="notice test-data-notice test-data-unread" data-tone="warning">
+        <weave-icon name="warning" [size]="16" />
+        <p role="status">
+          <strong>{{ readFailed[0] }}</strong
+          ><br />{{ readFailed[1] }}
+        </p>
+        <button type="button" class="sm" (click)="h.retryTestDataRead()">
+          Try again
+        </button>
       </div>
     }
     @if (h.recoveryOffer) {
@@ -1542,6 +1570,7 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
+  protected readonly readFailed = READ_FAILED;
   /** An AI agent whose form only step details show: the inspector opens them instead. */
   agentInDetails(step: { kind: string }): boolean {
     return step.kind === "agent" && this.host().stepDetailsOn();

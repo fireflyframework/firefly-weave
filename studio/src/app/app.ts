@@ -8222,14 +8222,32 @@ export class App implements CanvasHost {
   ) {
     await service.open({ kind: "connected", scope, draftId }, { carry });
     if (draftId !== this.draftId) return;
+    await this.readPlatformTestData(service, draftId);
+  }
+  /** Try again, after reading the platform's test data failed. */
+  async retryTestDataRead() {
+    const service = this.testData;
+    const place = service?.place();
+    if (!service?.readFailed() || place?.kind !== "connected") return;
+    await this.readPlatformTestData(service, place.draftId);
+    this.cdr.markForCheck();
+  }
+  /**
+   * Reads the platform's copy of a draft's test data into `service`. A 403
+   * (data from runs this account can't read) and any other failure, an
+   * unanswered request included, are said, and nothing is saved over it.
+   */
+  private async readPlatformTestData(
+    service: TestDataService,
+    draftId: string,
+  ) {
     let document: StudioDocument | null;
     try {
       document = await readStudioDocument(this.api, draftId, "test-data");
     } catch (e) {
-      // Test data with data from runs this account can't read: say so, and
-      // save nothing over it.
-      if (e instanceof ApiError && draftId === this.draftId)
-        service.refuseRead(e.status);
+      if (draftId === this.draftId)
+        service.refuseRead(e instanceof ApiError ? e.status : 0);
+      this.cdr.markForCheck();
       return;
     }
     if (draftId !== this.draftId) return;
