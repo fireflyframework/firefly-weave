@@ -101,7 +101,7 @@ const OUTPUT = {
   usage: { inputTokens: 2677, outputTokens: 181, toolCalls: 4 },
 };
 /** One succeeded run of the agent, as every run view answers it. */
-function agentRun(): RunFixture {
+export function agentRun(): RunFixture {
   const base = runFixture("succeeded");
   const summary = { ...base.summary, id: LOG_RUN };
   const view = base.view as { state: Record<string, unknown> };

@@ -20,6 +20,13 @@ SPDX-License-Identifier: Apache-2.0
 // a simulation's log from its saved turns, text a model or a tool wrote shown
 // as text, a 1 MB value opened shortened, and the turns by keyboard.
 import { expect, test, type Page } from "@playwright/test";
+import { useNewEditor } from "./canvas-po";
+import { DesignerPage } from "./designer-po";
+import { acmePlatform, platformHost } from "./platform-host";
+import { NOW, VERSIONS, routeRuns, runsPage } from "./runs-po";
+import { StepDetailsPage } from "./step-details-po";
+import { allCapabilities, newWorkflow } from "./support";
+import { outputPane } from "./test-data-po";
 import type { AgentLog } from "../../src/app/editor/agents/agent-log-api";
 import {
   LOG_RUN,
@@ -31,6 +38,7 @@ import {
 } from "../agent-log-fixture";
 import {
   WORKFLOW,
+  agentRun,
   callRow,
   json,
   openRunLog,
@@ -661,6 +669,86 @@ test.describe("the agent log of a run", () => {
     more = json(logPage([activation(20)]));
     await button.click();
     await expect(items).toContainText("Item 1 of 21");
+  });
+});
+
+test.describe("the agent log when the workspace changes", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("drops a read still out when the environment changes, and reads nothing more of the old run", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date(NOW) });
+    await useNewEditor(page);
+    await platformHost(page, {
+      platforms: [acmePlatform()],
+      active: "Acme",
+      test: (host) => ({
+        json: {
+          session: host.session(),
+          identity: {
+            ...host.identity(),
+            grants: host.identity().grants.map((grant) => ({
+              ...grant,
+              capabilities: [...allCapabilities, "compile"],
+            })),
+          },
+          workspaces: host.current?.workspaces ?? [],
+          truncated: false,
+          workspace_revoked: false,
+        },
+      }),
+    });
+    await routeRuns(page, [agentRun()], { unavailable: false });
+    await page.route("**/projects/*/workflows/*/export", (route) =>
+      route.fulfill({ json: { id: VERSIONS.current, document: WORKFLOW } }),
+    );
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const reads: string[] = [];
+    await page.route("**/environments/*/runs/*/agents/**", async (route) => {
+      reads.push(route.request().url());
+      await held;
+      // A running agent: an answer kept after the switch would read again.
+      await route
+        .fulfill({
+          json: logPage([
+            { ...RECORDED, status: "running", stop: null, ended_at: null },
+          ]),
+        })
+        .catch(() => undefined);
+    });
+    await newWorkflow(page);
+    await new DesignerPage(page).setSource(JSON.stringify(WORKFLOW, null, 2));
+    const runs = runsPage(page);
+    await runs.tabs.getByRole("tab", { name: "Runs" }).click();
+    await runs.row(LOG_RUN).click();
+    await expect(
+      runs.canvas.locator(".run-header").getByRole("heading"),
+    ).toHaveText(`Run ${LOG_RUN.slice(0, 8)}`);
+    const details = new StepDetailsPage(page);
+    await details.openWithKeyboard("assistant");
+    const pane = await outputPane(details);
+    await pane.getByRole("radio", { name: "Agent log" }).click();
+    await expect.poll(() => reads.length).toBe(1);
+    // Step details covers the workspace switch: it closes first.
+    await page.keyboard.press("Escape");
+    await page.locator(".platform-indicator").click();
+    await page.getByRole("button", { name: "Switch workspace" }).click();
+    await page
+      .getByRole("radio", { name: "Acme / Payments / Staging" })
+      .check();
+    await page.getByRole("button", { name: "Start working" }).click();
+    await expect(runs.canvas.locator(".run-header")).toHaveCount(0);
+    release();
+    for (let minute = 0; minute < 6; minute++)
+      await page.clock.fastForward(60_000);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    // The old run's answer showed nowhere, and nothing read it again.
+    expect(reads).toHaveLength(1);
+    await expect(page.locator("body")).not.toContainText(
+      "a lead asked for a confirmation",
+    );
   });
 });
 
