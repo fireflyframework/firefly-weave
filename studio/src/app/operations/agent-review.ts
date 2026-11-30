@@ -15,11 +15,13 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The review card of an AI agent's call in My tasks, read from the task's
-// context as the platform writes it (`review_intent`, `_HumanTarget.intent`):
-// what the call does to data first, in words, then the tool, then the
-// arguments the model wrote, each as plain text. Internal values (the
-// input's digest) never show.
+// The review card of an AI agent's call in My tasks. Only the task's key
+// says it is one, as the platform reads it (`parse_agent_key`): a workflow's
+// own human task can copy any input into its context, `aiWritten` included.
+// The card reads the context as the platform writes it (`review_intent`,
+// `_HumanTarget.intent`): what the call does to data first, in words, then
+// the tool, then the arguments the model wrote, each as plain text. Internal
+// values (the input's digest) never show.
 import { escapeCharacters, shownText } from "../editor/agents/agent-log-model";
 
 /** What a call does to data, as the card and the list say it. */
@@ -55,6 +57,20 @@ const isRecord = (value: unknown): value is Json =>
   !!value && typeof value === "object" && !Array.isArray(value);
 /** The platform's mark for a value it left out. */
 const REDACTED = "[redacted]";
+/** A turn or a call of an agent: digit-first numbers, as the platform writes them. */
+const TURN = "[1-9][0-9]{0,3}";
+const AGENT_KEY = new RegExp(`^[^#~]+#${TURN}(?:\\.(${TURN})(\\.review)?)?$`);
+
+/**
+ * What an agent's task key asks of a person: `assistant#1.2.review` reviews
+ * call 2 of turn 1, `assistant#1.2` answers that call's question. Null for
+ * any other key, a turn's included.
+ */
+export function agentTaskKind(key: unknown): "review" | "question" | null {
+  const match = typeof key === "string" ? AGENT_KEY.exec(key) : null;
+  if (!match?.[1]) return null;
+  return match[2] ? "review" : "question";
+}
 
 /**
  * The effect's words: never "safe to repeat" or "not repeatable". A
@@ -113,14 +129,17 @@ function argumentsOf(value: unknown, fixed: readonly unknown[]) {
 }
 
 /**
- * The card of a task an AI model wrote: a review of a tool's call, or a
- * question a person tool asks. Null for any other task.
+ * The card of an agent's task: a review of a tool's call, or a question a
+ * person tool asks, as the task's key says. Null for any other task.
  */
-export function agentReview(context: unknown): AgentReviewCard | null {
-  if (!isRecord(context) || context["aiWritten"] !== true) return null;
+export function agentReview(task: unknown): AgentReviewCard | null {
+  if (!isRecord(task)) return null;
+  const kind = agentTaskKind(task["instance_key"]);
+  const context = task["context"];
+  if (!kind || !isRecord(context)) return null;
   const tool = typeof context["tool"] === "string" ? context["tool"] : "";
   if (!tool) return null;
-  if ("question" in context)
+  if (kind === "question")
     return {
       kind: "question",
       effect: null,

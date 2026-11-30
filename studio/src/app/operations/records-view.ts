@@ -1073,7 +1073,7 @@ export class RecordsView {
   }
   /** The review card of a task an AI model wrote, or null. */
   agentCard() {
-    return agentReview(this.host().selectedRecord?.["context"]);
+    return agentReview(this.host().selectedRecord);
   }
   taskFiles() {
     const record = this.host().selectedRecord;

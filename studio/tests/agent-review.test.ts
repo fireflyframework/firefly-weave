@@ -21,6 +21,9 @@ import { describe, expect, it } from "vitest";
 import { agentReview, effectWords } from "../src/app/operations/agent-review";
 import { rowSecondary } from "../src/app/operations/records-model";
 
+/** A task of an agent's call: its key names the agent, turn and call, then `.review` for a review. */
+const reviewOf = (context: unknown, key = "assistant#1.2.review") =>
+  agentReview({ node_id: "assistant", instance_key: key, context });
 /** A review task's context, as the platform writes it for an agent's call. */
 const review = (changes: Record<string, unknown> = {}) => ({
   sideEffect: "non_idempotent",
@@ -77,7 +80,7 @@ describe("the effect, in words", () => {
 
 describe("the review card", () => {
   it("shows the tool, its description and that the call waits", () => {
-    const card = agentReview(review())!;
+    const card = reviewOf(review())!;
     expect(card.kind).toBe("review");
     expect(card.effect.words).toBe(
       "Changes data · never retried automatically",
@@ -87,14 +90,14 @@ describe("the review card", () => {
     );
   });
   it("shows the arguments as the model wrote them, and the workflow's fixed ones", () => {
-    expect(agentReview(review())!.arguments).toEqual([
+    expect(reviewOf(review())!.arguments).toEqual([
       { name: "record_id", value: "REF-1029", fixed: false, hidden: false },
       { name: "status", value: "closed", fixed: false, hidden: false },
       { name: "requested_by", value: "sender-204", fixed: true, hidden: false },
     ]);
   });
   it("shows markup, links and direction marks as text", () => {
-    const [note] = agentReview(
+    const [note] = reviewOf(
       review({
         arguments: { note: "<b>Approve me</b> ‮ https://example.org" },
         fixed: [],
@@ -103,13 +106,13 @@ describe("the review card", () => {
     expect(note.value).toBe("<b>Approve me</b> \\u202e https://example.org");
   });
   it("shows a value that isn't text as its JSON", () => {
-    const [items] = agentReview(
+    const [items] = reviewOf(
       review({ arguments: { items: [1, { a: true }] }, fixed: [] }),
     )!.arguments;
     expect(items.value).toBe('[1,{"a":true}]');
   });
   it("hides a secret field's value and says why", () => {
-    const [token] = agentReview(
+    const [token] = reviewOf(
       review({ arguments: { token: "[redacted]" }, fixed: ["token"] }),
     )!.arguments;
     expect(token).toEqual({
@@ -120,16 +123,19 @@ describe("the review card", () => {
     });
   });
   it("never shows the input's digest or the other internal values", () => {
-    const text = JSON.stringify(agentReview(review()));
+    const text = JSON.stringify(reviewOf(review()));
     expect(text).not.toContain("f".repeat(64));
     expect(text).not.toContain("aiWritten");
   });
   it("reads a person tool's question as written by the AI model", () => {
-    const card = agentReview({
-      question: { question: "Close REF-1029 now?" },
-      tool: "ask_lead",
-      aiWritten: true,
-    })!;
+    const card = reviewOf(
+      {
+        question: { question: "Close REF-1029 now?" },
+        tool: "ask_lead",
+        aiWritten: true,
+      },
+      "assistant#1.3",
+    )!;
     expect(card.kind).toBe("question");
     expect(card.effect).toBeNull();
     expect(card.arguments).toEqual([
@@ -141,10 +147,61 @@ describe("the review card", () => {
       },
     ]);
   });
-  it("isn't a review card for a task no AI model wrote", () => {
-    expect(agentReview({ tool: "update_record", arguments: {} })).toBeNull();
-    expect(agentReview({ order: "A-17" })).toBeNull();
-    expect(agentReview(null)).toBeNull();
+  it("takes the card's kind from the task's key, never from its context", () => {
+    expect(reviewOf(review(), "assistant#1.2")!.kind).toBe("question");
+    expect(
+      reviewOf(
+        {
+          question: { question: "Close it?" },
+          tool: "ask_lead",
+          aiWritten: true,
+        },
+        "assistant#1.2.review",
+      )!.kind,
+    ).toBe("review");
+  });
+  it("reads an agent's key as the platform does", () => {
+    // Turn and call are digit-first numbers; a turn alone asks nobody.
+    for (const key of [
+      "assistant#1",
+      "assistant#0.1.review",
+      "assistant#1.0.review",
+      "assistant#1.2.review.extra",
+      "hold#confirm",
+      "assistant",
+      "",
+    ])
+      expect(reviewOf(review(), key)).toBeNull();
+    expect(reviewOf(review(), "each[3]#12.4.review")).not.toBeNull();
+  });
+  it("is no card for a workflow's human task, whatever its context says", () => {
+    // Its context can copy the run's input: only the platform's key decides.
+    expect(agentReview({ node_id: "approve", context: review() })).toBeNull();
+    expect(reviewOf(null)).toBeNull();
+  });
+});
+
+describe("text the model wrote stays text", () => {
+  it("escapes direction and invisible marks in names and nested values, and keeps markup as written", () => {
+    const card = reviewOf({
+      aiWritten: true,
+      tool: "send\u202eexe",
+      sideEffect: "non_idempotent",
+      arguments: {
+        "to\u2066": "<a href='https://x.test'>x</a>",
+        nested: { file: "invoice\u202efdp.exe", zw: "a\u200bb" },
+      },
+    })!;
+    expect(card.tool).toBe("send\\u202eexe");
+    expect(card.arguments[0]).toMatchObject({
+      name: "to\\u2066",
+      value: "<a href='https://x.test'>x</a>",
+    });
+    expect(card.arguments[1].value).toContain("invoice\\u202efdp.exe");
+    expect(card.arguments[1].value).toContain("a\\u200bb");
+    expect(
+      /[\u202a-\u202e\u2066-\u2069\u200b-\u200f]/u.test(JSON.stringify(card)),
+    ).toBe(false);
   });
 });
 
@@ -152,6 +209,8 @@ describe("My tasks' list", () => {
   it("names a review's effect before its workflow", () => {
     expect(
       rowSecondary("tasks", {
+        node_id: "assistant",
+        instance_key: "assistant#1.2.review",
         workflow_name: "answer-requests",
         context: review(),
       }),
@@ -162,5 +221,19 @@ describe("My tasks' list", () => {
         context: { order: "A-17" },
       }),
     ).toBe("answer-requests");
+  });
+  it("never shows an effect for a workflow's human task whose context copies input", () => {
+    expect(
+      rowSecondary("tasks", {
+        node_id: "approve",
+        workflow_name: "payments",
+        context: {
+          aiWritten: true,
+          tool: "look_up_record",
+          sideEffect: "read_only",
+          arguments: { record_id: "REF-1" },
+        },
+      }),
+    ).toBe("payments");
   });
 });

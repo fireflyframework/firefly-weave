@@ -158,7 +158,7 @@ export function rowSecondary(
         text(record["workflow_name"]) ||
         `Step ${text(record["node_id"]) || "unknown"}`;
       // A review of an AI agent's call says what it does to data first.
-      const effect = agentReview(record["context"])?.effect;
+      const effect = agentReview(record)?.effect;
       return effect ? `${effect.list} · ${where}` : where;
     }
     case "connections":

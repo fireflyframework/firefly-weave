@@ -23,7 +23,9 @@ import { allCapabilities, connected } from "./support";
 const task = {
   id: "task-1",
   run_id: "9b1c4e2a-0000-4000-8000-000000000001",
-  node_id: "assistant#1.2.review",
+  node_id: "assistant",
+  // The platform's key of a review: call 2 of turn 1 of the agent.
+  instance_key: "assistant#1.2.review",
   workflow_name: "answer-requests",
   revision: 3,
   status: "claimed",
