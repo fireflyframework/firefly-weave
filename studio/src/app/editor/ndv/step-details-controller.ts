@@ -367,6 +367,8 @@ export interface ExecuteNotice {
   code?: string;
   /** Where in the request a refusal points (`/scripts/aiTurns/assistant`). */
   paths?: string[];
+  /** An AI agent's limit of turns when it was executed. */
+  turns?: number;
   /** "Edit test input" is the way out. */
   input?: boolean;
   /** The undo step whose test output is asked for, by its key. */

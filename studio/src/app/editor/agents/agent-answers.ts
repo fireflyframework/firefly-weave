@@ -601,6 +601,10 @@ export interface AnswerStop {
   sample?: true;
   /** The action opens the agent's Limits, not Test answer. */
   limits?: true;
+  /** A line after the detail: what changed since that Execute. */
+  note?: string;
+  /** The action is Execute step again. */
+  execute?: true;
   at: AnswerPlace;
 }
 const KEY = /^(.+?)#([1-9][0-9]*)(?:\.([1-9][0-9]*))?(\.review)?$/;
@@ -805,6 +809,8 @@ export interface StopNotice {
   instanceKey?: string;
   code?: string;
   paths?: string[];
+  /** The agent's limit of turns when it was executed. */
+  turns?: number;
 }
 /**
  * The stop the agent `step` shows for an Execute, as its Output pane and
@@ -812,6 +818,38 @@ export interface StopNotice {
  * stand. `key` is where its answer is kept (the item picked in a loop).
  */
 export function agentStopOf(
+  notice: StopNotice,
+  step: Step,
+  data: StudioTestData,
+  key: string,
+  tools: AnswerTools,
+  result: Json | null,
+): ShownStop | null {
+  // The stop explains that Execute: the agent with the limit it ran with.
+  const now = maxTurns(step);
+  const ranWith = notice.turns ?? now;
+  const ran =
+    ranWith === now
+      ? step
+      : ({
+          ...step,
+          limits: {
+            ...(isRecord(step["limits"]) ? step["limits"] : {}),
+            maxIterations: ranWith,
+          },
+        } as Step);
+  const stop = stopOfRun(notice, ran, data, key, tools, result);
+  if (!stop?.limits || ranWith === now) return stop;
+  // Turns changed since: the limit stop stays, and Execute step tries the new one.
+  const { limits: _opens, ...rest } = stop;
+  return {
+    ...rest,
+    note: `You changed Turns to ${now}. Execute step to try the new limit.`,
+    action: "Execute step",
+    execute: true,
+  };
+}
+function stopOfRun(
   notice: StopNotice,
   step: Step,
   data: StudioTestData,

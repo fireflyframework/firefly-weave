@@ -167,6 +167,7 @@ import { EventStartsTab } from "../triggers/event-starts-tab";
 import { AgentAnswerEditor } from "../agents/answer-editor";
 import {
   agentStopOf,
+  maxTurns,
   stopWords,
   type AnswerOpening,
 } from "../agents/agent-answers";
@@ -1900,13 +1901,19 @@ export class StepDetails {
     const id = this.target();
     const workflow = host.model.definition;
     controller.executeNotice.set(null);
+    // An AI agent's limit of turns as it runs: its stop explains this Execute.
+    const executed = controller.step(id);
+    const turns =
+      (executed?.kind as string | undefined) === "agent"
+        ? maxTurns(executed!)
+        : undefined;
     const outcome = await host.executeIn!(target);
     if (this.lifetime.destroyed) return;
     const undo =
       outcome.kind === "done"
         ? phaseBlock(workflow, outcome.response.blocked)
         : null;
-    const notice = undo
+    const said = undo
       ? {
           target: id,
           message: undo.message,
@@ -1918,6 +1925,7 @@ export class StepDetails {
           },
         }
       : noticeOf(outcome, id);
+    const notice = said && turns !== undefined ? { ...said, turns } : said;
     controller.executeNotice.set(notice);
     if (undo && outcome.kind === "done" && askOnce(outcome.response))
       this.phaseAsked.set(undo);

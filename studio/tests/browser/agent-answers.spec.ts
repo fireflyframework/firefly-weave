@@ -454,6 +454,56 @@ test.describe("an AI agent's Test answer", () => {
       await expect(turns).toHaveValue("6");
     });
 
+  test("after Turns is raised, the limit stop says so and Execute step tries the new limit", async ({
+    page,
+  }) => {
+    const ask = {
+      toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
+    };
+    const pins = Object.fromEntries(
+      [1, 2, 3].map((n) => [
+        `assistant#${n}.1`,
+        {
+          output: { answer: "yes" },
+          source: "manual",
+          pinnedAt: "2026-11-30T10:00:00Z",
+          configHash: "fnv1a64:0000000000000001",
+          contractHash: "fnv1a64:0000000000000002",
+          upstreamHash: "fnv1a64:0000000000000003",
+        },
+      ]),
+    );
+    const { details } = await opened(
+      page,
+      agent([ASK_LEAD], { limits: { ...LIMITS, maxIterations: 2 } }),
+      {
+        aiTurns: {
+          assistant: { turns: [ask, ask, ask, { final: "Done." }] },
+        },
+        pins,
+      },
+    );
+    await execute(page, details, 422);
+    const stop = (await showOutput(details)).locator(".pane-agent-stop");
+    await stop.getByRole("button", { name: "Open Limits" }).click();
+    const turns = details.dialog.getByLabel("Turns", { exact: true });
+    // Typed as a person does, with Turns in focus.
+    await expect(turns).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type("3");
+    await page.keyboard.press("Tab");
+    // The stop still explains that Execute, and says what changed since.
+    await expect(stop).toContainText("The agent reached its limit of turns.");
+    await expect(stop).toContainText("It made 2 turns without a final answer.");
+    await expect(stop).toContainText(
+      "You changed Turns to 3. Execute step to try the new limit.",
+    );
+    const answered = page.waitForResponse("**/studio/local/debug/execute");
+    await stop.getByRole("button", { name: "Execute step" }).click();
+    expect((await answered).status()).toBe(200);
+    await expect(stop).toHaveCount(0);
+  });
+
   // The run fails at the limit; a result kept for a call past it is refused.
   for (const [how, kept, status] of [
     ["fail", 2, 200],

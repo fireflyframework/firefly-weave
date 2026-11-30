@@ -621,6 +621,11 @@ import { SessionOnlyNotice } from "./session-only-notice";
                 @if (stop.detail) {
                   <p class="pane-notice-text">{{ stop.detail }}</p>
                 }
+                @if (stop.note) {
+                  <p class="pane-notice-text pane-agent-note">
+                    {{ stop.note }}
+                  </p>
+                }
                 <div class="pane-empty-actions">
                   <button type="button" class="sm" (click)="fixStop(stop)">
                     {{ stop.action }}
@@ -1586,6 +1591,8 @@ export class OutputPane {
   }
   /** A stop's one action: Test answer on its row, or the agent's Limits on Turns. */
   fixStop(stop: ShownStop) {
+    // Turns changed since that Execute: run it again with the new limit.
+    if (stop.execute) return this.session().controller.requestExecute("step");
     if (!stop.limits) return this.openAnswer(stop.at);
     const session = this.session();
     const { host, target } = session;

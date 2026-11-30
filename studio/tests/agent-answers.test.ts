@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   addTurn,
+  agentStopOf,
   answerDraft,
   answerMisfit,
   answerProblems,
@@ -952,6 +953,50 @@ describe("which refusals of Execute are about an agent's turns", () => {
     expect(
       refusedTurns("WV-SCHEMA-RESOURCE_LIMIT", [], "assistant"),
     ).toBeNull();
+  });
+});
+
+describe("the stop of the agent as it was executed", () => {
+  const call = {
+    toolCalls: [{ name: "look_up_record", arguments: { record_id: "R" } }],
+  };
+  // Three turns call tools: past a limit of 2, within one of 3.
+  const past: StudioTestData = {
+    ...empty(),
+    aiTurns: {
+      assistant: { turns: [call, call, call, { final: { answer: "." } }] },
+    },
+  };
+  const limited = (maxIterations: number) =>
+    ({ ...AGENT, limits: { maxIterations } }) as unknown as Step;
+  const stopOf = (notice: Parameters<typeof agentStopOf>[0], now: number) =>
+    agentStopOf(notice, limited(now), past, "assistant", TOOLS, FIELDS);
+
+  it("keeps the limit it ran with, and says nothing more while Turns is the same", () => {
+    expect(
+      stopOf({ reason: null, code: "WV-AGENT-ITERATIONS", turns: 2 }, 2),
+    ).toMatchObject({
+      detail: "It made 2 turns without a final answer.",
+      action: "Open Limits",
+      limits: true,
+    });
+  });
+
+  it("keeps the limit stop after Turns changed, says so, and offers Execute step", () => {
+    for (const notice of [
+      { reason: null, code: "WV-AGENT-ITERATIONS", turns: 2 },
+      { reason: null, code: "WV-DEBUG-MOCK-KEY", turns: 2 },
+    ]) {
+      const stop = stopOf(notice, 3);
+      expect(stop, notice.code).toMatchObject({
+        title: "The agent reached its limit of turns.",
+        detail: "It made 2 turns without a final answer.",
+        note: "You changed Turns to 3. Execute step to try the new limit.",
+        action: "Execute step",
+        execute: true,
+      });
+      expect(stop?.limits, notice.code).toBeUndefined();
+    }
   });
 });
 
