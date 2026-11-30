@@ -24,7 +24,7 @@ import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView } from "./support";
+import { connected, newWorkflow, showView, tokenColor } from "./support";
 import {
   RECORDED,
   agentLog,
@@ -599,6 +599,30 @@ test.describe("the agent log's geometry", () => {
             ).toBeGreaterThanOrEqual(44);
         await context.close();
       });
+
+  test("in run mode the read-only Model field draws one string, 'Choose a model' in the warning ink", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openRunLog(page, json(logPage([RECORDED])));
+    const field = page.locator("weave-model-field .choice-field").first();
+    const input = field.locator("input");
+    // The input's own text and placeholder stay unpainted: the shown value is the field's only string.
+    for (const part of [null, "::placeholder"])
+      expect(
+        await input.evaluate(
+          (element, pseudo) =>
+            getComputedStyle(element, pseudo).webkitTextFillColor,
+          part,
+        ),
+      ).toBe("rgba(0, 0, 0, 0)");
+    const shown = field.locator(".choice-value-placeholder");
+    await expect(shown).toHaveText("Choose a model");
+    await expect(shown).toHaveCSS(
+      "color",
+      await tokenColor(page, "--warning-ink"),
+    );
+  });
 
   test("the activation picker comes first and counts the first activations while more exist", async ({
     page,
