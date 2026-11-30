@@ -673,7 +673,6 @@ function details(
     cacheDecisionContract: () => undefined,
     can: () => true,
     testData,
-    openTestData: () => false,
     execution: {
       results: () => results,
       running: () => null,

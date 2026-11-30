@@ -36,6 +36,19 @@ import {
   type Platform,
 } from "./connected-test-data-po";
 
+// The platform's refusals log failed requests here; an Angular error (NG0600:
+// a signal written while a template draws) never is one of them.
+const angularErrors = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const found: string[] = [];
+  angularErrors.set(page, found);
+  page.on("console", (message) => {
+    if (message.type() === "error" && /NG0\d{3}/.test(message.text()))
+      found.push(message.text());
+  });
+});
+test.afterEach(({ page }) => expect(angularErrors.get(page)).toEqual([]));
+
 const RUN = {
   runId: "9d8c7b6a-1111-4222-8333-444455556666",
   runEnvironmentId: "3f2a9c1e-1111-4222-8333-444455556666",

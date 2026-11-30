@@ -22,7 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 // says so with an Undo toast. Registered parameter components get the
 // registry's NdvContext from here.
 import { connectionsPort } from "../connections/connections-port";
-import { signal, untracked } from "@angular/core";
+import { signal } from "@angular/core";
 import { safeSample } from "./panes/sample";
 import { errorData } from "./panes/views";
 import {
@@ -326,7 +326,6 @@ export type ControllerHost = Pick<
   | "refreshView"
   | "testData"
   | "testDataPrints"
-  | "openTestData"
   | "pinFromElsewhere"
   | "execution"
   | "runAccount"
@@ -495,8 +494,12 @@ export class StepDetailsController {
     account: string | undefined;
     api: ControllerHost["api"];
   } | null = null;
-  /** An opening of the test data that belonged to the previous workflow or account: shown as nothing. */
-  private hidden: number | null = null;
+  /**
+   * Notes the workflow and account the test data on show belongs to. Templates
+   * call this through every read, so it opens nothing: the shell opens the
+   * test data when a workflow opens or its account becomes known, and opening
+   * writes state that a template must not write while it draws.
+   */
   private syncTestEvent(): void {
     const { model, profile, api } = this.host;
     if (
@@ -515,25 +518,9 @@ export class StepDetailsController {
       account: this.host.stepDataScope,
       api,
     };
-    if (first) {
-      this.host.openTestData?.();
-      return;
-    }
-    // Another workflow, platform or account: what is open belongs to the
-    // previous one until the right test data opens.
-    if (!this.host.testData) {
-      this.ownTestData = this.memoryTestData();
-      return;
-    }
-    const generation = this.host.testData.generation();
-    if (this.host.openTestData?.() !== false)
-      untracked(() => (this.hidden = generation));
-  }
-  /** True while the test data on show belongs to an earlier workflow or account. */
-  private stale(): boolean {
-    if (this.hidden === null) return false;
-    if (this.testData.generation() !== this.hidden) this.hidden = null;
-    return this.hidden !== null;
+    // Another workflow, platform or account without the shell's test data:
+    // this controller's own, kept for the previous one, starts again empty.
+    if (!first && !this.host.testData) this.ownTestData = this.memoryTestData();
   }
   testEvent(): Json | undefined {
     // A run's own input, in run mode: never the draft's test data.
@@ -546,7 +533,6 @@ export class StepDetailsController {
     this.syncTestEvent();
     const service = this.testData;
     service.version();
-    if (this.stale()) return undefined;
     return safeInput(
       this.host.model.definition.spec["inputSchema"],
       service.data().input?.value,
@@ -568,8 +554,7 @@ export class StepDetailsController {
       return (
         this.eventScope === scope &&
         this.testData === service &&
-        service.generation() === generation &&
-        !this.stale()
+        service.generation() === generation
       );
     };
   }
@@ -593,7 +578,6 @@ export class StepDetailsController {
     source: "manual" | "schema",
   ): Promise<string | null> {
     this.syncTestEvent();
-    if (this.stale()) return "This workflow's test data is still opening.";
     const service = this.testData;
     const now = new Date().toISOString();
     const schema = this.host.model.definition.spec["inputSchema"];
@@ -647,7 +631,7 @@ export class StepDetailsController {
     const service = this.testData;
     service.version();
     const entry = service.data().pins?.[target];
-    if (this.stale() || !entry) return null;
+    if (!entry) return null;
     // One item's pin (send[2]): judged against its step's fingerprints.
     const stepId = instanceStep(target);
     if (stepId !== target)
@@ -1095,12 +1079,6 @@ export class StepDetailsController {
   > {
     const locked = this.readOnlyReason(key);
     if (locked) return { ok: false, message: locked, at: null };
-    if (this.stale())
-      return {
-        ok: false,
-        message: "This workflow's test data is still opening.",
-        at: null,
-      };
     const step = this.step(instanceStep(key));
     if (!step) return { ok: false, message: "This step is gone.", at: null };
     const service = this.testData;
@@ -1260,7 +1238,7 @@ export class StepDetailsController {
       this.testData.data(),
       phaseKey(this.pinKey(stepId), phase),
     );
-    if (this.viewingRuns() || this.stale() || !found) return null;
+    if (this.viewingRuns() || !found) return null;
     return {
       key: found.key,
       output: safeSample(
@@ -1309,7 +1287,6 @@ export class StepDetailsController {
     const locked = this.readOnlyReason(stepId);
     if (locked) return locked;
     if (!this.pinnable(stepId)) return "This step's output can't be pinned.";
-    if (this.stale()) return "This workflow's test data is still opening.";
     const now = this.prints().get(stepId);
     if (!now) return "This step's output can't be pinned.";
     const service = this.testData;
@@ -1342,7 +1319,6 @@ export class StepDetailsController {
     if (stepId === item) return null;
     const locked = this.readOnlyReason(stepId);
     if (locked) return locked;
-    if (this.stale()) return "This workflow's test data is still opening.";
     const service = this.testData;
     const entry = service.data().pins?.[item];
     if (!entry || !this.pinnable(stepId))

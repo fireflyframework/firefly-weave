@@ -26,7 +26,7 @@ import { TestDataService } from "../src/app/editor/state/test-data-service";
 import { withPin, emptyTestData } from "../src/app/editor/state/test-data-ops";
 import type { StoreBackend } from "../src/app/editor/state/browser-store";
 import { StructuredCanvasAdapter } from "../src/app/model";
-import { signal } from "@angular/core";
+import { computed, signal } from "@angular/core";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import type { LastResults } from "../src/app/editor/state/last-results";
 
@@ -129,7 +129,6 @@ function setup() {
     cacheDecisionContract: () => undefined,
     can: () => true,
     testData,
-    openTestData: () => false,
   };
   const controller = new StepDetailsController(host, () => 1000);
   return { model, host, controller, testData };
@@ -176,6 +175,29 @@ describe("step details read test data", () => {
     await controller.generateOutput("lookup");
     controller.renamePending("lookup", "find");
     expect(Object.keys(testData.data().pins ?? {})).toEqual(["find"]);
+  });
+  it("a template still shows the test input after the account goes, and opens nothing", async () => {
+    const { host, controller } = setup();
+    host.stepDataScope = "0:person";
+    expect(await controller.setTestEvent({ amount: 1 })).toBeNull();
+    // The shell's opening first forgets the last execution, as App.openTestData
+    // does once the account it opened for has gone.
+    const lastRun = signal<string | null>("run-1");
+    let openedFor = host.stepDataScope;
+    Object.assign(host, {
+      openTestData: () => {
+        if (host.stepDataScope === openedFor) return false;
+        openedFor = host.stepDataScope;
+        lastRun.set(null);
+        return true;
+      },
+    });
+    // Templates read inside a reactive context, where writing a signal throws (NG0600).
+    const drawn = () => computed(() => controller.testEvent())();
+    expect(drawn()).toEqual({ amount: 1 });
+    // The Studio session ends while step details show: the account is forgotten.
+    host.stepDataScope = "1:";
+    expect(drawn()).toEqual({ amount: 1 });
   });
 });
 
