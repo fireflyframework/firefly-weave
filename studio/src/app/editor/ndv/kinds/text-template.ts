@@ -41,3 +41,19 @@ export function isTextValue(value: unknown): boolean {
     Array.isArray(op["args"])
   );
 }
+
+/** True while the text is still empty: `{literal: ""}`, or a `concat` of empty text only (the new step's `concat("")`). */
+export function isEmptyText(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length !== 1) return false;
+  if ("literal" in value) return value["literal"] === "";
+  const op = value["op"];
+  return (
+    isRecord(op) &&
+    op["name"] === "concat" &&
+    Array.isArray(op["args"]) &&
+    op["args"].every(
+      (arg) =>
+        isRecord(arg) && Object.keys(arg).length === 1 && arg["literal"] === "",
+    )
+  );
+}

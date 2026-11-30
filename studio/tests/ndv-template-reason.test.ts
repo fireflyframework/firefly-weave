@@ -261,6 +261,35 @@ describe("the line under a field that takes text templates", () => {
     });
   });
 
+  it("keeps the hint to an empty Text field: filled text and a template without test data show none", async () => {
+    const textTemplate = {
+      kind: "transform",
+      id: "text-template",
+      key: "value",
+      field: "value-text",
+    };
+    for (const value of [
+      { literal: "Hi" },
+      template,
+      op("concat", [{ literal: "Hi " }, { literal: "" }]),
+    ]) {
+      const filled = setup(value, textTemplate);
+      await filled.platform(["text.concat", "text.join"]);
+      expect(filled.spec.hint).toBeUndefined();
+      expect(filled.session.line(filled.spec, null).text).not.toBe(
+        "Type the text. Type {{ to insert data from earlier steps.",
+      );
+    }
+    const older = setup(op("concat", [{ literal: "" }]), textTemplate);
+    await older.platform([]);
+    expect(older.spec.hint).toBeUndefined();
+    const plain = setup({ literal: "" }, textTemplate);
+    await plain.platform(["text.concat"]);
+    expect(plain.spec.hint).toBe(
+      "Type the text. Type {{ to insert data from earlier steps.",
+    );
+  });
+
   it("is announced once each time it appears while the person types", async () => {
     const f = setup({ literal: "" });
     await f.platform([]);

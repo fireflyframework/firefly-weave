@@ -28,7 +28,7 @@ import type {
   ParamSpec,
 } from "../../registry";
 import { isRecord, schemaOf, specOf } from "../shared";
-import { isTextValue, TEXT_FIELD_HINT } from "../text-template";
+import { isEmptyText, isTextValue, TEXT_FIELD_HINT } from "../text-template";
 import { wholeMapping } from "./shared";
 
 const literalObject = (value: unknown): boolean =>
@@ -49,8 +49,10 @@ export const transformForm = (step: Step, ctx?: KindContext): FormSpec => ({
           templateCapable: true,
           default: "",
           whenRemoved: "default",
-          // How to add data, where the platform can fill placeholders.
-          ...(ctx?.features.includes("text.concat")
+          // While the text is empty: how to add data, where the platform
+          // can fill placeholders.
+          ...(isEmptyText(step["value"]) &&
+          ctx?.features.includes("text.concat")
             ? { hint: TEXT_FIELD_HINT }
             : {}),
         }
