@@ -31,14 +31,23 @@ const api = (answer: () => unknown) =>
   }) as never;
 
 describe("reading a platform draft's test data", () => {
-  it("is none when the platform has none", async () => {
+  it("tells a draft with none from an answer that isn't a test data document", async () => {
     const missing = api(() => {
       throw Object.assign(new Error("Not found"), { status: 404 });
     });
     expect(await readStudioDocument(missing, "d-1", "test-data")).toBeNull();
-  });
-
-  it("refuses an answer that isn't a test data document", async () => {
+    const document = {
+      kind: "test-data",
+      revision: 3,
+      document: { schemaVersion: 1 },
+    };
+    expect(
+      await readStudioDocument(
+        api(() => document),
+        "d-1",
+        "test-data",
+      ),
+    ).toEqual(document);
     const answers: unknown[] = [
       { kind: "test-data", revision: "3", document: { pins: {} } },
       { kind: "canvas", revision: 3, document: {} },
@@ -53,20 +62,5 @@ describe("reading a platform draft's test data", () => {
           "test-data",
         ),
       ).rejects.toBeInstanceOf(StudioDocumentUnreadable);
-  });
-
-  it("reads a test data document", async () => {
-    const answer = {
-      kind: "test-data",
-      revision: 3,
-      document: { schemaVersion: 1 },
-    };
-    expect(
-      await readStudioDocument(
-        api(() => answer),
-        "d-1",
-        "test-data",
-      ),
-    ).toEqual(answer);
   });
 });
