@@ -376,6 +376,61 @@ for (const size of SIZES)
     expect(line.under).toBe(form < 480);
   });
 
+test.describe("on a touchscreen", () => {
+  test.use({ hasTouch: true });
+  test("a tap on Name or Description, half under the back line, leaves the scroll where it is", async ({
+    page,
+  }) => {
+    const tools = await openAgent(page, SIZES[3]);
+    await tools.getByRole("button", { name: /^look_up, / }).click();
+    await expect(tools.locator(".agent-tool-back")).toBeVisible();
+    const details = tools.locator(".agent-tool-details");
+    const scrollOf = (target: Locator) =>
+      target.evaluate(async (el) => {
+        // Two frames, so a scroll the tap starts has landed.
+        for (let i = 0; i < 2; i++)
+          await new Promise((done) => requestAnimationFrame(done));
+        let scroller = el.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        return scroller!.scrollTop;
+      });
+    for (const [label, selector] of [
+      ["Name", '[data-param="tools.1.name"] input'],
+      ["Description", '[data-param="tools.1.description"] textarea'],
+    ] as const) {
+      const target = details.locator(selector);
+      // The control's middle at the line's bottom edge; the tap lands on
+      // the middle of the half that shows.
+      const point = await target.evaluate((el) => {
+        const line = document
+          .querySelector(".agent-tool-back")!
+          .getBoundingClientRect();
+        let scroller = el.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        const box = el.getBoundingClientRect();
+        scroller!.scrollTop += box.top + box.height / 2 - line.bottom;
+        const after = el.getBoundingClientRect();
+        return {
+          x: after.left + after.width / 2,
+          y: (line.bottom + after.bottom) / 2,
+        };
+      });
+      const before = await scrollOf(target);
+      await page.touchscreen.tap(point.x, point.y);
+      await expect(target).toBeFocused();
+      expect(await scrollOf(target), `a tap on ${label}`).toBe(before);
+    }
+  });
+});
+
 for (const size of SIZES)
   test(`at ${size.width} px Tab and Shift+Tab onto Name or Description, above the back line or half under it, show the whole field 8 px below it`, async ({
     page,

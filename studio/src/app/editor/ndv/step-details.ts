@@ -368,7 +368,6 @@ const visible = (element: HTMLElement): boolean =>
   host: {
     "(document:focusin)": "focusIn($event)",
     "(document:pointerdown)": "pressing = true",
-    "(document:pointerup)": "pressing = false",
     "(document:pointercancel)": "pressing = false",
   },
 })
@@ -453,7 +452,10 @@ export class StepDetails {
   private readonly renames: { from: string; to: string }[] = [];
   private lastInside: HTMLElement | null = null;
   private lastRegion: Region | null = null;
-  /** A pointer is down: focus it moves leaves the scroll alone. */
+  /**
+   * A press is under way: focus it moves leaves the scroll alone. It ends at
+   * its click or the next key, since a tap moves focus after its pointerup.
+   */
   pressing = false;
   private renderedLayout: ReturnType<StepDetails["layout"]> | null = null;
   readonly titles = {
@@ -601,7 +603,15 @@ export class StepDetails {
         ),
       );
     this.details.outputEditDirty = () => !!this.outputPane()?.editDirty();
+    // Captured, so a handler that stops the event can't leave a press on.
+    const pressEnds = new AbortController();
+    for (const event of ["click", "keydown"])
+      document.addEventListener(event, () => (this.pressing = false), {
+        capture: true,
+        signal: pressEnds.signal,
+      });
     this.lifetime.onDestroy(() => {
+      pressEnds.abort();
       this.details.askBeforeLeaving = null;
       this.details.outputEditDirty = null;
       // A question still open when step details goes keeps editing.
