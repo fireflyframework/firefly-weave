@@ -512,7 +512,7 @@ export class AgentToolsField {
     if (target !== "action" && target !== "workflow") return null;
     const uses = String(tool[target]);
     const read = toolReader(kind)(tool);
-    this.followRead(index, read);
+    this.followRead(index, read, !!readView(target, uses, read)?.again);
     return readView(target, uses, read, this.attempts);
   }
   /** Try again on the open tool's read; focus stays on it while it reads. */
@@ -533,18 +533,21 @@ export class AgentToolsField {
    * After Try again: once the target arrives, focus goes to the first
    * control in its place, else Description; when it fails again, focus
    * stays and the failure is read once more. When the answer offers no
-   * Try again (a version the project doesn't have, or one Studio didn't
-   * find), focus that was on it moves to the answer's first sentence.
+   * Try again (a version the project doesn't have, one Studio didn't find,
+   * an account that can't read it, or no platform), focus that was on it
+   * moves to the answer's first sentence.
    */
-  private followRead(index: number, read: ToolRead): void {
+  private followRead(index: number, read: ToolRead, again: boolean): void {
     if (this.retrying !== index) return;
     if (read.state === "failed" && read.retrying) return;
     this.retrying = null;
-    if (read.state === "failed") {
-      this.attempts++;
-      return;
-    }
-    if (read.state === "missing" || read.state === "unfound") {
+    if (read.state === "failed") this.attempts++;
+    if (read.state === "failed" && again) return;
+    if (
+      read.state === "failed" ||
+      read.state === "missing" ||
+      read.state === "unfound"
+    ) {
       const root = this.element.nativeElement;
       if (!root.querySelector(".agent-tool-retry:focus")) return;
       afterNextRender(

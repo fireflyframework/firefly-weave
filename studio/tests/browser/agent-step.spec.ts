@@ -586,6 +586,47 @@ test.describe("an AI agent", () => {
     );
   });
 
+  test("when Try again gets a 403, focus moves to the sentence that says the account can't read it", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+      ] as never,
+    });
+    let status = 500;
+    await page.route("**/actions/act-update/export", (route) =>
+      route.fulfill({
+        status,
+        json: {
+          code: status === 403 ? "WV-FORBIDDEN" : "WV-UNAVAILABLE",
+          message: "No answer",
+        },
+      }),
+    );
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow("agent-forbidden-later", [agent([UPDATE])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    await expect(tools).toContainText("Couldn't read this action.");
+    status = 403;
+    const retry = tools.getByRole("button", { name: "Try again", exact: true });
+    await retry.focus();
+    await retry.press("Enter");
+    const said = tools.locator(".agent-tool-read-text");
+    await expect(said).toHaveText("Your account can't read this action.");
+    await expect(retry).toHaveCount(0);
+    await expect(said).toBeFocused();
+  });
+
   test("four pasted tools set to run without the review they need each say why, and turning the switch on locks the review", async ({
     page,
   }) => {
