@@ -958,6 +958,64 @@ test.describe("an AI agent", () => {
       );
     });
 
+  test("the tile's issues badge says a finding in Problems' words", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page);
+    await page.route("**/studio/local/validate", (route) =>
+      route.fulfill({
+        json: {
+          validationOk: false,
+          errorCount: 1,
+          diagnostics: [
+            {
+              code: "WV-SCHEMA-INVALID_INSTANCE",
+              severity: "error",
+              path: "/spec/steps/0",
+              message: "Value does not satisfy the declared contract.",
+            },
+          ],
+          partial: true,
+        },
+      }),
+    );
+    await newWorkflow(page);
+    // With a model, the canvas lists the agent's findings, not its setup.
+    const source = parse(
+      workflow(
+        "agent-badge",
+        [
+          agent([
+            {
+              name: "ask_lead",
+              description: "Asks a lead.",
+              human: {
+                questionSchema: { type: "object", properties: {} },
+                formSchema: { type: "object", properties: {} },
+                assignment: "",
+              },
+            },
+          ]),
+        ],
+        {},
+      ),
+    );
+    source.spec.llmProfiles = {
+      assistant: { provider: "ollama", model: "qwen3:4b" },
+    };
+    await applySource(page, stringify(source));
+    await expect(
+      page.getByRole("button", {
+        name: "Show issues for assistant: Choose who answers.",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.locator('.tile-node[data-tile="assistant"]'),
+    ).not.toContainText("declared contract");
+  });
+
   test("on a phone, the outline's panel names the agent and opens its step details", async ({
     page,
   }) => {

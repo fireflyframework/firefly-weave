@@ -1253,8 +1253,9 @@ test.describe("entries not applied yet, on the canvas and after an Undo", () => 
         await details.close();
         await fitCanvas(page);
         const badge = tileIssue(page, "route-by-value");
+        // In the Problems strip's words, not the compiler's sentence.
         await expect(badge).toHaveAccessibleName(
-          "Show issues for route-by-value: The second path's condition doesn't compare",
+          "Show issues for route-by-value: This value's type doesn't match what the field expects.",
         );
         await badge.click();
         await expect(details.dialogFor("route-by-value")).toBeVisible();

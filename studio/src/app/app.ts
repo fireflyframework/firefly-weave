@@ -3617,8 +3617,16 @@ export class App implements CanvasHost {
     this.diagnosticSteps = new Map();
     if (!result?.diagnostics?.some((d) => typeof d["path"] === "string"))
       return;
-    void import("./designer/diagnostic-location").then(
-      ({ locateDiagnostic }) => {
+    void Promise.all([
+      import("./designer/diagnostic-location"),
+      import("./designer/diagnostic-copy"),
+      import("./editor/agents/agent-tools"),
+    ]).then(
+      ([
+        { locateDiagnostic },
+        { describeDiagnostic },
+        { unansweredPointer },
+      ]) => {
         if (this.diagnostics !== result) return;
         const steps = new Map<
           string,
@@ -3631,10 +3639,30 @@ export class App implements CanvasHost {
             warningAt?: (string | number)[];
           }
         >();
-        for (const d of result.diagnostics) {
-          const path = d["path"];
-          if (typeof path !== "string") continue;
-          const location = locateDiagnostic(path, definition);
+        for (const found of result.diagnostics) {
+          if (typeof found["path"] !== "string") continue;
+          let location = locateDiagnostic(found["path"], definition);
+          // In Problems' words and place: the tile's name and badge say
+          // what Problems says (an agent's Who answers included).
+          const moved = unansweredPointer(
+            found,
+            location.stepPointer
+              .split("/")
+              .slice(1)
+              .reduce<unknown>(
+                (node, segment) =>
+                  node && typeof node === "object"
+                    ? (node as Record<string, unknown>)[
+                        segment.replace(/~1/g, "/").replace(/~0/g, "~")
+                      ]
+                    : undefined,
+                definition,
+              ),
+            location.stepPointer,
+          );
+          if (moved) location = locateDiagnostic(moved, definition);
+          const d = { ...found, path: moved ?? found["path"] };
+          const text = describeDiagnostic(d).text;
           const { stepId } = location;
           if (stepId === "$workflow") continue;
           // An AI task without a model shows "Choose a model" instead.
@@ -3649,11 +3677,11 @@ export class App implements CanvasHost {
           };
           if (d.severity === "warning") {
             entry.warnings++;
-            entry.warningMessages.push(d.message);
+            entry.warningMessages.push(text);
             entry.warningAt ??= at;
           } else if (d.severity !== "info") {
             entry.errors++;
-            entry.errorMessages.push(d.message);
+            entry.errorMessages.push(text);
             entry.errorAt ??= at;
           }
           steps.set(stepId, entry);
