@@ -22,11 +22,14 @@ SPDX-License-Identifier: Apache-2.0
 @let line = this.line();
 @let heldText = heldProblem();
 @let local = heldText || conditionsProblem();
+<!-- The field's own error marks its own controls only (aria-invalid, and the
+     border that follows it), never the fields nested in it. -->
+@let invalid = line.kind === "error" || !!local;
 @let quiet = row() || card() || spec.labelHidden || spec.type === "conditions";
 <div
   class="param"
   [class.is-option]="entry.option"
-  [class.has-error]="line.kind === 'error' || !!local"
+  [class.has-error]="invalid"
   [class.is-readonly]="!!reason"
   [class.has-actions-beside]="
     !!spec.actionsBeside &&
@@ -94,6 +97,7 @@ SPDX-License-Identifier: Apache-2.0
         [controlId]="ids.control"
         [describedBy]="describedBy()"
         [readOnly]="reason"
+        [invalid]="invalid"
         (expand)="formulaDialog.set(true)"
       />
       @if (formulaDialog()) {
@@ -147,6 +151,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
+            [invalid]="invalid"
             [choices]="loadChoices()"
           />
           @if (spec.actions?.length) {
@@ -218,7 +223,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
-            [invalid]="line.kind === 'error'"
+            [invalid]="invalid"
           />
         }
         @case ("schema") {
@@ -234,8 +239,8 @@ SPDX-License-Identifier: Apache-2.0
             rows="3"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="line.kind === 'error' || null"
-            [attr.aria-errormessage]="line.kind === 'error' ? ids.line : null"
+            [attr.aria-invalid]="invalid || null"
+            [attr.aria-errormessage]="invalid ? ids.line : null"
             [attr.aria-describedby]="describedBy()"
             [attr.aria-readonly]="!!reason || null"
             [readOnly]="!!reason"
@@ -255,9 +260,7 @@ SPDX-License-Identifier: Apache-2.0
             inputmode="decimal"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="
-              line.kind === 'error' || !!numberProblem() || null
-            "
+            [attr.aria-invalid]="invalid || !!numberProblem() || null"
             [attr.aria-describedby]="
               unit ? ids.control + '-unit ' + describedBy() : describedBy()
             "
@@ -289,9 +292,7 @@ SPDX-License-Identifier: Apache-2.0
               [id]="ids.control"
               [attr.aria-label]="spec.label"
               [attr.aria-required]="spec.required || null"
-              [attr.aria-invalid]="
-                line.kind === 'error' || !!numberProblem() || null
-              "
+              [attr.aria-invalid]="invalid || !!numberProblem() || null"
               [attr.aria-describedby]="
                 only ? ids.control + '-unit ' + describedBy() : describedBy()
               "
@@ -310,6 +311,7 @@ SPDX-License-Identifier: Apache-2.0
               <select
                 class="param-input param-unit"
                 [attr.aria-label]="spec.label + ' unit'"
+                [attr.aria-invalid]="invalid || null"
                 [disabled]="!!reason"
                 (change)="duration(amount.value, unitOf(amount))"
               >
@@ -328,6 +330,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-input"
               [id]="ids.control"
               [attr.aria-describedby]="describedBy()"
+              [attr.aria-invalid]="invalid || null"
               [disabled]="!!reason"
               (change)="chooseThreeWay($any($event.target).value)"
             >
@@ -419,7 +422,7 @@ SPDX-License-Identifier: Apache-2.0
               [options]="selectOptions()"
               [value]="selectedIndex()"
               [disabled]="!!reason"
-              [invalid]="line.kind === 'error'"
+              [invalid]="invalid"
               [describedBy]="describedBy()"
               (choose)="choose($event)"
             />
@@ -432,6 +435,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-input"
               [id]="ids.control"
               [attr.aria-describedby]="describedBy()"
+              [attr.aria-invalid]="invalid || null"
               [readOnly]="!!reason"
               [value]="dateValue()"
               (change)="date($event)"
@@ -446,7 +450,7 @@ SPDX-License-Identifier: Apache-2.0
             spellcheck="false"
             [id]="ids.control"
             [attr.aria-describedby]="describedBy()"
-            [attr.aria-invalid]="!!jsonProblem || null"
+            [attr.aria-invalid]="invalid || !!jsonProblem || null"
             [readOnly]="!!reason"
             [value]="jsonShown()"
             (change)="jsonText($event)"
@@ -476,8 +480,8 @@ SPDX-License-Identifier: Apache-2.0
             [attr.spellcheck]="spec.identifier ? 'false' : null"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="line.kind === 'error' || null"
-            [attr.aria-errormessage]="line.kind === 'error' ? ids.line : null"
+            [attr.aria-invalid]="invalid || null"
+            [attr.aria-errormessage]="invalid ? ids.line : null"
             [attr.aria-describedby]="describedBy()"
             [attr.aria-readonly]="!!reason || null"
             [readOnly]="!!reason"

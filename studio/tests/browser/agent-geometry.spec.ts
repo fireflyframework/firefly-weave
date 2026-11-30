@@ -1,0 +1,323 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An agent's open tool at four sizes: its sticky back line sits flush with
+// the top of what scrolls, never covers a field that takes focus (label
+// included), and keeps the tool's name in view; a tool's action line takes
+// one line and gives way first.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { stringify } from "yaml";
+import { useNewEditor } from "./canvas-po";
+import { applySource } from "./owned-actions";
+import { StepDetailsPage } from "./step-details-po";
+import { connected, newWorkflow, showView } from "./support";
+
+const SIZES = [
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+  { width: 768, height: 1024 },
+  { width: 360, height: 640 },
+];
+const action = (name: string, sideEffect: string) => ({
+  apiVersion: "weave/v1alpha1",
+  kind: "Action",
+  metadata: { name, version: "1.0.0" },
+  spec: {
+    implementation: { uses: "weave-http@2.0.0" },
+    sideEffect,
+    timeoutSeconds: 30,
+    inputSchema: {
+      type: "object",
+      properties: { id: { type: "string" }, reason: { type: "string" } },
+    },
+    outputSchema: { type: "object" },
+    connection: { connector: "weave-http@2.0.0" },
+  },
+});
+const LONG = "archive_records_of_the_northern_region";
+const source = stringify({
+  apiVersion: "weave/v1alpha1",
+  kind: "Workflow",
+  metadata: { name: "agent-geometry", version: "1.0.0" },
+  spec: {
+    inputSchema: {
+      type: "object",
+      properties: { message: { type: "string" } },
+    },
+    outputSchema: {},
+    connections: {
+      ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+      records: { connector: "weave-http@2.0.0", required: true },
+    },
+    steps: [
+      {
+        id: "assistant",
+        kind: "agent",
+        uses: "weave-agentic-turn@1.0.0",
+        profile: "assistant",
+        connection: "ai",
+        instructions: { literal: "Answer from the tools." },
+        prompt: { ref: "/input/message" },
+        review: {
+          assignment: "leads",
+          expirySeconds: 86400,
+          distinctReviewer: false,
+        },
+        tools: [
+          {
+            name: LONG,
+            description: "Archives a record. ".repeat(30),
+            action: "records.archive-in-the-northern-region@1.0.0",
+            connection: "records",
+            approval: "auto",
+          },
+          {
+            name: "look_up",
+            description: "Reads a record.",
+            action: "records.get@1.0.0",
+            connection: "records",
+          },
+        ],
+        memory: { scope: "step", window: 24, contextTokens: 8192 },
+        limits: {
+          maxIterations: 6,
+          maxToolCalls: 12,
+          parallelToolCalls: 4,
+          maxTotalTokens: 60000,
+          timeoutSeconds: 900,
+          onToolError: "return_to_model",
+        },
+      },
+    ],
+    output: { literal: null },
+  },
+});
+
+async function openAgent(page: Page, size: (typeof SIZES)[number]) {
+  await useNewEditor(page);
+  await connected(page, {
+    catalog: [
+      {
+        id: "act-archive",
+        document: action(
+          "records.archive-in-the-northern-region",
+          "non_idempotent",
+        ),
+      },
+      { id: "act-get", document: action("records.get", "read_only") },
+    ] as never,
+  });
+  await newWorkflow(page);
+  await applySource(page, source);
+  await page.setViewportSize(size);
+  const details = new StepDetailsPage(page);
+  if (size.width < 768) {
+    const outline = page.getByRole("tree", { name: "Workflow steps" });
+    if (!(await outline.isVisible())) await showView(page, "Outline");
+    await outline.getByRole("treeitem", { name: /assistant/ }).click();
+    await page
+      .locator("#inspector")
+      .getByRole("button", { name: "Open step details", exact: true })
+      .click();
+  } else await details.open("assistant");
+  return details.field("tools");
+}
+
+/** Opens the long-named tool once its action is read. */
+async function openTool(tools: Locator) {
+  await tools.getByRole("button", { name: new RegExp(`^${LONG}, `) }).click();
+  const back = tools.locator(".agent-tool-back");
+  await expect(back).toBeVisible();
+  await expect(
+    tools.getByRole("switch", { name: "Ask a person to review each call" }),
+  ).toBeVisible();
+  return back;
+}
+
+for (const size of SIZES)
+  test.describe(`an agent's open tool at ${size.width} px`, () => {
+    test("focus by Tab or Shift+Tab onto a field the back line half covers shows the whole field below it", async ({
+      page,
+    }) => {
+      const tools = await openAgent(page, size);
+      const back = await openTool(tools);
+      const details = tools.locator(".agent-tool-details");
+      // Each stop the keyboard makes in the tool's details, in order: the
+      // fields' controls and the menus and choices in their label rows.
+      const stops = await details.evaluate((root) => {
+        const stops = [
+          ...root.querySelectorAll<HTMLElement>(
+            "input, textarea, select, button, [tabindex], .cm-content",
+          ),
+        ].filter(
+          (el) =>
+            el.tabIndex >= 0 &&
+            !(el as HTMLButtonElement).disabled &&
+            el.getClientRects().length > 0,
+        );
+        stops.forEach((el, i) => el.setAttribute("data-stop", String(i)));
+        return stops.length;
+      });
+      expect(stops).toBeGreaterThan(8);
+      let checked = 0;
+      for (let i = 0; i < stops; i++)
+        for (const key of ["Tab", "Shift+Tab"]) {
+          // From the stop just before it (Tab) or just after it (Shift+Tab).
+          const from = details.locator(
+            `[data-stop="${key === "Tab" ? i - 1 : i + 1}"]`,
+          );
+          if (!(await from.count())) continue;
+          const target = details.locator(`[data-stop="${i}"]`);
+          // The control's middle at the line's bottom edge: half covered.
+          const covered = await target.evaluate((el) => {
+            const line = document
+              .querySelector(".agent-tool-back")!
+              .getBoundingClientRect();
+            let scroller = el.parentElement;
+            while (
+              scroller &&
+              !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+            )
+              scroller = scroller.parentElement;
+            const box = el.getBoundingClientRect();
+            scroller!.scrollTop += box.top + box.height / 2 - line.bottom;
+            const after = el.getBoundingClientRect();
+            return after.top < line.bottom && after.bottom > line.bottom;
+          });
+          if (!covered) continue;
+          await from.evaluate((el) => el.focus({ preventScroll: true }));
+          await page.keyboard.press(key);
+          if (!(await target.evaluate((el) => el === document.activeElement)))
+            continue;
+          const line = (await back.boundingBox())!;
+          const bottom = line.y + line.height;
+          // A box of several lines keeps its caret in view instead, so only
+          // its top part may stay under the line.
+          if (await target.evaluate((el) => el.tagName === "TEXTAREA")) {
+            const box = (await target.boundingBox())!;
+            expect(box.y + box.height).toBeGreaterThan(bottom + 8);
+            continue;
+          }
+          const [fieldTop, field] = await target.evaluate((el) => {
+            const param = el.closest(".param")!;
+            const label = param.querySelector(".param-label")?.textContent;
+            return [
+              param.getBoundingClientRect().top,
+              `${label?.trim()} (${el.tagName.toLowerCase()} ${el.getAttribute("role") ?? ""} top ${Math.round(el.getBoundingClientRect().top)})`,
+            ] as const;
+          });
+          expect(
+            fieldTop,
+            `${key} onto ${field}: its field starts 8 below the back line`,
+          ).toBeGreaterThanOrEqual(bottom + 8 - 0.5);
+          checked++;
+        }
+      expect(checked).toBeGreaterThan(stops);
+    });
+
+    test("the back line sticks flush with the top of what scrolls and keeps the tool's name in view", async ({
+      page,
+    }) => {
+      const tools = await openAgent(page, size);
+      const back = await openTool(tools);
+      // At the end of the tool's details the line, with its name, is in view.
+      await tools
+        .locator(".agent-tool-details > :last-child")
+        .evaluate((last) => last.scrollIntoView({ block: "end" }));
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(back.locator(".agent-tool-name")).toHaveText(LONG);
+      // Scrolled 24 px past where it starts to stick, nothing shows between
+      // the line and the top of what scrolls, or the bars stuck there.
+      const gap = await back.evaluate((line) => {
+        let scroller = line.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        const covered = () =>
+          Math.max(
+            scroller!.getBoundingClientRect().top,
+            ...[...document.querySelectorAll(".sd-segments, .sd-head")]
+              .map((bar) => bar.getBoundingClientRect())
+              .filter(
+                (bar) =>
+                  bar.height &&
+                  bar.bottom <= line.getBoundingClientRect().top + 1,
+              )
+              .map((bar) => bar.bottom),
+          );
+        scroller!.scrollTop = 0;
+        scroller!.scrollTop +=
+          line.getBoundingClientRect().top - covered() + 24;
+        return line.getBoundingClientRect().top - covered();
+      });
+      expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+    });
+  });
+
+for (const size of SIZES)
+  test(`at ${size.width} px a tool's action line takes one line and gives way first, its whole text in its title`, async ({
+    page,
+  }) => {
+    const tools = await openAgent(page, size);
+    const lines = (scope: Locator) =>
+      scope.locator(".agent-tool-what").evaluateAll((spans) =>
+        spans.map((span) => {
+          const box = span.getBoundingClientRect();
+          const row = span.closest(".agent-tool-open, .agent-tool-back")!;
+          const status = row.querySelector(".agent-tool-effect");
+          const name = row.querySelector(".agent-tool-name")!;
+          return {
+            title: span.getAttribute("title"),
+            text: span.textContent!.trim(),
+            height: box.height,
+            lineHeight: parseFloat(getComputedStyle(span).lineHeight),
+            // Room to the row's status, when it has one.
+            gap: status?.textContent?.trim()
+              ? status.getBoundingClientRect().left - box.right
+              : null,
+            // The name has all the room it needs before the action line
+            // gets any: cut only where it can't fit on its own.
+            nameRoom:
+              name.clientWidth + 1 >=
+              Math.min(name.scrollWidth, name.parentElement!.clientWidth),
+            under: box.top >= name.getBoundingClientRect().bottom - 1,
+          };
+        }),
+      );
+    // In the list: one line each, 12 px from the row's status.
+    await expect(tools.locator(".agent-tool-row")).toHaveCount(2);
+    const rows = await lines(tools.locator(".agent-tool-list"));
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.title).toBe(row.text);
+      expect(row.height).toBeLessThanOrEqual(row.lineHeight + 1);
+      if (row.gap !== null) expect(row.gap).toBeGreaterThanOrEqual(12 - 0.5);
+    }
+    // On the back line the tool's whole name shows: the action line gives
+    // way, beside it from a 480 px form, under it below.
+    await openTool(tools);
+    const [line] = await lines(tools.locator(".agent-tool-back"));
+    expect(line.title).toBe(line.text);
+    expect(line.height).toBeLessThanOrEqual(line.lineHeight + 1);
+    expect(line.nameRoom).toBe(true);
+    const form = await tools.evaluate(
+      (field) => field.closest(".sd-pane")!.getBoundingClientRect().width,
+    );
+    expect(line.under).toBe(form < 480);
+  });

@@ -558,8 +558,14 @@ weave-step-details {
 }
 /* An agent's open tool has a sticky back line (36 px and its 1 px rule, 44
    on touch): whatever scrolls to the top or takes focus stops 8 px below it
-   (WCAG 2.4.11). In the sheet the line sticks under the pane tabs and the
-   step header, which --sd-sticky-top measures. */
+   (WCAG 2.4.11), and a control brings its field's label row with it
+   (params.css). Outside the sheet the tab panel scrolls, and the line sticks
+   flush with the panel's top edge, over its top padding, so no field shows
+   in a strip above it. In the sheet the line sticks under the pane tabs and
+   the step header, which --sd-sticky-top measures. */
+.step-details:not([data-layout="sheet"]) .sd-tabpanel {
+  --sd-sticky-top: calc(-1 * var(--space-4));
+}
 .sd-tabpanel:has(.agent-tool-back) {
   scroll-padding-top: calc(36px + 1px + 8px);
 }
