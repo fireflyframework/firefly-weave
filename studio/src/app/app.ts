@@ -6868,23 +6868,39 @@ export class App implements CanvasHost {
       format = this.model.format;
     this.busy = "validate";
     try {
-      const service = await this.validator();
+      const [service, list] = await Promise.all([
+        this.validator(),
+        import("./designer/diagnostics-list"),
+      ]);
       const outcome = await service.validateNow(source, format);
       if (source !== this.model.source) return false;
       this.shownResult = outcome.result;
       this.showDiagnostics(outcome.result as Validation);
+      // Publish goes by the check's own result, so it still fails closed.
       const passed =
         outcome.mode === "project"
           ? service.canPublish(source, format)
           : outcome.result.validationOk;
-      const problems = (outcome.result.diagnostics ?? []).filter(
+      // The message counts what Problems lists: a finding it drops (an
+      // agent's review of an action that only reads data) is no problem.
+      const rows = list.diagnosticRows(
+        outcome.result.diagnostics ?? [],
+        this.model.definition,
+        this.stepDetailsOn(),
+        list.reviewOptionsOf(this),
+      );
+      const listed = list.listedResult(
+        { ...outcome.result, diagnostics: outcome.result.diagnostics ?? [] },
+        [...rows.problems, ...rows.notes],
+      );
+      const problems = listed.diagnostics.filter(
         (d) => d.severity !== "info",
       ).length;
       const text = passed
         ? problems
           ? `${problems === 1 ? "1 problem" : `${problems} problems`} found.`
           : "No problems found."
-        : outcome.result.validationOk
+        : listed.validationOk
           ? service.publishBlocker(source, format)
           : `${problems === 1 ? "1 problem" : `${problems || "Some"} problems`} found.`;
       if (explicit) {
