@@ -351,6 +351,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-switch"
               [id]="ids.control"
               [attr.aria-checked]="checked()"
+              [attr.aria-invalid]="invalid || null"
               [attr.aria-describedby]="describedBy()"
               [disabled]="!!reason"
               (click)="toggle()"
@@ -365,6 +366,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-cards"
               role="radiogroup"
               [attr.aria-labelledby]="ids.control + '-label'"
+              [attr.aria-invalid]="invalid || null"
               [attr.aria-describedby]="describedBy()"
             >
               @for (option of selectOptions(); track option.value) {
@@ -395,6 +397,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-segments"
               role="radiogroup"
               [attr.aria-labelledby]="ids.control + '-label'"
+              [attr.aria-invalid]="invalid || null"
               [attr.aria-describedby]="describedBy()"
             >
               @for (option of selectOptions(); track option.value) {

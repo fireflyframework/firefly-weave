@@ -248,6 +248,19 @@ SPDX-License-Identifier: Apache-2.0
 .param-input[aria-invalid="true"] {
   border-color: var(--danger);
 }
+/* Choices and switches draw their box on a part of them: the mark goes
+   there, not on the group or the button around it. */
+:is(.param-cards, .param-segments, .param-switch)[aria-invalid="true"] {
+  border-color: transparent;
+  box-shadow: none;
+}
+.param-cards[aria-invalid="true"] .param-card-choice {
+  border-color: var(--danger);
+}
+.param-segments[aria-invalid="true"]::before {
+  border-color: var(--danger);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
 .param.is-readonly .param-input {
   border-color: transparent;
   background: var(--sunken);
@@ -456,6 +469,10 @@ SPDX-License-Identifier: Apache-2.0
 .param-switch[aria-checked="true"] .param-switch-track::after {
   left: 16px;
   background: var(--on-accent);
+}
+/* A switch in error edges its track, on or off. */
+.param-switch[aria-invalid="true"] .param-switch-track {
+  border-color: var(--danger);
 }
 /* A switch that can't change keeps its position, without the accent. */
 .param-switch:disabled .param-switch-track {

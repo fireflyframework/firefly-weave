@@ -18,7 +18,9 @@ SPDX-License-Identifier: Apache-2.0
 // A field in error marks its own controls only: each field sets
 // aria-invalid on its own controls from its own error, and the red border
 // follows that. A list's error marks none of its items' boxes, and an item
-// with its own error stays marked inside a card that has none.
+// with its own error stays marked inside a card that has none. Two-choice
+// buttons, switches and the action picker say their field's error the same
+// way.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
@@ -37,38 +39,28 @@ const note = (text: string) => ({
 });
 
 /**
- * An action step whose Items list has two address cards, and validation that
- * reports a problem on the list, on the first card's City and on the second
- * card's Note.
+ * An action step on a published action whose input is `properties`, with
+ * `values` as its input, and validation that reports `problems` (path and
+ * message) as errors.
  */
-async function openItemsInError(page: Page) {
+async function openActionInError(
+  page: Page,
+  properties: Record<string, unknown>,
+  values: Record<string, unknown>,
+  problems: { path: string; message: string }[],
+  required: string[] = [],
+) {
   await withNewEditor(page);
   const action = structuredClone(lookupAction);
-  action.spec.inputSchema = {
-    type: "object",
-    properties: {
-      items: {
-        type: "array",
-        title: "Items",
-        items: {
-          type: "object",
-          title: "Address",
-          properties: {
-            city: { type: "string", title: "City" },
-            note: { type: "string", title: "Note" },
-          },
-        },
-      },
-    },
-  } as never;
+  action.spec.inputSchema = { type: "object", properties, required } as never;
   const recorded = await connected(page, {
     catalog: [{ id: "addresses", document: action }],
   });
-  const diagnostics = [
-    { path: ITEMS, message: "Send at most one address." },
-    { path: `${ITEMS}/array/0/object/city`, message: "Name a city." },
-    { path: `${ITEMS}/array/1/object/note`, message: "Write a shorter note." },
-  ].map((d) => ({ code: "WV-COMP-SCHEMA", severity: "error", ...d }));
+  const diagnostics = problems.map((d) => ({
+    code: "WV-COMP-SCHEMA",
+    severity: "error",
+    ...d,
+  }));
   await page.route("**/studio/local/validate", (route) =>
     route.fulfill({
       json: {
@@ -86,18 +78,7 @@ async function openItemsInError(page: Page) {
       kind: "action",
       uses: "sql.lookup@1.0.0",
       connection: "ledger-db",
-      with: {
-        object: {
-          items: {
-            array: [
-              { object: { city: { literal: "" }, note: note("First: ") } },
-              {
-                object: { city: { literal: "Lyon" }, note: note("Second: ") },
-              },
-            ],
-          },
-        },
-      },
+      with: { object: values },
     },
   ];
   await page
@@ -110,6 +91,46 @@ async function openItemsInError(page: Page) {
   await details.open("addresses");
   return details;
 }
+
+/**
+ * An action step whose Items list has two address cards, and validation that
+ * reports a problem on the list, on the first card's City and on the second
+ * card's Note.
+ */
+const openItemsInError = (page: Page) =>
+  openActionInError(
+    page,
+    {
+      items: {
+        type: "array",
+        title: "Items",
+        items: {
+          type: "object",
+          title: "Address",
+          properties: {
+            city: { type: "string", title: "City" },
+            note: { type: "string", title: "Note" },
+          },
+        },
+      },
+    },
+    {
+      items: {
+        array: [
+          { object: { city: { literal: "" }, note: note("First: ") } },
+          { object: { city: { literal: "Lyon" }, note: note("Second: ") } },
+        ],
+      },
+    },
+    [
+      { path: ITEMS, message: "Send at most one address." },
+      { path: `${ITEMS}/array/0/object/city`, message: "Name a city." },
+      {
+        path: `${ITEMS}/array/1/object/note`,
+        message: "Write a shorter note.",
+      },
+    ],
+  );
 
 const borderOf = (target: Locator) =>
   target.evaluate((element) => getComputedStyle(element).borderTopColor);
@@ -182,4 +203,54 @@ test("a list's error marks none of its items' boxes", async ({ page }) => {
     );
   expect(urls[0]).not.toBe(danger);
   expect(urls[1]).toBe(danger);
+});
+
+const ACTION_AT = "/spec/steps/0";
+/** The color of a box's border, or of the box its ::before draws. */
+const edgeOf = (target: Locator, pseudo: string | null = null) =>
+  target.evaluate(
+    (element, pseudo) => getComputedStyle(element, pseudo).borderTopColor,
+    pseudo,
+  );
+
+test("the action picker, two choices and a switch say their own field's error", async ({
+  page,
+}) => {
+  const details = await openActionInError(
+    page,
+    {
+      mode: { type: "string", title: "Mode", enum: ["fast", "safe"] },
+      notify: { type: "boolean", title: "Notify", default: false },
+      other: { type: "boolean", title: "Other", default: false },
+    },
+    {
+      mode: { literal: "fast" },
+      notify: { literal: false },
+      other: { literal: false },
+    },
+    [
+      { path: `${ACTION_AT}/uses`, message: "Choose a newer version." },
+      { path: `${ACTION_AT}/with/object/mode`, message: "Choose safe." },
+      { path: `${ACTION_AT}/with/object/notify`, message: "Turn it on." },
+    ],
+    // Required, so each shows without Add option.
+    ["mode", "notify", "other"],
+  );
+  const danger = await tokenColor(page, "--danger");
+  const panel = details.dialog.locator(".sd-tabpanel:not([hidden])");
+  // The action picker in list mode: its combobox.
+  const picker = panel.getByRole("combobox", { name: "Action", exact: true });
+  await expect(picker).toHaveAttribute("aria-invalid", "true");
+  // Two short choices: the group, and the box it draws.
+  const mode = panel.getByRole("radiogroup", { name: "Mode", exact: true });
+  await expect(mode).toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(mode, "::before")).toBe(danger);
+  // A switch: the switch, and the edge of its track.
+  const notify = panel.getByRole("switch", { name: "Notify", exact: true });
+  await expect(notify).toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(notify.locator(".param-switch-track"))).toBe(danger);
+  // A switch without an error stays plain.
+  const other = panel.getByRole("switch", { name: "Other", exact: true });
+  await expect(other).not.toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(other.locator(".param-switch-track"))).not.toBe(danger);
 });
