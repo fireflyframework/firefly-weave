@@ -345,7 +345,11 @@ test("the desktop app offers to reload and pair again, saying what is lost", asy
   await expect(ask).toHaveCount(0);
   expect(loads).toBe(0);
   await banner.getByRole("button", { name: "Reload and pair again" }).click();
+  // The platform answers again after the reload: it pairs once, no more.
+  state.refuseRead = undefined;
   await ask.getByRole("button", { name: "Reload and pair again" }).click();
   // One question only: the reload guard doesn't ask again.
   await expect.poll(() => loads).toBe(1);
+  await expect(page.locator(".test-data-unread")).toHaveCount(0);
+  expect(loads).toBe(1);
 });
