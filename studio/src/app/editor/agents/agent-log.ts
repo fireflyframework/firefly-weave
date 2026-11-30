@@ -851,7 +851,12 @@ export class AgentLogPanel {
   });
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => this.stop());
+    // Closed: an answer still out belongs to an older generation, so it
+    // starts no timer and keeps nothing.
+    inject(DestroyRef).onDestroy(() => {
+      this.generation += 1;
+      this.stop();
+    });
     effect(() => {
       const identity = this.identity();
       untracked(() => this.restart(identity));

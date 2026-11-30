@@ -333,6 +333,45 @@ test.describe("the agent log of a run", () => {
     await expect.poll(() => platform.reads.length).toBe(3);
   });
 
+  // The first read, or a running agent's re-read, is out when the log closes.
+  for (const answer of ["a running agent", "a failed re-read"] as const)
+    test(`reads nothing more once it closes while a read is out, answered with ${answer}`, async ({
+      page,
+    }) => {
+      const running = agentLog({
+        status: "running",
+        stop: null,
+        ended_at: null,
+        turns: [turn({ calls: [call()] })],
+      });
+      const heldRead = answer === "a running agent" ? 1 : 2;
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let reads = 0;
+      const { pane, platform } = await openRunLog(page, async (route) => {
+        reads += 1;
+        if (reads !== heldRead)
+          return route.fulfill({ json: logPage([running]) });
+        await held;
+        await (answer === "a failed re-read"
+          ? problem(503, "WV-UNAVAILABLE")(route)
+          : route.fulfill({ json: logPage([running]) }));
+      });
+      if (heldRead === 2) {
+        await expect(pane.locator(".al-totals")).toBeVisible();
+        await page.clock.fastForward(5_000);
+      }
+      await expect.poll(() => platform.reads.length).toBe(heldRead);
+      await pane.getByRole("radio", { name: "JSON" }).click();
+      await expect(pane.locator("weave-agent-log")).toHaveCount(0);
+      release();
+      // Six minutes: past every wait the log would use.
+      for (let minute = 0; minute < 6; minute++)
+        await page.clock.fastForward(60_000);
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+      expect(platform.reads).toHaveLength(heldRead);
+    });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {
