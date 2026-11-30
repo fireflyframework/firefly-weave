@@ -384,24 +384,39 @@ def _framed(workflow: JsonObject, frame: object, catalog: CatalogSnapshot) -> Js
     return current
 
 
+def _union(tools: list[tuple[JsonObject, ...]]) -> JsonObject:
+    """One schema a value fits when it fits every schema of one of ``tools``; classifying a value by it reads every
+    schema of every tool, so it is prepared once instead of once per schema."""
+    return {
+        "anyOf": [
+            {"allOf": [_embedded(schema, f"/anyOf/{index}/allOf/{place}") for place, schema in enumerate(schemas)]}
+            for index, schemas in enumerate(tools)
+        ]
+    }
+
+
 def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
     """A call's result is refused when any schema of any tool marks it secret, whether it fits that tool or not; then
     unresolved when a tool's result can't be read; kept when it fits every schema of one tool."""
+    readable = [schemas for schemas in target.tools if schemas]
+    union = _union(readable) if readable else None
     unclassified = False
-    for schema in (schema for schemas in target.tools for schema in schemas):
+    if union is not None:
         try:
-            classify(schema, value, bundle)
+            classify(union, value, bundle)
         except _Failure as failure:
             if failure.code == "SECRET_VALUE":
                 return SECRET
             unclassified = True
         except (RecursionError, ArithmeticError):
             unclassified = True
-    if any(not schemas for schemas in target.tools):
+    if len(readable) < len(target.tools):
         return UNRESOLVED
-    if any(all(not validate_payload(schema, value, bundle) for schema in schemas) for schemas in target.tools):
-        return None
-    return UNCLASSIFIED if unclassified else SCHEMA
+    if union is None:
+        return SCHEMA
+    if unclassified:
+        return UNCLASSIFIED
+    return SCHEMA if validate_payload(union, value, bundle) else None
 
 
 def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
