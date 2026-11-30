@@ -359,8 +359,8 @@ def run(
             release_prerequisites(root, context)
             os.environ["WEAVE_D5_EVIDENCE"] = str(evidence)
         for name, command, timeout in stages:
-            part = f" (part {unit_part[0]} of {unit_part[1]})" if unit_part is not None else ""
-            print("Running " + name + part, flush=True)
+            which = f" (part {unit_part[0]} of {unit_part[1]})" if unit_part is not None else ""
+            print("Running " + name + which, flush=True)
             started = time.monotonic()
             log = evidence / (name + ".log")
             try:
