@@ -323,9 +323,16 @@ def test_a_secret_wins_over_what_no_schema_classifies():
     assert saved_turns({"final": {"answer": "Shipped."}, "text": "x"}, memory=seed) == SECRET
 
 
-def test_a_seed_that_breaks_its_messages_shape_is_out_of_date():
-    assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "user", "content": {"q": 1}}]) == SCHEMA
+def test_an_agents_answer_that_breaks_the_result_fields_is_out_of_date():
     assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": "Hi"}]) == SCHEMA
+
+
+def test_a_persons_message_or_tool_calls_that_no_schema_reads_are_refused():
+    # A person's message is text, and a turn's calls are a list: anything else holds values no schema classifies.
+    assert (
+        saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "user", "content": {"q": 1}}]) == UNCLASSIFIED
+    )
+    assert saved_turns({"toolCalls": {"note": "planted-canary"}}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
 
 
 def test_a_call_pin_follows_the_local_references_of_each_tools_output():

@@ -349,16 +349,17 @@ def _undeclared(schema: JsonValue, value: JsonValue, bundle: dict[str, JsonObjec
 
 def _unclassified_turns(target: AgentTurns, entry: JsonValue, bundle: dict[str, JsonObject]) -> bool:
     """Whether saved turns hold a value no schema classifies: a turn's text or any other field a turn or a call
-    doesn't have, a call to a tool the agent doesn't have, an argument its tool doesn't have, or a part of a final or
-    of a remembered answer the result fields don't have."""
+    doesn't have, calls that aren't a list, a call to a tool the agent doesn't have, an argument its tool doesn't
+    have, a person's remembered message that isn't text, or a part of a final or of a remembered answer the result
+    fields don't have."""
     recorded = entry if isinstance(entry, dict) else {}
     for turn in cast(list[JsonValue], recorded.get("turns") or []):
         if not isinstance(turn, dict):
             continue
         if "toolCalls" in turn:
-            if set(turn) != {"toolCalls"}:
+            if set(turn) != {"toolCalls"} or not isinstance(turn["toolCalls"], list):
                 return True
-            for call in cast(list[JsonValue], turn["toolCalls"] if isinstance(turn["toolCalls"], list) else []):
+            for call in cast(list[JsonValue], turn["toolCalls"]):
                 if not isinstance(call, dict) or not set(call) <= {"name", "arguments"}:
                     return True
                 name = call.get("name")
@@ -368,11 +369,11 @@ def _unclassified_turns(target: AgentTurns, entry: JsonValue, bundle: dict[str, 
         elif set(turn) != {"final"} or _undeclared(target.result, turn["final"], bundle):
             return True
     for message in cast(list[JsonValue], recorded.get("memory") or []):
-        if (
-            isinstance(message, dict)
-            and message.get("role") == "assistant"
-            and _undeclared(target.result, message.get("content"), bundle)
-        ):
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "user" and not isinstance(message.get("content"), str):
+            return True
+        if message.get("role") == "assistant" and _undeclared(target.result, message.get("content"), bundle):
             return True
     return False
 
