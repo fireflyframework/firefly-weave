@@ -440,7 +440,7 @@ const KIND_ICON: Record<string, string> = {
       min-height: 24px;
     }
     .agent-tool-retry[aria-disabled="true"] {
-      opacity: 0.6;
+      color: var(--muted);
       cursor: default;
     }
     .agent-tool-read-note {
