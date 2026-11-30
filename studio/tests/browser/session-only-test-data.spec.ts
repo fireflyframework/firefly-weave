@@ -22,7 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Page } from "@playwright/test";
 import { StepDetailsPage } from "./step-details-po";
 import { setTestInput } from "./formula-po";
-import { command } from "./support";
+import { command, showView } from "./support";
 import { routeTestDataCheck } from "./support";
 import {
   PIN,
@@ -352,4 +352,41 @@ test("the desktop app offers to reload and pair again, saying what is lost", asy
   await expect.poll(() => loads).toBe(1);
   await expect(page.locator(".test-data-unread")).toHaveCount(0);
   expect(loads).toBe(1);
+});
+
+test("the desktop app doesn't offer to reload while text typed in Source isn't applied", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  state.refuseRead = {
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  };
+  await page
+    .locator(".test-data-unread")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  const banner = page.locator(".error-banner");
+  await expect(
+    banner.getByRole("button", { name: "Reload and pair again" }),
+  ).toBeVisible();
+  // Text typed in Source, not applied: a reload would lose it.
+  await showView(page, "Source");
+  const box = page.getByRole("textbox", { name: "Workflow source" });
+  await box.fill((await box.inputValue()) + "\n# typed, not applied\n");
+  await expect(
+    banner.getByRole("button", { name: "Reload and pair again" }),
+  ).toHaveCount(0);
+  expect(await guarded(page)).toBe(true);
 });

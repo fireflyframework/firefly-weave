@@ -1686,7 +1686,9 @@ export class App implements CanvasHost {
    * kept the window from reloading: reloading pairs again, and loses it.
    */
   get canReloadToPair() {
-    return this.sessionLost && this.desktopShell && !this.dirty;
+    return (
+      this.sessionLost && this.desktopShell && !this.dirty && !this.unsavedEdits
+    );
   }
   /** Set once the person chose to reload: the reload guard doesn't ask again. */
   private reloadChosen = false;
@@ -2307,11 +2309,8 @@ export class App implements CanvasHost {
     else if (this.localList[0]) this.openLocalDraft(this.localList[0].id);
   }
   /** Edits not yet kept anywhere: on this computer or on the platform. */
-  get unsavedWork() {
+  get unsavedEdits() {
     if (this.inspectorProblem) return true;
-    // Test data that lasts this session only: data from a run kept nowhere
-    // else, or changes made since the platform's copy couldn't be read.
-    if (this.testData?.sessionOnlyWork()) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
     if (this.sourcePending) return true;
@@ -2320,17 +2319,26 @@ export class App implements CanvasHost {
       return true;
     return !!this.localTimer || this.localDrafts.failed;
   }
+  /**
+   * What a reload loses: edits not kept anywhere, and test data that lasts
+   * this session only (data from a run kept nowhere else, or changes made
+   * since the platform's copy couldn't be read).
+   */
+  get unsavedWork() {
+    return this.unsavedEdits || !!this.testData?.sessionOnlyWork();
+  }
   /** The reload guard: the browser asks before edits that aren't kept go. */
   @HostListener("window:beforeunload", ["$event"])
   beforeUnload(event: BeforeUnloadEvent) {
-    if (!this.paired || this.reloadChosen) return;
+    if (!this.paired) return;
     this.flushInspector();
     this.flushLocalSave();
     void this.flushDraftCanvas();
     // Not awaited: the recovery copy covers what doesn't land.
     void this.flushAutosave();
     void flushStudioStorage();
-    if (!this.unsavedWork) return;
+    // Reload and pair again already said the test data goes; edits still ask.
+    if (this.reloadChosen ? !this.unsavedEdits : !this.unsavedWork) return;
     event.preventDefault();
     event.returnValue = "";
   }
