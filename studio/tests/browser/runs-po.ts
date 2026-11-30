@@ -776,12 +776,15 @@ export interface KeptDrafts {
   created: { id: string; document: unknown }[];
   /** Every test data document saved with a draft, in order. */
   saved: Record<string, unknown>[];
+  /** The test data each draft has on the platform now, by draft ID: read back when the draft opens. */
+  testData: Map<string, Record<string, unknown>>;
   /** Answers every test data save with this problem while set, keeping nothing. */
   refuseTestData: { status: number; code: string; message: string } | null;
 }
 /**
  * The project's drafts on the platform: listed, read, saved and created by
- * ID, each with studio documents the platform has none of at first.
+ * ID, each with studio documents the platform has none of at first. Test
+ * data saved for a draft is read back, as the platform does.
  */
 export async function keepDrafts(
   page: Page,
@@ -797,6 +800,7 @@ export async function keepDrafts(
     listed: 0,
     created: [],
     saved: [],
+    testData: new Map(),
     refuseTestData: null,
   };
   await page.route(
@@ -837,28 +841,34 @@ export async function keepDrafts(
       const parts = url.pathname.split("/");
       const kind = parts.at(-1)!;
       const id = decodeURIComponent(parts.at(-3)!);
-      if (route.request().method() === "GET")
-        return route.fulfill(problem(404, "WV-NOT-FOUND", "Not found"));
+      const envelope = (document: unknown) => ({
+        draft_id: id,
+        kind,
+        revision: kept.saved.length,
+        draft_revision: kept.drafts.get(id)?.revision ?? 1,
+        document,
+        contains_run_data: false,
+        source_environment_ids: [],
+        updated_at: "2026-11-13T10:00:00Z",
+        updated_by: "human",
+      });
+      if (route.request().method() === "GET") {
+        const held = kind === "test-data" ? kept.testData.get(id) : undefined;
+        return held
+          ? route.fulfill({ json: envelope(held) })
+          : route.fulfill(problem(404, "WV-NOT-FOUND", "Not found"));
+      }
       const body = route.request().postDataJSON();
       const refused = kind === "test-data" ? kept.refuseTestData : null;
       if (refused)
         return route.fulfill(
           problem(refused.status, refused.code, refused.message),
         );
-      if (kind === "test-data") kept.saved.push(body.document);
-      return route.fulfill({
-        json: {
-          draft_id: id,
-          kind,
-          revision: kept.saved.length,
-          draft_revision: kept.drafts.get(id)?.revision ?? 1,
-          document: body.document,
-          contains_run_data: false,
-          source_environment_ids: [],
-          updated_at: "2026-11-13T10:00:00Z",
-          updated_by: "human",
-        },
-      });
+      if (kind === "test-data") {
+        kept.saved.push(body.document);
+        kept.testData.set(id, body.document);
+      }
+      return route.fulfill({ json: envelope(body.document) });
     },
   );
   return kept;
