@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, it, expect } from "vitest";
 import {
+  detailParts,
   headingAt,
   optionText,
   selectOptions,
@@ -142,5 +143,13 @@ describe("a chosen value with its detail and tag", () => {
   it("needs no second line without a detail, and no room for a hidden tag", () => {
     expect(valueFit({ ...widths, detail: 0, available: 40 })).toBe("no-tag");
     expect(valueFit({ ...widths, tag: 0, available: 208 })).toBe("one");
+  });
+  it("breaks the detail's line only between its parts, never before a dot", () => {
+    expect(detailParts("on lab-server-eu-west-1 · OpenAI compatible")).toEqual([
+      "on lab-server-eu-west-1\u00a0·",
+      "OpenAI compatible",
+    ]);
+    expect(detailParts("on openai")).toEqual(["on openai"]);
+    expect(detailParts(null)).toEqual([]);
   });
 });

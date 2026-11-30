@@ -289,6 +289,46 @@ for (const size of sizes)
 /** Layout is measured on a desktop, at the smallest editor and on a phone. */
 const layoutSizes = [...sizes, { tag: "360x640", width: 360, height: 640 }];
 
+/** A keyless server whose connection has a long name. */
+const lab = {
+  ...ollama,
+  connection_id: "55555555-5555-4555-8555-555555555555",
+  revision_id: "66666666-6666-4666-8666-666666666666",
+  name: "lab-server-eu-west-1-inference-pool",
+  label: "lab-server-eu-west-1-inference-pool",
+  endpoint_origin: "http://lab-server:8000",
+};
+/** The AI task with the lab server's model, whose long name leaves its connection no room beside it, chosen. */
+async function withLongNames(page: Page) {
+  const details = await openStepFixture(
+    page,
+    yamlFile("support-inbox.yaml", workflow),
+    (p) =>
+      platform(
+        p,
+        { models: 0, endpoints: 0 },
+        [lab],
+        [
+          {
+            name: "llama-3.3-70b-instruct-q4-k-m",
+            approved: true,
+            available: true,
+            tools: "yes",
+          },
+        ],
+      ),
+  );
+  await details.open("summarize");
+  await showParameters(page, details.dialog);
+  const model = details.field("model");
+  await model.getByRole("combobox", { name: "Model" }).click();
+  await page
+    .getByRole("listbox", { name: "Model options" })
+    .getByRole("option", { name: /^llama-3\.3/ })
+    .click();
+  return { details, model };
+}
+
 /** Expects `inner` to lie within the left and right edges. */
 function expectInside(
   inner: Box,
@@ -435,40 +475,7 @@ for (const size of layoutSizes)
     test("a name too long for its connection puts the connection on a second line, never cut", async ({
       page,
     }) => {
-      const lab = {
-        ...ollama,
-        connection_id: "55555555-5555-4555-8555-555555555555",
-        revision_id: "66666666-6666-4666-8666-666666666666",
-        name: "lab-server-eu-west-1-inference-pool",
-        label: "lab-server-eu-west-1-inference-pool",
-        endpoint_origin: "http://lab-server:8000",
-      };
-      const details = await openStepFixture(
-        page,
-        yamlFile("support-inbox.yaml", workflow),
-        (p) =>
-          platform(
-            p,
-            { models: 0, endpoints: 0 },
-            [lab],
-            [
-              {
-                name: "llama-3.3-70b-instruct-q4-k-m",
-                approved: true,
-                available: true,
-                tools: "yes",
-              },
-            ],
-          ),
-      );
-      await details.open("summarize");
-      await showParameters(page, details.dialog);
-      const model = details.field("model");
-      await model.getByRole("combobox", { name: "Model" }).click();
-      await page
-        .getByRole("listbox", { name: "Model options" })
-        .getByRole("option", { name: /^llama-3\.3/ })
-        .click();
+      const { details, model } = await withLongNames(page);
       const detail = model.locator(".choice-value-detail");
       await expect(detail).toHaveText(
         "on lab-server-eu-west-1-inference-pool · OpenAI compatible",
@@ -705,6 +712,58 @@ test.describe("the Model field's row", () => {
     expect(await combobox.evaluate((e) => getComputedStyle(e).color)).toBe(
       "rgba(0, 0, 0, 0)",
     );
+  });
+
+  test("at 768 px the connection's line breaks only between the connection and its provider", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const { details, model } = await withLongNames(page);
+    const detail = model.locator(".choice-value-detail");
+    await expect(detail).toHaveText(
+      "on lab-server-eu-west-1-inference-pool · OpenAI compatible",
+    );
+    /** How many lines `part` of the connection's line takes. */
+    const linesOf = (part: string) =>
+      detail.evaluate((element, part) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const nodes: Text[] = [];
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          nodes.push(node as Text);
+        // Where the part starts and ends among the text nodes, in order.
+        const all = nodes.map((node) => node.data).join("");
+        const start = all.replace(/\u00a0/g, " ").indexOf(part);
+        const at = (offset: number) => {
+          for (const node of nodes) {
+            if (offset <= node.data.length) return { node, offset };
+            offset -= node.data.length;
+          }
+          throw Error(`"${part}" isn't in "${all}"`);
+        };
+        if (start < 0) throw Error(`"${part}" isn't in "${all}"`);
+        const range = document.createRange();
+        const from = at(start);
+        const to = at(start + part.length);
+        range.setStart(from.node, from.offset);
+        range.setEnd(to.node, to.offset);
+        const tops = [...range.getClientRects()]
+          .filter((rect) => rect.width > 0)
+          .map((rect) => Math.round(rect.top));
+        return new Set(tops).size;
+      }, part);
+    // The provider and "on" with its connection each keep a line; the field
+    // grows by the line the provider takes.
+    expect(await linesOf("OpenAI compatible")).toBe(1);
+    expect(await linesOf("on lab-server-eu-west-1-inference-pool")).toBe(1);
+    const lines = Math.round((await box(detail)).height / 16);
+    expectAligned(
+      [
+        (await box(model.locator(".choice-field"))).height,
+        52 + 16 * (lines - 1),
+      ],
+      "field height",
+    );
+    expect(await clippedText(details.dialog)).toEqual([]);
   });
 });
 

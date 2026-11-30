@@ -106,6 +106,16 @@ export function valueFit(widths: {
   if (!detail || withDetail <= available + 0.5) return "no-tag";
   return "two";
 }
+/**
+ * A detail in the parts its line may break between ("on ollama-local ·",
+ * "Ollama"): each keeps the dot that follows it, so a line never starts with one.
+ */
+export function detailParts(detail: string | null): string[] {
+  const parts = detail ? detail.split(" · ") : [];
+  return parts.map((part, index) =>
+    index < parts.length - 1 ? `${part}\u00a0·` : part,
+  );
+}
 let sequence = 0;
 
 @Component({
@@ -167,8 +177,16 @@ let sequence = 0;
         <span class="choice-value" aria-hidden="true">
           @if (selected(); as chosen) {
             <span class="choice-value-text">{{ chosen.label }}</span>
-            @if (detail(); as text) {
-              <span class="choice-value-detail">{{ text }}</span>
+            @if (parts().length) {
+              <!-- On a line of its own, it breaks only between its parts. -->
+              <span class="choice-value-detail">
+                @for (part of parts(); track $index) {
+                  @if (!$first) {
+                    {{ " " }}
+                  }
+                  <span class="choice-value-part">{{ part }}</span>
+                }
+              </span>
             }
             @if (tag(); as text) {
               <span class="pill choice-value-tag">{{ text }}</span>
@@ -491,8 +509,14 @@ let sequence = 0;
       [data-fit="two"] .choice-value-detail {
         max-width: 100%;
         white-space: normal;
-        overflow-wrap: anywhere;
         font: var(--type-caption);
+      }
+      /* Each part stays on one line ("OpenAI compatible") unless it is longer
+         than the line, which it then wraps rather than be cut. */
+      .choice-value-part {
+        display: inline-block;
+        max-width: 100%;
+        overflow-wrap: anywhere;
       }
       .choice-value-measure {
         position: absolute;
@@ -708,6 +732,7 @@ export class Select {
    * first, whole, and never shows with touch or below 768 px.
    */
   tag = input<string | null>(null);
+  protected readonly parts = computed(() => detailParts(this.detail()));
   /** The box draws its parts over the input: an icon, a detail or a tag. */
   rich = computed(() => !!(this.leadIcon() || this.detail() || this.tag()));
   fit = signal<ValueFit>("one");
