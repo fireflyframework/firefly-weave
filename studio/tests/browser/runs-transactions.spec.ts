@@ -79,6 +79,7 @@ async function expectWholeFailedCaption(page: Page) {
   expect(await cutParts(header)).toEqual([]);
   expect(await splitParts(header)).toEqual([]);
   expect(errors).toEqual([]);
+  return header;
 }
 /** Where the caption's first in-doubt part sits: at the start of a line of
  * its own below "Following this run", or after something on its line. */
@@ -135,7 +136,16 @@ test.describe("a recorded run's transactions at 1440x900", () => {
   test("a failed run's header keeps each part of its caption whole", async ({
     page,
   }) => {
-    await expectWholeFailedCaption(page);
+    const header = await expectWholeFailedCaption(page);
+    // A dot ends a part rather than starting the next, so a line that wraps
+    // never starts with one.
+    expect(
+      await header
+        .locator(".run-caption > span")
+        .evaluateAll((parts) =>
+          parts.map((part) => getComputedStyle(part, "::before").content),
+        ),
+    ).toEqual(["none", "none", "none", "none"]);
   });
 
   test("a run in doubt names the step and the transaction, keeps what is reserved, and opens its incident", async ({
@@ -286,7 +296,12 @@ test.describe("a recorded run in doubt on a phone", () => {
     });
 
   test("a failed run's caption wraps whole, never cut", async ({ page }) => {
-    await expectWholeFailedCaption(page);
+    const header = await expectWholeFailedCaption(page);
+    for (const part of await header.locator(".run-caption > span").all()) {
+      const box = (await part.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
   });
 
   test("its captions wrap whole, never cut", async ({ page }) => {
