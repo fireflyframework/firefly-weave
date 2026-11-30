@@ -14,7 +14,7 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Run, signal and webhook requests whose payload is checked in a worker thread, beside another request."""
+"""Requests whose payload, or a schema they bring, is checked in a worker thread, beside another request."""
 
 import asyncio
 import threading
@@ -23,6 +23,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+import test_broker_retarget
 import test_runs
 import test_waits
 import test_webhooks
@@ -30,7 +31,9 @@ from held_checks import held
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 
+from firefly_weave.access.audit import AuditContext
 from firefly_weave.app import make_app
+from firefly_weave.definitions.models import CatalogError
 from firefly_weave.runtime import service as runs
 from firefly_weave.runtime import signals
 from firefly_weave.settings import Settings
@@ -42,6 +45,9 @@ publication_request = test_runs.publication_request
 start_request = test_runs.start_request
 waiting_run = test_waits.waiting_run
 webhook_setup = test_webhooks.webhook_setup
+kafka = test_broker_retarget.kafka
+# A schema the check admits, and one the request models take but the check refuses.
+SCHEMAS = [({"type": "integer"}, None), ({"type": "nonsense"}, 422)]
 
 
 @pytest.fixture
@@ -262,3 +268,88 @@ async def test_a_workers_lease_is_checked_against_its_run_in_a_worker_thread(
     receipt, threads, _ = await held(monkeypatch, admission, "require_available", complete)
     assert receipt.status == "completed"
     assert threads and set(threads) == {"weave-pure"}
+
+
+async def answer(request: Awaitable[Any]) -> Any:
+    """What a service answers, or the catalog error it refuses with."""
+    try:
+        return await request
+    except CatalogError as error:
+        return error
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_webhooks_payload_schema_is_checked_in_a_worker_thread(webhook_setup, monkeypatch, schema, status):
+    from firefly_weave.triggers.models import TriggerRequest
+
+    service, trigger, scope, actor = webhook_setup
+    request = TriggerRequest(
+        name="second", kind="run", activation_id=trigger.activation_id, secret_ref="webhook", payload_schema=schema
+    )
+    created, threads, read = await held(
+        monkeypatch,
+        webhooks,
+        "validate_schema",
+        lambda: answer(service.create(actor, scope, request, context=AuditContext())),
+        lambda: service.read(actor, scope, trigger.id, context=AuditContext()),
+    )
+    assert (read.id, threads) == (trigger.id, ["weave-pure"])
+    if status is None:
+        assert (created.name, created.payload_schema) == ("second", schema)
+    else:
+        assert (created.status, created.code) == (status, "WV-TRIGGER-SCHEMA")
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_kafka_triggers_payload_schema_is_checked_in_a_worker_thread(kafka, monkeypatch, schema, status):
+    from firefly_weave.contracts.broker import BrokerTriggerRequest
+    from firefly_weave.triggers import kafka as broker
+
+    request = BrokerTriggerRequest.model_validate(
+        {
+            **kafka.route.model_dump(include=set(BrokerTriggerRequest.model_fields)),
+            "name": "audit",
+            "payload_schema": schema,
+        }
+    )
+    created, threads, read = await held(
+        monkeypatch,
+        broker,
+        "validate_schema",
+        lambda: answer(kafka.service.create(kafka.creator, kafka.scope, request, context=AuditContext())),
+        lambda: kafka.service.read(kafka.creator, kafka.scope, kafka.route.id, context=AuditContext()),
+    )
+    assert (read.id, threads) == (kafka.route.id, ["weave-pure"])
+    if status is None:
+        assert (created.name, created.payload_schema) == ("audit", schema)
+    else:
+        assert (created.status, created.code) == (status, "WV-BROKER-SCHEMA")
+
+
+@pytest.mark.parametrize(("schema", "status"), SCHEMAS, ids=["valid", "invalid"])
+async def test_a_releases_capability_schemas_are_checked_in_a_worker_thread(worker_setup, monkeypatch, schema, status):
+    from firefly_weave.compiler import schemas
+    from firefly_weave.contracts.workers import ReleaseRequest
+
+    _, _, workers, actor, scope, _, instances = worker_setup
+    capability = {"taskVersion": "1.0.0", "sideEffect": "read_only", "timeoutSeconds": 30}
+    request = ReleaseRequest(
+        image_digest="sha256:" + "c" * 64,
+        capabilities=[
+            {**capability, "taskType": "first", "inputSchema": {}, "outputSchema": {}},
+            {**capability, "taskType": "second", "inputSchema": {"type": "integer"}, "outputSchema": schema},
+        ],
+    )
+    registered, threads, read = await held(
+        monkeypatch,
+        schemas,
+        "validate_schema",
+        lambda: answer(workers.register_release(actor, scope, request, context=AuditContext())),
+        lambda: workers.read(actor, scope, instances[0].release_id, releases=True, context=AuditContext()),
+    )
+    # Both schemas of both capabilities are checked, none of them on the event loop.
+    assert (read.id, threads) == (instances[0].release_id, ["weave-pure"] * 4)
+    if status is None:
+        assert [c.output_schema for c in registered.capabilities] == [{}, schema]
+    else:
+        assert (registered.status, registered.code) == (status, "WV-CAPABILITY-SCHEMA")

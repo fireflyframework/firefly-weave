@@ -149,7 +149,7 @@ class KafkaTrigger:
         async with self.runtime.definitions.transaction(scope, None) as tx:
             actor = await load_principal(tx.session, actor.id)
             await self.target(tx, actor, request)
-            if validate_schema(request.payload_schema, {}):
+            if await execute_pure(partial(validate_schema, request.payload_schema, {})):
                 raise CatalogError(422, "WV-BROKER-SCHEMA", "Invalid broker payload schema")
             await lock(tx, f"broker-routes:{scope.tenant_id}:{scope.project_id}:{scope.environment_id}")
             repository = RuntimeRepository(tx)

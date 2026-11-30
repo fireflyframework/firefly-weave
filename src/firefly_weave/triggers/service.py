@@ -110,7 +110,7 @@ class WebhookService:
             self.runtime.require(actor, scope, "trigger.manage", context)
             self.runtime.require(actor, scope, "run.start" if request.kind == "run" else "run.signal", context)
             self.secrets.check(scope, request.secret_ref)
-            if validate_schema(request.payload_schema, {}):
+            if await execute_pure(partial(validate_schema, request.payload_schema, {})):
                 raise CatalogError(422, "WV-TRIGGER-SCHEMA", "Invalid trigger payload schema")
             if request.activation_id is not None:
                 activation, artifact = await self.runtime.definitions.runtime_snapshot(
