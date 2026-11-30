@@ -22,6 +22,7 @@ import importlib.util
 import math
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -1106,6 +1107,25 @@ def test_every_ignored_dependency_advisory_names_why_and_expires():
         assert re.fullmatch(r"(?:RUSTSEC-\d{4}-\d{4}|GHSA(?:-[0-9a-z]{4}){3})", entry["id"]), entry["id"]
         assert type(entry["effectiveUntil"]) is datetime.date, entry
         assert len(entry["reason"].split()) >= 10, entry
+
+
+def test_each_reviewed_semgrep_finding_names_one_weave_step_and_never_a_github_workflow():
+    # A scan accepts a finding only where the context occurs once and the expression sits inside it. The review of the
+    # mutable-tag rule holds for Weave steps only: a GitHub workflow's tag can move, so it must never be accepted there.
+    reviewed = runpy.run_path(str(ROOT / "scripts/security_corpus.py"))["REVIEWED_DISPOSITIONS"]
+    assert reviewed
+    for entry in reviewed:
+        assert set(entry) == {"rule", "path", "context", "expressions", "reason"}, entry
+        assert entry["reason"].strip() and entry["expressions"]
+        text = (ROOT / entry["path"]).read_text(encoding="utf-8")
+        assert text.count(entry["context"]) == 1, entry
+        assert all(expression in entry["context"] for expression in entry["expressions"]), entry
+        if entry["rule"].endswith("github-actions-mutable-action-tag"):
+            assert entry["path"].endswith(".workflow.yaml") and not entry["path"].startswith(".github/"), entry
+            assert entry["context"].count("uses:") == 1, entry
+            assert all(
+                re.fullmatch(r"uses: [a-z][a-z0-9.-]*@\d+\.\d+\.\d+", expression) for expression in entry["expressions"]
+            ), entry
 
 
 def test_no_run_script_pastes_an_expression_into_the_shell():
