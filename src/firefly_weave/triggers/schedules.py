@@ -18,6 +18,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, Literal
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from firefly_weave.access.service import audit
 from firefly_weave.compiler.api import import_artifact
 from firefly_weave.contracts.schedules import ScheduleRequest, ScheduleView, validate_calendar
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.kernel import validate, workflow
 from firefly_weave.runtime.repository import SCOPE, RuntimeRepository
@@ -109,7 +111,7 @@ class ScheduleService:
                 actor, tx.scope, activation.request, artifact, capability="run.start", context=context, tx=tx
             )
             ir = workflow(artifact)
-            validate(ir, ir.schemas[ir.input_schema], request.input)
+            await execute_pure(partial(validate, ir, ir.schemas[ir.input_schema], request.input))
             now = (await repository.now()).astimezone(UTC)
             try:
                 due = calendar(request.cron).next_fire_time(now)
