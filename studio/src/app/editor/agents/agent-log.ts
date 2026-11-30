@@ -858,7 +858,7 @@ export class AgentLogPanel {
   readonly several = computed(() => {
     const read = this.read();
     if (read.kind !== "ready") return null;
-    return read.items.length > 1 || read.cursor
+    return read.items.length > 1 || (read.items.length && read.cursor)
       ? { count: read.items.length, more: !!read.cursor }
       : null;
   });
@@ -983,13 +983,19 @@ export class AgentLogPanel {
       if (cursor) this.moreFailures = 0;
       else this.failures = 0;
       const current = this.read();
+      const listed =
+        cursor && current.kind === "ready" ? current.items : ([] as AgentLog[]);
+      const known = new Set(listed.map((item) => item.instance_key));
+      const added = page.items.filter((item) => {
+        if (known.has(item.instance_key)) return false;
+        known.add(item.instance_key);
+        return true;
+      });
       this.read.set({
         kind: "ready",
-        items:
-          cursor && current.kind === "ready"
-            ? [...current.items, ...page.items]
-            : page.items,
-        cursor: page.next_cursor,
+        items: [...listed, ...added],
+        // A page that adds nothing ends the paging, whatever its cursor says.
+        cursor: added.length ? page.next_cursor : null,
       });
       this.loadingMore.set(false);
     } catch (error) {

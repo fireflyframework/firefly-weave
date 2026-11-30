@@ -474,6 +474,35 @@ test.describe("the agent log of a run", () => {
     await expect(quiet).toHaveCount(0);
   });
 
+  test("adds only activations it hasn't listed, and stops at a page that adds none", async ({
+    page,
+  }) => {
+    const activation = (n: number): AgentLog =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    // The platform answers the same page and cursor again.
+    const { log } = await openRunLog(
+      page,
+      json(logPage([activation(0), activation(1)], "same")),
+    );
+    const items = log.getByRole("group", { name: "Activations" });
+    await expect(items).toContainText("Item 1 of 2");
+    await items.getByRole("button", { name: "Show more" }).click();
+    await expect(items.getByRole("button", { name: /^Show more/ })).toHaveCount(
+      0,
+    );
+    await expect(items).toContainText("Item 1 of 2");
+  });
+
+  test("shows no picker for an empty page, whatever its cursor", async ({
+    page,
+  }) => {
+    const { log } = await openRunLog(page, json(logPage([], "next")));
+    await expect(log).toContainText("This run has no turns.");
+    await expect(log.getByRole("group", { name: "Activations" })).toHaveCount(
+      0,
+    );
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {
