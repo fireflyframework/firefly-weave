@@ -56,12 +56,19 @@ import {
 import { GONE, placeExists } from "./insert";
 import {
   reduce,
+  reduceWith,
   shown,
   startState,
   type PanelAction,
   type PanelState,
   type Shown,
 } from "./panel-model";
+import {
+  toolPanel,
+  toolShown,
+  type ToolPanel,
+  type ToolPanelSource,
+} from "../agents/tool-panel";
 
 let sequence = 0;
 
@@ -124,6 +131,7 @@ export class AddStepPanel implements OnInit, DoCheck {
     const h = this.host();
     const request = h.addStep;
     if (!request) return;
+    if (request.tools) return this.checkTools(request);
     if (!this.warmed && h.profile && h.catalogState === "ready") {
       this.warmed = true;
       h.warmActionContracts();
@@ -148,6 +156,42 @@ export class AddStepPanel implements OnInit, DoCheck {
       this.close(true);
     }
   }
+
+  /** Add a tool: closes quietly when another workflow opened, editing stopped or the agent is gone. */
+  private checkTools(request: AddStepRequest) {
+    const h = this.host();
+    if (!this.warmed && h.profile && h.catalogState === "ready") {
+      this.warmed = true;
+      h.warmActionContracts();
+    }
+    if (request !== this.request) {
+      this.request = request;
+      this.state = startState("tools");
+      this.focusSearch();
+    }
+    if (
+      h.model.opened !== request.opened ||
+      h.editingLocked ||
+      h.model.readonly ||
+      request.tools!.gone()
+    )
+      this.close(false);
+  }
+  private readonly toolMemo = memo(
+    (
+      status: ToolPanelSource["status"],
+      catalog: ToolPanelSource["catalog"],
+      step: ToolPanelSource["step"],
+    ): ToolPanel => toolPanel({ status, catalog, step }),
+  );
+  /** The tool panel, while Add a tool is open. */
+  private tools(): ToolPanel | null {
+    const source = this.host().addStep?.tools?.source();
+    return source
+      ? this.toolMemo(source.status, source.catalog, source.step)
+      : null;
+  }
+  private readonly toolShownMemo = memo(toolShown);
 
   // ------------------------------------------------------------ catalog
 
@@ -224,6 +268,8 @@ export class AddStepPanel implements OnInit, DoCheck {
       shown(state, catalog, triggersFirst),
   );
   view(): Shown {
+    const tools = this.tools();
+    if (tools) return this.toolShownMemo(this.state, tools);
     return this.shownMemo(this.state, this.catalog(), this.triggersFirst());
   }
 
@@ -242,6 +288,7 @@ export class AddStepPanel implements OnInit, DoCheck {
     return entry ? this.optionId(entry) : null;
   }
   searchLabel(): string {
+    if (this.host().addStep?.tools) return "Search actions and workflows";
     return this.state.stack[0] === "triggers"
       ? "Search triggers, steps and apps"
       : "Search steps, apps and actions";
@@ -326,12 +373,10 @@ export class AddStepPanel implements OnInit, DoCheck {
       search.focus();
   }
   private apply(action: PanelAction, event?: Event) {
-    const result = reduce(
-      this.state,
-      action,
-      this.catalog(),
-      this.triggersFirst(),
-    );
+    const tools = this.tools();
+    const result = tools
+      ? reduceWith(this.state, action, (state) => toolShown(state, tools))
+      : reduce(this.state, action, this.catalog(), this.triggersFirst());
     if (!result.handled) return;
     event?.preventDefault();
     this.state = result.state;
@@ -343,6 +388,7 @@ export class AddStepPanel implements OnInit, DoCheck {
     const h = this.host();
     const request = h.addStep;
     if (!request || this.busy) return;
+    if (request.tools) return this.chooseTool(entry);
     this.busy = true;
     try {
       const outcome = await h.insertFromPanel(entry, {
@@ -350,6 +396,22 @@ export class AddStepPanel implements OnInit, DoCheck {
         opened: request.opened,
         mark: request.mark,
       });
+      if (outcome === "done") this.close(false);
+      else if (outcome === "gone") this.close(true);
+    } finally {
+      this.busy = false;
+      this.cdr.markForCheck();
+    }
+  }
+  /** Add a tool: Try again reads the catalog again; a tool is written, then opened in step details. */
+  private async chooseTool(entry: PanelEntry) {
+    const request = this.host().addStep?.tools;
+    const target = this.tools()?.targets.get(entry.id);
+    if (!request || !target) return;
+    if (target === "retry") return request.retry();
+    this.busy = true;
+    try {
+      const outcome = await request.add(target);
       if (outcome === "done") this.close(false);
       else if (outcome === "gone") this.close(true);
     } finally {

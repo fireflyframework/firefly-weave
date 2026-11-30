@@ -227,6 +227,12 @@ import {
 } from "../decision-grid/publish-table";
 import type { TableSpec } from "../decision-grid/rules-model";
 import {
+  agentToolPort,
+  openToolPanel,
+  subNodeRequest,
+  type AgentToolPort,
+} from "../agents/tool-panel";
+import {
   callSources,
   workflowRows,
   type CallSources,
@@ -318,7 +324,14 @@ export type ControllerHost = Pick<
   | "runNotice"
   | "openedItem"
   | "draftId"
->;
+> &
+  // An agent's tool panel and slots; hosts without them open neither.
+  Partial<
+    Pick<
+      StepDetailsHost,
+      "openStepDetails" | "catalogState" | "loadActionCatalog" | "openToolPanel"
+    >
+  >;
 /** A diagnostic of one step, located in it. */
 /** Whether a schema marks any value secret, anywhere in it. */
 const marksSecret = (schema: unknown): boolean =>
@@ -1938,6 +1951,58 @@ export class StepDetailsController {
   /** Idempotency keys of table publishes whose answer never came, by `uses`. */
   private readonly publishKeys = new Map<string, string>();
   /** The step's decision table as step details read and keep it. */
+  /** What an agent's tool panel needs from step details: its catalog, one undo step, and the tool opened. */
+  private agentToolPort(
+    target: string,
+    model: StructuredCanvasAdapter,
+    opened: number,
+  ): AgentToolPort {
+    const host = this.host;
+    const here = () => host.model === model && model.opened === opened;
+    return agentToolPort({
+      host: {
+        get profile() {
+          return host.profile;
+        },
+        get catalogState() {
+          return host.catalogState ?? "idle";
+        },
+        get actionVersions() {
+          return host.actionVersions;
+        },
+        get catalogContracts() {
+          return host.catalogContracts;
+        },
+        can: (capability) => host.can(capability),
+        loadActionCatalog: async (append, force) =>
+          host.loadActionCatalog?.(append, force),
+        notify: (text) => host.notify(text),
+        refreshView: () => host.refreshView(),
+        ...(host.openToolPanel
+          ? {
+              openToolPanel: (request, anchor) =>
+                here() && host.openToolPanel!(request, anchor),
+            }
+          : {}),
+      },
+      step: () => (here() ? this.step(target) : null),
+      workflow: () => model.definition,
+      workflows: async () =>
+        (
+          await this.ndvContext(target).catalog.workflows({
+            callableBy: model.definition.metadata.name,
+          })
+        ).map(({ uses, title, disabled }) => ({
+          uses,
+          title,
+          ...(disabled ? { disabled } : {}),
+        })),
+      commit: (changes) => here() && this.commit(target, changes, "tools").ok,
+      openDetails: (request) => {
+        if (here()) void host.openStepDetails?.(target, request);
+      },
+    });
+  }
   private stepTables(
     target: string,
     model: ControllerHost["model"],
@@ -2933,8 +2998,19 @@ export class StepDetailsController {
           `ndv:${label}`,
         );
       },
-      openAddStep: () => undefined,
-      openSubNode: () => undefined,
+      // An agent's slots: the tool panel, and its sections in Parameters.
+      openAddStep: (request) => {
+        if (request.slot !== "tools") return;
+        const anchor = document.activeElement;
+        openToolPanel(
+          this.agentToolPort(target, model, opened),
+          anchor instanceof HTMLElement ? anchor : null,
+        );
+      },
+      openSubNode: (slot, index) => {
+        if (host.model !== model || model.opened !== opened) return;
+        void host.openStepDetails?.(target, subNodeRequest(slot, index));
+      },
       openParameterComponent: (kind, subNode) => {
         if (host.model !== model || model.opened !== opened) return;
         this.parameterComponent.set({ target, kind, subNode });

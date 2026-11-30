@@ -30,6 +30,7 @@ import type { InferSchema } from "../../forms/ui/schema-designer";
 import type { AiSheetRequest } from "../../integrations/ai-connection-sheet";
 import type { ToastAction } from "../../toast";
 import type { StepDetailsRequest } from "./step-details-service";
+import type { ToolPanelRequest } from "../agents/tool-panel";
 import { editorNextEnabled } from "../state/editor-flag";
 import type { AccountScope } from "../state/browser-store";
 import type { StepFingerprints } from "../state/fingerprints";
@@ -196,6 +197,8 @@ export interface StepDetailsHost {
   loadActionCatalog(append?: boolean, force?: boolean): Promise<void>;
   openConnectionDialog(slot?: string): void;
   refreshView(): void;
+  /** Add a tool to an agent: the Add a step panel lists tools; Escape returns focus to `anchor`. */
+  openToolPanel?(request: ToolPanelRequest, anchor: HTMLElement | null): void;
 }
 
 /** Step details follow "Use the new editor": the shell's own value once it keeps one. */

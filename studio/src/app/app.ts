@@ -28,6 +28,7 @@ import {
 } from "./editor/state/canvas-sidecar";
 import { triggerChoiceTarget } from "./editor/triggers/trigger-target";
 import type { AddStepRequest } from "./editor/add-step/add-step-host";
+import type { ToolPanelRequest } from "./editor/agents/tool-panel";
 import type { AlertWatch } from "./operate/alerts/alert-watch";
 import { EarlyKeys, type EarlyKey } from "./editor/add-step/early-keys";
 import { placeMark } from "./editor/add-step/place";
@@ -4260,6 +4261,23 @@ export class App implements CanvasHost {
         target: { ...insert, point: { x: 0, y: 0 }, label },
         anchor,
       };
+    this.cdr.markForCheck();
+  }
+  /** Add a tool to an agent: the Add a step panel lists its tools; Escape returns focus to what opened it. */
+  openToolPanel(request: ToolPanelRequest, anchor: HTMLElement | null) {
+    if (this.editingLocked || this.model.readonly || !this.editorNext) return;
+    this.picker = null;
+    this.earlyKeys.start();
+    this.addStep = {
+      // A tool goes into the agent, not at a place in the workflow.
+      insert: { owner: "", index: -1 },
+      label: `Add a tool to ${request.step}`,
+      anchor: anchor ?? document.body,
+      start: "next",
+      opened: this.model.opened,
+      mark: null,
+      tools: request,
+    };
     this.cdr.markForCheck();
   }
   isPickerOpenAt(insert: { owner: string; index: number }) {

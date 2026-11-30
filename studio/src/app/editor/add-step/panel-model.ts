@@ -116,7 +116,18 @@ export function reduce(
   catalog: Catalog,
   triggersFirst: boolean,
 ): Reduced {
-  const now = shown(state, catalog, triggersFirst);
+  return reduceWith(state, action, (next) =>
+    shown(next, catalog, triggersFirst),
+  );
+}
+
+/** The same keys over any list the panel shows (Add a tool shows its own). */
+export function reduceWith(
+  state: PanelState,
+  action: PanelAction,
+  show: (state: PanelState) => Shown,
+): Reduced {
+  const now = show(state);
   const count = now.options.length;
   const active = now.options[state.active];
   switch (action.type) {
@@ -161,7 +172,7 @@ export function reduce(
         query: "",
         active: 0,
       };
-      const index = shown(previous, catalog, triggersFirst).options.findIndex(
+      const index = show(previous).options.findIndex(
         (option) => option.open === from,
       );
       return {
@@ -173,8 +184,7 @@ export function reduce(
     default: {
       if (!active || active.disabled)
         return { state, effect: NONE, handled: true };
-      if (active.open)
-        return reduce(state, { type: "open" }, catalog, triggersFirst);
+      if (active.open) return reduceWith(state, { type: "open" }, show);
       return {
         state,
         effect: { kind: "choose", entry: active },
