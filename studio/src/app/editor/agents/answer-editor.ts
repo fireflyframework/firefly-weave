@@ -490,6 +490,10 @@ type Field = AnswerPlace["field"];
     .answer-kind {
       align-self: flex-start;
     }
+    /* Each choice reads on one line, also in a phone's narrow segment. */
+    .answer-kind button {
+      white-space: nowrap;
+    }
     .answer-pair {
       display: grid;
       gap: var(--space-2);

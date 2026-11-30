@@ -457,6 +457,30 @@ test.describe("an AI agent's Test answer", () => {
     expect(bottom).toBeLessThanOrEqual(footer);
   });
 
+  test("on a phone, a new turn's choice of what the model does keeps each word on one line", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Add a turn" }).click();
+    for (const name of ["Calls tools", "Final answer"]) {
+      const lines = await answer
+        .getByRole("radio", { name })
+        .evaluate((button) => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          return new Set(
+            [...range.getClientRects()].map((rect) => Math.round(rect.top)),
+          ).size;
+        });
+      expect(lines, name).toBe(1);
+    }
+  });
+
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({
     page,
   }) => {
