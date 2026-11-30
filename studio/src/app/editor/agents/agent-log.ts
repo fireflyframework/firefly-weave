@@ -39,6 +39,10 @@ import {
   viewChild,
 } from "@angular/core";
 import { NgTemplateOutlet } from "@angular/common";
+import {
+  IterationPicker,
+  type PickerLoop,
+} from "../ndv/panes/iteration-picker";
 import { Icon } from "../../icon";
 import type { RunViewsApi } from "../../operate/run-contracts";
 import {
@@ -105,48 +109,18 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
   selector: "weave-agent-log",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [Icon, NgTemplateOutlet],
+  imports: [Icon, NgTemplateOutlet, IterationPicker],
   template: `@let s = status();
     @let log = view();
     <section class="agent-log" aria-label="Agent log" tabindex="-1" #logRoot>
-      @if (log && s === "log") {
-        <div class="al-head">
-          <span class="pill al-pill" [attr.data-tone]="pillTone()">{{
-            log.pill
-          }}</span>
-          <span class="al-totals" [attr.title]="log.totals">{{
-            log.totals
-          }}</span>
-          @if (log.turns.length > 1) {
-            <button type="button" class="tertiary sm" (click)="toggleAll()">
-              {{ allOpen() ? "Collapse all" : "Expand all" }}
-            </button>
-          }
-        </div>
-      }
       @if (several(); as items) {
-        <div class="al-items" role="group" aria-label="Activations">
-          <button
-            type="button"
-            class="icon-button"
-            aria-label="Previous item"
-            [disabled]="picked() === 0"
-            (click)="pick(picked() - 1)"
-          >
-            <weave-icon name="chevronLeft" [size]="16" />
-          </button>
-          <span class="al-item-count" aria-live="polite"
-            >Item {{ picked() + 1 }} of {{ items.count }}</span
-          >
-          <button
-            type="button"
-            class="icon-button"
-            aria-label="Next item"
-            [disabled]="picked() + 1 >= items.count"
-            (click)="pick(picked() + 1)"
-          >
-            <weave-icon name="chevron" [size]="16" />
-          </button>
+        <!-- Output's own picker, first: the totals below are the picked activation's. -->
+        <div class="al-items">
+          <weave-iteration-picker
+            [compact]="true"
+            [loops]="items.loops"
+            (picked)="pick($event.index)"
+          />
           @if (items.more) {
             <button
               type="button"
@@ -165,6 +139,22 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
           }
         </div>
       }
+      @if (log && s === "log") {
+        <div class="al-head">
+          <span class="pill al-pill" [attr.data-tone]="pillTone()">{{
+            log.pill
+          }}</span>
+          <span class="al-totals" [attr.title]="log.totals">{{
+            log.totals
+          }}</span>
+          @if (log.turns.length > 1) {
+            <button type="button" class="tertiary sm" (click)="toggleAll()">
+              {{ allOpen() ? "Collapse all" : "Expand all" }}
+            </button>
+          }
+        </div>
+      }
+
       @switch (s) {
         @case ("loading") {
           <div class="al-empty" role="status">
@@ -510,17 +500,10 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
     }
     .al-items {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: var(--space-1);
-      padding: 2px var(--space-2);
-      border: 1px solid var(--border);
-      border-radius: var(--radius-md);
-      font: var(--type-label);
-    }
-    .al-item-count {
-      min-width: 0;
-      flex: 1;
-      text-align: center;
+      justify-content: space-between;
+      gap: var(--space-2);
     }
     .al-empty {
       display: flex;
@@ -934,9 +917,21 @@ export class AgentLogPanel {
   readonly several = computed(() => {
     const read = this.read();
     if (read.kind !== "ready") return null;
-    return read.items.length > 1 || (read.items.length && read.cursor)
-      ? { count: read.items.length, more: !!read.cursor }
-      : null;
+    if (!(read.items.length > 1 || (read.items.length && read.cursor)))
+      return null;
+    const feed = this.feed();
+    const loops: PickerLoop[] = [
+      {
+        loopId: feed.kind === "platform" ? feed.key : "",
+        role: "Loop",
+        index: this.picked(),
+        count: read.items.length,
+        known: true,
+        limit: Number.MAX_SAFE_INTEGER,
+        more: !!read.cursor,
+      },
+    ];
+    return { loops, more: !!read.cursor };
   });
   /** A step test's source is news; a run's and a simulation's are neutral. */
   readonly pillTone = computed(() => {

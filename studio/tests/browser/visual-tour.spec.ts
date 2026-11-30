@@ -7048,7 +7048,9 @@ spec:
       }),
     );
     await again(agentLogJson(agentLogPage(items, "page-2")));
-    await expect(log.getByRole("group", { name: "Activations" })).toBeVisible();
+    await expect(
+      log.getByRole("group", { name: "Items of assistant" }),
+    ).toBeVisible();
     await shot("300-agent-log-activations", { tabs: 0 });
     await again(agentLogProblem(503, "WV-UNAVAILABLE"));
     await expect(log.getByRole("alert")).toBeVisible();

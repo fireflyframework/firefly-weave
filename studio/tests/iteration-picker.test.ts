@@ -71,6 +71,18 @@ describe("the iteration picker's row", () => {
     });
   });
 
+  it("counts the first items read while more exist", () => {
+    expect(pickerView(loop({ index: 0, more: true }))).toMatchObject({
+      item: "Item 1 of the first 20",
+      name: "Item 1 of the first 20. Choose an item",
+      last: false,
+    });
+    expect(pickerView(loop({ index: 19, more: true }))).toMatchObject({
+      item: "Item 20 of the first 20",
+      last: true,
+    });
+  });
+
   it("says why the count is missing until the steps before have run", () => {
     expect(pickerView(loop({ index: 0, known: false, count: 0 }))).toEqual({
       item: "Item 1",

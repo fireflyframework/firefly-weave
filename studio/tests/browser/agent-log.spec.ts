@@ -249,9 +249,9 @@ test.describe("the agent log of a run", () => {
     await expect(more).toBeFocused();
     held = null;
     release();
-    await expect(log.getByRole("group", { name: "Activations" })).toContainText(
-      "Item 1 of 3",
-    );
+    await expect(
+      log.getByRole("group", { name: "Items of assistant" }),
+    ).toContainText("Item 1 of 3");
   });
 
   test("escapes the platform's words when it couldn't read the log", async ({
@@ -502,8 +502,8 @@ test.describe("the agent log of a run", () => {
         ? route.fulfill({ json: logPage([running(null)]) })
         : route.fulfill({ json: logPage([done], "page-2") });
     });
-    const items = log.getByRole("group", { name: "Activations" });
-    await items.getByRole("button", { name: "Show more" }).click();
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    await log.getByRole("button", { name: "Show more" }).click();
     await expect(items).toContainText("Item 1 of 2");
     await items.getByRole("button", { name: "Next item" }).click();
     await expect(log.locator('[data-turn="1"]')).toContainText(
@@ -564,10 +564,10 @@ test.describe("the agent log of a run", () => {
       page,
       json(logPage([activation(0), activation(1)], "same")),
     );
-    const items = log.getByRole("group", { name: "Activations" });
-    await expect(items).toContainText("Item 1 of 2");
-    await items.getByRole("button", { name: "Show more" }).click();
-    await expect(items.getByRole("button", { name: /^Show more/ })).toHaveCount(
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    await expect(items).toContainText("Item 1 of the first 2");
+    await log.getByRole("button", { name: "Show more" }).click();
+    await expect(log.getByRole("button", { name: /^Show more/ })).toHaveCount(
       0,
     );
     await expect(items).toContainText("Item 1 of 2");
@@ -578,9 +578,9 @@ test.describe("the agent log of a run", () => {
   }) => {
     const { log } = await openRunLog(page, json(logPage([], "next")));
     await expect(log).toContainText("This run has no turns.");
-    await expect(log.getByRole("group", { name: "Activations" })).toHaveCount(
-      0,
-    );
+    await expect(
+      log.getByRole("group", { name: "Items of assistant" }),
+    ).toHaveCount(0);
   });
 
   test("says it can't show an activation that doesn't fit, and the rest keeps working", async ({
@@ -602,7 +602,7 @@ test.describe("the agent log of a run", () => {
       ],
     });
     const { log, pane } = await openRunLog(page, json(logPage([good, broken])));
-    const items = log.getByRole("group", { name: "Activations" });
+    const items = log.getByRole("group", { name: "Items of assistant" });
     await items.getByRole("button", { name: "Next item" }).click();
     await expect(log).toContainText("Studio can't show this activation.");
     await expect(log).toContainText(
@@ -643,7 +643,7 @@ test.describe("the agent log of a run", () => {
           json: logPage([live("assistant[0]"), live("assistant[1]")]),
         });
       });
-      const items = log.getByRole("group", { name: "Activations" });
+      const items = log.getByRole("group", { name: "Items of assistant" });
       await expect(items).toContainText("Item 1 of 2");
       await page.clock.fastForward(5_000);
       await expect.poll(() => platform.reads.length).toBe(2);
@@ -776,16 +776,14 @@ test.describe("the agent log of a run", () => {
         ? route.fulfill({ json: logPage([activation(20)]) })
         : route.fulfill({ json: logPage(first, "page-2") }),
     );
-    const items = log.getByRole("group", { name: "Activations" });
-    await expect(items).toContainText("Item 1 of 20");
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    await expect(items).toContainText("Item 1 of the first 20");
     await expect(log.locator(".al-final-text")).toHaveText("Answer 0");
     await items.getByRole("button", { name: "Next item" }).click();
     await expect(log.locator(".al-final-text")).toHaveText("Answer 1");
-    await items.getByRole("button", { name: "Show more" }).click();
+    await log.getByRole("button", { name: "Show more" }).click();
     await expect(items).toContainText("Item 2 of 21");
-    await expect(items.getByRole("button", { name: "Show more" })).toHaveCount(
-      0,
-    );
+    await expect(log.getByRole("button", { name: "Show more" })).toHaveCount(0);
     expect(platform.reads.at(-1)?.searchParams.get("cursor")).toBe("page-2");
   });
 
@@ -801,13 +799,13 @@ test.describe("the agent log of a run", () => {
         ? more(route)
         : route.fulfill({ json: logPage(first, "page-2") }),
     );
-    const items = log.getByRole("group", { name: "Activations" });
-    await items.getByRole("button", { name: "Show more" }).click();
-    const button = items.getByRole("button", { name: /^Show more/ });
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    await log.getByRole("button", { name: "Show more" }).click();
+    const button = log.getByRole("button", { name: /^Show more/ });
     await expect(button).toHaveText("Show more in 5 s");
     await expect(button).toBeDisabled();
     // The activations already read stay.
-    await expect(items).toContainText("Item 1 of 20");
+    await expect(items).toContainText("Item 1 of the first 20");
     await page.clock.fastForward(5_000);
     await expect(button).toHaveText("Show more");
     more = json(logPage([activation(20)]));

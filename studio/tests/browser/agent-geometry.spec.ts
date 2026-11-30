@@ -25,7 +25,12 @@ import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
 import { connected, newWorkflow, showView } from "./support";
-import { RECORDED, page as logPage } from "../agent-log-fixture";
+import {
+  RECORDED,
+  agentLog,
+  page as logPage,
+  turn,
+} from "../agent-log-fixture";
 import { json, openRunLog } from "./agent-log-po";
 
 const SIZES = [
@@ -548,5 +553,30 @@ test.describe("the agent log's geometry", () => {
     await expect
       .poll(async () => Math.round((await output.boundingBox())!.width))
       .toBeLessThan(440);
+  });
+
+  test("the activation picker comes first and counts the first activations while more exist", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const activation = (n: number) =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    const { log } = await openRunLog(page, (route) =>
+      new URL(route.request().url()).searchParams.get("cursor")
+        ? route.fulfill({ json: logPage([activation(20)]) })
+        : route.fulfill({
+            json: logPage(
+              Array.from({ length: 20 }, (_, n) => activation(n)),
+              "next",
+            ),
+          }),
+    );
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    await expect(items).toContainText("Item 1 of the first 20");
+    const picker = (await items.boundingBox())!;
+    const head = (await log.locator(".al-head").boundingBox())!;
+    expect(picker.y).toBeLessThan(head.y);
+    await log.getByRole("button", { name: "Show more" }).click();
+    await expect(items).toContainText("Item 1 of 21");
   });
 });
