@@ -17,8 +17,9 @@ SPDX-License-Identifier: Apache-2.0
 */
 // An AI agent's slots under its card: a diamond on the card's bottom edge,
 // a dashed connector and a chip per slot. Chips are the step's fields, not
-// steps: a press opens the slot's section in step details, the arrow keys
-// move between the chips of one agent, and they take no selection.
+// steps: a press opens the slot's section in step details, ↓ on the tile
+// reaches them, ← and → move between the chips of one agent, ↑ or Esc goes
+// back to the tile, and they take no selection or tab stop of their own.
 import {
   ChangeDetectionStrategy,
   Component,
@@ -26,7 +27,6 @@ import {
   inject,
   input,
   output,
-  signal,
 } from "@angular/core";
 import { Icon } from "../../icon";
 import type { LtrChip } from "./layout-ltr";
@@ -56,19 +56,26 @@ const icons: Record<string, string> = {
 };
 export const chipIcon = (slot: string): string => icons[slot] ?? "agent";
 
-/** Where an arrow key, Home or End moves focus in a row of `count` chips; null for any other key. */
+/**
+ * Where a key moves focus in a row of `count` chips: another chip (← →,
+ * Home, End; ↓ stays), "tile" for ↑ and Esc, which return to the agent's
+ * tile; null for any other key.
+ */
 export function chipMove(
   key: string,
   index: number,
   count: number,
-): number | null {
+): number | "tile" | null {
   switch (key) {
     case "ArrowRight":
-    case "ArrowDown":
       return Math.min(index + 1, count - 1);
     case "ArrowLeft":
-    case "ArrowUp":
       return Math.max(index - 1, 0);
+    case "ArrowDown":
+      return index;
+    case "ArrowUp":
+    case "Escape":
+      return "tile";
     case "Home":
       return 0;
     case "End":
@@ -111,11 +118,10 @@ export function chipMove(
         [attr.data-chip-step]="row().step"
         [style.left.px]="chip.x"
         [style.top.px]="chip.y"
-        [attr.tabindex]="i === current() ? 0 : -1"
+        tabindex="-1"
         [attr.aria-label]="chip.name"
         [attr.title]="chip.tip"
         (click)="opened.emit(chip.id)"
-        (focus)="current.set(i)"
         (keydown)="key($event, i)"
       >
         <span class="chip-label" aria-hidden="true"
@@ -137,9 +143,12 @@ export class SubNodeRow {
   row = input.required<SubNodeView>();
   /** A chip was pressed: its slot's ID. */
   readonly opened = output<string>();
-  /** The chip Tab reaches: the last one focused. */
-  protected readonly current = signal(0);
 
+  /**
+   * The chips share their tile's tab stop (roving): ← and → move between
+   * them, ↑ or Esc goes back to the tile, and the canvas never sees these
+   * keys.
+   */
   key(event: KeyboardEvent, index: number): void {
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     const chips = this.row().chips;
@@ -147,9 +156,19 @@ export class SubNodeRow {
     if (next === null) return;
     event.preventDefault();
     event.stopPropagation();
+    const root = this.element.nativeElement as HTMLElement;
     const step = CSS.escape(this.row().step);
+    if (next === "tile") {
+      root
+        .closest(".canvas-v2")
+        ?.querySelector<HTMLElement>(
+          `.tile-node[data-tile="${step}"] .tile-body`,
+        )
+        ?.focus();
+      return;
+    }
     const slot = CSS.escape(chips[next].id);
-    (this.element.nativeElement as HTMLElement)
+    root
       .querySelector<HTMLElement>(
         `[data-chip-step="${step}"][data-chip-slot="${slot}"]`,
       )

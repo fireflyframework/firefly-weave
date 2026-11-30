@@ -102,6 +102,19 @@ test.describe("an AI agent", () => {
       "Model, required, not set",
     );
     await expect(chip(page, "tools")).toHaveAccessibleName(/^Tools, /);
+    // The tile is the row's one tab stop: Down goes to its first chip.
+    for (const slot of ["model", "memory", "tools", "output"])
+      await expect(chip(page, slot)).toHaveAttribute("tabindex", "-1");
+    const tile = page.locator('.tile-node[data-tile="assistant"] .tile-body');
+    await tile.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(chip(page, "model")).toBeFocused();
+    // Up, and Esc, go back to the tile.
+    await page.keyboard.press("ArrowUp");
+    await expect(tile).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Escape");
+    await expect(tile).toBeFocused();
     await chip(page, "model").focus();
     await page.keyboard.press("ArrowRight");
     await expect(chip(page, "memory")).toBeFocused();

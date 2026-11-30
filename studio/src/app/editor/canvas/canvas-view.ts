@@ -3370,7 +3370,7 @@ export class CanvasView implements OnInit, DoCheck {
       case "laneAbove":
         return this.moveFocus(focus, "above");
       case "laneBelow":
-        return this.moveFocus(focus, "below");
+        return this.focusChips(focus) || this.moveFocus(focus, "below");
       case "extendUpstream":
       case "extendDownstream":
         return this.extend(
@@ -3443,6 +3443,17 @@ export class CanvasView implements OnInit, DoCheck {
     const h = this.host();
     if (next.focus) void h.selectStep(next.focus, false);
     else void h.deselect();
+  }
+  /** ↓ on an AI agent's tile: its first chip, when its chips show. */
+  private focusChips(focus: string): boolean {
+    const row = this.chips().find((candidate) => candidate.step === focus);
+    if (!row?.chips.length) return false;
+    const chip = this.root().nativeElement.querySelector<HTMLElement>(
+      `.sub-node-chip[data-chip-step="${CSS.escape(focus)}"][data-chip-slot="${CSS.escape(row.chips[0].id)}"]`,
+    );
+    if (!chip) return false;
+    chip.focus();
+    return true;
   }
   /** Arrow keys: focus (and select) the neighbor in that direction. */
   private moveFocus(

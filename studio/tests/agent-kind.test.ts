@@ -307,12 +307,15 @@ describe("the line under an agent after a run", () => {
 });
 
 describe("the chips on the canvas", () => {
-  it("move focus with the arrow keys within one agent, stopping at either end", () => {
+  it("move focus with the arrow keys within one agent, stopping at either end, and go back to the tile with Up or Esc", () => {
     expect(chipMove("ArrowRight", 0, 4)).toBe(1);
-    expect(chipMove("ArrowDown", 2, 4)).toBe(3);
     expect(chipMove("ArrowRight", 3, 4)).toBe(3);
     expect(chipMove("ArrowLeft", 1, 4)).toBe(0);
-    expect(chipMove("ArrowUp", 0, 4)).toBe(0);
+    expect(chipMove("ArrowLeft", 0, 4)).toBe(0);
+    // Up and Esc leave the chips for their tile; Down stays where it is.
+    expect(chipMove("ArrowUp", 2, 4)).toBe("tile");
+    expect(chipMove("Escape", 2, 4)).toBe("tile");
+    expect(chipMove("ArrowDown", 2, 4)).toBe(2);
     expect(chipMove("Home", 2, 4)).toBe(0);
     expect(chipMove("End", 0, 4)).toBe(3);
     // Delete, Enter and Space are not moves: Enter and Space press the chip.
