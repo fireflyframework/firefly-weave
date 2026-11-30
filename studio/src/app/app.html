@@ -319,8 +319,14 @@ SPDX-License-Identifier: Apache-2.0
                 <small class="support-code"
                   >Support code: {{ errorCode }}</small
                 >
-              }</span
-            ><button
+              }
+            </span>
+            @if (canReloadToPair) {
+              <button type="button" class="sm" (click)="reloadToPair()">
+                Reload and pair again
+              </button>
+            }
+            <button
               class="icon-button"
               aria-label="Dismiss error"
               (click)="error = ''; errorCode = ''"

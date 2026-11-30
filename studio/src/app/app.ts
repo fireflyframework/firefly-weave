@@ -1681,6 +1681,27 @@ export class App implements CanvasHost {
       : "Your Studio session ended. Sessions last up to eight hours and end when another browser pairs. Restart weave studio in your terminal for a new pairing code, then enter it here.";
     this.cdr.markForCheck();
   }
+  /**
+   * The desktop session ended while only test data that lasts this session
+   * kept the window from reloading: reloading pairs again, and loses it.
+   */
+  get canReloadToPair() {
+    return this.sessionLost && this.desktopShell && !this.dirty;
+  }
+  /** Set once the person chose to reload: the reload guard doesn't ask again. */
+  private reloadChosen = false;
+  async reloadToPair() {
+    const reload = await this.dialogs.confirm({
+      title: "Reload and pair again?",
+      message:
+        "Test data from runs and changes made since the failed read are lost.",
+      confirmLabel: "Reload and pair again",
+      danger: true,
+    });
+    if (!reload || !this.canReloadToPair) return;
+    this.reloadChosen = true;
+    location.reload();
+  }
   /** Records a desktop re-pairing reload; true when one already happened in the last minute. */
   private recentRepair() {
     try {
@@ -2302,7 +2323,7 @@ export class App implements CanvasHost {
   /** The reload guard: the browser asks before edits that aren't kept go. */
   @HostListener("window:beforeunload", ["$event"])
   beforeUnload(event: BeforeUnloadEvent) {
-    if (!this.paired) return;
+    if (!this.paired || this.reloadChosen) return;
     this.flushInspector();
     this.flushLocalSave();
     void this.flushDraftCanvas();

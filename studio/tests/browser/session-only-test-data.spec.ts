@@ -307,3 +307,45 @@ test("a platform answer that isn't test data is a failed read, never none", asyn
     .toContain("draft");
   expect(testDataSaves(state)).toBe(0);
 });
+
+test("the desktop app offers to reload and pair again, saying what is lost", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  state.refuseRead = {
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  };
+  await page
+    .locator(".test-data-unread")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  const banner = page.locator(".error-banner");
+  await expect(banner).toContainText("Your Studio session ended.");
+  let loads = 0;
+  page.on("load", () => loads++);
+  await banner.getByRole("button", { name: "Reload and pair again" }).click();
+  const ask = page.getByRole("dialog", { name: "Reload and pair again?" });
+  await expect(ask).toContainText(
+    "Test data from runs and changes made since the failed read are lost.",
+  );
+  // Cancel keeps the window as it is.
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  expect(loads).toBe(0);
+  await banner.getByRole("button", { name: "Reload and pair again" }).click();
+  await ask.getByRole("button", { name: "Reload and pair again" }).click();
+  // One question only: the reload guard doesn't ask again.
+  await expect.poll(() => loads).toBe(1);
+});
