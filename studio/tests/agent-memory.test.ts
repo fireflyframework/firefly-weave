@@ -19,7 +19,12 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import { memoryKeyNote } from "../src/app/editor/agents/agent-memory";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
-import { freshWorkflow, type Step, type Workflow } from "../src/app/model";
+import {
+  createStep,
+  freshWorkflow,
+  type Step,
+  type Workflow,
+} from "../src/app/model";
 
 /** A workflow whose input has a sender, with an agent keyed by `key`, after a `before` step. */
 function keyed(
@@ -60,14 +65,141 @@ describe("an agent's conversation key", () => {
   });
   it("warns when it reads the input through a transform", () => {
     const shape = {
-      id: "shape",
-      kind: "transform",
-      expression: { object: { who: { ref: "/input/sender" } } },
-    } as unknown as Step;
+      ...createStep("transform", "shape"),
+      value: { object: { who: { ref: "/input/sender" } } },
+    } as Step;
     const { workflow, step } = keyed({ ref: "/steps/shape/output/who" }, [
       shape,
     ]);
     expect(memoryKeyNote(workflow, step)).toEqual({ warning: WARNING });
+  });
+  it("warns through a chain of transforms", () => {
+    const a = {
+      ...createStep("transform", "a"),
+      value: { object: { who: { ref: "/input/sender" } } },
+    } as Step;
+    const b = {
+      ...createStep("transform", "b"),
+      value: { object: { w: { ref: "/steps/a/output/who" } } },
+    } as Step;
+    const { workflow, step } = keyed({ ref: "/steps/b/output/w" }, [a, b]);
+    expect(memoryKeyNote(workflow, step)).toEqual({ warning: WARNING });
+  });
+  it("follows a chain of five thousand transforms without running out of stack", () => {
+    const chain: Step[] = [];
+    for (let i = 0; i < 5000; i++)
+      chain.push({
+        ...createStep("transform", `t${i}`),
+        value: i
+          ? { object: { w: { ref: `/steps/t${i - 1}/output/w` } } }
+          : { object: { w: { ref: "/input/sender" } } },
+      } as Step);
+    const { workflow, step } = keyed({ ref: "/steps/t4999/output/w" }, chain);
+    expect(memoryKeyNote(workflow, step)).toEqual({ warning: WARNING });
+  });
+  it("reads an object's field named literal as a field, not as data", () => {
+    const shape = {
+      ...createStep("transform", "shape"),
+      value: { object: { literal: { ref: "/input/sender" } } },
+    } as Step;
+    for (const key of [
+      { ref: "/steps/shape/output/literal" },
+      { object: { literal: { ref: "/input/sender" } } },
+    ]) {
+      const { workflow, step } = keyed(key, [shape]);
+      expect(memoryKeyNote(workflow, step), JSON.stringify(key)).toEqual({
+        warning: WARNING,
+      });
+    }
+  });
+  it("warns through an operation's arguments and an array", () => {
+    for (const key of [
+      { op: { name: "text.concat", args: [{ ref: "/input/sender" }] } },
+      { array: [{ literal: "a" }, { ref: "/input/sender" }] },
+    ]) {
+      const { workflow, step } = keyed(key);
+      expect(memoryKeyNote(workflow, step), JSON.stringify(key)).toEqual({
+        warning: WARNING,
+      });
+    }
+  });
+  it("warns through the output of each block a step has", () => {
+    const cases: [Step, string][] = [
+      [
+        {
+          ...createStep("switch", "decide"),
+          cases: [
+            { when: { literal: true }, steps: [], output: { literal: "x" } },
+          ],
+          default: { steps: [], output: { ref: "/input/sender" } },
+        } as unknown as Step,
+        "/steps/decide/output",
+      ],
+      [
+        {
+          ...createStep("parallel", "both"),
+          branches: {
+            first: { steps: [], output: { ref: "/input/sender" } },
+            second: { steps: [], output: { literal: {} } },
+          },
+        } as unknown as Step,
+        "/steps/both/output/first",
+      ],
+      [
+        {
+          ...createStep("forEach", "each"),
+          items: { ref: "/input/items" },
+          body: { steps: [], output: { ref: "/item" } },
+        } as unknown as Step,
+        "/steps/each/output/0",
+      ],
+      [
+        {
+          ...createStep("action", "look"),
+          errorPath: { steps: [], output: { ref: "/input/sender" } },
+        } as unknown as Step,
+        "/steps/look/output",
+      ],
+    ];
+    for (const [before, ref] of cases) {
+      const { workflow, step } = keyed({ ref }, [before]);
+      expect(memoryKeyNote(workflow, step), before.kind).toEqual({
+        warning: WARNING,
+      });
+    }
+  });
+  // The UX designer writes this case's own sentence; until then it says the input's.
+  it("warns when the key reads an AI step's answer (own sentence pending)", () => {
+    const ask = {
+      ...createStep("llm", "ask"),
+      prompt: { literal: "Who is it?" },
+    } as unknown as Step;
+    const { workflow, step } = keyed({ ref: "/steps/ask/output/text" }, [ask]);
+    expect(memoryKeyNote(workflow, step)).toHaveProperty("warning");
+  });
+  it("stays silent for an action's answer, a called workflow's and a transform of literal data", () => {
+    const act = {
+      ...createStep("action", "look"),
+      with: { ref: "/input" },
+    } as unknown as Step;
+    const call = {
+      id: "notify",
+      kind: "callWorkflow",
+      uses: "notify@1.0.0",
+      with: { ref: "/input" },
+    } as unknown as Step;
+    const data = {
+      ...createStep("transform", "data"),
+      value: { literal: { ref: "/input/sender" } },
+    } as Step;
+    for (const ref of [
+      "/steps/look/output/id",
+      "/steps/notify/output/id",
+      "/steps/data/output/ref",
+    ]) {
+      const { workflow, step } = keyed({ ref }, [act, call, data]);
+      expect(memoryKeyNote(workflow, step), ref).toEqual({});
+    }
   });
   it("warns when it reads a loop's item of the run's input", () => {
     const workflow = freshWorkflow();

@@ -17,13 +17,14 @@ SPDX-License-Identifier: Apache-2.0
 */
 // What an AI agent's conversation key says under its field. An empty key
 // blocks; fixed text shares one conversation with every run; and a key that
-// reads a field of the run's input, directly, through a transform or through
-// a loop's item, lets whoever sends that field choose whose conversation the
-// agent reads. That last one is a note on the field, never a problem: the
+// reads a field of the run's input, directly or through a transform, a
+// block's output, a loop's item or a model's answer, lets whoever sends that
+// field choose whose conversation the agent reads. That last one is a note on the field, never a problem: the
 // trigger may verify the sender. Walks use work lists, never recursion, so a
 // long chain of steps can't exhaust the stack.
 import type { Step, Workflow } from "../../model";
 import { isRecord, type Record_ } from "../ndv/kinds/ai-task-setup";
+import { blocksOf } from "../step-blocks";
 
 export const KEY_EMPTY =
   "Choose what identifies the conversation, such as a sender's ID.";
@@ -39,18 +40,25 @@ export interface KeyNote {
   warning?: string;
 }
 
-/** Every reference an expression makes, skipping literal values: they are data. */
+/**
+ * Every reference an expression makes, walked by its tags: a reference, an
+ * object's values, an array's items and an operation's arguments. A literal
+ * is data, so nothing inside it is read; an object's field named `literal`
+ * is a field like any other.
+ */
 function refsOf(expression: unknown): string[] {
   const refs: string[] = [];
   const work: unknown[] = [expression];
   while (work.length) {
-    const value = work.pop();
-    if (Array.isArray(value)) work.push(...value);
-    else if (isRecord(value)) {
-      if (typeof value["ref"] === "string") refs.push(value["ref"]);
-      for (const [key, member] of Object.entries(value))
-        if (key !== "literal") work.push(member);
-    }
+    const node = work.pop();
+    if (!isRecord(node)) continue;
+    const op = node["op"];
+    if (typeof node["ref"] === "string") refs.push(node["ref"]);
+    else if (isRecord(node["object"]))
+      work.push(...Object.values(node["object"]));
+    else if (Array.isArray(node["array"])) work.push(...node["array"]);
+    else if (isRecord(op) && Array.isArray(op["args"]))
+      work.push(...op["args"]);
   }
   return refs;
 }
@@ -88,8 +96,11 @@ function placed(workflow: Workflow): Map<string, Placed> {
 
 /**
  * Whether the key reads the run's input: directly, through a transform's
- * output, or through the item of a loop whose items read it. Another step's
- * output (an action's, a model's) is that step's answer, not the sender's.
+ * value, through the output of any block of a step (a decision's paths, a
+ * parallel step's branches, a loop's body, a transaction, an error path), or
+ * through the item of a loop whose items read it. An AI task's or an agent's
+ * answer counts too: the input can steer what a model writes. An action's or
+ * a called workflow's answer is that step's own, not the sender's.
  */
 function readsInput(workflow: Workflow, step: Step, key: unknown): boolean {
   const steps = placed(workflow);
@@ -118,12 +129,21 @@ function readsInput(workflow: Workflow, step: Step, key: unknown): boolean {
         });
         continue;
       }
-      const source = /^\/steps\/([^/]+)/.exec(ref)?.[1];
+      const source = /^\/steps\/([^/]+)\/output(?:\/|$)/.exec(ref)?.[1];
       const from = source ? steps.get(source) : undefined;
-      if (!from || from.step.kind !== "transform" || seen.has(from.step.id))
-        continue;
+      if (!from || seen.has(from.step.id)) continue;
       seen.add(from.step.id);
-      work.push({ expression: from.step["expression"], loops: from.loops });
+      const kind = from.step.kind as string;
+      if (kind === "llm" || kind === "agent") return true;
+      if (kind === "transform")
+        work.push({ expression: from.step["value"], loops: from.loops });
+      for (const block of blocksOf(from.step))
+        if (isRecord(block.branch))
+          work.push({
+            expression: block.branch["output"],
+            // A loop's body reads its own item.
+            loops: kind === "forEach" ? [from.step, ...from.loops] : from.loops,
+          });
     }
   }
   return false;
