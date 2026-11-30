@@ -25,6 +25,7 @@ import {
   answerMisfit,
   answerProblems,
   limitStop,
+  NOT_JSON,
   answerStop,
   sampleAnswer,
   savedAnswer,
@@ -182,7 +183,10 @@ describe("the test answer an agent opens with", () => {
         ),
         finalTurn('{ "answer": "Open." }'),
       ],
-      memory: [{ prompt: "What is R-1?", answer: '{ "answer": "A record." }' }],
+      memory: [
+        { role: "user", content: "What is R-1?" },
+        { role: "assistant", content: '{ "answer": "A record." }' },
+      ],
       autoApprove: true,
     });
   });
@@ -360,6 +364,49 @@ describe("Add a turn", () => {
   });
 });
 
+describe("remembered messages", () => {
+  it("open and save as the list they are, two prompts in a row included", () => {
+    const memory = [
+      { role: "user" as const, content: "First?" },
+      { role: "user" as const, content: "Second?" },
+      { role: "assistant" as const, content: { answer: "Both." } },
+    ];
+    const data: StudioTestData = {
+      ...empty(),
+      aiTurns: { assistant: { turns: [{ final: { answer: "." } }], memory } },
+    };
+    const opened = answerDraft(data, "assistant", FIELDS);
+    const saved = savedAnswer(
+      data,
+      AGENT,
+      "assistant",
+      opened,
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(saved.data.aiTurns?.["assistant"]?.memory).toEqual(memory);
+  });
+
+  it("check an earlier answer on its row, and nothing is kept until it fits", () => {
+    const remembered: AnswerDraft = {
+      turns: [finalTurn('{ "answer": "." }')],
+      memory: [
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "" },
+      ],
+      autoApprove: false,
+    };
+    expect(answerProblems(remembered, AGENT, TOOLS, FIELDS)).toEqual([
+      { turn: 0, message: 1, field: "memory", text: NOT_JSON },
+    ]);
+    expect(
+      savedAnswer(empty(), AGENT, "assistant", remembered, TOOLS, FIELDS, NOW),
+    ).toMatchObject({ problem: NOT_JSON, message: 1, field: "memory" });
+  });
+});
+
 describe("Save test answer", () => {
   const data = (): StudioTestData => ({
     ...empty(),
@@ -493,7 +540,10 @@ describe("Save test answer", () => {
       "assistant",
       {
         turns: [finalTurn("Hello.")],
-        memory: [{ prompt: "Hi", answer: "Hello before." }],
+        memory: [
+          { role: "user", content: "Hi" },
+          { role: "assistant", content: "Hello before." },
+        ],
         autoApprove: true,
       },
       TOOLS,

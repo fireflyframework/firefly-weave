@@ -52,10 +52,14 @@ export interface CallDraft {
 export type TurnDraft =
   | { kind: "calls"; calls: CallDraft[] }
   | { kind: "final"; final: string };
-/** An earlier exchange the agent remembers: the person's prompt and its answer, as typed. */
+/**
+ * One message of the conversation the agent loads, as typed: an earlier
+ * prompt (the person's) or an earlier answer (the agent's). They keep their
+ * order, two prompts in a row included.
+ */
 export interface MessageDraft {
-  prompt: string;
-  answer: string;
+  role: "user" | "assistant";
+  content: string;
 }
 export interface AnswerDraft {
   turns: TurnDraft[];
@@ -71,6 +75,8 @@ export type AnswerTools = Pick<
 export interface AnswerPlace {
   turn: number;
   call?: number;
+  /** A remembered message's place, with `memory`. */
+  message?: number;
   /** A row's field; `add` is Add a turn, `approve` the review box, `sample` opens with Generate a sample. */
   field:
     | "tool"
@@ -80,7 +86,8 @@ export interface AnswerPlace {
     | "end"
     | "add"
     | "approve"
-    | "sample";
+    | "sample"
+    | "memory";
 }
 /** The Test answer editor, opened for a step on a row (a stop's), or on its first turn when `at` is null. */
 export interface AnswerOpening {
@@ -275,21 +282,17 @@ export function answerDraft(
       }),
     };
   });
-  const memory: MessageDraft[] = [];
-  for (const message of found.entry.memory ?? []) {
-    const content = message.content;
-    if (message.role === "user")
-      memory.push({
-        prompt: typeof content === "string" ? content : shown(content),
-        answer: "",
-      });
-    else {
-      const last = memory[memory.length - 1];
-      const answer = answerText(content, text);
-      if (last && !last.answer) last.answer = answer;
-      else memory.push({ prompt: "", answer });
-    }
-  }
+  const memory = (found.entry.memory ?? []).map(
+    (message): MessageDraft => ({
+      role: message.role,
+      content:
+        message.role === "user"
+          ? typeof message.content === "string"
+            ? message.content
+            : shown(message.content)
+          : answerText(message.content, text),
+    }),
+  );
   return { turns, memory, autoApprove: found.entry.autoApprove === true };
 }
 
@@ -339,6 +342,16 @@ export function answerProblems(
       else if (!parsed(call.result))
         problems.push({ ...at, field: "result", text: NOT_JSON });
     });
+  });
+  // An earlier answer fits the agent's output as its final answer does.
+  draft.memory.forEach((message, index) => {
+    if (message.role === "assistant" && !answerValue(message.content, text))
+      problems.push({
+        turn: 0,
+        message: index,
+        field: "memory",
+        text: NOT_JSON,
+      });
   });
   const last = draft.turns[draft.turns.length - 1];
   if (last && last.kind !== "final")
@@ -513,13 +526,13 @@ export function savedAnswer(
       }),
     };
   });
-  const memory = draft.memory.flatMap((message) => [
-    { role: "user" as const, content: message.prompt as Json },
-    {
-      role: "assistant" as const,
-      content: answerValue(message.answer, text)?.value ?? message.answer,
-    },
-  ]);
+  const memory = draft.memory.map((message) => ({
+    role: message.role,
+    content:
+      message.role === "user"
+        ? (message.content as Json)
+        : answerValue(message.content, text)!.value,
+  }));
   const entry: AiTurnsEntry = {
     turns,
     ...(memory.length ? { memory } : {}),

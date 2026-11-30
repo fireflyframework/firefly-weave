@@ -320,44 +320,54 @@ type Field = AnswerPlace["field"];
               <weave-icon name="plus" [size]="16" />
             </button>
           </div>
-          @for (message of draft().memory; track $index; let m = $index) {
-            <div class="answer-pair answer-message">
-              <div class="answer-field">
-                <label class="answer-label" [for]="ids + '-m' + m + '-prompt'"
-                  >Earlier prompt</label
-                >
-                <textarea
-                  class="param-input"
-                  rows="1"
-                  [id]="ids + '-m' + m + '-prompt'"
-                  [value]="message.prompt"
-                  (input)="setMessage(m, 'prompt', $event)"
-                ></textarea>
-              </div>
-              <div class="answer-field">
-                <label class="answer-label" [for]="ids + '-m' + m + '-answer'"
-                  >Earlier answer</label
-                >
-                <textarea
-                  class="param-input"
-                  rows="1"
-                  [class.answer-json]="!inText()"
-                  [id]="ids + '-m' + m + '-answer'"
-                  [value]="message.answer"
-                  (input)="setMessage(m, 'answer', $event)"
-                ></textarea>
-              </div>
-              <button
-                type="button"
-                class="icon-button answer-message-remove"
-                [attr.aria-label]="'Remove remembered message ' + (m + 1)"
-                [title]="'Remove remembered message ' + (m + 1)"
-                (click)="removeMessage(m)"
+          <!-- In their order: a prompt in the first column, an answer in the
+               second, so a prompt and its answer share a row. -->
+          <div class="answer-messages">
+            @for (message of draft().memory; track $index; let m = $index) {
+              @let prompt = message.role === "user";
+              @let id = ids + "-m" + m;
+              @let problem = messageProblem(m);
+              <div
+                class="answer-field answer-message"
+                [class.is-answer]="!prompt"
               >
-                <weave-icon name="trash" [size]="16" />
-              </button>
-            </div>
-          }
+                <div class="answer-message-head">
+                  <label class="answer-label" [for]="id">{{
+                    prompt ? "Earlier prompt" : "Earlier answer"
+                  }}</label>
+                  <button
+                    type="button"
+                    class="icon-button answer-message-remove"
+                    [attr.aria-label]="
+                      'Remove ' +
+                      (prompt ? 'earlier prompt ' : 'earlier answer ') +
+                      (m + 1)
+                    "
+                    [title]="prompt ? 'Remove prompt' : 'Remove answer'"
+                    (click)="removeMessage(m)"
+                  >
+                    <weave-icon name="trash" [size]="16" />
+                  </button>
+                </div>
+                <textarea
+                  class="param-input"
+                  rows="1"
+                  [class.answer-json]="!prompt && !inText()"
+                  [id]="id"
+                  [value]="message.content"
+                  [attr.aria-invalid]="!!problem || null"
+                  [attr.aria-describedby]="problem ? id + '-problem' : null"
+                  (input)="setMessage(m, $event)"
+                  (blur)="touch(id)"
+                ></textarea>
+                @if (problem) {
+                  <p class="answer-problem" [id]="id + '-problem'">
+                    <weave-icon name="failCircle" [size]="16" />{{ problem }}
+                  </p>
+                }
+              </div>
+            }
+          </div>
         </section>
       }
     </div>
@@ -566,12 +576,14 @@ type Field = AnswerPlace["field"];
       color: var(--muted);
       font: var(--type-small);
     }
-    .answer-message {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-      align-items: end;
+    .answer-messages {
+      display: grid;
+      gap: var(--space-2);
     }
-    .answer-message + .answer-message {
-      margin-top: var(--space-2);
+    .answer-message-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
     .answer-refused {
       margin: 0 var(--space-4) var(--space-2);
@@ -602,8 +614,17 @@ type Field = AnswerPlace["field"];
       margin-left: auto;
     }
     @container (min-width: 600px) {
-      .answer-pair:not(.answer-message) {
+      .answer-pair,
+      .answer-messages {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      /* Prompts in the first column, answers in the second: a prompt and
+         its answer share a row, and two prompts in a row stack. */
+      .answer-message {
+        grid-column: 1;
+      }
+      .answer-message.is-answer {
+        grid-column: 2;
       }
     }
     @media (max-width: 767px), (pointer: coarse) {
@@ -988,13 +1009,18 @@ export class AgentAnswerEditor {
         : this.focusField(null, ".answer-add-first"),
     );
   }
+  /** Adds an earlier prompt and its answer, and focuses the prompt. */
   addMessage() {
+    const index = this.draft().memory.length;
     this.draft.update((current) => ({
       ...current,
-      memory: [...current.memory, { prompt: "", answer: "" }],
+      memory: [
+        ...current.memory,
+        { role: "user", content: "" },
+        { role: "assistant", content: "" },
+      ],
     }));
-    const index = this.draft().memory.length - 1;
-    setTimeout(() => this.focusField(`${this.ids}-m${index}-prompt`));
+    setTimeout(() => this.focusField(`${this.ids}-m${index}`));
   }
   removeMessage(index: number) {
     this.draft.update((current) => ({
@@ -1002,14 +1028,24 @@ export class AgentAnswerEditor {
       memory: current.memory.filter((_, at) => at !== index),
     }));
   }
-  setMessage(index: number, field: "prompt" | "answer", event: Event) {
-    const value = (event.target as HTMLTextAreaElement).value;
+  setMessage(index: number, event: Event) {
+    const content = (event.target as HTMLTextAreaElement).value;
     this.draft.update((current) => ({
       ...current,
       memory: current.memory.map((message, at) =>
-        at === index ? { ...message, [field]: value } : message,
+        at === index ? { ...message, content } : message,
       ),
     }));
+  }
+  /** An earlier answer's problem, once it was left or Save was pressed. */
+  messageProblem(index: number): string | null {
+    const found = this.problems().find(
+      (problem) => problem.field === "memory" && problem.message === index,
+    );
+    return found &&
+      (this.checked() === "all" || this.touched().has(`${this.ids}-m${index}`))
+      ? found.text
+      : null;
   }
 
   // ------------------------------------------------------------ focus
@@ -1070,6 +1106,8 @@ export class AgentAnswerEditor {
     }
     if (at.field === "approve") return this.focusField(`${this.ids}-approve`);
     if (at.field === "end") return this.focusField(null, ".answer-add-final");
+    if (at.field === "memory")
+      return this.focusField(`${this.ids}-m${at.message ?? 0}`);
     const turn = turns[at.turn];
     if (turn && this.folded().has(turn)) this.toggle(turn);
     const field =

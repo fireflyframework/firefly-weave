@@ -593,9 +593,12 @@ test.describe("an AI agent's Test answer", () => {
     await answer
       .getByRole("button", { name: "Add a remembered message" })
       .click();
-    await expect(answer.getByLabel("Earlier prompt")).toBeFocused();
-    await answer.getByLabel("Earlier prompt").fill("What is REF-1029 about?");
-    await answer.getByLabel("Earlier answer").fill("An open request.");
+    const prompt = answer.getByLabel("Earlier prompt", { exact: true });
+    await expect(prompt).toBeFocused();
+    await prompt.fill("What is REF-1029 about?");
+    await answer
+      .getByLabel("Earlier answer", { exact: true })
+      .fill("An open request.");
     await answer.getByRole("button", { name: "Save test answer" }).click();
     await expect(answer).toHaveCount(0);
 
