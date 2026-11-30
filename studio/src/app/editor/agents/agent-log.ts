@@ -26,6 +26,9 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
   computed,
   effect,
   inject,
@@ -33,6 +36,7 @@ import {
   output,
   signal,
   untracked,
+  viewChild,
 } from "@angular/core";
 import { NgTemplateOutlet } from "@angular/common";
 import { Icon } from "../../icon";
@@ -100,7 +104,7 @@ type Read =
   imports: [Icon, NgTemplateOutlet],
   template: `@let s = status();
     @let log = view();
-    <section class="agent-log" aria-label="Agent log">
+    <section class="agent-log" aria-label="Agent log" tabindex="-1" #logRoot>
       @if (log && s === "log") {
         <div class="al-head">
           <span class="pill al-pill" [attr.data-tone]="pillTone()">{{
@@ -143,7 +147,9 @@ type Read =
             <button
               type="button"
               class="tertiary sm"
-              [disabled]="loadingMore() || moreIn.left() > 0"
+              [attr.aria-disabled]="
+                loadingMore() || moreIn.left() > 0 ? 'true' : null
+              "
               (click)="more()"
             >
               {{
@@ -174,18 +180,26 @@ type Read =
             <div>
               <b>Couldn't read the agent log.</b>
               <span>{{ failure() }}</span>
-              <button
-                type="button"
-                class="sm"
-                [disabled]="retryIn.left() > 0"
-                (click)="retry()"
-              >
-                {{
-                  retryIn.left() > 0
-                    ? "Try again in " + retryIn.left() + " s"
-                    : "Try again"
-                }}
-              </button>
+              <!-- It stays in place while it reads, so focus stays on it. -->
+              <span class="al-again">
+                <button
+                  type="button"
+                  class="sm"
+                  [attr.aria-disabled]="
+                    retrying() || retryIn.left() > 0 ? 'true' : null
+                  "
+                  (click)="retry()"
+                >
+                  {{
+                    retryIn.left() > 0
+                      ? "Try again in " + retryIn.left() + " s"
+                      : "Try again"
+                  }}
+                </button>
+                @if (retrying()) {
+                  <span role="status">Reading the agent log…</span>
+                }
+              </span>
             </div>
           </div>
         }
@@ -521,8 +535,13 @@ type Read =
       min-width: 0;
       overflow-wrap: anywhere;
     }
-    .al-failed button {
+    .al-again {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--space-2);
       margin-top: var(--space-2);
+      color: var(--muted);
     }
     .al-refresh {
       margin: 0;
@@ -799,6 +818,10 @@ export class AgentLogPanel {
   private readonly read = signal<Read>({ kind: "loading" });
   readonly picked = signal(0);
   readonly loadingMore = signal(false);
+  /** Try again is reading: the failed block stays, so focus stays on its button. */
+  readonly retrying = signal(false);
+  private readonly root = viewChild<ElementRef<HTMLElement>>("logRoot");
+  private readonly injector = inject(Injector);
   /** The waits after a failed read: Try again, Show more and a re-read each have their own. */
   readonly retryIn = new Countdown();
   readonly moreIn = new Countdown();
@@ -931,7 +954,7 @@ export class AgentLogPanel {
     return id.slice(0, 8);
   }
   retry(): void {
-    if (this.retryIn.left() > 0) return;
+    if (this.retrying() || this.retryIn.left() > 0) return;
     void this.load();
   }
   more(): void {
@@ -954,6 +977,7 @@ export class AgentLogPanel {
     for (const wait of [this.retryIn, this.moreIn, this.refreshIn])
       wait.clear();
     this.loadingMore.set(false);
+    this.retrying.set(false);
     this.read.set({ kind: "loading" });
     this.pick(0);
     if (identity !== null) void this.load();
@@ -976,6 +1000,7 @@ export class AgentLogPanel {
     if (feed.kind !== "platform") return;
     const generation = this.generation;
     if (cursor) this.loadingMore.set(true);
+    else if (this.read().kind === "failed") this.retrying.set(true);
     else this.read.set({ kind: "loading" });
     try {
       const page = await readAgentLog(feed.api, feed.runId, feed.key, cursor);
@@ -983,6 +1008,12 @@ export class AgentLogPanel {
       if (cursor) this.moreFailures = 0;
       else this.failures = 0;
       const current = this.read();
+      // Try again had focus: the log takes it when it arrives.
+      const focusLog =
+        this.retrying() &&
+        !!document.activeElement?.closest(".al-again") &&
+        this.root()?.nativeElement.contains(document.activeElement);
+      this.retrying.set(false);
       const listed =
         cursor && current.kind === "ready" ? current.items : ([] as AgentLog[]);
       const known = new Set(listed.map((item) => item.instance_key));
@@ -998,9 +1029,14 @@ export class AgentLogPanel {
         cursor: added.length ? page.next_cursor : null,
       });
       this.loadingMore.set(false);
+      if (focusLog)
+        afterNextRender(() => this.root()?.nativeElement.focus(), {
+          injector: this.injector,
+        });
     } catch (error) {
       if (generation !== this.generation) return;
       this.loadingMore.set(false);
+      this.retrying.set(false);
       const failure = logFailure(error);
       if (failure.kind === "refused") return this.refuse();
       if (cursor) {

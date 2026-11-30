@@ -174,6 +174,52 @@ test.describe("the agent log of a run", () => {
     expect(platform.reads).toHaveLength(3);
   });
 
+  test("keeps focus on Try again and Show more while they read", async ({
+    page,
+  }) => {
+    let release = () => {};
+    let held: Promise<void> | null = null;
+    let fail = true;
+    const activation = (n: number): AgentLog =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    const { log } = await openRunLog(page, async (route) => {
+      if (held) await held;
+      if (fail) return problem(503, "WV-UNAVAILABLE")(route);
+      const cursor = new URL(route.request().url()).searchParams.get("cursor");
+      return route.fulfill({
+        json: cursor
+          ? logPage([activation(2)])
+          : logPage([activation(0), activation(1)], "next"),
+      });
+    });
+    const again = log.getByRole("button", { name: /^Try again/ });
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await page.clock.fastForward(5_000);
+    await expect(again).not.toHaveAttribute("aria-disabled", "true");
+    held = new Promise<void>((resolve) => (release = resolve));
+    fail = false;
+    await again.focus();
+    await page.keyboard.press("Enter");
+    // It stays where it was, focused, while the log is read again.
+    await expect(log.getByRole("status")).toHaveText("Reading the agent log…");
+    await expect(again).toBeFocused();
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    held = null;
+    release();
+    await expect(log.getByRole("region", { name: "Agent log" })).toBeFocused();
+    const more = log.getByRole("button", { name: /^Show more/ });
+    held = new Promise<void>((resolve) => (release = resolve));
+    await more.focus();
+    await page.keyboard.press("Enter");
+    await expect(more).toHaveAttribute("aria-disabled", "true");
+    await expect(more).toBeFocused();
+    held = null;
+    release();
+    await expect(log.getByRole("group", { name: "Activations" })).toContainText(
+      "Item 1 of 3",
+    );
+  });
+
   test("escapes the platform's words when it couldn't read the log", async ({
     page,
   }) => {
