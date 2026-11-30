@@ -75,8 +75,9 @@ test.describe("the agent log of a run", () => {
       "Conversation version 3",
     );
     await expect(turnButton(log, 2)).toHaveAccessibleName(
-      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in",
+      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in, 88 tokens out, 2.2 s",
     );
+    await expect(turnButton(log, 2)).not.toHaveAttribute("aria-label");
     await expect(turnButton(log, 1)).toContainText("512 in · 48 out · 1.9 s");
     await expect(callRow(log, "assistant#1.1")).toContainText("Refused");
     await expect(callRow(log, "assistant#1.1")).toContainText(

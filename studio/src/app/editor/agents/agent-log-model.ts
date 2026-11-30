@@ -84,7 +84,7 @@ export interface LogTurn {
   turn: number;
   what: string;
   meta: string | null;
-  /** The turn's disclosure name: "Turn 2, 2 tool calls, 1 rejected, 961 tokens in". */
+  /** The turn's button name: "Turn 2, 2 tool calls, 1 rejected, 961 tokens in, 88 tokens out, 2.2 s". */
   name: string;
   calls: LogCall[];
   final: LogValue | null;
@@ -293,11 +293,15 @@ function turnLine(
   }
   return parts.join(" · ");
 }
-function turnName(n: number, what: string, inputTokens: number | null) {
+function turnName(
+  n: number,
+  what: string,
+  meta: { shown: string; spoken: string }[],
+) {
   return [
     `Turn ${n}`,
     ...what.split(" · "),
-    ...(inputTokens === null ? [] : [`${count(inputTokens)} tokens in`]),
+    ...meta.map((part) => part.spoken),
   ].join(", ");
 }
 function failureSentence(code: string): string {
@@ -329,18 +333,23 @@ function platformTurn(turn: AgentTurn, last: boolean, live: boolean): LogTurn {
             turn.calls.map((call) => call.status),
           );
   const took = between(turn.started_at, turn.ended_at);
-  const meta = [
-    ...(turn.input_tokens === null ? [] : [`${count(turn.input_tokens)} in`]),
-    ...(turn.output_tokens === null
+  const tokens = (n: number | null, way: string) =>
+    n === null
       ? []
-      : [`${count(turn.output_tokens)} out`]),
-    ...(took === null ? [] : [duration(took)]),
-  ].join(" · ");
+      : [{ shown: `${count(n)} ${way}`, spoken: `${count(n)} tokens ${way}` }];
+  const metaParts = [
+    ...tokens(turn.input_tokens, "in"),
+    ...tokens(turn.output_tokens, "out"),
+    ...(took === null
+      ? []
+      : [{ shown: duration(took), spoken: duration(took) }]),
+  ];
+  const meta = metaParts.map((part) => part.shown).join(" · ");
   return {
     turn: turn.turn,
     what,
     meta: meta || null,
-    name: turnName(turn.turn, what, turn.input_tokens),
+    name: turnName(turn.turn, what, metaParts),
     calls,
     final: projected(turn.final, true),
     error: turn.error
@@ -493,7 +502,7 @@ export function simulatedLog(input: {
       turn: n,
       what,
       meta: null,
-      name: turnName(n, what, null),
+      name: turnName(n, what, []),
       calls: shownCalls,
       final,
       error: null,

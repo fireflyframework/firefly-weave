@@ -201,13 +201,16 @@ type Read =
               [class.al-problem]="turn.problem"
               [attr.data-turn]="turn.turn"
             >
+              <!-- Its name is what it shows, said in a sentence ("Turn 2, 2 tool
+                   calls, 1 rejected, 961 tokens in, 88 tokens out, 2.2 s"):
+                   every word shown is in it, in order, and no aria-label. -->
               <button
                 type="button"
                 class="al-turn-head"
                 [attr.aria-expanded]="open"
-                [attr.aria-label]="turn.name"
                 (click)="toggle(turn.turn)"
               >
+                <span class="sr-only">{{ turn.name }}</span>
                 @if (turn.answering) {
                   <weave-icon name="spinner" [size]="16" class="al-spin" />
                 } @else {
@@ -216,10 +219,14 @@ type Read =
                     [size]="16"
                   />
                 }
-                <span class="al-turn-name">Turn {{ turn.turn }}</span>
-                <span class="al-what">{{ turn.what }}</span>
+                <span class="al-turn-name" aria-hidden="true"
+                  >Turn {{ turn.turn }}</span
+                >
+                <span class="al-what" aria-hidden="true">{{ turn.what }}</span>
                 @if (turn.meta) {
-                  <span class="al-meta">{{ turn.meta }}</span>
+                  <span class="al-meta" aria-hidden="true">{{
+                    turn.meta
+                  }}</span>
                 }
               </button>
               @if (open && !turn.answering) {
@@ -655,7 +662,7 @@ type Read =
     .al-value {
       display: block;
       width: 100%;
-      min-height: 20px;
+      min-height: 24px;
       padding: 0;
       border: 0;
       border-radius: var(--radius-xs);
@@ -732,7 +739,9 @@ type Read =
       }
     }
     @media (max-width: 767px), (pointer: coarse) {
-      .al-turn-head {
+      .al-turn-head,
+      .al-head button,
+      .al-items button {
         min-height: 44px;
       }
     }
