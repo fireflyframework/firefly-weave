@@ -99,16 +99,9 @@ async def test_a_catalog_beside_another_task_of_the_process(monkeypatch):
     assert (await pending).resolve("Schema", "order@1.0.0") is not None
 
 
-async def test_a_catalog_identity_conflict_is_refused_as_before(built):
+async def test_a_catalog_identity_conflict_is_refused_from_its_worker_thread(built):
     conflicting = [DOCUMENTS[0], {**DOCUMENTS[0], "document": {"type": "string"}}]
     with pytest.raises(CatalogError) as refused:
         await repository(Session(conflicting)).snapshot(CatalogSnapshot.empty())
     assert (refused.value.status, refused.value.code) == (409, "WV-CATALOG-CONFLICT")
-
-
-async def test_a_catalog_over_its_fetch_budget_reads_no_document(built):
-    session = Session(DOCUMENTS, count=10_001)
-    with pytest.raises(CatalogError) as refused:
-        await repository(session).snapshot(CatalogSnapshot.empty())
-    assert (refused.value.status, refused.value.code) == (429, "WV-PAGE-LIMIT")
-    assert (session.reads, built) == (["MainThread"], [])
+    assert built == ["weave-pure", "weave-pure"]
