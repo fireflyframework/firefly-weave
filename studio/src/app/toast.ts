@@ -51,6 +51,8 @@ export interface Toast
 /** The bars at the top of a phone sheet of step details (see ToastHost.measure). */
 const SHEET_BARS =
   ".step-details .sd-top, .step-details .sd-panes > .sd-segments, .step-details .sd-panes > .sd-main > .sd-head";
+/** A canvas's view tools: its toolbar, or below 768 px the menu that stands in for it. */
+const CANVAS_TOOLS = ".canvas-v2-tools, .canvas-v2-tools-menu";
 /** How long a toast stays at least when nobody hovers or focuses it. */
 export const toastDuration = 6000;
 /**
@@ -303,8 +305,9 @@ export class ToastHost implements OnDestroy {
   /**
    * What the stylesheet places the toast by, set at once so the places
    * measured next agree with it:
-   * - beside the shell: the sidebar's width (--shell-left) and the
-   *   designer's diagnostics strip height (--toast-bottom);
+   * - beside the shell: the sidebar's width (--shell-left), the
+   *   designer's diagnostics strip height (--toast-bottom), and over a
+   *   canvas, the room its view tools take (--toast-lift);
    * - over step details, which cover both: the width of the pane under the
    *   panes' bottom-left corner (--toast-pane), and the top of what scrolls
    *   in that pane (--toast-clear), so a toast at the top stays under the
@@ -356,7 +359,24 @@ export class ToastHost implements OnDestroy {
     set("--toast-bottom", bottom);
     set("--toast-pane", pane);
     set("--toast-clear", clear ? Math.round(clear) : null);
+    set("--toast-lift", details ? null : this.lift());
     this.observe(this.toasts.current() ? corner : null);
+  }
+  /**
+   * Over a canvas, how far from the window's bottom the toast's bottom edge
+   * stays: 16 px above the canvas's view tools (zoom, Fit view) under it, so
+   * it never covers them; null when no such tools are under it.
+   */
+  private lift(): number | null {
+    const region = this.host.nativeElement.getBoundingClientRect();
+    let top: number | null = null;
+    for (const tools of document.querySelectorAll(CANVAS_TOOLS)) {
+      if (!tools.getClientRects().length) continue;
+      const box = tools.getBoundingClientRect();
+      if (box.right <= region.left || box.left >= region.right) continue;
+      top = Math.min(top ?? box.top, box.top);
+    }
+    return top === null ? null : window.innerHeight - top + 16;
   }
   private observe(element: Element | null) {
     if (element === this.observed) return;
