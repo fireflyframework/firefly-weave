@@ -235,10 +235,10 @@ SPDX-License-Identifier: Apache-2.0
 .param-template {
   font: var(--type-mono);
 }
-/* The field's own controls only: a field's error never marks the fields
-   nested in it (an agent's Tools field holds the open tool's fields). */
-.param.has-error
-  .param-input:not(.param.has-error .param:not(.has-error) .param-input) {
+/* Each field sets aria-invalid on its own controls from its own error, so
+   an error marks only that field's controls: never the fields nested in it,
+   while a nested field with its own error stays marked. */
+.param-input[aria-invalid="true"] {
   border-color: var(--danger);
 }
 .param.is-readonly .param-input {
@@ -1450,7 +1450,7 @@ weave-param-field[data-drop-hover]:is(
   border-color: var(--focus);
   box-shadow: 0 0 0 1px var(--focus);
 }
-.param.has-error .param-url {
+.param-url:has(.param-url-input[aria-invalid="true"]) {
   border-color: var(--danger);
 }
 .param.is-readonly .param-url {
@@ -2215,8 +2215,7 @@ weave-param-field.is-conditions > .param > .param-line {
 }
 /* Invalid as Studio's inputs are: the danger border and a bar at the box's
    own left edge (not on the text box inside, past the padding). */
-.formula-box.is-invalid,
-.param.has-error .formula-box {
+.formula-box.is-invalid {
   border-color: var(--danger);
   box-shadow: inset 3px 0 0 var(--danger);
 }
