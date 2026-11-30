@@ -22,6 +22,8 @@ SPDX-License-Identifier: Apache-2.0
   class="canvas canvas-v2"
   [class.lod-compact]="lod === 'compact'"
   [class.lod-minimal]="lod === 'minimal'"
+  [class.chips-icon]="chipDetail() === 'icon'"
+  [class.chips-none]="chipDetail() === 'none'"
   [class.revealing]="revealing()"
   [class.locked]="locked()"
   [class.viewing-runs]="viewingRuns()"
@@ -167,7 +169,11 @@ SPDX-License-Identifier: Apache-2.0
             ></span>
           }
           @for (row of chips(); track row.step) {
-            <weave-sub-node-row [row]="row" />
+            <weave-sub-node-row
+              [row]="row"
+              [style.--zoom]="view.zoom"
+              (opened)="host().openSubNode?.(row.step, $event)"
+            />
           }
           @for (tile of tiles(); track tile.id) {
             <div

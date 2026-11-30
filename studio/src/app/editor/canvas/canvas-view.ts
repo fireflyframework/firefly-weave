@@ -120,6 +120,7 @@ import {
   edgePath,
   labelScale,
   layoutLtr,
+  chipDetail,
   levelOfDetail,
   midpoint,
   openView,
@@ -737,6 +738,10 @@ export class CanvasView implements OnInit, DoCheck {
   }
   level() {
     return levelOfDetail(this.view.zoom);
+  }
+  /** How much an AI agent's chips show at this zoom. */
+  chipDetail() {
+    return chipDetail(this.view.zoom);
   }
   /** Text under tiles draws this much larger, so names stay readable. */
   labelScale() {
@@ -1609,12 +1614,15 @@ export class CanvasView implements OnInit, DoCheck {
             .find((slot) => slot.id === chip.id)
             ?.chip(tile.step!, ctx) ?? { text: "", state: "ok" as const };
           const warn = data.state === "missing" && chip.required;
+          const slot = chip.label.replace(/\*$/, "");
           return {
             ...chip,
-            icon: warn ? "connections" : chipIcon(chip.id),
+            icon: chipIcon(chip.id),
             state: data.state,
             warn,
-            name: `${chip.label.replace(/\*$/, "")}${chip.required ? ", required" : ""}, ${data.state === "missing" ? "not set" : data.text}`,
+            value: data.text,
+            tip: data.problem ?? `${slot}: ${data.text}`,
+            name: `${slot}${chip.required ? ", required" : ""}, ${data.state === "missing" ? "not set" : data.text}`,
           };
         }),
       };

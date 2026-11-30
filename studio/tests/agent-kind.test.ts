@@ -22,6 +22,8 @@ import { describe, expect, it } from "vitest";
 import { agentChips, AGENT_SLOTS } from "../src/app/editor/agents/agent-chips";
 import { agentRunLine } from "../src/app/editor/agents/agent-run-line";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
+import { chipDetail } from "../src/app/editor/canvas/layout-ltr";
+import { chipMove } from "../src/app/editor/canvas/sub-node-row";
 import { agentKind, register } from "../src/app/editor/ndv/kinds/agent";
 import {
   ndvRegistry,
@@ -301,5 +303,27 @@ describe("the line under an agent after a run", () => {
   it("says nothing for an output that isn't an agent's", () => {
     expect(agentRunLine({ answer: "yes" })).toBeNull();
     expect(agentRunLine("text")).toBeNull();
+  });
+});
+
+describe("the chips on the canvas", () => {
+  it("move focus with the arrow keys within one agent, stopping at either end", () => {
+    expect(chipMove("ArrowRight", 0, 4)).toBe(1);
+    expect(chipMove("ArrowDown", 2, 4)).toBe(3);
+    expect(chipMove("ArrowRight", 3, 4)).toBe(3);
+    expect(chipMove("ArrowLeft", 1, 4)).toBe(0);
+    expect(chipMove("ArrowUp", 0, 4)).toBe(0);
+    expect(chipMove("Home", 2, 4)).toBe(0);
+    expect(chipMove("End", 0, 4)).toBe(3);
+    // Delete, Enter and Space are not moves: Enter and Space press the chip.
+    expect(chipMove("Delete", 1, 4)).toBeNull();
+    expect(chipMove("Enter", 1, 4)).toBeNull();
+  });
+  it("show both lines from 85%, the icon alone from 60%, and nothing below", () => {
+    expect(chipDetail(1)).toBe("full");
+    expect(chipDetail(0.85)).toBe("full");
+    expect(chipDetail(0.84)).toBe("icon");
+    expect(chipDetail(0.6)).toBe("icon");
+    expect(chipDetail(0.59)).toBe("none");
   });
 });

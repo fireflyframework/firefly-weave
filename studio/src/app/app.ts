@@ -4186,6 +4186,12 @@ export class App implements CanvasHost {
       };
     return this.runCache.run;
   }
+  /** A chip under an AI agent: its step details on that slot's section. */
+  openSubNode(step: string, slot: string): void {
+    void import("./editor/agents/tool-panel").then(({ subNodeRequest }) =>
+      this.openStepDetails(step, subNodeRequest(slot)),
+    );
+  }
   kindContext(): KindContext {
     return {
       workflow: this.model.definition,

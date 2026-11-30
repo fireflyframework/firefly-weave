@@ -70,6 +70,8 @@ export interface CanvasHost {
   /** The open draft's ID. */
   readonly draftId?: string;
   kindContext(): KindContext;
+  /** Opens an AI agent's step details on one slot's section (a chip under it was pressed). */
+  openSubNode?(step: string, slot: string): void;
   label(kind: string): string;
   /** Selects a step; `open` also shows it in the inspector. */
   selectStep(id: string, open: boolean): Promise<void>;
