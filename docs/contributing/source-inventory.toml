@@ -898,3 +898,11 @@ reason = "Strict JSON cases of whether a simulated failure inside a transaction 
 copyright = "Copyright 2026 Firefly Software Foundation."
 author = "Firefly Software Foundation"
 license = "Apache-2.0"
+
+[[exceptions]]
+path = "studio/tests/fixtures/agent-tools-corpus.json"
+kind = "commentless"
+reason = "Strict JSON cases of which AI agent tools a person reviews by default and the exact parameters a model reads for each tool, with their wire string and bytes, as the platform's default_approval, model_parameters and wire_json decide them; shared by the Python and Studio suites."
+copyright = "Copyright 2026 Firefly Software Foundation."
+author = "Firefly Software Foundation"
+license = "Apache-2.0"
