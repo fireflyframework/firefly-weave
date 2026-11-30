@@ -1045,29 +1045,44 @@ export class OutputPane {
    */
   readonly searchWraps = signal(false);
   private readonly measureHead = afterEveryRender({
-    read: () => {
-      const head = this.element.nativeElement.querySelector<HTMLElement>(
-        ":scope > .sd-pane-head",
-      );
-      if (!head?.getClientRects().length) return;
-      const style = getComputedStyle(head);
-      const widths = [...head.children]
-        .filter(
-          (item) =>
-            !item.matches(".pane-actions") &&
-            getComputedStyle(item).position !== "absolute",
-        )
-        .map((item) => item.getBoundingClientRect().width);
-      const wraps = !fitsOneRow(
-        head.clientWidth -
-          parseFloat(style.paddingInlineStart) -
-          parseFloat(style.paddingInlineEnd),
-        widths,
-        parseFloat(style.columnGap) || 0,
-      );
-      if (wraps !== untracked(this.searchWraps)) this.searchWraps.set(wraps);
-    },
+    read: () => this.measureHeadRow(),
   });
+  /**
+   * A web font that swaps in after the first render (Manrope) changes the
+   * views' width without a render: their new size measures the row again.
+   */
+  private readonly viewsResized = new ResizeObserver(() =>
+    this.measureHeadRow(),
+  );
+  private watchedViews: Element | null = null;
+  private measureHeadRow() {
+    const head = this.element.nativeElement.querySelector<HTMLElement>(
+      ":scope > .sd-pane-head",
+    );
+    const views = head?.querySelector(":scope > .pane-views") ?? null;
+    if (views !== this.watchedViews) {
+      this.viewsResized.disconnect();
+      if (views) this.viewsResized.observe(views);
+      this.watchedViews = views;
+    }
+    if (!head?.getClientRects().length) return;
+    const style = getComputedStyle(head);
+    const widths = [...head.children]
+      .filter(
+        (item) =>
+          !item.matches(".pane-actions") &&
+          getComputedStyle(item).position !== "absolute",
+      )
+      .map((item) => item.getBoundingClientRect().width);
+    const wraps = !fitsOneRow(
+      head.clientWidth -
+        parseFloat(style.paddingInlineStart) -
+        parseFloat(style.paddingInlineEnd),
+      widths,
+      parseFloat(style.columnGap) || 0,
+    );
+    if (wraps !== untracked(this.searchWraps)) this.searchWraps.set(wraps);
+  }
   readonly query = signal("");
   readonly countLabel = countLabel;
   readonly sampleCount = sampleCount;
@@ -1092,6 +1107,7 @@ export class OutputPane {
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
   constructor() {
+    this.lifetime.onDestroy(() => this.viewsResized.disconnect());
     // Another step opened in step details: an open edit belonged to the previous one.
     effect(() => {
       this.session();

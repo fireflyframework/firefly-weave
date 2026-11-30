@@ -132,6 +132,7 @@ async function opened(
   page: Page,
   step: Record<string, unknown>,
   testData: Record<string, unknown> | null = null,
+  source = workflow(step),
 ): Promise<{ details: StepDetailsPage; calls: LocalCalls[] }> {
   const id = `answers-${test.info().testId}`;
   if (testData)
@@ -149,11 +150,11 @@ async function opened(
         }),
       },
     );
-  await openStoredWorkflow(page, { id, source: workflow(step) });
+  await openStoredWorkflow(page, { id, source });
   const calls = await localAuthoring(page);
   await hostChecksTestData(page);
   const details = new StepDetailsPage(page);
-  await details.open("assistant");
+  await details.open(String(step.id));
   return { details, calls };
 }
 /** Presses Execute step (on Parameters, where a phone shows one pane) and waits for the simulator's answer. */
@@ -838,6 +839,73 @@ test.describe("an AI agent's Test answer", () => {
           expect(log.y - (search.y + search.height)).toBeLessThan(44);
         }
       }
+    });
+
+    // A step that isn't an agent keeps its title and three labeled views,
+    // which share a tablet's row with the search until the text grows.
+    const CHECK = {
+      id: "check-customer",
+      kind: "transform",
+      value: { ref: "/input" },
+    };
+    const transform = stringify({
+      apiVersion: "weave/v1alpha1",
+      kind: "Workflow",
+      metadata: { name: "answers", version: "1.0.0" },
+      spec: {
+        inputSchema: {
+          type: "object",
+          properties: { message: { type: "string" } },
+        },
+        outputSchema: {},
+        steps: [CHECK],
+        output: { literal: null },
+      },
+    });
+    const ORDER = {
+      input: { value: { message: "Where is order 1042?" }, source: "manual" },
+    };
+    test("a transform's Output measures its row again when its views narrow after it shows, as a late web font makes them", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      // Wider words in the header only, as in a fallback font.
+      await page.addInitScript(() => {
+        const add = () =>
+          document.head.append(
+            Object.assign(document.createElement("style"), {
+              id: "fallback-font",
+              textContent:
+                "weave-output-pane .sd-pane-head * { letter-spacing: 0.12em !important; word-spacing: 0.16em !important; }",
+            }),
+          );
+        if (document.head) add();
+        else document.addEventListener("DOMContentLoaded", add);
+      });
+      const { details } = await opened(page, CHECK, ORDER, transform);
+      await execute(page, details);
+      const pane = await showOutput(details);
+      const head = pane.locator(".sd-pane-head");
+      // Before: the views and the search don't fit, so the actions joined
+      // the search on the row under the views.
+      await expect(
+        head.getByRole("group", { name: "Output actions" }),
+      ).toBeVisible();
+      // The web font swaps in: the views narrow, and the header keeps its
+      // two rows, so nothing else draws the pane again.
+      await page.evaluate(() =>
+        document.getElementById("fallback-font")!.remove(),
+      );
+      await expect(
+        head.getByRole("group", { name: "Output actions" }),
+      ).toHaveCount(0);
+      const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+      expect(
+        Math.abs(
+          (await top(pane.getByRole("button", { name: "Search output" }))) -
+            (await top(pane.getByRole("radiogroup", { name: "Output view" }))),
+        ),
+      ).toBeLessThan(8);
     });
   });
 
