@@ -265,6 +265,32 @@ describe("the open workflow's test data follows the account", () => {
 });
 
 describe("what was set while no account could own it", () => {
+  // The shell starts with no account known (null); a shell built without
+  // that field (undefined) means the same.
+  it.each([
+    ["none known", null],
+    ["never set", undefined],
+  ])(
+    "set before any account was known (%s), it goes into the copy of the first account to sign in",
+    async (_, known) => {
+      const { app, service } = await fixture("bob");
+      app.identity = null;
+      Object.assign(app, { testDataAccount: known });
+      app.openTestData();
+      await opened(app);
+      expect(
+        await enter(service, { name: "typed before signing in" }),
+      ).toBeNull();
+      app.wizardVerified({
+        session: { ...app.api.session },
+        identity: person("bob"),
+      } as never);
+      await opened(app);
+      expect(service.data().input?.value).toEqual({
+        name: "typed before signing in",
+      });
+    },
+  );
   it("set while ann's sign-in expired, it stays out of bob's copy", async () => {
     const { app, service, keep } = await expiredWithEntry();
     await keep("bob", { name: "Bo" });

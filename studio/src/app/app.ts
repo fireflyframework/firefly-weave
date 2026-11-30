@@ -8085,8 +8085,14 @@ export class App implements CanvasHost {
         : scope?.subject
           ? accountOf(scope)
           : this.testDataAccount;
-    const memoryKey = (of: string | null) =>
-      JSON.stringify([{ kind: "memory", owner: of }, this.model.opened]);
+    // An owner never set counts as none: JSON leaves an undefined owner
+    // out, which would give another key and stop the carry into the first
+    // account.
+    const memoryKey = (of: string | null | undefined) =>
+      JSON.stringify([
+        { kind: "memory", owner: of ?? null },
+        this.model.opened,
+      ]);
     const key =
       place.kind === "memory"
         ? memoryKey(owner)
