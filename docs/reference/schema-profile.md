@@ -346,6 +346,11 @@ until a smaller revision replaces it. The 409 answer and the list name the revis
 replace. An export marks each older revision that can't be read, such as one over the
 CPU time, as unavailable.
 
+A page of drafts and an export share one CPU time of this size for all the drafts or
+revisions that they read. The drafts of a page after that time is spent are listed as
+unavailable, and so are the older revisions of an export. A page that starts after them,
+or a read of the draft, reads them with a time of its own.
+
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except
 `max_validation_work=5,000,000`, because their recursive step and expression
