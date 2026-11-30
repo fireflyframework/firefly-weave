@@ -286,6 +286,15 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Studio, desktop app, and CLI
 
+- Studio shows a Text template step as "Text template" with a text cursor icon
+  on its tile, in the step details header, the run log, the data pickers, the
+  Input pane and the transaction group dialog. An empty Text field says how to
+  add data from earlier steps.
+- The output of a text template or a joined list shows as Text, not Yes/No, in
+  the data picker and in formula checks.
+- On a platform without text templates, a field that takes templates says why
+  `{{` stays as typed and why a saved template shows no result, with an Update
+  the platform link.
 - On the Runs tab, step details show a step's fields and Settings as the version
   the run used set them, including a transaction's hold and undo settings. For a
   step that version doesn't have, or a run whose version Studio can't read, they
