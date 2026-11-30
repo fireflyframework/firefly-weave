@@ -3508,8 +3508,9 @@ export class CanvasView implements OnInit, DoCheck {
       `.sub-node-chip[data-chip-step="${CSS.escape(focus)}"][data-chip-slot="${CSS.escape(row.chips[0].id)}"]`,
     );
     if (!chip) return false;
+    // Below 60% the chips are hidden and leave the keyboard order: ↓ goes on.
     chip.focus();
-    return true;
+    return document.activeElement === chip;
   }
   /** Arrow keys: focus (and select) the neighbor in that direction. */
   private moveFocus(

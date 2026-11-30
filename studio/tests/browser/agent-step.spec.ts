@@ -226,6 +226,43 @@ test.describe("an AI agent", () => {
     ).toBeVisible();
   });
 
+  test("below 60% zoom its hidden chips leave the keyboard order, so Down moves to the step below", async ({
+    page,
+  }) => {
+    await openStoredWorkflow(page, {
+      id: "agent-chips-small",
+      source: workflow(
+        "agent-chips-small",
+        [
+          {
+            id: "route",
+            kind: "switch",
+            cases: [{ when: { literal: true }, steps: [agent([LOOK_UP])] }],
+            default: {
+              steps: [
+                { id: "other", kind: "transform", value: { literal: 1 } },
+              ],
+            },
+          },
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    });
+    const tile = page.locator('.tile-node[data-tile="assistant"] .tile-body');
+    const below = page.locator('.tile-node[data-tile="other"] .tile-body');
+    await tile.focus();
+    // At 100% Down goes to the agent's first chip.
+    await page.keyboard.press("0");
+    await page.keyboard.press("ArrowDown");
+    await expect(chip(page, "model")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(tile).toBeFocused();
+    for (let press = 0; press < 8; press++) await page.keyboard.press("-");
+    await expect(chip(page, "model")).toBeHidden();
+    await page.keyboard.press("ArrowDown");
+    await expect(below).toBeFocused();
+  });
+
   test("a click on each chip opens its section", async ({ page }) => {
     await openStoredWorkflow(page, {
       id: "agent-chip-clicks",
