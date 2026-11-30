@@ -545,7 +545,9 @@ test.describe("an AI agent's Test answer", () => {
       await expect(stop).toContainText(
         "It made 2 turns without a final answer.",
       );
-      // A screen reader hears the stop's words, and no raw refusal beside them.
+      // A screen reader hears the stop's words once, from step details, and
+      // no raw refusal beside them: the stop isn't a live region of its own.
+      await expect(stop).not.toHaveAttribute("role", "status");
       await expect(said(details)).toHaveText(
         "The agent reached its limit of turns. It made 2 turns without a final answer.",
       );

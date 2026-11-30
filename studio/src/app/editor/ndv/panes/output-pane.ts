@@ -607,10 +607,10 @@ import { SessionOnlyNotice } from "./session-only-notice";
           }
           @if (agentStop(); as stop) {
             <!-- An AI agent's stop: its sentence, and the one action that
-                 opens Test answer on the row that fixes it. -->
+                 opens Test answer on the row that fixes it. No live region:
+                 step details announce it once. -->
             <div
               class="pane-notice pane-agent-stop"
-              role="status"
               [attr.data-tone]="stop.icon === 'failCircle' ? 'danger' : null"
             >
               <weave-icon [name]="stop.icon" [size]="16" aria-hidden="true" />
