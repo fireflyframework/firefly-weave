@@ -26,9 +26,10 @@ entry's result; the platform's studio documents refuse secrets and entries it ca
 
 import copy
 from collections.abc import Iterator
+from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from firefly_weave.compiler.agent_tools import model_parameters, offline_input_schema
+from firefly_weave.compiler.agent_tools import call_tools, model_parameters, offline_input_schema
 from firefly_weave.compiler.agents import agent_output_schema
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.llm import llm_output_schema
@@ -48,8 +49,19 @@ SECRET: CheckCode = "WV-SCHEMA-SECRET_VALUE"
 UNCLASSIFIED: CheckCode = "WV-SCHEMA-CLASSIFICATION"
 SCHEMA: CheckCode = "WV-STUDIO-TESTDATA-SCHEMA"
 UNRESOLVED: CheckCode = "WV-STUDIO-TESTDATA-UNRESOLVED"
-# A schema the entry is checked against, or the code that says why there is none.
-type Target = JsonObject | CheckCode
+
+
+@dataclass(frozen=True)
+class ToolResults:
+    """What one call of an AI agent may return: each of the agent's tools, with every schema a live run checks that
+    tool's result with. A call's saved turns decide which tool it runs, so its value is checked against all of them."""
+
+    tools: tuple[tuple[JsonObject, ...], ...]
+
+
+# A schema the entry is checked against, the tools a call's result is checked against, or the code that says why there
+# is none.
+type Target = JsonObject | ToolResults | CheckCode
 
 _NOTHING: JsonObject = {"type": "null"}
 # The phases a step inside a transaction may be undone or confirmed with (`hold#confirm`, `add#undo`). Each runs an
@@ -145,11 +157,15 @@ def output_target(workflow: JsonObject, step: JsonObject | None, catalog: Catalo
 def pin_target(workflow: JsonObject, key: str, catalog: CatalogSnapshot) -> Target:
     """The schema a pin or a mock at this instance key is checked against.
 
-    A confirm, cancel or undo (`hold#confirm`, `add[2]#undo`) returns what its own operation returns: the output of the
+    One call of an AI agent (`support#1.1`) returns what one of the agent's tools returns (``ToolResults``). A
+    confirm, cancel or undo (`hold#confirm`, `add[2]#undo`) returns what its own operation returns: the output of the
     action or of the called workflow the step declares for it. A phase its step doesn't declare has no schema. Any
     other key is its step's output.
     """
     step = step_at(workflow, key)
+    tools = call_tools(step, key, catalog)
+    if tools is not None:
+        return ToolResults(tuple(tuple(schemas) for schemas in tools))
     if not _phase(key):
         return output_target(workflow, step, catalog)
     try:
@@ -258,9 +274,31 @@ def _framed(workflow: JsonObject, frame: object, catalog: CatalogSnapshot) -> Js
     return current
 
 
+def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
+    """A call's result is refused when any schema of any tool marks it secret, whether it fits that tool or not; then
+    unresolved when a tool's result can't be read; kept when it fits every schema of one tool."""
+    unclassified = False
+    for schema in (schema for schemas in target.tools for schema in schemas):
+        try:
+            classify(schema, value, bundle)
+        except _Failure as failure:
+            if failure.code == "SECRET_VALUE":
+                return SECRET
+            unclassified = True
+        except (RecursionError, ArithmeticError):
+            unclassified = True
+    if any(not schemas for schemas in target.tools):
+        return UNRESOLVED
+    if any(all(not validate_payload(schema, value, bundle) for schema in schemas) for schemas in target.tools):
+        return None
+    return UNCLASSIFIED if unclassified else SCHEMA
+
+
 def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
     if isinstance(target, str):
         return target
+    if isinstance(target, ToolResults):
+        return _call_verdict(target, value, bundle)
     try:
         classify(target, value, bundle)
     except _Failure as failure:

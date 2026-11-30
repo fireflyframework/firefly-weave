@@ -395,7 +395,13 @@ def classify_test_data(
     turn's final answer by its profile's output fields, and each saved tool call's arguments by its tool's input. Both
     lists are refused before anything is simulated.
     """
-    from firefly_weave.compiler.agent_tools import offline_input_schema
+    from firefly_weave.compiler.agent_tools import (
+        action_outputs,
+        agent_tools,
+        call_tools,
+        offline_input_schema,
+        tool_outputs,
+    )
     from firefly_weave.compiler.platform_catalog import platform_schema_bundle
     from firefly_weave.compiler.schemas import _Failure
     from firefly_weave.compiler.test_data import pin_target, step_at
@@ -424,13 +430,11 @@ def classify_test_data(
             if not secrets_only:
                 unclassified.append(path)
 
-    tools_of = _agent_tools
-
     def mocks_of(workflow: JsonObject, mocks: Mapping[str, JsonValue], *prefix: str) -> None:
         for key, value in mocks.items():
             if key.startswith("node:"):
                 instance = key.removeprefix("node:")
-                tools = _call_tools(workflow, instance, catalog)
+                tools = call_tools(step_at(workflow, instance), instance, catalog)
                 if tools is None:
                     check(_pointer(*prefix, key), pin_target(workflow, instance, catalog), value)
                 # A mock of one call is checked for secrets by every schema of every tool, whether it fits that tool
@@ -442,15 +446,15 @@ def classify_test_data(
                         break
             elif key.startswith("action:"):
                 # Like a live run: by the Action's output and its connector action's or worker task's output.
-                for schema in _action_outputs(catalog, key.removeprefix("action:")):
+                for schema in action_outputs(catalog, key.removeprefix("action:")):
                     found = len(secret) + len(unclassified)
                     check(_pointer(*prefix, key), schema, value)
                     if len(secret) + len(unclassified) > found:
                         break
             elif key.startswith("tool:"):
                 activation, _, name = key.removeprefix("tool:").rpartition("/")
-                tool = tools_of(step_at(workflow, activation)).get(name)
-                returned = _tool_outputs(tool, catalog) if tool is not None else []
+                tool = agent_tools(step_at(workflow, activation)).get(name)
+                returned = tool_outputs(tool, catalog) if tool is not None else []
                 for item in tool_values(value):
                     for schema in returned:
                         found = len(secret) + len(unclassified)
@@ -477,7 +481,7 @@ def classify_test_data(
         step = step_at(document, key) or {}
         profile = profiles.get(cast(str, step.get("profile"))) if isinstance(profiles, dict) else None
         schema = profile.get("outputSchema") if isinstance(profile, dict) else None
-        tools = tools_of(step)
+        tools = agent_tools(step)
         for index, turn in enumerate(entry.turns):
             if "final" in turn:
                 check(_pointer("scripts", "aiTurns", key, "turns", str(index), "final"), schema, turn["final"])
@@ -488,57 +492,6 @@ def classify_test_data(
                     arguments = cast(JsonObject, call).get("arguments")
                     check(pointer + "/arguments", offline_input_schema(tool, catalog), arguments)
     return secret, unclassified
-
-
-def _agent_tools(step: JsonObject | None) -> dict[str, JsonObject]:
-    """An AI agent step's tools by name; none for any other step."""
-    tools = step.get("tools") if step is not None and step.get("kind") == "agent" else None
-    listed = tools if isinstance(tools, list) else []
-    return {cast(str, tool["name"]): tool for tool in listed if isinstance(tool, dict) and "name" in tool}
-
-
-def _action_outputs(catalog: CatalogSnapshot, reference: str) -> list[JsonObject]:
-    """What a live run checks an Action's result with: the Action's output, and its connector action's or its worker
-    task's output (``action_schemas``)."""
-    resource = catalog.resources.get(("Action", reference))
-    spec = resource.definition.value.get("spec") if resource is not None else None
-    if not isinstance(spec, dict):
-        return []
-    schemas = [spec.get("outputSchema")]
-    implementation = spec.get("implementation")
-    if isinstance(implementation, dict) and implementation.get("kind") == "worker":
-        task = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
-        capability = catalog.resources.get(("TaskCapability", task))
-        schemas.append(capability.definition.value.get("outputSchema") if capability is not None else None)
-    elif isinstance(implementation, dict) and isinstance(implementation.get("uses"), str):
-        connector = catalog.resources.get(("Connector", cast(str, implementation["uses"])))
-        connector_spec = connector.definition.value.get("spec") if connector is not None else None
-        actions = connector_spec.get("actions") if isinstance(connector_spec, dict) else None
-        name = implementation.get("action")
-        action = actions.get(name) if isinstance(actions, dict) and isinstance(name, str) else None
-        schemas.append(action.get("outputSchema") if isinstance(action, dict) else None)
-    return [schema for schema in schemas if isinstance(schema, dict)]
-
-
-def _tool_outputs(tool: JsonObject, catalog: CatalogSnapshot) -> list[JsonObject]:
-    """Every schema a live run checks an AI agent tool's result with: what the tool returns and, for a tool that runs
-    an Action, the schemas of that Action's result."""
-    from firefly_weave.compiler.agent_tools import offline_output_schema
-
-    schemas = [schema] if (schema := offline_output_schema(tool, catalog)) is not None else []
-    action = tool.get("action")
-    return schemas + (_action_outputs(catalog, action) if isinstance(action, str) else [])
-
-
-def _call_tools(workflow: JsonObject, instance: str, catalog: CatalogSnapshot) -> list[list[JsonObject]] | None:
-    """For a mock of one AI agent call (``node:support#1.1``), the schemas of each of the agent's tools, the way
-    ``_tool_outputs`` reads them; None when ``instance`` isn't a call of an agent with tools."""
-    from firefly_weave.compiler.test_data import step_at
-    from firefly_weave.runtime.agents import parse_agent_key
-
-    called = parse_agent_key(instance)
-    tools = _agent_tools(step_at(workflow, instance)) if called is not None and called.call is not None else {}
-    return [_tool_outputs(tool, catalog) for tool in tools.values()] or None
 
 
 def _fits_a_tool(tools: list[list[JsonObject]], value: JsonValue, bundle: dict[str, JsonObject]) -> bool:
@@ -1962,22 +1915,24 @@ def misfitting_mocks(document: JsonObject, mocks: Mapping[str, JsonValue], catal
     """Step mocks that no longer fit their step's output fields, or those of the confirm, cancel or undo they stand
     for: left out, so the step asks for test data instead of the whole run being refused for a pin it may never
     reach."""
+    from firefly_weave.compiler.agent_tools import call_tools
     from firefly_weave.compiler.platform_catalog import platform_schema_bundle
     from firefly_weave.compiler.schemas import validate_payload
-    from firefly_weave.compiler.test_data import pin_target
+    from firefly_weave.compiler.test_data import pin_target, step_at
 
     bundle = platform_schema_bundle() | {name: schema.value for name, schema in catalog.schemas.items()}
     misfits = set()
     for key, value in mocks.items():
         if not key.startswith("node:"):
             continue
-        tools = _call_tools(document, key.removeprefix("node:"), catalog)
+        instance = key.removeprefix("node:")
+        tools = call_tools(step_at(document, instance), instance, catalog)
         if tools is not None:
             # A mock of one AI agent call is a tool's result, not the agent's output: it fits a tool's or misfits.
             if not _fits_a_tool(tools, value, bundle):
                 misfits.add(key)
             continue
-        target = pin_target(document, key.removeprefix("node:"), catalog)
+        target = pin_target(document, instance, catalog)
         if isinstance(target, dict) and validate_payload(target, value, bundle):
             misfits.add(key)
     return misfits

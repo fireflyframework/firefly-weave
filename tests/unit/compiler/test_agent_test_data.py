@@ -159,3 +159,109 @@ def test_saved_tool_arguments_follow_the_tools_local_references(field):
 
     assert saved("A-17") is None
     assert saved("B") == SCHEMA
+
+
+# A tool's result is pinned under its call's key (`support#1.1`), so it is checked against what the agent's tools
+# return, never against the agent's own output.
+SECRET = "WV-SCHEMA-SECRET_VALUE"
+UNCLASSIFIED = "WV-SCHEMA-CLASSIFICATION"
+UNRESOLVED = "WV-STUDIO-TESTDATA-UNRESOLVED"
+TOKEN_ACTION = order_action("orders-token", "refund")
+TOKEN_ACTION["spec"]["outputSchema"] = {
+    "type": "object",
+    "properties": {"status": {"type": "string"}, "token": {"type": "string", "x-secret": True}},
+}
+REFUND = {
+    "name": "refund_order",
+    "description": "Refund an order.",
+    "action": "orders-token@1.0.0",
+    "connection": "orders",
+    "fixed": {"object": {"region": {"literal": "eu"}}},
+}
+ASK = {
+    "name": "ask_lead",
+    "description": "Ask a lead.",
+    "human": {
+        "assignment": "leads",
+        "questionSchema": {"type": "object", "properties": {"question": {"type": "string"}}},
+        "formSchema": {
+            "type": "object",
+            "properties": {"answer": {"type": "string"}, "pin": {"type": "string", "writeOnly": True}},
+            "required": ["answer"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+def call_pin(value, *, tools=(LOOKUP, REFUND), key="support#1.1"):
+    document = workflow(agent(tools=list(tools)), profile=PROFILE)
+    found = dict(check_test_data(document, data(pins={key: {**PIN, "output": value}}), catalog(TOKEN_ACTION)))
+    return found[f"/pins/{key}"]
+
+
+def test_a_call_pin_that_fits_one_of_the_agents_tools_is_kept():
+    assert call_pin({"status": "shipped"}) is None
+    assert call_pin({"status": "shipped"}, key="support[3]#2.4") is None
+
+
+def test_a_call_pin_marked_secret_by_any_tools_output_is_refused():
+    # The value fits the lookup's open output too: a secret for any tool is a secret.
+    assert call_pin({"status": "ok", "token": "tok-live-7"}) == SECRET
+
+
+def test_a_call_pin_that_fits_none_of_the_agents_tools_is_out_of_date():
+    assert call_pin({"status": 7}) == SCHEMA
+    # The agent's own output is not a tool's result.
+    assert call_pin(OUTPUT, tools=[ASK]) == SCHEMA
+
+
+def test_a_call_pin_of_an_agent_with_a_tool_that_cant_be_read_is_unresolved():
+    missing = {**LOOKUP, "name": "lookup_gone", "action": "orders-gone@1.0.0"}
+
+    assert call_pin({"status": "shipped"}, tools=[LOOKUP, missing]) == UNRESOLVED
+
+
+def test_a_call_pin_of_a_person_tool_is_checked_against_its_answer_form():
+    assert call_pin({"answer": "Yes, refund it."}, tools=[ASK]) is None
+    assert call_pin({"answer": "Yes", "pin": "4711"}, tools=[ASK]) == SECRET
+    assert call_pin({"reply": "Yes"}, tools=[ASK]) == SCHEMA
+
+
+def test_turn_and_review_keys_of_an_agent_keep_the_agents_output():
+    assert call_pin(OUTPUT, key="support#1") is None
+
+
+CALL_CORPUS = [
+    {"status": "shipped"},
+    {"status": "ok", "token": "tok-live-7"},
+    {"token": "tok-live-8"},
+    {"status": 7},
+    {"answer": "Yes"},
+    {"answer": "Yes", "pin": "4711"},
+    {"pin": 4711},
+    "plain text",
+    None,
+]
+
+
+@pytest.mark.parametrize("value", CALL_CORPUS)
+def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret(value):
+    from firefly_weave.studio.local_contracts import SimulationRequest
+    from firefly_weave.studio.simulation import classify_test_data
+
+    document = workflow(agent(tools=[LOOKUP, REFUND, ASK]), profile=PROFILE)
+    snapshot = catalog(TOKEN_ACTION)
+    body = {
+        "source": json.dumps(document),
+        "format": "json",
+        "catalog": "none",
+        "now": "2026-11-30T09:00:00Z",
+        "mocks": {"node:support#1.1": value},
+    }
+    request = SimulationRequest.model_validate_json(json.dumps(body))
+
+    simulated, _ = classify_test_data(document, request, snapshot)
+    saved = dict(check_test_data(document, data(pins={"support#1.1": {**PIN, "output": value}}), snapshot))
+
+    assert (simulated == ["/mocks/node:support#1.1"]) == (saved["/pins/support#1.1"] == SECRET)
