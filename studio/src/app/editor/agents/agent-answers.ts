@@ -440,7 +440,6 @@ export function addTurn(
 
 const pointer = (section: string, key: string) =>
   `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
-/** A call's place in `key`'s saved turns, from its key: "2.1", or null for any other key. */
 /** The call a pin's or a person's answer's key names: whose it is, its place ("2.1") and `.review` or "". */
 const callAnswered = (
   of: string,

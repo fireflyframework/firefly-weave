@@ -765,7 +765,7 @@ test.describe("an AI agent's Test answer", () => {
         },
       },
     });
-    // The simulator refuses the whole request, naming no place.
+    // The simulator refuses the request, pointing at the agent's saved turns.
     await execute(page, details, 422);
     const pane = await showOutput(details);
     const stop = pane.locator(".pane-agent-stop");
