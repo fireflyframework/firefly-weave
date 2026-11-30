@@ -493,13 +493,9 @@ class DefinitionService:
             from firefly_weave.compiler.admission import admit_authoring
             from firefly_weave.compiler.schemas import TotalLimit, _Failure
 
+            snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
             try:
-                admit_authoring(
-                    document,
-                    await repository.snapshot(await self.compiler_capabilities(tx)),
-                    incomplete=True,
-                    total=True,
-                )
+                await execute_pure(bind_call(admit_authoring, document, snapshot, incomplete=True, total=True))
             except TotalLimit:
                 raise CatalogError(
                     422, "WV-DRAFT-CLASSIFICATION", "Draft schemas and bindings exceed the limits of one definition"
