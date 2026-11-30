@@ -47,7 +47,7 @@ from firefly_weave.contracts.step_errors import confirmable
 from firefly_weave.contracts.transactions import IN_DOUBT_CODES, split_phase, unsaid_message
 from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError
-from firefly_weave.operations.execution import execute_pure
+from firefly_weave.operations.execution import ComputedTooLong, execute_pure
 from firefly_weave.operations.fact_positions import RunPosition
 from firefly_weave.operations.fact_reads import (
     TRANSACTION_BYTES,
@@ -307,13 +307,22 @@ class IncidentService:
             # decision applies none of it: the next scan does, and the person reads it then. A run that recovery
             # leaves alone is decided as it was read, or its decision would wait for a scan that never comes. Force
             # end needs nothing but what ends the run either, so a run too large to take the rest still ends.
-            only_ends = (request.kind == "terminate" and incident["code"] in IN_DOUBT_CODES) or (
-                await repository.capacity_blocked(row["id"])
-            )
-            await settle(repository, row, terminal_only=only_ends)
+            force_ends = request.kind == "terminate" and incident["code"] in IN_DOUBT_CODES
+            only_ends = force_ends or (await repository.capacity_blocked(row["id"]))
+            spent = False
+            try:
+                await settle(repository, row, terminal_only=only_ends)
+            except ComputedTooLong:
+                if not force_ends:
+                    raise
+                spent = True
+                # A due timeout can undo the run's other transactions too, so applying it may take longer than the
+                # request may compute. It is left as it was, and the request's time is spent: the kernel computes
+                # nothing more for it, so the Force end below ends the run in SQL, which consumes that deadline.
             row = await repository.run(row["id"])
-            # The run's view, artifact and workflow are read in one worker call.
-            previous, artifact, ir = await execute_pure(partial(_read, row))
+            # The run's view, artifact and workflow are read in one worker call. After the request's time ran out,
+            # the computation it left may still hold the request's slot, so the run is read here.
+            previous, artifact, ir = _read(row) if spent else await execute_pure(partial(_read, row))
             incident = (await repository.rows(f"SELECT * FROM incidents WHERE {SCOPE} AND id=:id", id=incident_id))[0]
             if incident["status"] != "active" or previous.state.status != "suspended":
                 raise CatalogError(409, "WV-RUNTIME-STATE", "Incident is no longer active")
@@ -491,17 +500,19 @@ class IncidentService:
             failures = capacity_failures.get()
             marked = list(failures) if failures is not None else None
             ends_every_transaction = incident["incident_key"] == HELD_INCIDENT
+            in_sql = False
             try:
                 result = await transition(previous.state, event, artifact)
-            except RuntimeCapacityError:
+            except (RuntimeCapacityError, ComputedTooLong):
                 if request.kind != "terminate" or incident["code"] not in IN_DOUBT_CODES:
                     raise
-                # A run too large for the kernel is force ended in SQL: its transactions end where they are, and the
-                # run stops as a cancel without undoing stops it.
+                # A run too large for the kernel, or one whose Force end takes longer than its request may compute,
+                # is force ended in SQL: its transactions end where they are, and the run stops as a cancel without
+                # undoing stops it. A refusal for busy slots is neither: nothing was computed, so it stays a refusal.
                 if failures is not None and marked is not None:
                     failures[:] = marked
-                result = await self._force_end_in_sql(repository, row, event, actor)
-                ends_every_transaction = True
+                result = await self._force_end_in_sql(repository, row, event, actor, artifact)
+                ends_every_transaction = in_sql = True
             else:
                 if incident["incident_key"] in result.state.incidents:
                     # Evaluation failure can atomically restore pre-event state. Do not
@@ -619,7 +630,10 @@ class IncidentService:
                     ),
                 },
             )
-            await settle(repository, await repository.run(previous.id), terminal_only=only_ends)
+            if not in_sql:
+                # A run ended in SQL has nothing left to settle, and a computation its request left after its time ran
+                # out may still hold the request's slot, which settle's read in a worker would need.
+                await settle(repository, await repository.run(previous.id), terminal_only=only_ends)
             return resolved
 
     async def read(
@@ -686,9 +700,17 @@ class IncidentService:
         return True
 
     async def _force_end_in_sql(
-        self, repository: RuntimeRepository, row: dict[str, Any], event: RuntimeEvent, actor: Principal
+        self,
+        repository: RuntimeRepository,
+        row: dict[str, Any],
+        event: RuntimeEvent,
+        actor: Principal,
+        artifact: CompiledArtifact,
     ) -> Any:
-        """Force end a run too large for the kernel: its transactions end force-ended and the run is canceled."""
+        """Force end a run in SQL when the kernel can't: its transactions end force-ended and the run is canceled.
+
+        It computes nothing in another thread: after the request's time ran out, the computation it left may still
+        hold the request's slot."""
         from firefly_weave.runtime.models import Transition
         from firefly_weave.runtime.terminal_capacity import force_end_transactions, persist_terminal
 
@@ -700,7 +722,7 @@ class IncidentService:
             data={"actor_id": str(actor.id), "reason": event.data["reason"], "skip_undo": True},
         )
         await force_end_transactions(repository, row, cancel.timestamp)
-        await persist_terminal(repository, row, cancel, event_hash(cancel))
+        await persist_terminal(repository, row, cancel, event_hash(cancel), artifact=artifact)
         return Transition(state=RunState(status="cancelled", accepted_sequence=cancel.sequence))
 
     async def _transaction_resolution(

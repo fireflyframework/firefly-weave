@@ -14,7 +14,7 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A capacity refusal while firing a schedule leaves it enabled for the next scan."""
+"""What a schedule's failed start leaves: enabled for a later scan, or blocked."""
 
 import asyncio
 import re
@@ -29,6 +29,7 @@ from firefly_weave.contracts.access import Scope
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.operations.execution import WORK_SLOTS, execute_pure, request_execution
 from firefly_weave.persistence.uow import Transaction
+from firefly_weave.runtime.capacity import RuntimeCapacityError, capacity_failures
 from firefly_weave.triggers.scheduler import Scheduler
 from firefly_weave.triggers.schedules import occurrence_key
 
@@ -63,7 +64,7 @@ class _Session:
     """Statement log with savepoints: a nested block keeps its statements only when it succeeds."""
 
     def __init__(self):
-        self.frames = [[]]
+        self.frames, self.info = [[]], {}
 
     @asynccontextmanager
     async def begin_nested(self):
@@ -104,7 +105,11 @@ class _Harness:
 
             async def rows(self, sql, **params):
                 # The scan selects enabled schedules that are due.
-                if harness.status != "enabled" or harness.next_due_at > NOW:
+                if (
+                    harness.status != "enabled"
+                    or harness.next_due_at > NOW
+                    or harness.row["id"] in params.get("skip", ())
+                ):
                     return []
                 return [harness.row | {"next_due_at": harness.next_due_at}]
 
@@ -124,6 +129,9 @@ class _Harness:
             assert options["start_facts"].origin == "schedule"
             # Run admission reduces the first event through the pure kernel, like `transition_async`.
             harness.keys.append(key)
+            # What a start leaves on its transaction: its run, and its effects after the commit.
+            harness.session.info["weave_runtime_candidate"] = uuid4()
+            harness.session.info.setdefault("weave_after_commit", []).append("start")
             if harness.errors:
                 raise harness.errors.pop(0)
             try:
@@ -206,3 +214,61 @@ async def test_other_catalog_errors_still_block_the_schedule(monkeypatch):
 
     assert harness.status == "blocked"
     assert harness.blocked_reason == "WV-SCHEDULE-READINESS"
+
+
+def too_large():
+    # As the kernel raises it: the unit of work around it is marked.
+    return RuntimeCapacityError()
+
+
+@pytest.mark.parametrize(
+    "error", [too_large, lambda: CatalogError(429, "WV-RUNTIME-LIMIT", "Too large")], ids=["first event", "start"]
+)
+async def test_a_schedule_whose_run_is_too_large_is_blocked_and_marks_nothing(monkeypatch, error):
+    harness = _Harness(monkeypatch)
+    harness.session.info.update(weave_runtime_candidate="before", weave_after_commit=["before"])
+    marks: list[bool] = []
+    token = capacity_failures.set(marks)
+    try:
+
+        async def start(*args, **options):
+            harness.session.info["weave_runtime_candidate"] = uuid4()
+            harness.session.info["weave_after_commit"].append("start")
+            raise error()
+
+        monkeypatch.setattr(harness.scheduler.runtime, "start", start)
+        assert await harness.tick() == 0
+    finally:
+        capacity_failures.reset(token)
+
+    assert (harness.status, harness.blocked_reason) == ("blocked", "WV-SCHEDULE-READINESS")
+    assert marks == []
+    assert harness.session.info["weave_runtime_candidate"] == "before"
+    assert harness.session.info["weave_after_commit"] == ["before"]
+
+
+async def test_a_stale_occurrence_leaves_the_schedule_enabled(monkeypatch):
+    harness = _Harness(monkeypatch, errors=[CatalogError(409, "WV-SCHEDULE-STALE", "Too late")])
+
+    assert await harness.tick() == 0
+
+    assert (harness.status, harness.next_due_at) == ("enabled", DUE)
+    assert harness.session.info["weave_after_commit"] == []
+    assert await harness.tick() == 1
+
+
+async def test_a_cancelled_tick_blocks_nothing(monkeypatch):
+    harness = _Harness(monkeypatch)
+
+    async def start(*args, **options):
+        # A cancelled start that ends in its own error: the tick is still cancelled.
+        asyncio.current_task().cancel()
+        try:
+            await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            raise CatalogError(422, "WV-RUNTIME-INPUT", "Invalid run input") from None
+
+    monkeypatch.setattr(harness.scheduler.runtime, "start", start)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(harness.tick())
+    assert harness.status == "enabled"

@@ -356,6 +356,21 @@ def _json(value: Any) -> str:
     return json.dumps(value)
 
 
+# The requested calls a dispatch may start, oldest first, leaving out those it skips for now.
+CANDIDATES = (
+    f"SELECT id,caller_run_id FROM run_calls WHERE {SCOPE} AND status='requested' "
+    "AND id<>ALL(cast(:skip AS uuid[])) "
+    # A caller blocked for capacity takes no result or refusal, and its end ends these calls. Whether the caller still
+    # runs is read from its facts, in the call's own scope: its stored state, and every other run's, may be large.
+    "AND NOT (mode='wait' AND NOT settlement AND EXISTS (SELECT 1 FROM runtime_capacity_blocks b "
+    "JOIN run_facts f ON f.tenant_id=b.tenant_id AND f.project_id=b.project_id "
+    "AND f.environment_id=b.environment_id AND f.run_id=b.run_id "
+    "WHERE b.tenant_id=run_calls.tenant_id AND b.project_id=run_calls.project_id "
+    "AND b.environment_id=run_calls.environment_id AND b.run_id=run_calls.caller_run_id AND b.active "
+    "AND f.status IN ('queued','waiting','suspended'))) ORDER BY requested_at,id LIMIT :limit"
+)
+
+
 class CallService:
     """Starts the child runs of requested calls and cancels the child runs of callers that ended."""
 
@@ -368,15 +383,11 @@ class CallService:
 
         Candidates are read without locks, oldest first. A caller another transaction holds is left for the next
         scan, and so is a call whose start is refused for now: the next candidate is tried instead, so neither holds
-        back the calls behind it, and each stays first in line for the next scan.
+        back the calls behind it, and each stays first in line for the next scan. A waiting call of a caller blocked
+        for capacity is left out until its caller ends, unless it settles a transaction.
         """
         repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
-        candidates = await repository.rows(
-            f"SELECT id,caller_run_id FROM run_calls WHERE {SCOPE} AND status='requested' "
-            "AND id<>ALL(cast(:skip AS uuid[])) ORDER BY requested_at,id LIMIT :limit",
-            limit=limit,
-            skip=self.failures.waiting(tx, "dispatch"),
-        )
+        candidates = await repository.rows(CANDIDATES, limit=limit, skip=self.failures.waiting(tx, "dispatch"))
         for candidate in candidates:
             caller = await self._locked_caller(repository, candidate["caller_run_id"])
             if caller is None:
