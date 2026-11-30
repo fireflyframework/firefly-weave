@@ -212,7 +212,7 @@ describe("plain-language diagnostic copy", () => {
       ]);
       expect(copy("AI_SECRET_INPUT", "/spec/steps/0/tools/0/fixed")).toEqual([
         "A tool's fixed value can't be marked secret.",
-        "Choose another field. A secret the action needs comes from its connection.",
+        "Choose another field. A secret the action or workflow needs comes from its connections.",
       ]);
       for (const field of ["instructions", "prompt", "context"])
         expect(copy("AI_SECRET_INPUT", `/spec/steps/0/${field}`)).toEqual([

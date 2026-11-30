@@ -245,7 +245,7 @@ describe("the bytes of parameters a model reads, as the platform counts them", (
   it("says on a tool past 16 KiB that the workflow can't be published, and how to fix it", () => {
     expect(sizeNotes({ tools: [16384, 18000], total: 34384 }).tools).toEqual([
       null,
-      "This tool's fields use 18 of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or use an action with fewer fields.",
+      "This tool's fields use 18 of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or choose an action or workflow with fewer fields.",
     ]);
   });
 });

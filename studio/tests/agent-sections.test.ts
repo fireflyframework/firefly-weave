@@ -238,19 +238,43 @@ describe("a tool's details", () => {
       expect(ids(step, ctx, "tools.0.approval")).toEqual([]);
     }
   });
-  it("offer the review box unchecked on a reviewed tool set to run without one, and never again once checked", () => {
-    const { step, ctx } = agent([{ ...CHANGE, approval: "auto" }]);
-    const box = field(step, ctx, "tools.0.approval");
-    expect(box.type).toBe("boolean");
-    const changes = box.write!(step, fixed(true), ctx);
-    const after = {
-      ...step,
-      tools: [(valueOf(changes) as FormChange).value],
-    } as Step;
-    expect(after["tools"]).toEqual([CHANGE]);
-    const again = agent([CHANGE]);
-    expect(ids(again.step, again.ctx, "tools.0.approval")).toEqual([]);
-    expect(() => box.write!(step, fixed(false), ctx)).toThrow(FormWriteError);
+  it("offer the review box unchecked, with its cause's error, on each reviewed tool set to run without one; checked, the lock takes its place for good", () => {
+    const cases: [Record<string, unknown>, string, string][] = [
+      [
+        CHANGE,
+        "This tool changes data but is set to run without a review.",
+        "Changes data: a person reviews each call.",
+      ],
+      [
+        FLOW,
+        "This tool runs a workflow, which may change data, but is set to run without a review.",
+        "Runs a workflow: a person reviews each call.",
+      ],
+      [
+        { ...READ, action: "records.unknown@1.0.0" },
+        "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+        "Studio can't tell whether this action changes data, so a person reviews each call.",
+      ],
+    ];
+    for (const [tool, error, lock] of cases) {
+      const { step, ctx } = agent([{ ...tool, approval: "auto" }]);
+      const box = field(step, ctx, "tools.0.approval");
+      expect(box.type, error).toBe("boolean");
+      expect(box.note!(step, ctx), error).toEqual({
+        kind: "error",
+        text: error,
+      });
+      const changes = box.write!(step, fixed(true), ctx);
+      const written = (valueOf(changes) as FormChange).value;
+      expect(written, error).toEqual(tool);
+      const after = agent([written as Record<string, unknown>]);
+      // The lock has no control: nothing turns the review off again.
+      expect(ids(after.step, after.ctx, "tools.0.approval"), error).toEqual([]);
+      expect(field(after.step, after.ctx, "tools.0.reviewed").hint, error).toBe(
+        lock,
+      );
+      expect(() => box.write!(step, fixed(false), ctx)).toThrow(FormWriteError);
+    }
   });
   it("edit a tool's own reviewers with the platform's defaults", () => {
     const { step, ctx } = agent([

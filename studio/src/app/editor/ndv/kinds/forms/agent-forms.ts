@@ -264,6 +264,15 @@ function lockWords(target: string | null, effect: string | null): string {
   return "Studio can't tell whether this action changes data, so a person reviews each call.";
 }
 
+/** The error of a reviewed tool set to run without a review, by its cause. */
+function unreviewedWords(target: string | null, effect: string | null): string {
+  if (target === "workflow")
+    return "This tool runs a workflow, which may change data, but is set to run without a review.";
+  if (target === "action" && effect)
+    return "This tool changes data but is set to run without a review.";
+  return "Studio can't tell whether this action changes data, but this tool is set to run without a review.";
+}
+
 /** The review part of a tool's details, for the four cases of D57. */
 function toolReview(
   step: Step,
@@ -296,15 +305,16 @@ function toolReview(
     });
   } else if (tool["approval"] === "auto") {
     // Set to run without the review the platform requires: the box shows
-    // unchecked with the compiler's error; checking it removes the setting
-    // and the lock takes its place. Nothing turns the review off again.
+    // unchecked with its cause's error; checking it removes the setting and
+    // the lock takes its place. Nothing turns the review off again.
+    const error = unreviewedWords(target, effect);
     specs.push({
       id: `${id}.approval`,
       path: [...base, "approval"],
       type: "boolean",
       label: "Ask a person to review each call",
       default: false,
-      hint: lockWords(target, effect),
+      note: () => ({ kind: "error", text: error }),
       write: (step, value) => {
         if (!on(value)) throw new FormWriteError(lockWords(target, effect));
         return setApproval(step, index, false);

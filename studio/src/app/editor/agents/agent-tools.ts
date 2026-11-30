@@ -182,7 +182,7 @@ export function sizeNotes(size: ToolsSize): {
     total,
     tools: size.tools.map((bytes) =>
       bytes !== null && bytes > MAX_TOOL_BYTES
-        ? `This tool's fields use ${kib(bytes)} of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or use an action with fewer fields.`
+        ? `This tool's fields use ${kib(bytes)} of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or choose an action or workflow with fewer fields.`
         : null,
     ),
   };

@@ -558,7 +558,7 @@ const atPathEnd: Record<string, [string, Copy][]> = {
       "/fixed",
       {
         text: "A tool's fixed value can't be marked secret.",
-        hint: "Choose another field. A secret the action needs comes from its connection.",
+        hint: "Choose another field. A secret the action or workflow needs comes from its connections.",
       },
     ],
   ],
