@@ -1324,6 +1324,8 @@ export class StepDetails {
     this.dragging = null;
     if (drag.handle.hasPointerCapture(drag.pointer))
       drag.handle.releasePointerCapture(drag.pointer);
+    // A click, or a drag that ends where it started, saves nothing.
+    if (sameWidths(this.widths(), drag.stored)) return;
     writeWidths(this.widths(), this.total, undefined, this.profile());
   }
   separatorKey(event: KeyboardEvent, side: keyof PaneWidths) {

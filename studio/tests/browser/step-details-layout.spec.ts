@@ -581,6 +581,35 @@ test.describe("divider ownership", () => {
       false,
     );
   });
+  test("a click on a divider saves no widths, and a drag that moves it does", async ({
+    page,
+  }) => {
+    const details = await openStepFixture(page);
+    await details.open("lookup");
+    const separator = details.dialog.getByRole("separator", {
+      name: "Resize Input",
+    });
+    const input = details.dialog.locator(".sd-input");
+    const saved = () =>
+      page.evaluate(() => localStorage.getItem("ui:weave.ndv.layout.v1"));
+    expect(await saved()).toBeNull();
+    const before = (await input.boundingBox())!.width;
+    const handle = (await separator.boundingBox())!;
+    const x = handle.x + handle.width / 2;
+    const y = handle.y + handle.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    expect((await input.boundingBox())!.width).toBe(before);
+    expect(await saved()).toBeNull();
+    await page.mouse.down();
+    await page.mouse.move(x + 32, y);
+    await page.mouse.up();
+    await expect
+      .poll(async () => (await input.boundingBox())!.width)
+      .toBe(before + 32);
+    expect(await saved()).not.toBeNull();
+  });
   test("saved malformed widths cannot collapse panes, and a viewport change preserves proportions", async ({
     page,
   }) => {
