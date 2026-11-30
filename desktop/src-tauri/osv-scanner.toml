@@ -1,0 +1,46 @@
+# Copyright 2026 Firefly Software Foundation.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Author: Firefly Software Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# Advisories in Cargo.lock that were reviewed and wait for a planned upgrade. osv-scanner reads this file for the
+# lockfile next to it only. Each entry expires: after its date the advisory is reported again, so a missed upgrade
+# cannot stay silent.
+#
+# glib 0.18 and proc-macro-error come with the GTK 3 bindings (gtk 0.18) that Tauri 2.12 uses on Linux. Tauri 2.13
+# moves to gtk 0.19 and glib 0.22, where the glib fix is in (0.20 and later) and the macros no longer use
+# proc-macro-error. That upgrade replaces the whole Linux GTK stack (muda, tao, wry, webkit2gtk) and the matching
+# @tauri-apps packages, and needs the four-target desktop build to verify it, so it is its own change.
+
+# osv-scanner groups an advisory with its aliases, so this entry also covers GHSA-wrw7-89jp-8q8g.
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0429"
+effectiveUntil = 2027-02-28
+reason = """Unsound Iterator and DoubleEndedIterator impls of glib::VariantStrIter. glib is built for the Linux \
+target only, and neither the app nor any crate in Cargo.lock calls Variant::array_iter_str or VariantStrIter: only \
+glib's own docs and tests do. Fixed in glib 0.20, which Tauri 2.13 brings."""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0370"
+effectiveUntil = 2027-02-28
+reason = """proc-macro-error is unmaintained; no fixed version exists. It is a procedural macro of glib-macros and \
+gtk3-macros 0.18, so it runs on the build machine for the Linux target and is not in any installer. The macros of \
+gtk 0.19, which Tauri 2.13 brings, no longer depend on it."""
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-02-28
+reason = """chrono is unmaintained; no fixed version exists. Cargo.lock lists it as an optional dependency of \
+serde_with, but no build of the app turns that feature on (cargo tree -i chrono --target all -e all prints nothing), \
+so it is never compiled."""

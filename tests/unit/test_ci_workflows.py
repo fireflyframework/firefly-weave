@@ -16,6 +16,7 @@
 
 """CI pins its Linux image and its actions, and runs a cross-platform tier on macOS and Windows (acceptance spec §4)."""
 
+import datetime
 import hashlib
 import importlib.util
 import math
@@ -1090,6 +1091,19 @@ def test_each_accepted_secret_finding_names_its_file_whether_the_scan_path_is_re
             assert named, pattern
             for name in named:
                 assert re.search(pattern, f"/home/runner/work/firefly-weave/firefly-weave/{name}"), (pattern, name)
+
+
+def test_every_ignored_dependency_advisory_names_why_and_expires():
+    # osv-scanner reads osv-scanner.toml next to each lockfile. An entry without a date would hide the advisory for
+    # good, and one with the deprecated ignoreUntil key is read by older releases only.
+    config = tomllib.loads((ROOT / "desktop/src-tauri/osv-scanner.toml").read_text(encoding="utf-8"))
+    assert set(config) == {"IgnoredVulns"}
+    assert config["IgnoredVulns"]
+    for entry in config["IgnoredVulns"]:
+        assert set(entry) == {"id", "effectiveUntil", "reason"}, entry
+        assert re.fullmatch(r"(?:RUSTSEC-\d{4}-\d{4}|GHSA(?:-[0-9a-z]{4}){3})", entry["id"]), entry["id"]
+        assert type(entry["effectiveUntil"]) is datetime.date, entry
+        assert len(entry["reason"].split()) >= 10, entry
 
 
 def test_the_file_scan_fails_on_high_and_critical_findings_with_its_releases_own_checks():
