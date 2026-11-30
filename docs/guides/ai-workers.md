@@ -507,6 +507,30 @@ once. Keep 1 for a local Ollama, which serves one request at a time. A turn's
 slot is time the model can't use, and a turn that nobody claims before then
 fails with `WV-TASK-DEADLINE`.
 
+### Try an agent before you publish it
+
+A step test runs one AI agent of a saved draft for real, on this worker, as a
+test run (see [Step tests](../reference/api.md#step-tests-and-the-test-policy)).
+Studio sends one when you choose Execute in an environment on an agent's step.
+It runs only when every tool of the agent is a read-only action that nobody
+reviews; a tool that changes data, a workflow, or a question to a person is
+refused, and `result.tools` names it. Read-only actions may still send data to
+the systems they call, and the model decides what it sends, so every agent test
+asks you to confirm it first.
+
+A test remembers only its own turns: it neither loads nor keeps a conversation.
+It stops at the draft's limits or at the defaults, whichever is lower: 6 turns
+and a final answer, 12 tool calls, 4 calls at once and about 60,000 tokens, for
+at most 15 minutes. A test that fails for good, for example when it runs out of
+turns or the model isn't found, ends `failed` with that code. The step test's
+answer is yours alone, but its run is a test run: anyone who can read runs in
+the environment can open it, its logs and its agent log.
+
+The test checks what the draft's texts read, as a compile does, and refuses a
+text that reads a value marked secret. The texts in the request are sent as they
+are, so the check stops mistakes, not a person who types their own data into a
+test.
+
 ## Reasoning, limits, and results
 
 Model reasoning effort (`options.reasoning`) is separate from the orchestration

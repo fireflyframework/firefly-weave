@@ -16,10 +16,12 @@
 
 """Bounded YAML and JSON parsing with deterministic, source-mapped diagnostics."""
 
+import gc
 import hashlib
 import importlib
 import json
 import math
+import tracemalloc
 
 import pytest
 import yaml
@@ -335,3 +337,50 @@ def test_truncation_counts_terminal_failure_after_diagnostic_cap():
     assert len(caught.value.diagnostics) == 1
     assert caught.value.omitted_count == 1
     assert caught.value.truncated is True
+
+
+NESTED = {"a/b": {"~key": [1, {"x": None}], "": True}, "é": "s"}
+
+
+@pytest.mark.parametrize("format", ["json", "yaml"])
+def test_the_locations_of_a_text_are_read_by_the_pointer_of_each_node(format):
+    text = json.dumps(NESTED, indent=1) if format == "json" else yaml.safe_dump(NESTED, sort_keys=False)
+    found = parser().parse_source(text, format=format, filename="f").locations
+    pointers = ["", "/a~1b", "/a~1b/~0key", "/a~1b/~0key/0", "/a~1b/~0key/1", "/a~1b/~0key/1/x", "/a~1b/", "/é"]
+    assert list(found) == pointers
+    assert len(found) == len(pointers)
+    assert [(pointer, found[pointer]) for pointer in pointers] == list(found.items())
+    assert found == dict(found)
+    lines = text.splitlines()
+    assert found["/é"].line == len(lines) - (format == "json")
+    for unknown in ("/a/b", "/a~1b/~key", "/a~1b/~0key/2", "/a~1b/~0key/0/x", "a", "a~1b", "//", "/é/"):
+        assert unknown not in found
+        assert found.get(unknown) is None
+
+
+def test_a_place_of_a_long_document_is_named_in_full():
+    issue = failure('{"a/b": [0, {"~": ]}', format="json")[0]
+    assert issue.path == "/a~1b/1/~0"
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "object"])
+def test_a_document_keeps_each_place_once(format):
+    def peak(name: str) -> int:
+        value = {name: {f"p{i}": i for i in range(500)}}
+        texts = {
+            "json": json.dumps(value),
+            "yaml": f"? {name}\n: {json.dumps(value[name])}\n",
+            "object": value,
+        }
+        call = parser().parse_source
+        assert call(texts[format], format=format).value == value
+        gc.collect()
+        tracemalloc.start()
+        try:
+            call(texts[format], format=format)
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    # The text itself is read a few times over, and no node repeats its name.
+    assert peak("n" * 20_000) - peak("n") < 1_000_000

@@ -33,7 +33,7 @@ from firefly_weave.contracts.step_tests import StepTestRequest
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.step_tests import repository as repository_module
 from firefly_weave.step_tests import service as service_module
-from firefly_weave.step_tests.admission import ReleaseChoice
+from firefly_weave.step_tests.admission import ReleaseChoice, StepTestRefusals
 from firefly_weave.step_tests.synthesis import StepTestSynthesizers
 
 ENDPOINT = "https://models.example/v1"
@@ -155,6 +155,7 @@ class Platform:
             None,
             SimpleNamespace(enabled=enabled),
             StepTestSynthesizers(),
+            StepTestRefusals(),
         )
 
     def current(self):

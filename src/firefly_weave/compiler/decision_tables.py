@@ -32,6 +32,7 @@ from firefly_weave.compiler.expressions import (
 )
 from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.compiler.schemas import validate_payload
+from firefly_weave.compiler.source_map import Place, pointer_text
 from firefly_weave.contracts.definitions import DecisionTableSpec
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import JsonObject, JsonValue
@@ -72,32 +73,34 @@ def validate_decision_expressions(spec: JsonObject, *, limits: Limits = DEFAULT_
     count = 0
     for expression, path in expression_roots(spec):
         count = count_expression_nodes(expression, limits=limits, initial_count=count, path=path)
-        pending = [(expression, path)]
+        # Each operand keeps its place, which is named in full only when it fails.
+        pending: list[tuple[JsonObject, Place]] = [(expression, path)]
         while pending:
             current, location = pending.pop()
             if "ref" in current:
                 segments = pointer_segments(cast(str, current["ref"]))
                 if not segments or segments[0] != "input":
-                    raise DecisionFailure("REFERENCE", location + "/ref")
+                    raise DecisionFailure("REFERENCE", pointer_text((location, "ref")))
             elif "object" in current:
-                from firefly_weave.compiler.source_map import pointer_child
-
+                within: Place = (location, "object")
                 pending.extend(
-                    (cast(JsonObject, value), pointer_child(location + "/object", key))
+                    (cast(JsonObject, value), (within, key))
                     for key, value in cast(JsonObject, current["object"]).items()
                 )
             elif "array" in current:
+                within = (location, "array")
                 pending.extend(
-                    (cast(JsonObject, value), f"{location}/array/{index}")
+                    (cast(JsonObject, value), (within, str(index)))
                     for index, value in enumerate(cast(list[JsonValue], current["array"]))
                 )
             elif "op" in current:
                 operation = cast(JsonObject, current["op"])
                 # Text operators stay out of decision rules, so decision table executables keep weave/ir-v1alpha3.
                 if operation["name"] in TEXT_OPERATORS:
-                    raise DecisionFailure("OPERATOR", location + "/op/name")
+                    raise DecisionFailure("OPERATOR", pointer_text(((location, "op"), "name")))
+                within = ((location, "op"), "args")
                 pending.extend(
-                    (cast(JsonObject, value), f"{location}/op/args/{index}")
+                    (cast(JsonObject, value), (within, str(index)))
                     for index, value in enumerate(cast(list[JsonValue], operation["args"]))
                 )
 

@@ -30,6 +30,8 @@ from firefly_weave.compiler.api import compile_source
 from firefly_weave.compiler.calls import workflow_steps
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.expressions import ExpressionFailure, pointer_segments
+from firefly_weave.compiler.schema_profile import SchemaLimits
+from firefly_weave.compiler.schemas import check_total, pattern_total, total_issue
 from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.step_tests import DraftStep
 from firefly_weave.contracts.values import JsonObject, JsonValue
@@ -38,11 +40,17 @@ from firefly_weave.step_tests.synthesis import API_VERSION
 from firefly_weave.studio.simulation import slice_for_target
 
 SECRET_INPUT: Final = "WV-COMP-AI_SECRET_INPUT"
+# How every finding of a limit that cut a check short ends, whatever part of the compile reports it.
+LIMITED: Final = "-RESOURCE_LIMIT"
+# The limits of the compile of the draft up to the step: those of any compile.
+LIMITS: Final = SchemaLimits()
 ABOUT_STEPS: Final = ("/spec/steps", "/spec/connections")
 UNCHECKED: Final = (
     "What this step's texts read can't be checked as saved; finish the texts, the steps they read and the blocks "
     "around the step, publish the actions those steps use, then try again"
 )
+# The code of a failure that stands in for one that nothing which stays reads.
+LEFT_OUT: Final = "LEFT_OUT"
 # A refusal names at most this many findings.
 REPORTED: Final = 20
 # Steps whose output their contract declares, with the guard the compile keeps once it knows that contract.
@@ -89,11 +97,18 @@ def draft_refusal(draft: DraftStep, metadata: JsonObject, catalog: CatalogSnapsh
     if cut is None:
         return _refusal(UNCHECKED, [])
     part, emptied = cut
-    compiled = compile_source(part, format="object", catalog=catalog)
+    # The compile's totals, kept open past it, tell whether a check reached one, whatever the check made of that.
+    with pattern_total(LIMITS), check_total(LIMITS):
+        compiled = compile_source(part, format="object", catalog=catalog, schema_limits=LIMITS)
+        total = total_issue()
     errors = [diagnostic for diagnostic in compiled.diagnostics if diagnostic.severity == "error"]
     secret = [error for error in errors if error.code == SECRET_INPUT]
     if secret:
         return _refusal(MESSAGES["AI_SECRET_INPUT"], secret)
+    # A check that a limit cut short finds nothing, wherever the limit is reported, so nothing after it is checked.
+    limited = [diagnostic for diagnostic in compiled.diagnostics if diagnostic.code.endswith(LIMITED)]
+    if limited or total is not None:
+        return _refusal(UNCHECKED, limited or [cast(Diagnostic, total)])
     # A finding outside the steps and their connections is about the whole draft, so it's about this step too.
     whole = [error for error in errors if not any(_within(error.path, place) for place in ABOUT_STEPS)]
     # A compile counts an error before it leaves one out, so without any it left out only warnings and notes.
@@ -144,18 +159,22 @@ def _up_to(draft: DraftStep, metadata: JsonObject) -> tuple[JsonObject, frozense
 def _empty_unread(cut: JsonObject, step_id: str) -> frozenset[str]:
     """Put a step that does nothing in the place of each step that nothing which stays reads; the IDs of those gone.
 
-    A failure stays, so the block it ends still never completes. So does a step without an ID, which no step can stand
-    in for.
+    A failure is replaced by a finished failure, so the block it ends still never completes, however much of it was
+    written. A step without an ID stays, since no step can stand in for it.
     """
     steps = {place: step for step, place in workflow_steps(cut)}
     stays = _stays(steps, step_id)
     emptied: set[str] = set()
     for place, step in steps.items():
         name = step.get("id")
-        if place not in stays and isinstance(name, str) and step.get("kind") != "fail":
+        if place not in stays and isinstance(name, str):
+            failure = step.get("kind") == "fail"
             emptied.add(name)
             step.clear()
-            step.update({"id": name, "kind": "transform", "value": {"literal": None}})
+            if failure:
+                step.update({"id": name, "kind": "fail", "code": LEFT_OUT, "message": "Left out of this check"})
+            else:
+                step.update({"id": name, "kind": "transform", "value": {"literal": None}})
     return frozenset(emptied)
 
 
@@ -225,10 +244,7 @@ def _reads_emptied(spec: JsonObject, emptied: Collection[str]) -> bool:
     """
     if not emptied:
         return False
-    for node in _objects(spec["steps"]):
-        pointer = node.get("ref")
-        if not isinstance(pointer, str):
-            continue
+    for pointer in _pointers(spec["steps"]):
         try:
             segments = pointer_segments(pointer)
         except ExpressionFailure:
@@ -236,6 +252,42 @@ def _reads_emptied(spec: JsonObject, emptied: Collection[str]) -> bool:
         if segments in ((), ("steps",)) or (segments[0] == "steps" and segments[1] in emptied):
             return True
     return False
+
+
+def _pointers(tree: JsonValue) -> Iterator[str]:
+    """Every ``{"ref": pointer}`` in the tree, except inside a literal value that an expression holds.
+
+    A field that holds an expression is walked by the expression's grammar, where each node is one ``{tag: value}``:
+    a literal holds data and stops the walk, and an object's, an array's and an operator's parts are expressions
+    again. An object's keys are data, so a key named ``literal`` holds an expression like any other. A node outside
+    the grammar, and everything outside the fields that hold expressions, is searched whole.
+    """
+    pending: list[tuple[JsonValue, bool]] = [(tree, False)]
+    while pending:
+        node, expression = pending.pop()
+        if isinstance(node, list):
+            pending.extend((item, False) for item in node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        if expression and len(node) == 1:
+            tag, value = next(iter(node.items()))
+            if tag == "literal":
+                continue
+            if tag == "object" and isinstance(value, dict):
+                pending.extend((part, True) for part in value.values())
+                continue
+            if tag == "array" and isinstance(value, list):
+                pending.extend((part, True) for part in value)
+                continue
+            if tag == "op" and isinstance(value, dict) and isinstance(arguments := value.get("args"), list):
+                pending.extend((part, True) for part in arguments)
+                pending.extend((part, False) for name, part in value.items() if name != "args")
+                continue
+        pointer = node.get("ref")
+        if isinstance(pointer, str):
+            yield pointer
+        pending.extend((value, name in EXPRESSIONS) for name, value in node.items())
 
 
 def _objects(tree: JsonValue) -> Iterator[JsonObject]:

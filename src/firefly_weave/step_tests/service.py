@@ -22,7 +22,7 @@ anyone else is told it doesn't exist.
 import copy
 import json
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -65,8 +65,11 @@ from firefly_weave.runtime.kernel import workflow as workflow_ir
 from firefly_weave.runtime.service import RuntimeService
 from firefly_weave.step_tests.admission import (
     ReleaseChoices,
+    Reservation,
+    StepTestRefusals,
     busy_refusal,
     confirmation_needed,
+    copy_refusal,
     draft_step,
     input_refusal,
     release_pins,
@@ -74,7 +77,7 @@ from firefly_weave.step_tests.admission import (
 )
 from firefly_weave.step_tests.inputs import draft_refusal
 from firefly_weave.step_tests.policy import TestPolicyService
-from firefly_weave.step_tests.synthesis import StepTestSynthesizers, test_version
+from firefly_weave.step_tests.synthesis import StepTestSynthesizers, agent_tool_pins, test_version
 from firefly_weave.step_tests.view import StepTestDetails, step_test_view
 
 # A step test's activation outlives its run's timeout by this much, so its result can still be read.
@@ -116,9 +119,11 @@ class StepTestService:
         runtime: RuntimeService,
         policy: TestPolicyService,
         synthesizers: StepTestSynthesizers,
+        refusals: StepTestRefusals,
     ) -> None:
         self.uow, self.authorization, self.definitions = uow, authorization, definitions
         self.connections, self.runtime, self.policy, self.synthesizers = connections, runtime, policy, synthesizers
+        self.refusals = refusals
 
     async def admit(
         self,
@@ -149,14 +154,14 @@ class StepTestService:
         if (
             step.get("kind") != request.kind
             or step.get("uses") != request.uses
-            or (request.kind == "llm" and step.get("profile") != request.profile)
+            or (request.kind in {"llm", "agent"} and step.get("profile") != request.profile)
         ):
             raise _mismatch()
         synthesizer = self.synthesizers.for_kind(request.kind)
         if synthesizer is None:
             raise _mismatch("Steps of this kind can't run for real")
-        if request.kind != "agent" and (request.tool_mocks or request.real_tools):
-            raise _mismatch("Only AI agent steps take tool mocks or real tools")
+        if request.tool_mocks or request.real_tools:
+            raise _mismatch("A step test runs every tool as it is; it takes no tool mocks or real tools")
         catalog = await DefinitionRepository(tx).snapshot(await self.definitions.compiler_capabilities(tx))
         draft = DraftStep(workflow, step)
         synthesized = synthesizer.synthesize(request, draft, catalog)
@@ -227,6 +232,11 @@ class StepTestService:
             raise _mismatch("This step can't run on its own as saved; save the draft and try again")
         # What an activation refuses, a step test refuses too, before it asks which release runs the step.
         ir = workflow_ir(compiled.artifact)
+        if request.kind == "agent":
+            # The compiled copy decides again what its tools run and whether a person reviews their calls.
+            refused = copy_refusal(ir, agent_tool_pins(step, catalog)[0])
+            if refused is not None:
+                raise refused
         validate_ai_reserved(ir)
         if uses_ai(ir.graph.nodes):
             validate_ai_bindings(ir.graph.nodes, bound, self.definitions.ai_policy.current())
@@ -267,30 +277,78 @@ class StepTestService:
         *,
         context: AuditContext,
     ) -> StepTestAccepted:
-        """Write the synthetic version, the test activation and its details, and start the test run, all at once."""
+        """Write the synthetic version, the test activation and its details, and start the test run, all at once.
+
+        The limit is checked first, and the start holds a place in it from then on, so concurrent starts count each
+        other. Then every check of the step and both compiles run in a transaction that holds no lock, so a slow
+        check never holds the project. A start that ends in any refusal or error counts toward the limit; an
+        accepted one is counted by the database once it is written. The limit is checked again under the person's
+        lock before anything is written, with whether test calls are still on.
+        """
         from firefly_weave.step_tests.repository import StepTestRepository
 
         # A stored answer goes only to someone who may still test steps here, as a run start's replay does.
         self.authorization.require(actor, scope, "step.test", context=context)
+        activation_id = uuid4()
+        environment = cast(UUID, scope.environment_id)
+        reservation: Reservation | None = None
+        written = False
+        try:
+            # Nothing is written here, so the transaction neither waits for nor holds the project's lock.
+            async with self.uow.open(scope, admission=False) as tx:
+                replay = Idempotency(
+                    tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
+                )
+                prior = await replay.replay()
+                if prior is not None:
+                    return StepTestAccepted.model_validate_json(json.dumps(prior))
+                repository = StepTestRepository(tx)
+                now = await repository.now()
+                reservation = await self._reserve(repository, actor, environment, now)
+                admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
+            accepted, written = await self._write(
+                actor, scope, request, idempotency_key, activation_id, admitted, context
+            )
+            return accepted
+        finally:
+            if reservation is not None:
+                # A start answered by another's write compiled all the same, so it counts as a refusal does.
+                if written:
+                    reservation.release()
+                else:
+                    reservation.refuse()
+
+    async def _write(
+        self,
+        actor: Principal,
+        scope: Scope,
+        request: StepTestRequest,
+        idempotency_key: str,
+        activation_id: UUID,
+        admitted: Admitted,
+        context: AuditContext,
+    ) -> tuple[StepTestAccepted, bool]:
+        """The second transaction of a start: the checks that may have changed, then every write and the run.
+
+        Returns the answer and whether this start wrote it; False when a start with the same key wrote it first.
+        """
+        from firefly_weave.step_tests.repository import StepTestRepository
+
+        environment = cast(UUID, scope.environment_id)
         async with self.uow.open(scope) as tx:
             replay = Idempotency(
-                tx,
-                actor.id,
-                f"step_test.start:{scope.environment_id}",
-                idempotency_key,
-                request.model_dump(mode="json"),
+                tx, actor.id, f"step_test.start:{environment}", idempotency_key, request.model_dump(mode="json")
             )
             prior = await replay.replay()
             if prior is not None:
-                return StepTestAccepted.model_validate_json(json.dumps(prior))
-            activation_id = uuid4()
-            admitted = await self.admit(actor, scope, request, activation_id, context=context, tx=tx)
+                return StepTestAccepted.model_validate_json(json.dumps(prior)), False
+            # What may have changed since the checks: whether test calls are on.
+            if not await self.policy.enabled(tx):
+                raise CatalogError(403, "WV-STEPTEST-DISABLED", "Test calls are off in this environment")
             repository = StepTestRepository(tx)
             # Concurrent starts by the same person in this environment count each other.
-            await lock(tx, f"step-test:{actor.id}:{scope.environment_id}")
-            busy = busy_refusal(*await repository.busy(actor.id, await repository.now()), await repository.now())
-            if busy is not None:
-                raise busy
+            await lock(tx, f"step-test:{actor.id}:{environment}")
+            await self._limit(repository, actor, environment, await repository.now())
             version_id = uuid4()
             definition_digest = FrozenDocument.from_value(
                 load_definition(admitted.workflow).model_dump(by_alias=True)
@@ -358,7 +416,19 @@ class StepTestService:
                 expires_at=expires_at,
             )
             await replay.save(accepted.model_dump(mode="json"))
-            return accepted
+            return accepted, True
+
+    async def _reserve(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> Reservation:
+        """The start's place in the limit, or the 429 when the person runs, starts or is refused too many here."""
+        running, recent = await repository.busy(actor.id, now)
+        return self.refusals.reserve(actor.id, environment, now, running, recent)
+
+    async def _limit(self, repository: Any, actor: Principal, environment: UUID, now: datetime) -> None:
+        """429 when the person runs too many step tests here, or started or was refused too many in a minute."""
+        running, recent = await repository.busy(actor.id, now)
+        busy = busy_refusal(running, [*recent, *self.refusals.recent(actor.id, environment, now)], now)
+        if busy is not None:
+            raise busy
 
     async def _owned(self, actor: Principal, scope: Scope, identifier: UUID, tx: Transaction) -> dict[str, Any]:
         from firefly_weave.step_tests.repository import StepTestRepository

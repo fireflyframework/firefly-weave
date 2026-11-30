@@ -690,11 +690,12 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | `WV-COMP-LOOP_MAX_ITEMS` at `…/maxItems` | `maxItems` is above the platform's 10,000 | Lower `maxItems` |
 | `WV-COMP-LOOP_BUDGET` | All loops together, each multiplied by the `maxItems` of the loops around it, could need more than 100,000 iterations in one run | Apply the suggested edit, which lowers the inner loop's `maxItems`, or lower another loop's |
 | `WV-COMP-CONCURRENCY_LIMIT` at `…/concurrency` | A loop or parallel step runs more at a time than the platform allows (1,000) | Lower `concurrency` |
+| `WV-COMP-BRANCH_NAME` at `…/branches` | A parallel step has a branch whose name is longer than 64 characters | Shorten the branch name |
 | `WV-COMP-LOOP_FANOUT` (warning) | Nested loops together could start more than 1,000 tasks at once | Nothing to fix; the run spreads the work over several turns. Lower `concurrency` if the tasks must start together |
 | `WV-DECISION-OPERATOR` | A decision table rule uses `concat` or `join` | Build the text in a Transform step and pass it to the table as input |
 | `UnsupportedIR` on import, `WV-IR-UNSUPPORTED` on activation, a catalog read, or a run read | The artifact needs an IR version or language feature this platform does not list; `missing` names the missing features and is empty when the IR version itself is unknown. A run that needs it waits for an upgrade, and signals and task results for it answer the same way | Upgrade the platform, or use an artifact without that feature |
 | `WV-COMP-CATALOG_PENDING` notes in Studio | Studio works without the catalog and checks references later | Nothing; connect and **Validate** against the project catalog |
 | `WV-COMP-CONNECTION` | A step names a connection slot the workflow does not declare, omits a slot its action requires, or uses a slot declared for a different connector | Declare the slot in `spec.connections` with the action's exact connector, or fix the step's `connection` |
 | `WV-COMP-CONFIG_CONTRACT` | An action's `config` does not fit its connector | Fix the configuration; [HTTP profiles](../connectors/http-profiles.md) lists the built-in HTTP rules |
-| `WV-DRAFT-CLASSIFICATION` when saving a draft | A literal binding cannot be classified yet | Remove the literal or wait until its target contract is available |
+| `WV-DRAFT-CLASSIFICATION` when saving a draft | A literal binding cannot be classified yet, or the schemas and bindings exceed the [limits of one compile](schema-profile.md#limits) | Remove the literal or wait until its target contract is available; split a definition that exceeds the limits |
 | `WV-CLI-EXPORT` on `compile --directory` | Export refuses to overwrite files | Choose a new directory, or add `--force` deliberately |

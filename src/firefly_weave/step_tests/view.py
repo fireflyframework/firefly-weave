@@ -25,7 +25,7 @@ from firefly_weave.contracts.run_views import StepFact
 from firefly_weave.contracts.step_tests import OmissionReason, StepTestError, StepTestStatus, StepTestView
 from firefly_weave.operations.redaction import SafeProjection
 
-# Actions and AI tasks never wait for their creator, so a waiting or suspended run is still running for them.
+# Actions, AI tasks and AI agents never wait for their creator, so a waiting or suspended run is still running.
 STATUSES: Final[dict[str, StepTestStatus]] = {
     "running": "running",
     "waiting": "running",

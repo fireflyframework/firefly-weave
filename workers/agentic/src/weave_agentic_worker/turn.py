@@ -74,6 +74,7 @@ from pydantic_ai.tools import ToolDefinition
 
 from weave_agentic_worker.errors import classify
 from weave_agentic_worker.execution import (
+    Meter,
     cut,
     private_framework_logging,
     text_result,
@@ -241,10 +242,12 @@ async def run_turn(
     output_mode: str,
     ollama: bool,
     ollama_version: tuple[int, ...] | None = None,
+    meter: Meter | None = None,
 ) -> JsonValue:
     """One turn as a ``TurnOutput`` dump. ``context_tokens`` is the endpoint's context from the AI policy, if known;
     ``ollama`` turns on the checks for endpoints that cut a long prompt silently, and ``ollama_version`` says whether a
     cut keeps half the context, as Ollama 0.40 and later do; ``None`` (unread) is checked as such a version.
+    ``meter`` counts each response as it arrives, so a turn that fails after the model answered still counts it.
 
     The turn is refused before any request exactly when the contract's ``turn_fits`` is false, the same count the
     kernel trims with, or when the endpoint's context is smaller than the turn's.
@@ -269,6 +272,7 @@ async def run_turn(
             response = await model_request(
                 model, messages, model_settings=request_settings, model_request_parameters=parameters, instrument=False
             )
+            _count(meter, response)
             counted = response.usage.input_tokens
             if ollama and context_tokens is not None and cut(counted, sent, estimate, context_tokens, half=half):
                 raise ConnectorFailure("LLM_CONTEXT_LIMIT", "failed")
@@ -299,6 +303,7 @@ async def run_turn(
                         model_request_parameters=_formatting(turn, output_mode),
                         instrument=False,
                     )
+                    _count(meter, formatted)
                     responses.append(formatted)
                     # It resends the whole transcript, so Ollama can cut it too.
                     counted = formatted.usage.input_tokens
@@ -322,6 +327,11 @@ async def run_turn(
     except _UNCARRIED:
         # Includes a call whose name or arguments fall outside the JSON domain, or nest past the document depth.
         raise ConnectorFailure("LLM_OUTPUT", "failed") from None
+
+
+def _count(meter: Meter | None, response: ModelResponse) -> None:
+    if meter is not None:
+        meter.add(1, response.usage.input_tokens, response.usage.output_tokens)
 
 
 def _output(

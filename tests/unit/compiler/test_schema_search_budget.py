@@ -342,3 +342,83 @@ def test_a_search_near_its_limit_is_judged_by_this_computers_own_cpu_clock(monke
 
     assert validated(0.009) == []
     assert validated(0.01 + 3 * step) == REFUSED
+
+
+# A pattern of Weave's own contracts, which names steps and signals.
+NAME = "^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+
+
+def searched(
+    machine: Machine, monkeypatch: pytest.MonkeyPatch, pattern: str, value: str, *, trusted: bool
+) -> list[str]:
+    """The codes of searching ``value`` with ``pattern`` on ``machine``, in a check of Weave's own contracts or not."""
+    monkeypatch.setattr(schemas, "time", machine)
+    monkeypatch.setattr(schemas, "_pattern", lambda *_, **__: machine)
+    return [issue.code for issue in schemas._payload({"pattern": pattern}, value, {}, SchemaLimits(), trusted=trusted)]
+
+
+class TestASearchInACheckOfWeavesOwnContracts:
+    """With one of their patterns, its work decides, and a time limit only stops a fault of the platform."""
+
+    def test_only_one_with_a_pattern_of_theirs_has_no_time_budget(self, monkeypatch):
+        # 200 ms is twice what one validation may spend on its searches.
+        assert searched(Machine(0.2), monkeypatch, NAME, "orders", trusted=True) == []
+        assert searched(Machine(0.2), monkeypatch, NAME, "orders", trusted=False) == REFUSED
+        assert searched(Machine(0.2), monkeypatch, "^[a-z]+$", "orders", trusted=True) == REFUSED
+        # 28 characters × 10,000 is a search larger than one that keeps the interpreter, so it is timed too.
+        assert searched(Machine(0.2), monkeypatch, NAME, "a" * 10_000, trusted=True) == REFUSED
+
+    def test_one_that_runs_out_of_time_is_a_fault_of_the_platform(self, monkeypatch, caplog):
+        assert searched(Machine(10.0), monkeypatch, NAME, "orders", trusted=True) == REFUSED
+        assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+            ("ERROR", "A search of Weave's own contracts ran out of time")
+        ]
+
+    def test_its_work_grows_with_its_size(self):
+        def work(value: str) -> int:
+            budget = schemas._Budget(SchemaLimits(), trusted=True)
+            budget.search(NAME, value)
+            return budget.work
+
+        # 28 characters × 1,000 is a size of 28,000, which counts 1,750; × 10 is 280, which counts 17.
+        assert work("a" * 1_000) - work("a" * 10) == 1_733
+
+    def test_the_slowest_search_known_takes_less_than_a_microsecond_for_each_unit_it_counts(self):
+        # The engine takes a time that grows with the square of the length of a JSON pointer that repeats "~0" and
+        # ends in "~": at the largest size searched without a time limit, it is the slowest search of the contracts.
+        pointer = "^(?:/(?:[^~/]|~[01])*)*$"
+        value = "/" + "~0" * ((schemas._HELD_SEARCH // len(pointer) - 2) // 2) + "~"
+        assert pointer in schemas._contract_patterns() and len(pointer) * len(value) <= schemas._HELD_SEARCH
+        work, started = 0, time.thread_time()
+        # A quarter of a second, so that a clock that moves by whole ticks, as on Windows, decides little.
+        while (spent := time.thread_time() - started) < 0.25:
+            budget = schemas._Budget(SchemaLimits(), trusted=True)
+            assert not budget.search(pointer, value)
+            work += budget.work
+        # About 0.3 µs here; a unit of an ordinary check of the contracts takes about 1 µs.
+        assert spent / work < 1e-6
+
+    def test_each_value_is_searched_once(self, monkeypatch):
+        pairs: list[tuple[str, str]] = []
+        engine: list[str] = []
+        search, compiled = schemas._Budget.search, schemas._pattern
+
+        class Counted:
+            def __init__(self, pattern: object) -> None:
+                self.pattern = pattern
+
+            def search(self, value: str, **options: object) -> object:
+                engine.append(value)
+                return self.pattern.search(value, **options)  # type: ignore[attr-defined]
+
+        def recorded(self: schemas._Budget, pattern: str, value: str) -> bool:
+            pairs.append((pattern, value))
+            return search(self, pattern, value)
+
+        monkeypatch.setattr(schemas._Budget, "search", recorded)
+        monkeypatch.setattr(schemas, "_pattern", lambda *call, **more: Counted(compiled(*call, **more)))
+        document = contract()
+        steps = [{"id": f"s{i}", "kind": "signal", "name": "ready", "timeoutSeconds": 30} for i in range(20)]
+        document["spec"]["steps"] = steps  # type: ignore[index]
+        schemas.validate_contract_payload("workflow", document)
+        assert len(engine) == len(set(pairs)) < len(pairs)

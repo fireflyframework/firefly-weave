@@ -48,6 +48,7 @@ from firefly_weave.contracts.public import (
     DecisionEvaluationRequest,
     DraftRetirement,
     DraftView,
+    UnavailableDraft,
     UnsupportedResource,
 )
 from firefly_weave.contracts.values import JsonObject
@@ -59,6 +60,7 @@ from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.operations.ai_policy import APIAIPolicy
 from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.outbox import OutboxService
+from firefly_weave.operations.redaction import Omission
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction, UnitOfWork
 
@@ -489,12 +491,19 @@ class DefinitionService:
             current = rows[0]["revision"] if rows else None
             check_revision(current, expected_revision)
             from firefly_weave.compiler.admission import admit_authoring
-            from firefly_weave.compiler.schemas import _Failure
+            from firefly_weave.compiler.schemas import TotalLimit, _Failure
 
             try:
                 admit_authoring(
-                    document, await repository.snapshot(await self.compiler_capabilities(tx)), incomplete=True
+                    document,
+                    await repository.snapshot(await self.compiler_capabilities(tx)),
+                    incomplete=True,
+                    total=True,
                 )
+            except TotalLimit:
+                raise CatalogError(
+                    422, "WV-DRAFT-CLASSIFICATION", "Draft schemas and bindings exceed the limits of one definition"
+                ) from None
             except _Failure:
                 raise CatalogError(
                     422, "WV-DRAFT-CLASSIFICATION", "Draft contains classified or unclassifiable literals"
@@ -772,16 +781,25 @@ class DefinitionService:
             if collection == "drafts":
                 rows = await repository.rows(
                     "SELECT id,revision,document FROM draft_revisions WHERE tenant_id=:tenant AND "
-                    "project_id=:project AND id=:id ORDER BY revision DESC",
+                    "project_id=:project AND id=:id ORDER BY revision DESC" + ("" if export else " LIMIT 1"),
                     id=identifier,
                 )
                 from firefly_weave.compiler.admission import admit_authoring
                 from firefly_weave.compiler.schemas import _Failure
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
+                unavailable: set[int] = set()
                 try:
-                    for row in rows:
-                        admit_authoring(row["document"], snapshot, incomplete=True)
+                    for index, row in enumerate(rows):
+                        try:
+                            admit_authoring(row["document"], snapshot, incomplete=True)
+                        except (_Failure, ValueError):
+                            # A newer revision replaced one that can't be read, such as one over the CPU time of a
+                            # draft or one nested deeper than a value may: an export marks that one unavailable, as
+                            # the list of drafts does.
+                            if index == 0:
+                                raise
+                            unavailable.add(row["revision"])
                 except (_Failure, ValueError):
                     raise CatalogError(
                         409,
@@ -789,6 +807,7 @@ class DefinitionService:
                         "Legacy draft evidence is unavailable",
                         result={
                             "id": str(identifier),
+                            "revision": rows[0]["revision"],
                             "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
                         },
                     ) from None
@@ -797,7 +816,13 @@ class DefinitionService:
                     id=identifier,
                 )
                 values = [
-                    DraftView.model_validate(
+                    UnavailableDraft(
+                        id=row["id"],
+                        revision=row["revision"],
+                        omissions=[Omission(path="/document", reason="classification_unavailable")],
+                    ).model_dump(mode="json")
+                    if row["revision"] in unavailable
+                    else DraftView.model_validate(
                         {
                             **row,
                             "retired": bool(retired),
@@ -868,25 +893,30 @@ class DefinitionService:
                 sql, kind=collection, environment=scope.environment_id, cursor=cursor, limit=limit + 1
             )
             items = []
+            snapshot: CatalogSnapshot | None = None
+            if collection == "drafts" and rows:
+                try:
+                    snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
+                except ValueError:
+                    # Without a catalog no draft can be classified, so each one is listed as unavailable.
+                    snapshot = None
             for row in rows[:limit]:
                 if collection == "drafts":
                     from firefly_weave.compiler.admission import admit_authoring
                     from firefly_weave.compiler.schemas import _Failure
 
                     try:
-                        admit_authoring(
-                            row["document"],
-                            await repository.snapshot(await self.compiler_capabilities(tx)),
-                            incomplete=True,
-                        )
+                        if snapshot is None:
+                            raise ValueError("The catalog is unavailable")
+                        admit_authoring(row["document"], snapshot, incomplete=True)
                         items.append(Draft.model_validate(row).model_dump(mode="json"))
                     except (_Failure, ValueError):
                         items.append(
-                            {
-                                "id": str(row["id"]),
-                                "unavailable": True,
-                                "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
-                            }
+                            UnavailableDraft(
+                                id=row["id"],
+                                revision=row["revision"],
+                                omissions=[Omission(path="/document", reason="classification_unavailable")],
+                            ).model_dump(mode="json")
                         )
                 elif collection == "activations":
                     items.append(row["payload"])

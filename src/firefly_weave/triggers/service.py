@@ -19,6 +19,7 @@
 import asyncio
 import hashlib
 import json
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,6 +38,7 @@ from firefly_weave.connections.secrets import ScopedSecrets
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.runtime import StartRunRequest
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.idempotency import lock
 from firefly_weave.persistence.uow import Transaction
@@ -310,7 +312,7 @@ class WebhookService:
             except (AccessDenied, AuthenticationFailed):
                 raise denied() from None
             self.secrets.check(scope, trigger.secret_ref)
-            if validate_payload(trigger.payload_schema, payload, {}):
+            if await execute_pure(partial(validate_payload, trigger.payload_schema, payload, {})):
                 raise CatalogError(422, "WV-WEBHOOK-PAYLOAD", "Invalid webhook payload")
             prior = await repository.rows(
                 f"SELECT * FROM trigger_receipts WHERE {SCOPE} AND trigger_id=:id AND event_id=:event",

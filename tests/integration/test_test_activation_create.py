@@ -289,3 +289,99 @@ async def test_connections_for_slots_the_draft_doesnt_have_are_refused_and_nothi
     assert (error.status, error.code) == (422, "WV-STEPTEST-CONNECTION")
     assert error.result == {"slots": {"crm": "The draft has no such slot."}}
     assert await nothing_written(env)
+
+
+async def test_a_test_activation_compiles_before_it_takes_the_projects_lock(drafts, monkeypatch):
+    from test_step_test_limits import compiles
+
+    from firefly_weave.step_tests import test_activations
+
+    seen = compiles(monkeypatch, test_activations)
+    created = await drafts.create(drafts.tester, workflow("notify-moves", [NOTIFY]))
+    assert created.side_effect == "idempotent" and seen == [False]
+
+
+async def test_refused_creates_count_toward_the_minute_and_the_next_waits_before_it_compiles(drafts, monkeypatch):
+    from test_step_test_limits import compiles
+
+    from firefly_weave.step_tests import test_activations
+
+    broken = workflow("broken-moves", [{**NOTIFY, "uses": "notify.unknown-action@1.0.0"}])
+    for _ in range(30):
+        error = await refused(drafts.create(drafts.tester, broken))
+        assert error.code == "WV-TESTACTIVATION-COMPILE"
+    seen = compiles(monkeypatch, test_activations)
+    error = await refused(drafts.create(drafts.tester, workflow("notify-moves", [NOTIFY])))
+    assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY") and seen == []
+    assert await nothing_written(drafts)
+
+
+async def test_concurrent_creates_reach_their_checks_at_most_a_minutes_worth_of_times(drafts, monkeypatch):
+    import asyncio
+
+    from firefly_weave.step_tests import test_activations
+    from firefly_weave.step_tests.admission import MAX_PER_MINUTE
+
+    seen = {"reached": 0}
+    real = test_activations.require_test_calls
+
+    async def counted(tx):
+        seen["reached"] += 1
+        return await real(tx)
+
+    monkeypatch.setattr(test_activations, "require_test_calls", counted)
+    document = workflow("notify-moves", [NOTIFY])
+    # A revision the draft doesn't have: each create is refused by its checks, before it compiles.
+    missing = drafts.request(document, await drafts.save(document), draft_revision=2)
+
+    async def burst(size: int) -> list[str]:
+        results = await asyncio.gather(
+            *(drafts.service.create(drafts.tester, drafts.scope, missing, context=CONTEXT) for _ in range(size)),
+            return_exceptions=True,
+        )
+        return [getattr(result, "code", type(result).__name__) for result in results]
+
+    at_once = await burst(40)
+    assert seen["reached"] <= MAX_PER_MINUTE
+    assert (at_once.count("WV-NOT-FOUND"), at_once.count("WV-STEPTEST-BUSY")) == (seen["reached"], 40 - seen["reached"])
+    answered: list[str] = []
+    while seen["reached"] < MAX_PER_MINUTE and len(answered) < 80:
+        answered += await burst(4)
+    answered += await burst(4)
+    assert seen["reached"] == MAX_PER_MINUTE and answered[-4:] == ["WV-STEPTEST-BUSY"] * 4
+    assert await nothing_written(drafts)
+
+
+async def test_a_create_refused_under_the_lock_counts_toward_the_minute(drafts, monkeypatch):
+    from firefly_weave.step_tests import admission
+
+    monkeypatch.setattr(admission, "MAX_PER_MINUTE", 2)
+    document = workflow("notify-moves", [NOTIFY])
+    # The slots are matched after the compile, under the lock.
+    unknown = {"connection_revision_ids": {"crm": str(uuid4())}}
+    for _ in range(2):
+        error = await refused(drafts.create(drafts.tester, document, bindings=unknown))
+        assert error.code == "WV-STEPTEST-CONNECTION"
+    error = await refused(drafts.create(drafts.tester, document))
+    assert (error.status, error.code) == (429, "WV-STEPTEST-BUSY")
+    assert await nothing_written(drafts)
+
+
+async def test_a_draft_saved_again_while_its_create_is_checked_writes_nothing(drafts, monkeypatch):
+    from firefly_weave.step_tests.test_activations import TestActivationService
+
+    document = workflow("notify-moves", [NOTIFY])
+    draft = await drafts.save(document)
+    real = TestActivationService._write
+
+    async def saved_first(self, *args, **kwargs):
+        # After the checks' transaction has ended, before the writing one begins.
+        await drafts.save(document, draft=draft, revision=2)
+        return await real(self, *args, **kwargs)
+
+    monkeypatch.setattr(TestActivationService, "_write", saved_first)
+    error = await refused(
+        drafts.service.create(drafts.tester, drafts.scope, drafts.request(document, draft), context=CONTEXT)
+    )
+    assert (error.status, error.code) == (409, "WV-REVISION")
+    assert await nothing_written(drafts)

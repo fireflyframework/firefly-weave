@@ -33,12 +33,41 @@ from firefly_weave.compiler.expressions import (
     count_expression_nodes,
     measure_value,
     pointer_segments,
+    value_shape,
 )
 from firefly_weave.compiler.schema_profile import SCHEMA_ARRAYS, SCHEMA_MAPS, SCHEMA_SINGLE, SchemaLimits
+from firefly_weave.compiler.schemas import spend
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import JsonObject, JsonValue
 
 DEFAULT_INFERENCE_LIMITS = SchemaLimits()
+# What each node that an inference reads or makes counts in the work of a compile around it.
+_INFERENCE_WORK = 1
+
+
+class SchemaShapes:
+    """The schemas that the contexts of one compile's inferences hold, such as the outputs of its steps.
+
+    Each is measured once, the first time that a context holds it. Entries keep their schema alive, so an identity is
+    never reused while it is kept, and none of them may change.
+    """
+
+    def __init__(self) -> None:
+        self.kept: dict[int, tuple[JsonObject, tuple[int, int] | None]] = {}
+
+    def keep(self, schema: JsonObject) -> JsonObject:
+        if id(schema) not in self.kept:
+            self.kept[id(schema)] = (schema, None)
+        return schema
+
+    def shape(self, value: object, limits: Limits) -> tuple[int, int] | None:
+        """The shape of a kept schema, or None for any other value."""
+        found = self.kept.get(id(value))
+        if found is None or found[0] is not value:
+            return None
+        if found[1] is None:
+            found = self.kept[id(value)] = (found[0], value_shape(value, limits=limits))
+        return found[1]
 
 
 @dataclass(frozen=True)
@@ -330,6 +359,7 @@ def infer_expression(
     *,
     limits: Limits = DEFAULT_LIMITS,
     schema_limits: SchemaLimits = DEFAULT_INFERENCE_LIMITS,
+    shapes: SchemaShapes | None = None,
 ) -> InferredType:
     """Infer from already profile-validated schemas keyed by root context names.
 
@@ -337,6 +367,7 @@ def infer_expression(
     guards whenever stronger schema containment or operand typing is unproved.
     schema_limits independently bounds generated schema bytes/nodes/depth and
     cumulative expansion/copy work. Runtime limits still govern expressions/data.
+    The schemas that ``shapes`` keeps are measured once, however many contexts hold them.
     """
     count_expression_nodes(expression, limits=limits)
     schema_domain_limits = limits.model_copy(
@@ -346,11 +377,28 @@ def infer_expression(
             "max_document_nodes": schema_limits.max_document_nodes,
         }
     )
-    measure_value(cast(JsonObject, context_schemas), limits=schema_domain_limits, context=True)
-    # Own the schema/literal data in the result, without executing arbitrary copies.
-    generated_limits = schema_domain_limits.model_copy(update={"max_document_nodes": schema_limits.max_schema_nodes})
-    budget = _InferenceBudget(generated_limits, schema_limits.max_expansion_nodes)
-    result = _infer(expression, context_schemas, budget)
-    # Charge the expanded tree before allocating its independently owned copy.
-    budget.check(result.schema)
+    # The nodes of the context that the inference walks and those of the types that it makes count in the work of a
+    # compile around it, also when it is refused, and none is read once that work is over its total.
+    spend()
+    read = _ValueWork(schema_domain_limits.max_document_nodes + 1)
+    budget: _InferenceBudget | None = None
+    try:
+        measure_value(
+            cast(JsonObject, context_schemas),
+            limits=schema_domain_limits,
+            context=True,
+            work=read,
+            parts=None if shapes is None else lambda part: shapes.shape(part, schema_domain_limits),
+        )
+        # Own the schema/literal data in the result, without executing arbitrary copies.
+        generated_limits = schema_domain_limits.model_copy(
+            update={"max_document_nodes": schema_limits.max_schema_nodes}
+        )
+        budget = _InferenceBudget(generated_limits, schema_limits.max_expansion_nodes)
+        result = _infer(expression, context_schemas, budget)
+        # Charge the expanded tree before allocating its independently owned copy.
+        budget.check(result.schema)
+    finally:
+        made = 0 if budget is None else schema_limits.max_expansion_nodes - budget.work.remaining
+        spend(work=_INFERENCE_WORK * (schema_domain_limits.max_document_nodes + 1 - read.remaining + made))
     return InferredType(cast(JsonObject, _copy(result.schema)), result.classification, result.may_be_missing)
