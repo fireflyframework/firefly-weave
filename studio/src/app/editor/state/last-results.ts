@@ -213,6 +213,18 @@ export function pruneResults(
 }
 
 /**
+ * Whether a last result can stand in for its step's output in a simulation:
+ * one that ran for real in an environment never does, of any kind. Its value
+ * would come back as a simulated result, without the run it came from, and
+ * be kept on this computer and pinned as if it were made up.
+ */
+export function replayable(
+  result: LastResult,
+): result is LastResult & { output: Json } {
+  return result.output !== undefined && !result.real;
+}
+
+/**
  * The text kept, or null when it is larger than 1 MiB (then nothing is kept).
  * Results of real runs are left out: they stay in memory only.
  */

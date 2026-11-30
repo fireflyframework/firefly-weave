@@ -198,6 +198,40 @@ describe("an execution request", () => {
     });
   });
 
+  it("never sends a result that ran for real in an environment, of an action or an AI task", () => {
+    const real = {
+      runId: "9d8c7b6a-1111-4222-8333-444455556666",
+      environmentId: "4b3a2c1d-1111-4222-8333-444455556666",
+      environmentName: "development",
+      status: "succeeded" as const,
+    };
+    const request = executeRequest(
+      parts({
+        results: {
+          schemaVersion: 1,
+          at: "2026-10-26T09:00:00Z",
+          status: "completed",
+          steps: {
+            check: {
+              status: "completed",
+              execution: "fnv1a64:0000000000000009",
+              output: { eligible: "REAL-ACTION-41c" },
+              real,
+            },
+            summarize: {
+              status: "completed",
+              execution: "fnv1a64:0000000000000009",
+              output: { result: "REAL-ANSWER-8e2" },
+              real,
+            },
+          },
+        },
+      }),
+    );
+    expect(request.mocks).toEqual({});
+    expect(JSON.stringify(request)).not.toMatch(/REAL-/);
+  });
+
   it("uses the test input, or a sample of the input fields when there is none", () => {
     expect(executeRequest(parts()).input).toEqual({ id: "sample" });
     const withInput = executeRequest(

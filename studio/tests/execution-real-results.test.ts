@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // service keeps it: in memory only, replaced by the next execution.
 import { describe, expect, it } from "vitest";
 import type { StoreBackend } from "../src/app/editor/state/browser-store";
+import type { ExecuteRequest } from "../src/app/editor/state/execution";
 import {
   ExecutionService,
   type ExecutionHost,
@@ -175,6 +176,54 @@ describe("a real result from a step test", () => {
     const result = service.results()?.steps["send"];
     expect(result?.output).toBeUndefined();
     expect(result?.real?.omitted).toBe("classified_secret");
+  });
+
+  it("an Execute after it sends none of its output and keeps none of it on this computer", async () => {
+    const { service, sent, values } = fixture();
+    await service.open("d-1");
+    service.recordTestCall("send", real, local, print(2).execution);
+    const executed = service.execute({ mode: "workflow" });
+    await settle();
+    const body = sent[0].body as ExecuteRequest;
+    expect(JSON.stringify(body)).not.toContain("REAL-OUTPUT-7f3");
+    // As the host answers: a step with a mock returns it, one without stops the run.
+    const mock = body.mocks["node:send"];
+    sent[0].answer({
+      status: mock === undefined ? "blocked" : "completed",
+      compile: RESPONSE.compile,
+      trace: [
+        RESPONSE.trace[0],
+        ...(mock === undefined
+          ? []
+          : [
+              {
+                index: 1,
+                nodeId: "send",
+                instanceKey: "",
+                kind: "action",
+                status: "completed" as const,
+                output: mock,
+              },
+            ]),
+      ],
+      ...(mock === undefined
+        ? {
+            blocked: {
+              reason: "missing_mock" as const,
+              nodeId: "send",
+              instanceKey: "" as const,
+              message: "send needs test data.",
+            },
+          }
+        : {}),
+    });
+    await executed;
+    expect(values.size).toBe(1);
+    for (const text of values.values())
+      expect(text).not.toContain("REAL-OUTPUT-7f3");
+    // Nothing shows the run's output as simulated either.
+    const send = service.results()?.steps["send"];
+    expect(send === undefined || !!send.real).toBe(true);
   });
 
   it("a simulated execution replaces it", async () => {
