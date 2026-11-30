@@ -806,7 +806,7 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
     .al-spin {
       animation: spin 1s linear infinite;
     }
-    @container (max-width: 340px) {
+    @container (max-width: 299px) {
       .al-turn-head {
         padding: 8px 10px;
       }

@@ -25,6 +25,8 @@ import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
 import { connected, newWorkflow, showView } from "./support";
+import { RECORDED, page as logPage } from "../agent-log-fixture";
+import { json, openRunLog } from "./agent-log-po";
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -500,3 +502,30 @@ for (const size of SIZES)
         }
     }
   });
+
+// The agent log in step details: where its lines stack, how wide Output
+// opens for it, and what its activation picker counts.
+test.describe("the agent log's geometry", () => {
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 768, height: 1024 },
+    { width: 360, height: 640 },
+  ])
+    test(`at ${size.width} px a call's labels sit beside its values from a 300 px log, above them below it`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const { log } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const width = (await log.boundingBox())!.width;
+      const label = (await log.locator(".al-kv dt").first().boundingBox())!;
+      const value = (await log.locator(".al-kv dd").first().boundingBox())!;
+      const beside = Math.abs(label.y - value.y) < 2;
+      expect({ width: Math.round(width), beside }).toEqual({
+        width: Math.round(width),
+        beside: width >= 300,
+      });
+      // A 360 px phone's log is 328 wide: it keeps labels beside values.
+      if (size.width === 360) expect(beside).toBe(true);
+    });
+});
