@@ -143,6 +143,31 @@ describe("copying and pasting an agent", () => {
       "records is another connection here. The pasted agent uses records-2; choose its connection.",
     ]);
   });
+  it("names the new slot of an agent pasted inside a loop", () => {
+    const looped = source();
+    looped.spec.steps = [
+      {
+        id: "loop",
+        kind: "forEach",
+        items: { literal: [] },
+        body: { steps: looped.spec.steps, output: { literal: {} } },
+      } as unknown as Step,
+    ];
+    const reading = readClipboard(
+      copySteps(looped, ["loop"]).yaml,
+      new Set(["agent", "forEach"]),
+    );
+    if (!reading.ok) throw new Error(reading.reason);
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-postgresql@1.0.0", required: true },
+    };
+    const planned = paste(target, reading.content);
+    expect(planned.renamedSlots).toEqual({ records: "records-2" });
+    expect(pastedAgentNotes(planned)).toEqual([
+      "records is another connection here. The pasted agent uses records-2; choose its connection.",
+    ]);
+  });
   it("renames its settings when the draft's settings of that name differ", () => {
     const target = freshWorkflow();
     target.spec["llmProfiles"] = { assistant: { ...settings, model: "other" } };

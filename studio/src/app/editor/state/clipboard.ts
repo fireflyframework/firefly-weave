@@ -1005,7 +1005,7 @@ export function unreadableMessage(list: readonly Unreadable[]): string {
 /** What a paste says when an agent's slot took a new name: its connection is chosen again. */
 export function pastedAgentNotes(plan: PastePlan): string[] {
   const used = new Set<string>();
-  for (const step of plan.steps)
+  for (const step of plan.steps.flatMap(stepTree))
     for (const [previous, next] of Object.entries(plan.renamedSlots))
       if (usesSlot(step, next)) used.add(previous);
   return [...used].map(
