@@ -18,9 +18,16 @@ SPDX-License-Identifier: Apache-2.0
 // A later step's field draws an earlier step with the icon the canvas gives
 // it: a reference to a Text template shows the text cursor, not braces.
 import "@angular/compiler";
-import { Injector, runInInjectionContext, signal } from "@angular/core";
+import {
+  ElementRef,
+  Injector,
+  runInInjectionContext,
+  signal,
+} from "@angular/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ConditionEditor } from "../src/app/designer/condition-editor";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
+import { ConditionsField } from "../src/app/editor/ndv/params/conditions-field";
 import { FormSession } from "../src/app/editor/ndv/params/form-session";
 import { FormulaField } from "../src/app/editor/ndv/params/formula-field";
 import { UrlField } from "../src/app/editor/ndv/params/url-field";
@@ -92,7 +99,14 @@ function field<T extends { session: unknown; spec: unknown }>(
   type: new () => T,
   { session, controller }: ReturnType<typeof setup>,
 ) {
-  const injector = Injector.create({ providers: [] });
+  const injector = Injector.create({
+    providers: [
+      {
+        provide: ElementRef,
+        useValue: { nativeElement: { querySelectorAll: () => [] } },
+      },
+    ],
+  });
   const made = runInInjectionContext(injector, () => new type());
   const spec = controller
     .parameters("summarize")
@@ -135,6 +149,43 @@ describe("a reference to a Text template", () => {
     vi.spyOn(session, "urlParts").mockReturnValue([spec]);
     expect(made.iconOf("/steps/greeting/output")).toBe("textTemplate");
     expect(made.iconOf("/steps/tally/output")).toBe("transform");
+    injector.destroy();
+  });
+
+  it("heads a Text template's group with the text cursor in a condition row's data picker too", () => {
+    const fixture = setup();
+    const { spec, injector } = field(FormulaField, fixture);
+    const icons = (
+      entries: readonly { stepId?: string; stepIcon?: string }[],
+    ) =>
+      Object.fromEntries(
+        entries
+          .filter((entry) => entry.stepId)
+          .map((entry) => [entry.stepId, entry.stepIcon]),
+      );
+    expect(icons(fixture.session.pickerScope(spec))).toEqual({
+      greeting: "textTemplate",
+      tally: "transform",
+    });
+    // The rows' editor reads the field's references (its constructor needs a view).
+    const rows = { session: signal(fixture.session), spec: signal(spec) };
+    expect(
+      icons(
+        ConditionsField.prototype.references.call(
+          rows as unknown as ConditionsField,
+        ),
+      ),
+    ).toEqual({ greeting: "textTemplate", tally: "transform" });
+    injector.destroy();
+  });
+
+  it("draws the text cursor on a condition row's pill", () => {
+    const fixture = setup();
+    const { spec, injector } = field(FormulaField, fixture);
+    const editor = runInInjectionContext(injector, () => new ConditionEditor());
+    editor.references = fixture.session.pickerScope(spec);
+    expect(editor.pillFor("/steps/greeting/output")?.icon).toBe("textTemplate");
+    expect(editor.pillFor("/steps/tally/output")?.icon).toBe("transform");
     injector.destroy();
   });
 });

@@ -29,6 +29,7 @@ import {
 import { describeDiagnostic } from "../../../designer/diagnostic-copy";
 import { suggestedChange } from "../../../designer/diagnostics-list";
 import type { DialogField, DialogOptions } from "../../../dialog";
+import type { ReferenceOption } from "../../../forms/ui/reference-combobox";
 import {
   referenceScope,
   WORKFLOW,
@@ -1170,6 +1171,14 @@ export class FormSession {
       field,
       this.controller.scopeOptions(),
     ).entries;
+  }
+  /** The field's data for a data picker: each step with its own icon (a Text template's text cursor). */
+  pickerScope(spec: ParamSpec): ReferenceOption[] {
+    return this.scope(spec).map((entry) =>
+      entry.source === "step"
+        ? { ...entry, stepIcon: this.stepIcon(entry.stepId, entry.stepKind) }
+        : entry,
+    );
   }
   /** What a formula at this field may use: the target's features and the loops around the step. */
   formulaOptions(spec: ParamSpec): ParseOptions {

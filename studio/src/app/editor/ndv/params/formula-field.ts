@@ -808,15 +808,7 @@ export class FormulaField implements OnInit {
   }
   /** The data picker's options, each step with the icon the canvas gives it. */
   pickerOptions(): ReferenceOption[] {
-    const session = this.session();
-    return session.scope(this.spec()).map((entry) =>
-      entry.source === "step"
-        ? {
-            ...entry,
-            stepIcon: session.stepIcon(entry.stepId, entry.stepKind),
-          }
-        : entry,
-    );
+    return this.session().pickerScope(this.spec());
   }
   iconOf(ref: string): string {
     const entry = this.session()
