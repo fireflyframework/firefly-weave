@@ -83,8 +83,10 @@ export const lastResultsKey = (prefix: string, draftId: string): string =>
 /**
  * The results after an execution: every step it reached replaces its own
  * result; steps it didn't reach keep theirs, so executing one step never
- * forgets what earlier executions found. A step without fingerprints (it was
- * removed meanwhile) is left out.
+ * forgets what earlier executions found. A step test's result stays at the
+ * step the execution stopped at for test data, which it never gives a
+ * result: Pin output still keeps it as that test data. A step without
+ * fingerprints (it was removed meanwhile) is left out.
  */
 export function withExecution(
   previous: LastResults | null,
@@ -98,13 +100,20 @@ export function withExecution(
   const reached = new Set(
     response.trace.filter((entry) => !entry.frame).map((entry) => entry.nodeId),
   );
+  const stopped =
+    response.blocked && !response.blocked.frame
+      ? response.blocked.nodeId
+      : null;
+  const keeps = (key: string) =>
+    instanceStep(key) === stopped && !!steps[key]?.real;
   for (const key of Object.keys(steps))
-    if (reached.has(instanceStep(key))) delete steps[key];
+    if (reached.has(instanceStep(key)) && !keeps(key)) delete steps[key];
   for (const entry of response.trace) {
     if (entry.frame) continue;
     const print = prints.get(entry.nodeId);
     if (!print) continue;
     const key = entry.instanceKey || entry.nodeId;
+    if (entry.output === undefined && keeps(key)) continue;
     const branch = takenBranch(response, entry.nodeId, key);
     const handled =
       entry.status === "failed" && entry.handled && entry.error

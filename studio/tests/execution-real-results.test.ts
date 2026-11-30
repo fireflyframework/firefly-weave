@@ -178,6 +178,42 @@ describe("a real result from a step test", () => {
     expect(result?.real?.omitted).toBe("classified_secret");
   });
 
+  /**
+   * The host's answer to an Execute workflow, as the Studio host gives it: a
+   * step with a mock returns it; one without stops the run there, listed in
+   * the trace as waiting, with its input and no output.
+   */
+  const answerOf = (body: ExecuteRequest) => {
+    const mock = body.mocks["node:send"];
+    const send = {
+      index: 1,
+      nodeId: "send",
+      instanceKey: "",
+      kind: "action",
+      input: { to: "c-1" },
+    };
+    return mock === undefined
+      ? {
+          status: "blocked",
+          compile: RESPONSE.compile,
+          trace: [RESPONSE.trace[0], { ...send, status: "waiting" }],
+          blocked: {
+            reason: "missing_mock",
+            nodeId: "send",
+            instanceKey: "",
+            message: "Step send needs test data.",
+          },
+        }
+      : {
+          status: "completed",
+          compile: RESPONSE.compile,
+          trace: [
+            RESPONSE.trace[0],
+            { ...send, status: "completed", output: mock },
+          ],
+        };
+  };
+
   it("an Execute after it sends none of its output and keeps none of it on this computer", async () => {
     const { service, sent, values } = fixture();
     await service.open("d-1");
@@ -186,37 +222,7 @@ describe("a real result from a step test", () => {
     await settle();
     const body = sent[0].body as ExecuteRequest;
     expect(JSON.stringify(body)).not.toContain("REAL-OUTPUT-7f3");
-    // As the host answers: a step with a mock returns it, one without stops the run.
-    const mock = body.mocks["node:send"];
-    sent[0].answer({
-      status: mock === undefined ? "blocked" : "completed",
-      compile: RESPONSE.compile,
-      trace: [
-        RESPONSE.trace[0],
-        ...(mock === undefined
-          ? []
-          : [
-              {
-                index: 1,
-                nodeId: "send",
-                instanceKey: "",
-                kind: "action",
-                status: "completed" as const,
-                output: mock,
-              },
-            ]),
-      ],
-      ...(mock === undefined
-        ? {
-            blocked: {
-              reason: "missing_mock" as const,
-              nodeId: "send",
-              instanceKey: "" as const,
-              message: "send needs test data.",
-            },
-          }
-        : {}),
-    });
+    sent[0].answer(answerOf(body));
     await executed;
     expect(values.size).toBe(1);
     for (const text of values.values())
@@ -224,6 +230,21 @@ describe("a real result from a step test", () => {
     // Nothing shows the run's output as simulated either.
     const send = service.results()?.steps["send"];
     expect(send === undefined || !!send.real).toBe(true);
+  });
+
+  it("an Execute that stops at its step for test data keeps it, so Pin output can still keep it", async () => {
+    const { service, sent } = fixture();
+    await service.open("d-1");
+    service.recordTestCall("send", real, local, print(2).execution);
+    const executed = service.execute({ mode: "workflow" });
+    await settle();
+    sent[0].answer(answerOf(sent[0].body as ExecuteRequest));
+    expect(await executed).toMatchObject({ kind: "done" });
+    expect(service.results()?.steps["send"]).toMatchObject({
+      output: { marker: "REAL-OUTPUT-7f3" },
+      real: { runId: real.run_id, environmentId: "env-local" },
+    });
+    expect(service.results()?.steps["check"]?.output).toEqual({ ok: true });
   });
 
   it("a simulated execution replaces it", async () => {
