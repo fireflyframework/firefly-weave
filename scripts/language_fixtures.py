@@ -308,6 +308,61 @@ def _call(identifier: str, **options: Any) -> dict[str, Any]:
     }
 
 
+# An AI agent after the workflow's input, with or without its model settings.
+_AGENT_LIMITS = {
+    "maxIterations": 6,
+    "maxToolCalls": 12,
+    "parallelToolCalls": 4,
+    "maxTotalTokens": 60000,
+    "timeoutSeconds": 900,
+    "onToolError": "return_to_model",
+}
+_AGENT = {
+    "id": "assistant",
+    "kind": "agent",
+    "uses": "weave-agentic-turn@1.0.0",
+    "profile": "assistant",
+    "connection": "ai",
+    "instructions": {"literal": "Answer from the tools."},
+    "prompt": {"ref": "/item/customerEmail"},
+    "tools": [],
+    "memory": {"scope": "step", "window": 24, "contextTokens": 8192},
+    "limits": _AGENT_LIMITS,
+}
+
+
+def _with_agent(document: dict[str, Any], output_schema: dict[str, Any] | None) -> dict[str, Any]:
+    """The document with the AI connection slot and, unless None, the agent's model settings."""
+    spec = document["spec"]
+    spec["connections"] = {"ai": {"connector": "weave-agentic-provider@1.0.0", "required": True}}
+    if output_schema is not None:
+        spec["llmProfiles"] = {
+            "assistant": {
+                "provider": "openai-chat",
+                "model": "qwen3:4b",
+                "options": {"max_tokens": 1024},
+                "outputSchema": output_schema,
+            }
+        }
+    return document
+
+
+_AGENT_ROWS = [
+    ("/steps/assistant/output", "step", None, "Group"),
+    ("/steps/assistant/output/result", "step", None, "Group"),
+    ("/steps/assistant/output/result/number", "step", None, "Text"),
+    ("/steps/assistant/output/usage", "step", None, "Group"),
+    ("/steps/assistant/output/usage/requests", "step", None, "Whole number"),
+    ("/steps/assistant/output/usage/inputTokens", "step", None, "Whole number"),
+    ("/steps/assistant/output/usage/outputTokens", "step", None, "Whole number"),
+    ("/steps/assistant/output/usage/toolCalls", "step", None, "Whole number"),
+    ("/steps/assistant/output/provider", "step", None, "Fixed value"),
+    ("/steps/assistant/output/model", "step", None, "Fixed value"),
+    ("/steps/assistant/output/text", "step", None, "Text"),
+    ("/steps/assistant/output/turns", "step", None, "Whole number"),
+    ("/steps/assistant/output/stopReason", "step", None, "Choice"),
+]
+
 _INPUT_ROWS = [
     ("/input", "input", None, "Group"),
     ("/input/invoices", "input", None, "List of groups"),
@@ -510,6 +565,36 @@ SCOPE_CASES: tuple[tuple[str, dict[str, Any], str, list[tuple[str, str, str | No
         _workflow(_DECIDED),
         "/spec/steps/0/cases/0/steps/0/errorPath/steps/0/value",
         [*_INPUT_ROWS, *_ERROR_ROWS],
+    ),
+    (
+        "after an AI agent, its result fields, usage, text, turns, why it stopped and its model",
+        _with_agent(
+            _workflow(
+                {**_AGENT, "prompt": {"ref": "/input/invoices"}},
+                output={"ref": "/steps/assistant/output"},
+            ),
+            {"type": "object", "properties": {"number": {"type": "string"}}, "required": ["number"]},
+        ),
+        "/spec/output",
+        [*_INPUT_ROWS, *_AGENT_ROWS],
+    ),
+    (
+        "an AI agent without its model settings returns any value",
+        _with_agent(
+            _workflow(
+                {**_AGENT, "prompt": {"ref": "/input/invoices"}},
+                output={"ref": "/steps/assistant/output"},
+            ),
+            None,
+        ),
+        "/spec/output",
+        [*_INPUT_ROWS, ("/steps/assistant/output", "step", None, "Any value")],
+    ),
+    (
+        "an AI agent's prompt in a loop sees the current item",
+        _with_agent(_workflow(_loop("notify", "/input/invoices", _AGENT, maxItems=500)), {"type": "string"}),
+        "/spec/steps/0/body/steps/0/prompt",
+        [*_INPUT_ROWS, *_ITEM_ROWS],
     ),
 )
 

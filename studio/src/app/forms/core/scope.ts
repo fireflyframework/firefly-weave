@@ -685,7 +685,9 @@ class Walker {
           },
           required: ["result", "usage", "provider", "model"],
         };
-      } else if (kind === "humanTask")
+      } else if (kind === "agent")
+        schema = agentOutput(this.profiles[String(step["profile"] ?? "")]);
+      else if (kind === "humanTask")
         schema = {
           type: "object",
           properties: {
@@ -898,6 +900,43 @@ function stepsAndInput(definition: unknown) {
   return {
     steps: isObject(spec) ? spec["steps"] : [],
     input: schemaOf(isObject(spec) ? spec["inputSchema"] : undefined),
+  };
+}
+
+/** The most text a turn's answer holds, as the compiler bounds it. */
+const MAX_TURN_TEXT = 20_000;
+const count = (minimum: number): Schema => ({ type: "integer", minimum });
+
+/**
+ * Mirrors the compiler's `agent_output_schema`: the result fields, usage,
+ * the model's last text, its turns, why it stopped, and its provider and
+ * model. Without its model settings an agent's output is any value.
+ */
+function agentOutput(profile: unknown): Schema {
+  if (!isObject(profile)) return {};
+  return {
+    type: "object",
+    properties: {
+      result: schemaOf(profile["outputSchema"]),
+      usage: {
+        type: "object",
+        properties: {
+          requests: count(0),
+          inputTokens: count(0),
+          outputTokens: count(0),
+          toolCalls: count(0),
+        },
+        required: ["requests", "inputTokens", "outputTokens", "toolCalls"],
+        additionalProperties: false,
+      },
+      provider: { const: profile["provider"] },
+      model: { const: profile["model"] },
+      text: { type: "string", maxLength: MAX_TURN_TEXT },
+      turns: count(1),
+      stopReason: { type: "string", enum: ["final", "forced_final"] },
+    },
+    required: ["result", "usage", "turns", "stopReason", "provider", "model"],
+    additionalProperties: false,
   };
 }
 
