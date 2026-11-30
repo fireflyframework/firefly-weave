@@ -373,6 +373,28 @@ describe("finding an action's export in the project's action list", () => {
     expect(host.appends).toBe(1);
     expect(host.asked).toEqual([]);
   });
+  it("reads on when another caller's page request replaced its own, and finds the version", async () => {
+    const host = editor([["a@1.0.0"], ["b@1.0.0"], ["c@1.0.0"]]);
+    const load = host.loadActionCatalog!;
+    let replaced = false;
+    host.loadActionCatalog = async (append, force) => {
+      // The app drops an older page request when another caller asks for
+      // the next page: the list stays where it was while that one runs.
+      if (append && !replaced) {
+        replaced = true;
+        (host as { catalogAppending: boolean }).catalogAppending = true;
+        return;
+      }
+      (host as { catalogAppending: boolean }).catalogAppending = false;
+      await load(append, force);
+    };
+    const reads = editorToolReads(host);
+    reads.action("c@1.0.0");
+    await settle();
+    await settle();
+    expect(reads.action("c@1.0.0").state).toBe("read");
+    expect(host.asked).toEqual(["/p/actions/id-c%401.0.0/export"]);
+  });
   it("reads on from the failed page on Try again, and finds the version", async () => {
     const host = editor([["a@1.0.0"], ["b@1.0.0"], ["c@1.0.0"]], false, 1);
     const reads = editorToolReads(host);

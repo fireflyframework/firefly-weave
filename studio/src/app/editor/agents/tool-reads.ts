@@ -212,6 +212,8 @@ export interface ToolReadsEditor {
   readonly catalogState?: "idle" | "loading" | "ready" | "error";
   readonly actionVersions: readonly Record<string, unknown>[];
   readonly actionNextCursor?: string | null;
+  /** A request for the list's next page is running, maybe another caller's. */
+  readonly catalogAppending?: boolean;
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   can(capability: string): boolean;
   /** Absent where the editor reads no catalog: no action can be found. */
@@ -254,13 +256,13 @@ export function editorToolReads(editor: ToolReadsEditor): ToolReads {
       const cursor = editor.actionNextCursor,
         length = editor.actionVersions.length;
       await editor.loadActionCatalog?.(true);
-      // A page that failed leaves the list where it was, still ready.
-      if (
-        state() !== "ready" ||
-        (editor.actionNextCursor === cursor &&
-          editor.actionVersions.length === length)
-      )
-        throw new Error(UNREAD_LIST);
+      if (state() !== "ready") throw new Error(UNREAD_LIST);
+      const moved =
+        editor.actionNextCursor !== cursor ||
+        editor.actionVersions.length !== length;
+      // A page that failed leaves the list where it was, still ready. One
+      // another caller asked for since replaced this request: ask again.
+      if (!moved && !editor.catalogAppending) throw new Error(UNREAD_LIST);
       row = find(uses);
     }
     if (row) return String(row["id"] ?? "");
