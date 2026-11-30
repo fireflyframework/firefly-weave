@@ -153,9 +153,11 @@ def handle(path, raw, method="POST", match=None):
                 continue
             loaded.setdefault(f"{model.kind}:{model.metadata.name}@{model.metadata.version}", model)
         catalog = CatalogSnapshot.from_definitions(loaded.values())
+        from firefly_weave.studio.test_data_patterns import with_patterns
+        verdicts = with_patterns(check_test_data(document if isinstance(document, dict) else {}, body.testData, catalog), body.testData)
         entries = [
-            CheckTestDataEntry(path=at, ok=code is None, code=code)
-            for at, code in check_test_data(document if isinstance(document, dict) else {}, body.testData, catalog)
+            CheckTestDataEntry(path=at, ok=code is None, code=code, turns=list(turns) if turns else None)
+            for at, code, turns in verdicts
         ]
         return CheckTestDataResult(entries=entries).model_dump(mode="json", by_alias=True, exclude_none=True)
     if path == "/studio/local/decision/evaluate":

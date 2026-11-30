@@ -361,7 +361,7 @@ bodies are camelCase. The Python models are in
 | --- | --- | --- |
 | `POST /studio/local/debug/execute` | `ExecuteRequest` | `ExecuteResponse` |
 | `POST /studio/local/debug/sessions` | `SimulationRequest` (the Execute body without `target`) | A debug session, in the platform's `debug.*` shape |
-| `POST /studio/local/testdata/check` | `CheckTestDataRequest` | `{entries: [{path, ok, code?}]}` |
+| `POST /studio/local/testdata/check` | `CheckTestDataRequest` | `{entries: [{path, ok, code?, turns?}]}` |
 | `POST /studio/local/decision/evaluate` | `{table, input}` | `{output, matched_rule_ids, used_default}` |
 
 - **Trying a table.** `decision/evaluate` compiles the table against an empty
@@ -447,7 +447,14 @@ bodies are camelCase. The Python models are in
   and "A transaction is in doubt, so the simulated run stopped."
 - **Test data checks** report each entry by JSON pointer; refused entries name
   `WV-SCHEMA-SECRET_VALUE`, `WV-SCHEMA-CLASSIFICATION`,
-  `WV-STUDIO-TESTDATA-SCHEMA` or `WV-STUDIO-TESTDATA-UNRESOLVED`.
+  `WV-STUDIO-TESTDATA-SCHEMA`, `WV-STUDIO-TESTDATA-UNRESOLVED` or
+  `WV-STUDIO-TESTDATA-PATTERN`. The last refuses an entry recorded from a run
+  or a test call that its schema accepts but whose value holds text shaped like
+  a key or a token (a bearer token, an `sk-` key, a private key block): the
+  platform's redaction patterns, newest set. For an AI agent's saved turns it
+  names, in `turns`, the turns (from 0) whose arguments or answer hold such
+  text; without `turns`, its remembered messages do and the whole entry goes.
+  Values a builder typed are not checked this way.
 
 | Status | Code | When |
 | --- | --- | --- |

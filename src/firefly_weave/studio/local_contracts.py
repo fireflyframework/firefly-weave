@@ -67,7 +67,11 @@ ERROR_CODE_LENGTH = 128
 INCIDENT_KEY_PATTERN = rf"^(?:{INSTANCE_KEY_PATTERN}):(?:0|[1-9][0-9]{{0,15}})$"
 type TraceStatus = Literal["running", "waiting", "completed", "failed"]
 type CheckCode = Literal[
-    "WV-SCHEMA-SECRET_VALUE", "WV-SCHEMA-CLASSIFICATION", "WV-STUDIO-TESTDATA-SCHEMA", "WV-STUDIO-TESTDATA-UNRESOLVED"
+    "WV-SCHEMA-SECRET_VALUE",
+    "WV-SCHEMA-CLASSIFICATION",
+    "WV-STUDIO-TESTDATA-SCHEMA",
+    "WV-STUDIO-TESTDATA-UNRESOLVED",
+    "WV-STUDIO-TESTDATA-PATTERN",
 ]
 
 
@@ -318,11 +322,16 @@ class CheckTestDataEntry(_HostBody):
     path: JsonPointer
     ok: bool
     code: CheckCode | None = None
+    # An AI agent's saved turns from a run that hold text shaped like a key or a token: which turns, from 0. Absent
+    # when the whole entry goes.
+    turns: list[Annotated[int, Field(ge=0)]] | None = None
 
     @model_validator(mode="after")
     def code_when_refused(self) -> Self:
         if self.ok == (self.code is not None):
             raise ValueError("A refused entry names its code; an accepted one names none")
+        if self.turns is not None and (self.code != "WV-STUDIO-TESTDATA-PATTERN" or not self.turns):
+            raise ValueError("Only an entry refused for its text's shape names its turns")
         return self
 
 
