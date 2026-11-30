@@ -602,12 +602,17 @@ describe("where a blocked Execute opens the Test answer editor", () => {
   });
 
   it("is none for a stop of another step or a key that isn't the agent's", () => {
+    // Another step stopped, at a key that looks like the agent's turn.
     expect(
       answerStop(
-        { ...blocked("missing_mock", "lookup"), nodeId: "lookup" },
+        { ...blocked("missing_mock", "assistant#1"), nodeId: "lookup" },
         AGENT,
         saved,
       ),
+    ).toBeNull();
+    // The agent's stop, at a key of another step's turn.
+    expect(
+      answerStop(blocked("missing_mock", "lookup#1"), AGENT, saved),
     ).toBeNull();
   });
 
