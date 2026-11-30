@@ -468,6 +468,14 @@ print(json.dumps({**{"conversation_" + k: v for k, v in CONVERSATION_MESSAGES.it
         "Give the agents different names, or run them one after another.",
       ]);
     });
+    it("says a setting the option doesn't use when the run memory sentence comes as an error", () => {
+      // The compiler's memory shape errors (a key on step memory, ttlSeconds
+      // on run memory) carry the run memory warning's sentence.
+      expect(copy(sentences["run"], "error")).toEqual([
+        "This agent's memory has a setting its option doesn't use.",
+        "Open Memory and choose the option again.",
+      ]);
+    });
     it("says a setting the option doesn't use for any other sentence", () => {
       expect(copy("Definition violates the contract.")).toEqual([
         "This agent's memory has a setting its option doesn't use.",

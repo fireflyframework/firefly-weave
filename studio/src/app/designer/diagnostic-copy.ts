@@ -600,9 +600,11 @@ const atPathEnd: Record<string, [string, Copy][]> = {
  * Copy for a code by the compiler's own sentence, where one code at one
  * place has several causes (an agent's memory key). The sentences are the
  * compiler's (`CONVERSATION_MESSAGES` and `MESSAGES` in its agent checks),
- * pinned by a test; any other sentence falls back to the code's copy.
+ * pinned by a test; any other sentence falls back to the code's copy. A row
+ * with a severity is for that severity only: the compiler's memory shape
+ * errors reuse the run memory warning's sentence.
  */
-const byMessage: Record<string, [string, Copy][]> = {
+const byMessage: Record<string, [string, Copy, Severity?][]> = {
   "WV-COMP-AGENT_MEMORY": [
     [
       "A conversation's key must be text of 1 to 256 characters.",
@@ -624,6 +626,7 @@ const byMessage: Record<string, [string, Copy][]> = {
         text: "Agents that share this run's memory may run at the same time, so they remember in the order they finish.",
         hint: "Give the agents different names, or run them one after another.",
       },
+      "warning",
     ],
   ],
 };
@@ -656,7 +659,10 @@ export function describeDiagnostic(
   const specific =
     atField[code]?.[field] ??
     atPathEnd[code]?.find(([end]) => pointer.endsWith(end))?.[1] ??
-    byMessage[code]?.find(([sentence]) => sentence === technical)?.[1] ??
+    byMessage[code]?.find(
+      ([sentence, , only]) =>
+        sentence === technical && (!only || only === severity),
+    )?.[1] ??
     (family ? family.copy[match![2]] : undefined);
   // Without specific copy, a readable compiler sentence says more than the
   // family's general line: it becomes the headline, in the author's words.
