@@ -831,7 +831,7 @@ test.describe("an AI agent's Test answer", () => {
         expect(search.y).toBeGreaterThanOrEqual(views.y + views.height - 1);
         expect(Math.abs(search.y - more.y)).toBeLessThan(2);
         expect(Math.abs(search.y - edit.y)).toBeLessThan(2);
-        expect(search.x).toBeGreaterThanOrEqual(more.x + more.width);
+        expect(search.x - (more.x + more.width)).toBeCloseTo(8, 0);
         expect(search.width).toBeGreaterThanOrEqual(44);
         if (view === "Agent log") {
           // The log starts right under that row: no row of actions between.
@@ -916,6 +916,48 @@ test.describe("an AI agent's Test answer", () => {
     const ORDER = {
       input: { value: { message: "Where is order 1042?" }, source: "manual" },
     };
+    // WCAG 1.4.12's text spacing: a person's own style for the page.
+    const SPACING =
+      "* { letter-spacing: 0.12em !important; word-spacing: 0.16em !important; line-height: 1.5 !important; }";
+    const outputRow = async (pane: Locator) => {
+      const box = async (locator: Locator) => (await locator.boundingBox())!;
+      return {
+        views: await box(pane.getByRole("radiogroup", { name: "Output view" })),
+        search: await box(pane.getByRole("button", { name: "Search output" })),
+        more: await box(
+          pane.getByRole("button", { name: "More output actions" }),
+        ),
+      };
+    };
+
+    test("a transform's Output, wrapped by larger text spacing, ends the row under its views with More, then search 8 px after it", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      await page.addInitScript((css) => {
+        const add = () =>
+          document.head.append(
+            Object.assign(document.createElement("style"), {
+              textContent: css,
+            }),
+          );
+        if (document.head) add();
+        else document.addEventListener("DOMContentLoaded", add);
+      }, SPACING);
+      const { details } = await opened(page, CHECK, ORDER, transform);
+      await execute(page, details);
+      const pane = await showOutput(details);
+      await expect(
+        pane.locator(".sd-pane-head").getByRole("group", {
+          name: "Output actions",
+        }),
+      ).toBeVisible();
+      const { views, search, more } = await outputRow(pane);
+      expect(search.y).toBeGreaterThanOrEqual(views.y + views.height - 1);
+      expect(Math.abs(search.y - more.y)).toBeLessThan(2);
+      expect(search.x - (more.x + more.width)).toBeCloseTo(8, 0);
+    });
+
     test("a transform's Output measures its row again when its views narrow after it shows, as a late web font makes them", async ({
       page,
     }) => {

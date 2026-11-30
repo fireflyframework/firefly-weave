@@ -1464,14 +1464,15 @@ dialog.simulate-failure::backdrop {
 }
 .step-details:is([data-layout="sheet"], [data-layout="two"])
   .sd-pane-head:has(> .pane-views.compact)
-  > .pane-search-toggle {
+  > .pane-views
+  + .pane-search-toggle {
   margin-inline-start: auto;
 }
 /* Where the views and the search don't share a row (a touch tablet's data
    pane), Pin, Edit and More join the search on the row under the views: the
-   four end that row, 8 px apart. */
+   four end that row, 8 px apart, on every step. */
 .step-details:is([data-layout="sheet"], [data-layout="two"])
-  .sd-pane-head:has(> .pane-views.compact)
+  .sd-pane-head
   > .pane-actions
   + .pane-search-toggle {
   margin-inline-start: calc(var(--space-2) - var(--sd-head-gap));
