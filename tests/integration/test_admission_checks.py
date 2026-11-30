@@ -25,6 +25,7 @@ import pytest
 import test_runs
 import test_waits
 import test_webhooks
+from held_checks import held
 from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy import text
 
@@ -162,3 +163,28 @@ async def test_a_webhooks_payload(answered, webhook_setup, access_db, scheduler_
     async with access_db[1]() as session:
         assert await session.scalar(text("SELECT count(*) FROM trigger_receipts")) == (status == 202)
         assert await session.scalar(text("SELECT count(*) FROM runs")) == (status == 202)
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [("firefly_weave.operations.exports", "transition_digest"), ("firefly_weave.runtime.models", "Transition")],
+    ids=["evidence digest", "transition record"],
+)
+async def test_a_runs_records_are_written_from_a_worker_thread(
+    client, headers, env_url, start_request, monkeypatch, module, name
+):
+    import importlib
+
+    owner = importlib.import_module(module)
+    if name == "Transition":
+        # The stored transition is the JSON of the kernel's result.
+        owner, name = owner.Transition, "model_dump_json"
+    started, threads, meanwhile = await held(
+        monkeypatch,
+        owner,
+        name,
+        lambda: client.post(env_url + "/runs", headers={**headers, "Idempotency-Key": "run"}, json=start_request),
+        lambda: client.get(env_url + "/runs", headers=headers),
+    )
+    assert (started.status_code, meanwhile.status_code) == (201, 200), (started.text, meanwhile.text)
+    assert threads and set(threads) == {"weave-pure"}
