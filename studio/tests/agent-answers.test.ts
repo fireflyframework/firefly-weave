@@ -24,6 +24,7 @@ import {
   answerDraft,
   answerMisfit,
   answerProblems,
+  limitStop,
   answerStop,
   sampleAnswer,
   savedAnswer,
@@ -663,7 +664,19 @@ describe("when Execute refuses saved turns that don't fit the agent", () => {
     });
   });
 
-  it("asks to check each turn when Studio can't tell which one", () => {
+  it("asks to check each turn when a call misses an argument, and opens that call's arguments", () => {
+    expect(
+      answerMisfit(turns("update_record"), AGENT, "assistant", TOOLS, FIELDS),
+    ).toEqual({
+      title: "The saved turns don't fit this agent.",
+      detail: "Check each turn's tool and arguments.",
+      action: "Open Test answer",
+      icon: "failCircle",
+      at: { turn: 0, call: 0, field: "args" },
+    });
+  });
+
+  it("asks to check each turn when its Test answer is all the request mocks and Studio can't tell which", () => {
     expect(
       answerMisfit(turns("look_up_record"), AGENT, "assistant", TOOLS, FIELDS),
     ).toEqual({
@@ -673,6 +686,91 @@ describe("when Execute refuses saved turns that don't fit the agent", () => {
       icon: "failCircle",
       at: null,
     });
+  });
+
+  it("blames no turns when the agent has none, or another mock may be the one refused", () => {
+    // The agent's own output pin, or another step's test output: the
+    // platform's words stand.
+    expect(answerMisfit(empty(), AGENT, "assistant", TOOLS, FIELDS)).toBeNull();
+    for (const pin of ["assistant", "lookup"])
+      expect(
+        answerMisfit(
+          { ...turns("look_up_record"), pins: { [pin]: pinned({}) } },
+          AGENT,
+          "assistant",
+          TOOLS,
+          FIELDS,
+        ),
+        pin,
+      ).toBeNull();
+  });
+
+  it("asks no result of a call past the limit, and keeps none, since the agent never makes it", () => {
+    const bounded = {
+      ...AGENT,
+      limits: { maxIterations: 1 },
+    } as unknown as Step;
+    const past = draft([
+      callTurn("look_up_record", '{ "record_id": "R" }', '{ "status": "a" }'),
+      callTurn("look_up_record", '{ "record_id": "R" }', ""),
+      finalTurn('{ "answer": "." }'),
+    ]);
+    expect(answerProblems(past, bounded, TOOLS, FIELDS)).toEqual([]);
+    const saved = savedAnswer(
+      {
+        ...empty(),
+        pins: { "assistant#2.1": pinned({ status: "b" }) },
+      },
+      bounded,
+      "assistant",
+      {
+        ...past,
+        turns: past.turns.map((turn, index) =>
+          index === 1 && turn.kind === "calls"
+            ? {
+                kind: "calls",
+                calls: [{ ...turn.calls[0]!, result: '{ "status": "b" }' }],
+              }
+            : turn,
+        ),
+      },
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(Object.keys(saved.data.pins ?? {})).toEqual(["assistant#1.1"]);
+  });
+
+  it("says the agent reached its limit when the turns call tools past it, and opens Limits", () => {
+    const bounded = {
+      ...AGENT,
+      limits: { maxIterations: 2 },
+    } as unknown as Step;
+    const call = {
+      toolCalls: [{ name: "look_up_record", arguments: { record_id: "R" } }],
+    };
+    const past: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: { turns: [call, call, call, { final: { answer: "." } }] },
+      },
+    };
+    const limit = {
+      title: "The agent reached its limit of turns.",
+      detail: "It made 2 turns without a final answer.",
+      action: "Open Limits",
+      icon: "failCircle",
+      at: null,
+      limits: true,
+    };
+    expect(answerMisfit(past, bounded, "assistant", TOOLS, FIELDS)).toEqual(
+      limit,
+    );
+    expect(limitStop(bounded)).toEqual(limit);
+    expect(limitStop(AGENT).detail).toBe(
+      "It made 6 turns without a final answer.",
+    );
   });
 });
 

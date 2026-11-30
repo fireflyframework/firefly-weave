@@ -33,6 +33,7 @@ import type {
 } from "../state/test-data";
 import type { Blocked } from "../state/execution";
 import { callKey, callOf, callPrints } from "./agent-calls";
+import { AGENT_LIMITS } from "./agent-model";
 import { toolsOf } from "./agent-slots";
 import { modelParameters, toolTarget, wireJson } from "./agent-tools";
 
@@ -189,6 +190,14 @@ function startingArgs(parameters: Json | null, filled: boolean): Json {
 }
 const toolNamed = (step: Step, name: string) =>
   toolsOf(step).find((tool) => tool["name"] === name);
+/** The turns the agent may take before its final answer: its limit, else the default. */
+export function maxTurns(step: Step): number {
+  const limits = step["limits"];
+  const max = isRecord(limits) ? limits["maxIterations"] : undefined;
+  return typeof max === "number" && Number.isInteger(max) && max > 0
+    ? max
+    : AGENT_LIMITS.maxIterations;
+}
 
 // ------------------------------------------------------------ reading
 
@@ -287,6 +296,8 @@ export function answerProblems(
             text: `${missing} is missing.`,
           });
       }
+      // A call past the limit never runs: the agent fails first.
+      if (index >= maxTurns(step)) return;
       if (!call.result.trim())
         problems.push({ ...at, field: "result", text: needsResult(call.tool) });
       else if (!parsed(call.result))
@@ -437,6 +448,10 @@ export function savedAnswer(
         const at = `${index + 1}.${place + 1}`;
         if (call.from) moves.set(call.from, at);
         const args = parsed(call.args)!.value;
+        // Past the limit a call keeps no result: the simulator refuses a
+        // pin there, and the agent fails before it would read one.
+        if (index >= maxTurns(step))
+          return { name: call.tool, arguments: args };
         const output = parsed(call.result)!.value;
         const earlier =
           call.from && held
@@ -524,6 +539,8 @@ export interface AnswerStop {
   icon: "info" | "user" | "failCircle";
   /** Generate a sample is offered beside the action. */
   sample?: true;
+  /** The action opens the agent's Limits, not Test answer. */
+  limits?: true;
   at: AnswerPlace;
 }
 const KEY = /^(.+?)#([1-9][0-9]*)(?:\.([1-9][0-9]*))?(\.review)?$/;
@@ -602,10 +619,43 @@ export function answerStop(
   };
 }
 
+/** A stop that may open Test answer on no row, or open the agent's Limits. */
+export type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
+
+/** The agent used every turn its limit allows without a final answer: Open Limits. */
+export function limitStop(step: Step): ShownStop {
+  return {
+    title: "The agent reached its limit of turns.",
+    detail: `It made ${maxTurns(step)} turns without a final answer.`,
+    action: "Open Limits",
+    icon: "failCircle",
+    at: null,
+    limits: true,
+  };
+}
+
+/** Whether every mock the test data gives an Execute is `key`'s Test answer: its turns and its calls' results. */
+function onlyAnswerMocks(data: StudioTestData, key: string): boolean {
+  const step = instanceStep(key);
+  const own = (entry: string) => entry === key || entry === step;
+  return (
+    Object.keys(data.aiTurns ?? {}).every(own) &&
+    Object.keys(data.pins ?? {}).every((pin) => {
+      const call = callOf(pin);
+      return !!call && own(call.agent);
+    }) &&
+    !Object.keys(data.workflows ?? {}).length
+  );
+}
+
 /**
- * What Execute says when it refuses saved turns that don't fit the agent
- * (it names no place): the turn that calls a tool the agent doesn't have,
- * else a sentence to check each turn, opening Test answer on its first.
+ * What Execute says when it refuses the request with no place named, about
+ * an agent with saved turns, only when they are what it refused. Turns that
+ * call tools past the limit: the limit. A call of a tool the agent doesn't
+ * have: that turn. A call that misses an argument: check each turn, opening
+ * that call. Nothing Studio can see, when the turns and their results are
+ * all the request mocks: check each turn. Otherwise null, and the
+ * platform's own words stand.
  */
 export function answerMisfit(
   data: StudioTestData,
@@ -613,28 +663,43 @@ export function answerMisfit(
   key: string,
   tools: AnswerTools,
   result: Json | null,
-): Omit<AnswerStop, "at"> & { at: AnswerPlace | null } {
+): ShownStop | null {
+  const found = answerEntry(data, key);
+  if (!found) return null;
   const draft = answerDraft(data, key, result);
-  const unknown = answerProblems(draft, step, tools, result).find(
-    (problem) => problem.field === "tool",
-  );
+  const calling = draft.turns.filter((turn) => turn.kind === "calls").length;
+  if (calling > maxTurns(step)) return limitStop(step);
+  const problems = answerProblems(draft, step, tools, result);
+  const title = "The saved turns don't fit this agent.";
+  const check = "Check each turn's tool and arguments.";
+  const unknown = problems.find((problem) => problem.field === "tool");
   const turn = unknown ? draft.turns[unknown.turn] : undefined;
   const name =
     turn?.kind === "calls" ? turn.calls[unknown!.call ?? 0]?.tool : undefined;
-  const title = "The saved turns don't fit this agent.";
-  return unknown && name !== undefined
+  if (unknown && name !== undefined)
+    return {
+      title,
+      detail: `Turn ${unknown.turn + 1} calls ${name}, which isn't one of its tools.`,
+      action: `Open turn ${unknown.turn + 1}`,
+      icon: "failCircle",
+      at: { turn: unknown.turn, call: unknown.call, field: "tool" },
+    };
+  const argument = problems.find((problem) => problem.field === "args");
+  if (argument)
+    return {
+      title,
+      detail: check,
+      action: "Open Test answer",
+      icon: "failCircle",
+      at: { turn: argument.turn, call: argument.call, field: "args" },
+    };
+  return onlyAnswerMocks(data, found.key)
     ? {
         title,
-        detail: `Turn ${unknown.turn + 1} calls ${name}, which isn't one of its tools.`,
-        action: `Open turn ${unknown.turn + 1}`,
-        icon: "failCircle",
-        at: { turn: unknown.turn, call: unknown.call, field: "tool" },
-      }
-    : {
-        title,
-        detail: "Check each turn's tool and arguments.",
+        detail: check,
         action: "Open Test answer",
         icon: "failCircle",
         at: null,
-      };
+      }
+    : null;
 }

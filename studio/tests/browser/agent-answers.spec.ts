@@ -344,6 +344,53 @@ test.describe("an AI agent's Test answer", () => {
     await expect(stop).toHaveCount(0);
   });
 
+  // The run fails at the limit; a result kept for a call past it is refused.
+  for (const [how, kept, status] of [
+    ["fail", 2, 200],
+    ["are refused with a result past it", 3, 422],
+  ] as const)
+    test(`turns past the limit that ${how} say the agent reached it, and Open Limits goes to Turns`, async ({
+      page,
+    }) => {
+      const ask = {
+        toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
+      };
+      const pins = Object.fromEntries(
+        Array.from({ length: kept }, (_, n) => [
+          `assistant#${n + 1}.1`,
+          {
+            output: { answer: "yes" },
+            source: "manual",
+            pinnedAt: "2026-11-30T10:00:00Z",
+            configHash: "fnv1a64:0000000000000001",
+            contractHash: "fnv1a64:0000000000000002",
+            upstreamHash: "fnv1a64:0000000000000003",
+          },
+        ]),
+      );
+      const { details } = await opened(
+        page,
+        agent([ASK_LEAD], { limits: { ...LIMITS, maxIterations: 2 } }),
+        {
+          aiTurns: {
+            assistant: { turns: [ask, ask, ask, { final: "Done." }] },
+          },
+          pins,
+        },
+      );
+      await execute(page, details, status);
+      const pane = await showOutput(details);
+      const stop = pane.locator(".pane-agent-stop");
+      await expect(stop).toContainText("The agent reached its limit of turns.");
+      await expect(stop).toContainText(
+        "It made 2 turns without a final answer.",
+      );
+      await stop.getByRole("button", { name: "Open Limits" }).click();
+      await expect(
+        details.dialog.getByLabel("Turns", { exact: true }),
+      ).toBeFocused();
+    });
+
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({
     page,
   }) => {

@@ -265,7 +265,11 @@ export function noticeOf(
           reason: blocked.reason,
           instanceKey: blocked.instanceKey,
         };
-      if (outcome.response.status === "failed")
+      if (outcome.response.status === "failed") {
+        // The step's own failure, when it is what failed (an agent's limit of turns).
+        const code = outcome.response.trace.find(
+          (entry) => entry.nodeId === target && entry.error && !entry.handled,
+        )?.error?.code;
         return {
           target,
           message:
@@ -273,7 +277,9 @@ export function noticeOf(
               ? "The workflow doesn't compile. Fix the issues it lists, then execute again."
               : "The simulated run failed. Check the run's issues, then execute again.",
           reason: null,
+          ...(code ? { code } : {}),
         };
+      }
       if (blocked)
         return {
           target,

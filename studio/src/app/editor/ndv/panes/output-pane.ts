@@ -73,8 +73,9 @@ import { resultSchemaOf } from "../kinds/ai-task-model";
 import {
   answerMisfit,
   answerStop,
+  limitStop,
   type AnswerPlace,
-  type AnswerStop,
+  type ShownStop,
 } from "../../agents/agent-answers";
 import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
@@ -111,8 +112,8 @@ import {
 } from "../../../operate/run-contracts";
 import { durationText, shortId } from "../../../format";
 
-/** An AI agent's stop as the pane shows it; a refusal may open Test answer on no row. */
-type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
+/** Refusals of test data that name no place: an agent's own turns may be why. */
+const REFUSED_MOCKS = new Set(["WV-DEBUG-MOCK-OUTPUT", "WV-DEBUG-MOCK-KEY"]);
 /** Numbers each pane's answer, for its Show all button's aria-controls. */
 let answerSequence = 0;
 /** The most pages of a run's child runs read for one card: 20 pages of 100. */
@@ -618,11 +619,7 @@ import { describeError } from "../../../errors";
                   <p class="pane-notice-text">{{ stop.detail }}</p>
                 }
                 <div class="pane-empty-actions">
-                  <button
-                    type="button"
-                    class="sm"
-                    (click)="openAnswer(stop.at)"
-                  >
+                  <button type="button" class="sm" (click)="fixStop(stop)">
                     {{ stop.action }}
                   </button>
                   @if (stop.sample) {
@@ -1556,8 +1553,16 @@ export class OutputPane {
     const step = controller.step(target);
     if (!said || !step || !this.agent()) return null;
     controller.testData.version();
-    // Saved turns that don't fit: Execute refused them without a place.
-    if (said.code === "WV-DEBUG-MOCK-OUTPUT")
+    // The simulated agent used every turn its limit allows.
+    if (said.code === "WV-AGENT-ITERATIONS") return limitStop(step);
+    // Test data Execute refused without naming where: the agent's words
+    // only when its own turns are what was refused.
+    if (
+      said.code &&
+      REFUSED_MOCKS.has(said.code) &&
+      !said.reason &&
+      !said.instanceKey
+    )
       return answerMisfit(
         controller.testData.data(),
         step,
@@ -1576,6 +1581,15 @@ export class OutputPane {
   openAnswer(at: AnswerPlace | null, sample = false) {
     const { controller, target } = this.session();
     controller.openAnswer(target, sample ? { turn: 0, field: "sample" } : at);
+  }
+  /** A stop's one action: Test answer on its row, or the agent's Limits on Turns. */
+  fixStop(stop: ShownStop) {
+    if (!stop.limits) return this.openAnswer(stop.at);
+    const { host, target } = this.session();
+    void host.openStepDetails?.(target, {
+      tab: "parameters",
+      focus: { kind: "path", path: ["limits", "maxIterations"] },
+    });
   }
   readonly noPinYet = "Set test output or generate a sample to pin it.";
   readonly problem = signal("");
