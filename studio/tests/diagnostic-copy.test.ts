@@ -82,6 +82,18 @@ const compilerCodes = [
   "TXN_NESTED",
   "TXN_DETACH",
   "TXN_AGENT",
+  "AGENT_PROFILE",
+  "AGENT_ACTION",
+  "AGENT_TOOL_NAME",
+  "AGENT_TOOL_TARGET",
+  "AGENT_TOOL_SCHEMA",
+  "AGENT_TOOL_FIXED",
+  "AGENT_UNREVIEWED_EFFECT",
+  "AGENT_REVIEW",
+  "AI_SECRET_INPUT",
+  "AGENT_MEMORY",
+  "AGENT_LIMITS",
+  "AGENT_STATE",
   "TXN_UNDECLARED",
   "TXN_HOLD_WAIT",
   "TXN_SIZE",
@@ -110,6 +122,17 @@ describe("plain-language diagnostic copy", () => {
       expect(view.code).toBe(code);
       expect(view.technical).toBe("Definition violates the contract.");
     }
+  });
+  it("says a secret value can't reach the model, in the field's words", () => {
+    const view = describeDiagnostic({
+      code: "WV-COMP-AI_SECRET_INPUT",
+      severity: "error",
+      message:
+        "A value marked secret can't reach an AI model; read the fields the model needs instead.",
+    });
+    expect(view.text).toBe(
+      "This value is marked secret, so it can't reach the model. Choose another field.",
+    );
   });
   it("reads correctly for a Fail step and for a step that can fail after the point of no return", () => {
     const view = describeDiagnostic({

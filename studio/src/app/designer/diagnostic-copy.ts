@@ -171,6 +171,48 @@ const compiler: Record<string, Copy> = {
     text: "An AI agent can't run inside a transaction.",
     hint: "Move the agent before or after the transaction.",
   },
+  AGENT_PROFILE: {
+    text: "Choose another model for this AI agent: its settings can't run an agent.",
+    hint: "An agent's model settings have no reasoning pattern and make at most 8 requests a turn.",
+  },
+  AGENT_TOOL_NAME: {
+    text: "This tool's name can't be used.",
+    hint: "Use up to 64 letters, numbers, _ and -, starting with a letter, once in the agent; final_result is the agent's own answer.",
+  },
+  AGENT_TOOL_TARGET: {
+    text: "A tool runs one published action or workflow, or asks a person.",
+    hint: "An action used as a tool takes fields and doesn't run an AI model.",
+  },
+  AGENT_TOOL_SCHEMA: {
+    text: "This agent's tools have more fields than the model can read on every turn.",
+    hint: "Set some fields to Fixed, or remove a tool: a tool's fields use at most 16 KiB, all of an agent's 64 KiB.",
+  },
+  AGENT_TOOL_FIXED: {
+    text: "A fixed value must name one of the tool's fields and fit it.",
+  },
+  AGENT_UNREVIEWED_EFFECT: {
+    text: "This tool changes data, so a person reviews each call.",
+    hint: "Choose who reviews this tool's calls.",
+  },
+  AGENT_REVIEW: {
+    text: "Choose who reviews this tool's calls.",
+    hint: "Set Who reviews on the tool, or the agent's reviewers.",
+  },
+  AI_SECRET_INPUT: {
+    text: "This value is marked secret, so it can't reach the model. Choose another field.",
+  },
+  AGENT_MEMORY: {
+    text: "This AI agent's memory needs a change.",
+    hint: "A conversation needs a key; agents that share a run's memory at the same time remember in the order they finish.",
+  },
+  AGENT_LIMITS: {
+    text: "The agent runs out of tokens before it can use all its turns.",
+    hint: "Raise Tokens in all, or lower Turns or Answer tokens per turn.",
+  },
+  AGENT_STATE: {
+    text: "This many AI agents at once in a loop can fill the run's memory with their turns.",
+    hint: "Let the loop run fewer items at once.",
+  },
   AGENT_ACTION: {
     text: "Only an AI agent step can run the platform's model turn, and an action step or undo action can't run an AI model.",
     hint: "Use an AI step or an AI agent step, or choose another action.",
