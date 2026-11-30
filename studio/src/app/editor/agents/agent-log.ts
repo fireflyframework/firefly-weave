@@ -494,8 +494,9 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       justify-self: end;
     }
     @container (max-width: 399px) {
-      /* The totals take a second row: 24 px more to clear. */
-      .al-turn {
+      /* The totals take a second row: 24 px more to clear. (The list's
+         class outweighs the plain .al-turn rule further down.) */
+      .al-turns .al-turn {
         scroll-margin-top: calc(max(0px, var(--sd-sticky-top, 0px)) + 76px);
       }
       .al-head {

@@ -708,6 +708,20 @@ test.describe("the agent log's geometry", () => {
         }
     });
 
+  test("in a log under 400 px a turn scrolled into view clears totals on two rows", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    const { log } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    expect((await log.boundingBox())!.width).toBeLessThan(400);
+    // 52 px for one row of totals and 8 px of room, 24 more for the second row.
+    await expect(log.locator(".al-turn").first()).toHaveCSS(
+      "scroll-margin-top",
+      "76px",
+    );
+  });
+
   test("at 360 px the log's totals stick below the pane tabs as the sheet scrolls", async ({
     page,
   }) => {
