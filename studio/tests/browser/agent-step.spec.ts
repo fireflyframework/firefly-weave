@@ -1045,9 +1045,17 @@ test.describe("an AI agent", () => {
       "AI agent",
     );
     await expect(panel).not.toContainText("Additional properties preserved");
-    await panel
-      .getByRole("button", { name: "Open step details", exact: true })
-      .click();
+    const open = panel.getByRole("button", {
+      name: "Open step details",
+      exact: true,
+    });
+    // 12 px apart from Advanced JSON, under it.
+    const json = (await panel
+      .getByRole("button", { name: "Advanced JSON", exact: true })
+      .boundingBox())!;
+    const button = (await open.boundingBox())!;
+    expect(json.y - (button.y + button.height)).toBeGreaterThanOrEqual(12);
+    await open.click();
     const details = new StepDetailsPage(page);
     await expect(details.dialogFor("assistant")).toBeVisible();
     await expect(details.field("tools")).toBeVisible();

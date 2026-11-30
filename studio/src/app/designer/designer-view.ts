@@ -97,6 +97,11 @@ const SPLIT_MIN_WIDTH = 1024;
       :host {
         display: contents;
       }
+      /* Apart from Advanced JSON under it, so neither is pressed for the other. */
+      .agent-open-details {
+        display: block;
+        margin-bottom: 12px;
+      }
       /* Execute workflow and its menu read as one control, as in step details;
          both stay children of the toolbar group, whose rules size them. */
       .execute-workflow.has-ways {
@@ -1257,7 +1262,7 @@ const SPLIT_MIN_WIDTH = 1024;
               </p>
               <button
                 type="button"
-                class="primary"
+                class="primary agent-open-details"
                 (click)="h.openStepDetails(h.selected.step.id)"
               >
                 Open step details
