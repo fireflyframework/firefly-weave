@@ -36,6 +36,11 @@ describe("the words for test data that lasts this session only", () => {
       "These turns stay only until you close or reload Studio.",
       "The platform couldn't check them, and data from a run isn't kept on this computer.",
     ]);
+    // A plain AI task keeps one answer and no turns.
+    expect(sessionOnlyNotice("answer", "unchecked")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
     expect(sessionOnlyNotice("turns", "local")).toEqual([
       "These turns stay only until you close or reload Studio.",
       "Data from a run isn't kept on this computer.",

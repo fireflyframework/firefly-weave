@@ -1434,10 +1434,9 @@ export class OutputPane {
     const { controller, target } = this.session();
     return controller.descriptor(target)?.script === "ai-turns";
   }
-  /** The answer shown is the one kept as test data: Execute step replays it. */
   /**
    * The notice for what this pane shows when it lasts this session only:
-   * the pinned output, or an AI step's kept turns; null when it is kept.
+   * the pinned output, or an AI step's kept answer; null when it is kept.
    */
   sessionOnlyLines(): readonly [string, string] | null {
     const { controller, target } = this.session();
@@ -1447,14 +1446,9 @@ export class OutputPane {
       const reason = data.sessionOnly(formatPointer(["pins", pin.key]));
       return reason ? sessionOnlyNotice("output", reason) : null;
     }
-    if (!this.answerKept()) return null;
-    const key = controller.pinKey(target);
-    const held = Object.hasOwn(data.data().aiTurns ?? {}, key)
-      ? key
-      : instanceStep(key);
-    const reason = data.sessionOnly(formatPointer(["aiTurns", held]));
-    return reason ? sessionOnlyNotice("turns", reason) : null;
+    return controller.viewingRuns() ? null : controller.answerNotice(target);
   }
+  /** The answer shown is the one kept as test data: Execute step replays it. */
   answerKept(): boolean {
     const { controller, target } = this.session();
     return !controller.viewingRuns() && controller.keptAnswer(target);

@@ -23,9 +23,9 @@ import type { SessionOnlyReason } from "./test-data-service";
 
 const UNTIL = "until you close or reload Studio";
 
-/** The notice's two lines, for one output, one input, or an agent's turns. */
+/** The notice's two lines, for one output, one input, a plain AI task's answer, or an agent's turns. */
 export function sessionOnlyNotice(
-  what: "output" | "input" | "turns",
+  what: "output" | "input" | "answer" | "turns",
   reason: SessionOnlyReason,
 ): [string, string] {
   const first =
