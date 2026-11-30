@@ -946,9 +946,10 @@ test.describe("the Model field's row", () => {
     expect(await text.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(
       true,
     );
+    // The tag follows the connection after a comma, as a screen reader hears it.
     await expect(model.locator(".choice-field")).toHaveAttribute(
       "title",
-      `${name} on lab-server-eu-west-1-inference-pool · OpenAI compatible Calls tools`,
+      `${name} on lab-server-eu-west-1-inference-pool · OpenAI compatible, Calls tools`,
     );
   });
 });

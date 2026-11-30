@@ -797,11 +797,11 @@ export class Select {
   spoken(): string {
     return [this.detail(), this.tag()].filter(Boolean).join(", ");
   }
-  /** The whole value, on hover while its text is cut. */
+  /** The whole value, on hover while its text is cut, worded as a screen reader hears it. */
   wholeText(): string | null {
     const chosen = this.selected();
     return chosen
-      ? [chosen.label, this.detail(), this.tag()].filter(Boolean).join(" ")
+      ? [chosen.label, this.spoken()].filter(Boolean).join(" ")
       : null;
   }
   describedByIds(): string {
