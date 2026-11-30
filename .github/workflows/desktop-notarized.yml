@@ -116,7 +116,8 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
-        run: uv run --no-sync python desktop/scripts/notarize_macos.py --target ${{ matrix.target }}
+          TARGET: ${{ matrix.target }}
+        run: uv run --no-sync python desktop/scripts/notarize_macos.py --target "$TARGET"
       - name: Remove temporary signing credentials even after interruption
         if: always()
         run: uv run --no-project python desktop/scripts/notarize_macos.py --cleanup

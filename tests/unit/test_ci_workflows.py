@@ -331,8 +331,10 @@ def test_functional_browser_tests_are_sharded_after_a_fresh_production_build():
     shards = job["strategy"]["matrix"]["shard"]
     assert shards == list(range(1, len(shards) + 1)) and len(shards) >= 2
     commands = runs(job)
-    functional = f"npm run test:browser -- --grep-invert @performance --shard=${{{{ matrix.shard }}}}/{len(shards)}"
+    functional = f'npm run test:browser -- --grep-invert @performance --shard="$SHARD/{len(shards)}"'
     assert functional in commands
+    (step,) = [step for step in job["steps"] if step.get("run") == functional]
+    assert step["env"] == {"SHARD": "${{ matrix.shard }}"}
     # real-host.spec.ts serves studio/dist, so every shard builds before testing.
     assert commands.index("npm run build") < commands.index(functional)
 
@@ -1104,6 +1106,19 @@ def test_every_ignored_dependency_advisory_names_why_and_expires():
         assert re.fullmatch(r"(?:RUSTSEC-\d{4}-\d{4}|GHSA(?:-[0-9a-z]{4}){3})", entry["id"]), entry["id"]
         assert type(entry["effectiveUntil"]) is datetime.date, entry
         assert len(entry["reason"].split()) >= 10, entry
+
+
+def test_no_run_script_pastes_an_expression_into_the_shell():
+    # GitHub expands ${{ }} into the script text before the shell starts, so a value reaches the shell as code. Each
+    # step passes its values through env instead, which also keeps every script plain shell that a scanner parses.
+    pasted = [
+        (path.name, name, step.get("name") or step["run"].splitlines()[0])
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml"))
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items()
+        for step in job.get("steps", [])
+        if "${{" in step.get("run", "")
+    ]
+    assert pasted == []
 
 
 def test_the_file_scan_fails_on_high_and_critical_findings_with_its_releases_own_checks():

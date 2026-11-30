@@ -259,7 +259,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: studio
       - name: Functional browser tests
-        run: npm run test:browser -- --grep-invert @performance --shard=${{ matrix.shard }}/5
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:browser -- --grep-invert @performance --shard="$SHARD/5"
         working-directory: studio
   # Frame timing needs an idle runner: another browser can otherwise consume the
   # frame budget while running unrelated functional checks.
