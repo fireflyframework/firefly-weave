@@ -495,9 +495,15 @@ SPDX-License-Identifier: Apache-2.0
         local
       }}</span>
     } @else if (line.kind === "error" || line.kind === "warning") {
-      <weave-icon name="warning" [size]="16" /><span class="param-line-text">{{
-        line.text
-      }}</span>
+      <weave-icon name="warning" [size]="16" /><span class="param-line-text">
+        @for (part of codeParts(line.text); track $index) {
+          @if ($odd) {
+            <code>{{ part }}</code>
+          } @else {
+            {{ part }}
+          }
+        }
+      </span>
       @if (line.fix) {
         <button type="button" class="text-link param-fix" (click)="line.fix()">
           {{ line.fixLabel ?? "Fix" }}

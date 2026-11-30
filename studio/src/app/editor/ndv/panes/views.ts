@@ -33,7 +33,7 @@ import {
 } from "../../../forms/core/resolve";
 import type { Step } from "../../../model";
 import type { ErrorEntry } from "../../state/test-data";
-import type { Json } from "../registry";
+import { ndvRegistry, type Json } from "../registry";
 import {
   PLATFORM_FAILURES,
   genericFailureMessage,
@@ -176,16 +176,28 @@ export interface Source {
 
 /** The workflow input without a name of its own. */
 const WORKFLOW_INPUT = "Workflow input";
-export function inputSources(scope: {
-  steps: { id: string; kind: string }[];
-  entries?: readonly {
-    source: string;
-    stepId?: string;
-    path: unknown[];
-    optional?: boolean;
-    label?: string;
-  }[];
-}): Source[] {
+/** A step of the workflow by its ID, to draw its own icon (a Text template's). */
+export type StepLookup = (id: string) => Step | null | undefined;
+const kindIcon =
+  (stepOf: StepLookup) =>
+  (step: { id: string; kind: string }): string => {
+    const found = stepOf(step.id);
+    return (found && ndvRegistry.stepIcon(found)) ?? step.kind;
+  };
+export function inputSources(
+  scope: {
+    steps: { id: string; kind: string }[];
+    entries?: readonly {
+      source: string;
+      stepId?: string;
+      path: unknown[];
+      optional?: boolean;
+      label?: string;
+    }[];
+  },
+  stepOf: StepLookup = () => undefined,
+): Source[] {
+  const iconOf = kindIcon(stepOf);
   const input = (scope.entries ?? []).find(
     (entry) => entry.source === "input" && !entry.path.length,
   );
@@ -205,7 +217,7 @@ export function inputSources(scope: {
     id: `step:${step.id}`,
     label: step.id,
     detail: i === 0 ? "1 step back" : `${i + 1} steps back`,
-    icon: step.kind,
+    icon: iconOf(step),
   }));
   return [
     ...errors,
@@ -265,6 +277,7 @@ const loopLabel = (entry: PaneEntry): string =>
 export function loopSources(
   entries: readonly PaneEntry[],
   steps: { id: string; kind: string }[],
+  stepOf: StepLookup = () => undefined,
 ): Source[] {
   const roots = entries.filter(
     (entry) => !entry.path.length && entry.loop && entry.source in LOOP_WORDS,
@@ -281,7 +294,7 @@ export function loopSources(
     detail: "",
     icon: "forEach",
   }));
-  const [input, ...before] = [...inputSources({ steps })].reverse();
+  const [input, ...before] = [...inputSources({ steps }, stepOf)].reverse();
   return [...loops, input, ...before.reverse()];
 }
 /** A loop source's parts: whose item (null for the innermost loop) and whether it is the position. */

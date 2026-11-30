@@ -18,6 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 // What the shell and step details read of the run open in the Runs tab.
 // Types only: the shell imports this file without loading the Runs tab's
 // code, which stays in its own chunk.
+import type { Workflow } from "../../model";
 import type { CanvasRun } from "../canvas/run-state";
 import type { OmissionReason } from "../../operate/run-contracts";
 
@@ -105,6 +106,8 @@ export interface RunDataPort {
   label(): string;
   /** The version the run used ("1.2.0"); null when Studio couldn't read it. */
   definitionVersion(): string | null;
+  /** The workflow as the version the run used defines it; null when Studio couldn't read it. */
+  workflow(): Workflow | null;
   /**
    * What the run's transactions say of a step instance: a transaction in
    * doubt, or a step its transaction undid; null otherwise, and while they

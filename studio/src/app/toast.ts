@@ -25,6 +25,7 @@ import {
   ElementRef,
   Injectable,
   OnDestroy,
+  afterEveryRender,
   afterRenderEffect,
   inject,
   signal,
@@ -51,6 +52,8 @@ export interface Toast
 /** The bars at the top of a phone sheet of step details (see ToastHost.measure). */
 const SHEET_BARS =
   ".step-details .sd-top, .step-details .sd-panes > .sd-segments, .step-details .sd-panes > .sd-main > .sd-head";
+/** A canvas's view tools: its toolbar, or below 768 px the menu that stands in for it. */
+const CANVAS_TOOLS = ".canvas-v2-tools, .canvas-v2-tools-menu";
 /** How long a toast stays at least when nobody hovers or focuses it. */
 export const toastDuration = 6000;
 /**
@@ -98,6 +101,10 @@ export class ToastService {
   hold(reason: "hover" | "focus") {
     this.holds.add(reason);
     this.stop();
+  }
+  /** Hovered or focused: the toast also keeps its place (see ToastHost.measure). */
+  held(): boolean {
+    return this.holds.size > 0;
   }
   release(reason: "hover" | "focus") {
     this.holds.delete(reason);
@@ -212,6 +219,13 @@ export class ToastHost implements OnDestroy {
       this.measure();
       this.avoidFocus();
     });
+    // What lies under a toast can move with no resize and no focus change:
+    // another view, or the diagnostics strip growing with Validate's
+    // problems, moves a canvas's view tools. The toast's place follows after
+    // every render, before the frame is painted.
+    afterEveryRender(() => {
+      if (this.toasts.current() && this.measure()) this.avoidFocus();
+    });
   }
   /** Checks again once the browser has scrolled the control into view. */
   focusMoved() {
@@ -303,15 +317,22 @@ export class ToastHost implements OnDestroy {
   /**
    * What the stylesheet places the toast by, set at once so the places
    * measured next agree with it:
-   * - beside the shell: the sidebar's width (--shell-left) and the
-   *   designer's diagnostics strip height (--toast-bottom);
+   * - beside the shell: the sidebar's width (--shell-left), the
+   *   designer's diagnostics strip height (--toast-bottom), and over a
+   *   canvas, the room its view tools take (--toast-lift);
    * - over step details, which cover both: the width of the pane under the
    *   panes' bottom-left corner (--toast-pane), and the top of what scrolls
    *   in that pane (--toast-clear), so a toast at the top stays under the
    *   pane's own bars; on a phone sheet, the bottom of the bars that stay at
    *   its top.
+   *
+   * A toast under the pointer or holding focus keeps its place: the press
+   * on its Undo or dismiss button focuses the button, and a toast moved
+   * then, before the release, takes the click beside the button, where it
+   * does nothing. True when a place changed.
    */
-  measure() {
+  measure(): boolean {
+    if (this.toasts.held()) return false;
     let left = 0;
     let bottom = 0;
     let pane: number | null = null;
@@ -348,15 +369,37 @@ export class ToastHost implements OnDestroy {
           .height ?? 0;
     }
     const style = this.host.nativeElement.style;
-    const set = (name: string, value: number | null) =>
-      value === null
-        ? style.removeProperty(name)
-        : style.setProperty(name, `${Math.round(value * 100) / 100}px`);
+    let changed = false;
+    const set = (name: string, value: number | null) => {
+      const text = value === null ? "" : `${Math.round(value * 100) / 100}px`;
+      if (style.getPropertyValue(name) === text) return;
+      changed = true;
+      if (value === null) style.removeProperty(name);
+      else style.setProperty(name, text);
+    };
     set("--shell-left", left);
     set("--toast-bottom", bottom);
     set("--toast-pane", pane);
     set("--toast-clear", clear ? Math.round(clear) : null);
+    set("--toast-lift", details ? null : this.lift());
     this.observe(this.toasts.current() ? corner : null);
+    return changed;
+  }
+  /**
+   * Over a canvas, how far from the window's bottom the toast's bottom edge
+   * stays: 16 px above the canvas's view tools (zoom, Fit view) under it, so
+   * it never covers them; null when no such tools are under it.
+   */
+  private lift(): number | null {
+    const region = this.host.nativeElement.getBoundingClientRect();
+    let top: number | null = null;
+    for (const tools of document.querySelectorAll(CANVAS_TOOLS)) {
+      if (!tools.getClientRects().length) continue;
+      const box = tools.getBoundingClientRect();
+      if (box.right <= region.left || box.left >= region.right) continue;
+      top = Math.min(top ?? box.top, box.top);
+    }
+    return top === null ? null : window.innerHeight - top + 16;
   }
   private observe(element: Element | null) {
     if (element === this.observed) return;

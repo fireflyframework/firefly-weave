@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // mocked platform: the frame's state and each step's word, the point of no
 // return, the header and list captions of a run in doubt, its incident in
 // Operate, and never a business key.
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { StepDetailsPage } from "./step-details-po";
 import { outputPane } from "./test-data-po";
 import {
@@ -39,15 +39,48 @@ const transactionReads = (platform: RunsPlatform, id: string) =>
   platform.requests.filter((url) =>
     url.pathname.endsWith(`/runs/${id}/transactions`),
   );
-/** The run header's caption parts that a line break splits in two. */
+/**
+ * The run header's caption parts that a line break splits in two: their
+ * boxes sit on more than one line (a part and the dot after it are two boxes
+ * on one line).
+ */
 const splitParts = (header: Locator) =>
   header
     .locator(".run-caption > span:not(.run-in-doubt), .run-in-doubt-part")
     .evaluateAll((parts) =>
       parts
-        .filter((part) => part.getClientRects().length > 1)
+        .filter((part) => {
+          const tops = [...part.getClientRects()].map((rect) => rect.top);
+          return Math.max(...tops) - Math.min(...tops) > 9;
+        })
         .map((part) => part.textContent?.trim()),
     );
+/** The run header's caption parts that end past the caption's edge, cut off. */
+const cutParts = (header: Locator) =>
+  header.locator(".run-caption").evaluate((caption) => {
+    const edge = caption.getBoundingClientRect().right;
+    return [...caption.children]
+      .filter(
+        (part) =>
+          part.getClientRects().length > 0 &&
+          part.getBoundingClientRect().right > edge + 0.5,
+      )
+      .map((part) => part.textContent?.trim());
+  });
+/** A failed run's header: its caption says where it failed and how long it took, each part whole. */
+async function expectWholeFailedCaption(page: Page) {
+  const { runs, errors } = await openTab(page);
+  await choose(page, runs, IDS.undone);
+  const header = runs.canvas.locator(".run-header");
+  await expect(header.locator(".run-failed-at")).toHaveText(
+    "Failed at submit: REQUEST_REFUSED",
+  );
+  await expect(header.locator(".run-caption")).toContainText("took 41 s");
+  expect(await cutParts(header)).toEqual([]);
+  expect(await splitParts(header)).toEqual([]);
+  expect(errors).toEqual([]);
+  return header;
+}
 /** Where the caption's first in-doubt part sits: at the start of a line of
  * its own below "Following this run", or after something on its line. */
 const firstDoubtPart = (header: Locator) =>
@@ -100,6 +133,21 @@ test.describe("a recorded run's transactions at 1440x900", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a failed run's header keeps each part of its caption whole", async ({
+    page,
+  }) => {
+    const header = await expectWholeFailedCaption(page);
+    // A dot ends a part rather than starting the next, so a line that wraps
+    // never starts with one.
+    expect(
+      await header
+        .locator(".run-caption > span")
+        .evaluateAll((parts) =>
+          parts.map((part) => getComputedStyle(part, "::before").content),
+        ),
+    ).toEqual(["none", "none", "none", "none"]);
+  });
+
   test("a run in doubt names the step and the transaction, keeps what is reserved, and opens its incident", async ({
     page,
   }) => {
@@ -113,6 +161,10 @@ test.describe("a recorded run's transactions at 1440x900", () => {
     await expect(header.locator(".run-pill")).toHaveText("On hold");
     await expect(header.locator(".run-in-doubt")).toHaveText(
       "Failed at submit: REQUEST_REFUSED · transaction move is in doubt · WV-TXN-UNDO-STUCK",
+    );
+    // It waits for someone: its time says how long it has been on hold.
+    await expect(header.locator(".run-caption > span").last()).toHaveText(
+      /^on hold for 12 min( \d+ s)?$/,
     );
     // The caption wraps only between whole parts: when it started and how
     // long it ran never split.
@@ -247,6 +299,15 @@ test.describe("a recorded run in doubt on a phone", () => {
       expect(errors).toEqual([]);
     });
 
+  test("a failed run's caption wraps whole, never cut", async ({ page }) => {
+    const header = await expectWholeFailedCaption(page);
+    for (const part of await header.locator(".run-caption > span").all()) {
+      const box = (await part.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(390);
+    }
+  });
+
   test("its captions wrap whole, never cut", async ({ page }) => {
     const { runs, errors } = await openTab(page);
     await runs.row(IDS.doubt).click();
@@ -260,11 +321,16 @@ test.describe("a recorded run in doubt on a phone", () => {
     const header = runs.canvas.locator(".run-header");
     expect(await splitParts(header)).toEqual([]);
     // "Following this run" has a line of its own, so the next line starts
-    // with the step that failed, never with a separator.
+    // with the step that failed, never with a separator, and no dot ends it.
     expect(await firstDoubtPart(header)).toEqual({
       indent: 0,
       belowFollow: true,
     });
+    expect(
+      await header
+        .locator(".run-follow-caption")
+        .evaluate((line) => getComputedStyle(line, "::after").content),
+    ).toBe("none");
     // Also where both would fit on one line.
     await page.setViewportSize({ width: 470, height: 844 });
     expect(await firstDoubtPart(header)).toEqual({

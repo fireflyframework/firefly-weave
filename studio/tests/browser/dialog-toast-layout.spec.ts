@@ -574,6 +574,29 @@ for (const size of sizes)
       await expect(toast).toHaveCount(0);
     });
 
+    test("over the canvas, a toast keeps 16 px above the canvas's view tools", async ({
+      page,
+    }) => {
+      await openStepFixture(page);
+      await command(page, "Validate");
+      const toast = page.locator(".toast-region .toast");
+      await expect(toast).toContainText("No problems found.");
+      await expect
+        .poll(() => toast.evaluate((element) => element.getAnimations().length))
+        .toBe(0);
+      // The toolbar, or below 768 px the one menu that stands in for it.
+      const tools = page
+        .locator(".canvas-v2-tools:visible, .canvas-v2-tools-menu:visible")
+        .first();
+      const shown = await box(toast);
+      const under = await box(tools);
+      // The toast lies across the tools, and ends 16 px above them.
+      expect(
+        Math.min(shown.right, under.right) - Math.max(shown.x, under.x),
+      ).toBeGreaterThan(0);
+      expect(shown.bottom).toBeLessThanOrEqual(under.y - 16 + 0.5);
+    });
+
     test("over step details, a toast sits in their panes' corner inside one pane, and its action is a full target", async ({
       page,
     }) => {

@@ -414,7 +414,9 @@ const WIDE_FRAME_ZOOMS = [0.59, 0.58, 0.57, 0.56, 0.55];
  * header across instead: the frame centered when it fits the width, else its
  * right end, where the header says how the transaction stands, 16 px inside
  * the area, even when that leaves the step off screen (the run's header names
- * it, and how the transaction stands is what a phone shows first).
+ * it, and how the transaction stands is what a phone shows first). A workflow
+ * that fits across is centered whole; otherwise the pan leaves no room before
+ * its first step, and no more than 16 px after its last.
  */
 export function frameRun(
   workflow: FrameBox | ((zoom: number) => FrameBox),
@@ -476,13 +478,20 @@ function acrossFrame(
   room: number,
   zoom: number,
 ): number {
+  // A workflow that fits across is centered: the frame inside it shows whole.
+  if (outline.width * zoom <= room)
+    return (room - outline.width * zoom) / 2 - outline.x * zoom;
   const width = frame.width * zoom;
   const placed =
     width <= room
       ? (room - width) / 2 - frame.x * zoom
       : room - 16 - (frame.x + frame.width) * zoom;
-  // No room left empty before the workflow's first step.
-  return Math.min(-outline.x * zoom, placed);
+  // No room left empty before the workflow's first step, and no more than
+  // the frame's 16 px after its last.
+  return Math.min(
+    -outline.x * zoom,
+    Math.max(room - 16 - (outline.x + outline.width) * zoom, placed),
+  );
 }
 
 /** The zooms Execute workflow frames at: 100% down to 55%, in 2% steps, then 55%. */

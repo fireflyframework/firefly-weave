@@ -71,40 +71,49 @@ SPDX-License-Identifier: Apache-2.0
           <span class="run-sk run-sk-line" aria-hidden="true"></span>
           <span class="sr-only" role="status">Loading run {{ v.short }}…</span>
         } @else {
+          <!-- Whole parts with a space between them: the caption wraps only
+            there, so a code, a name or how long the run took never splits or
+            is cut. -->
           <p class="run-caption">
             <!-- Below 480 px the live dot leads the caption, so the title keeps one line. -->
             @if (chosen()?.following) {
               <span class="run-follow run-follow-caption"
                 ><span class="run-live-dot" aria-hidden="true"></span>Following
                 this run</span
-              >
+              >&ngsp;
             }
             @if (v.inDoubt; as parts) {
-              <!-- Whole parts: a code or a name never splits or is cut. -->
               <span class="run-in-doubt">
                 @for (part of parts; track $index) {
                   <span class="run-in-doubt-part"
                     >{{ part }}{{ $last ? "" : " ·" }}</span
-                  >&ngsp;
+                  >
+                  @if (!$last) {
+                    &ngsp;
+                  }
                 }
               </span>
+              &ngsp;
             } @else if (v.failedAt) {
-              <span class="run-failed-at">{{ v.failedAt }}</span>
+              <span class="run-failed-at">{{ v.failedAt }}</span
+              >&ngsp;
             } @else if (v.handled) {
-              <span class="run-handled">{{ v.handled }}</span>
+              <span class="run-handled">{{ v.handled }}</span
+              >&ngsp;
             }
             @if (v.version) {
               <span
                 class="run-version"
                 [attr.data-older]="v.older ? '' : null"
                 >{{ v.version }}</span
-              >
+              >&ngsp;
             }
             @if (v.test) {
-              <span class="run-test">Test</span>
+              <span class="run-test">Test</span>&ngsp;
             }
             @if (v.started) {
-              <span>{{ v.started }}</span>
+              <span>{{ v.started }}</span
+              >&ngsp;
             }
             @if (v.took) {
               <span>{{ v.took }}</span>
