@@ -198,6 +198,15 @@ export function branchVariables(
   };
 }
 
+/**
+ * Whether a last result may stand in for its step in an execution: never one
+ * with no output, nor one from a real run (its values would come back as a
+ * simulated result, without the run they came from).
+ */
+export function replayable(result: LastResult): boolean {
+  return result.output !== undefined && !result.real;
+}
+
 /** Results whose step changed, or something it reads changed, since it ran. */
 export function staleResults(
   results: LastResults | null,
