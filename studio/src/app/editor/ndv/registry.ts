@@ -318,6 +318,12 @@ export interface ParamSpec {
   /** type "custom" only: the subNode key of this kind's registerParameters() registration. */
   component?: string;
   /**
+   * type "custom" only: its items show their own problems (an agent's tool
+   * rows, and the fields of the open tool), so a finding inside an item is
+   * never this field's line.
+   */
+  itemProblemsInside?: boolean;
+  /**
    * What the field says out of range, in its own words ("Choose 1 to 32
    * turns."), in place of the generic sentence.
    */

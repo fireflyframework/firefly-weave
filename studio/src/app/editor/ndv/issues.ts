@@ -64,6 +64,8 @@ export interface StepIssue {
   fix: IssueFix | null;
   /** "Not applied" or "Not saved": what the field holds isn't in the workflow yet. */
   status?: string;
+  /** A compiler finding's pointer in the step (`/tools/0/approval`), which may be deeper than its field. */
+  pointer?: string;
 }
 
 /** The deepest field whose path holds `at`, or null. */

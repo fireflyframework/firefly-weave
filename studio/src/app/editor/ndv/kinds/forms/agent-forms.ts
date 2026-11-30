@@ -508,6 +508,9 @@ function toolsField(): ParamSpec {
     path: ["tools"],
     type: "custom",
     component: "tools",
+    // Each tool's problem shows on its row and under the open tool's field;
+    // the Tools field's own line is for the whole list (its size).
+    itemProblemsInside: true,
     label: "Tools",
     default: [],
     whenRemoved: "default",

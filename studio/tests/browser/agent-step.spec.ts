@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 // tool's details, and an agent pasted where its tool's slot is another kind
 // of connection gets a new slot and opens on that tool.
 import { expect, test, type Page } from "@playwright/test";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
@@ -78,13 +78,16 @@ const workflow = (
     },
   });
 /** A published HTTP action that changes data, as the project's catalog holds it. */
-const actionDocument = (name: string, sideEffect = "non_idempotent") => ({
+const actionDocument = (
+  name: string,
+  sideEffect: string | null = "non_idempotent",
+) => ({
   apiVersion: "weave/v1alpha1",
   kind: "Action",
   metadata: { name, version: "1.0.0" },
   spec: {
     implementation: { uses: "weave-http@2.0.0" },
-    sideEffect,
+    ...(sideEffect ? { sideEffect } : {}),
     timeoutSeconds: 30,
     inputSchema: { type: "object", properties: { id: { type: "string" } } },
     outputSchema: { type: "object" },
@@ -96,6 +99,58 @@ const UPDATE = {
   description: "Updates a record.",
   action: "records.update@1.0.0",
   connection: "records",
+};
+/**
+ * The check after each edit, as the compiler runs it without the project's
+ * catalog: it fails closed for every action tool, so each action or workflow
+ * tool without reviewers gets AGENT_REVIEW, and each one set to
+ * `approval: auto` gets AGENT_UNREVIEWED_EFFECT, a read-only action included.
+ */
+async function failClosedChecks(page: Page) {
+  await page.route("**/studio/local/validate", (route) => {
+    const definition = parse(String(route.request().postDataJSON().source));
+    const diagnostics: Record<string, unknown>[] = [];
+    const steps = (definition?.spec?.steps ?? []) as Record<string, unknown>[];
+    steps.forEach((step, s) =>
+      ((step["tools"] ?? []) as Record<string, unknown>[]).forEach(
+        (tool, t) => {
+          if (!tool["action"] && !tool["workflow"]) return;
+          const at = `/spec/steps/${s}/tools/${t}`;
+          if (tool["approval"] === "auto")
+            diagnostics.push({
+              code: "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+              severity: "error",
+              path: `${at}/approval`,
+              message: "This tool may change data but runs without a review.",
+            });
+          else if (!tool["review"] && !step["review"])
+            diagnostics.push({
+              code: "WV-COMP-AGENT_REVIEW",
+              severity: "error",
+              path: at,
+              message: "Nobody reviews this tool's calls.",
+            });
+        },
+      ),
+    );
+    return route.fulfill({
+      json: {
+        validationOk: !diagnostics.length,
+        errorCount: diagnostics.length,
+        diagnostics,
+        partial: true,
+      },
+    });
+  });
+}
+const problems = (page: Page) =>
+  page.getByRole("region", { name: "Compiler diagnostics" });
+const LEADS = {
+  review: {
+    assignment: "leads",
+    expirySeconds: 86400,
+    distinctReviewer: false,
+  },
 };
 const toast = (page: Page, text: string) =>
   page.locator(".toast").filter({ hasText: text });
@@ -467,6 +522,84 @@ test.describe("an AI agent", () => {
     await expect(tools).toContainText(
       "This tool uses a version the project doesn't have, but it is set to run without a review.",
     );
+  });
+
+  test("another tool's problem shows on its row and its own field, never in the open tool or the Tools field's line", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+        { id: "act-archive", document: actionDocument("records.archive") },
+      ] as never,
+    });
+    await failClosedChecks(page);
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow(
+        "agent-own-lines",
+        [
+          {
+            ...agent([
+              { ...UPDATE, approval: "auto" },
+              {
+                name: "archive_record",
+                description: "Archives a record.",
+                action: "records.archive@1.0.0",
+                connection: "records",
+                approval: "required",
+              },
+            ]),
+            ...LEADS,
+          },
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const UNREVIEWED =
+      "This tool changes data but is set to run without a review.";
+    await expect(problems(page)).toContainText(UNREVIEWED);
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    // The problem is on update_record's row.
+    await expect(
+      tools.getByRole("button", { name: /^update_record, / }),
+    ).toContainText(UNREVIEWED);
+    await tools.getByRole("button", { name: /^archive_record, / }).click();
+    await expect(details.field("tools.1.name")).toBeVisible();
+    // Nothing of update_record's problem in archive_record's details, and no
+    // field of them, nor the Tools field, reads as in error.
+    await expect(tools).not.toContainText(UNREVIEWED);
+    await expect(tools.locator(".param.has-error")).toHaveCount(0);
+    await expect(
+      tools.locator(":scope > .param > .param-line"),
+    ).not.toHaveAttribute("role", "alert");
+    // A problem of the Tools field itself marks its own control only, not
+    // every field of the open tool.
+    await tools
+      .locator(":scope > .param")
+      .evaluate((field) => field.classList.add("has-error"));
+    const name = details.field("tools.1.name").locator("input");
+    const border = await name.evaluate(
+      (input) => getComputedStyle(input).borderTopColor,
+    );
+    const danger = await name.evaluate((input) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--danger)";
+      input.parentElement!.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+    expect(border).not.toBe(danger);
+    // Opened, update_record shows its problem once, under its switch.
+    await tools.getByRole("button", { name: "Tools", exact: true }).click();
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    await expect(tools.getByText(UNREVIEWED, { exact: true })).toHaveCount(1);
+    await expect(details.field("tools.0.approval")).toContainText(UNREVIEWED);
   });
 
   test("on a phone, the outline's panel names the agent and opens its step details", async ({

@@ -235,7 +235,10 @@ SPDX-License-Identifier: Apache-2.0
 .param-template {
   font: var(--type-mono);
 }
-.param.has-error .param-input {
+/* The field's own controls only: a field's error never marks the fields
+   nested in it (an agent's Tools field holds the open tool's fields). */
+.param.has-error
+  .param-input:not(.param.has-error .param:not(.has-error) .param-input) {
   border-color: var(--danger);
 }
 .param.is-readonly .param-input {

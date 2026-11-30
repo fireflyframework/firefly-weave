@@ -1468,13 +1468,18 @@ export class FormSession {
       const note = spec.note(env.step, env.kind);
       if (note) return note;
     }
-    // A compiler message, a builder problem or a missing input placed here.
+    // A compiler message, a builder problem or a missing input placed here;
+    // a field whose items show their own problems keeps only its own.
     const issue = this.issues().find(
       (item) =>
         !item.key.startsWith("rule:") &&
         !item.status &&
         item.field?.spec.id === spec.id &&
-        samePath(item.field.spec.path, spec.path),
+        samePath(item.field.spec.path, spec.path) &&
+        !(
+          spec.itemProblemsInside &&
+          item.pointer?.startsWith(`${pointer(spec.path)}/`)
+        ),
     );
     if (issue)
       return this.withFix({ kind: issue.severity, text: issue.message }, issue);
@@ -1726,6 +1731,7 @@ export class FormSession {
         severity: diagnostic.severity === "warning" ? "warning" : "error",
         message,
         field,
+        pointer: diagnostic.path,
         fix: fixFor(
           diagnostic.code,
           suggestedChange(diagnostic.suggestedEdit, definition),
