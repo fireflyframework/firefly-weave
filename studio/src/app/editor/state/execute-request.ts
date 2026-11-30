@@ -83,10 +83,18 @@ function everyId(step: Step): string[] {
 }
 
 /** Kinds whose output a mock stands for in a simulation (the rest compute theirs). */
-export const MOCKED_KINDS: ReadonlySet<string> = new Set(["action", "llm"]);
+export const MOCKED_KINDS: ReadonlySet<string> = new Set([
+  "action",
+  "llm",
+  "agent",
+]);
 const isCall = (step: Step | undefined) =>
   (step?.kind as string) === "callWorkflow" && step?.["mode"] !== "detach";
-/** A pin stands in for these steps; a waiting call's too. */
+/**
+ * A pin stands in for these steps; a waiting call's too. An AI agent's pin
+ * stands for the agent, and a pin under one of its calls (`support#1.1`) for
+ * that tool's result.
+ */
 const mocked = (step: Step | undefined): boolean =>
   !!step && (MOCKED_KINDS.has(step.kind) || isCall(step));
 /** A last result stands in for these: not a call, whose called workflow runs here again. */
@@ -132,8 +140,10 @@ export interface ExecuteParts {
 
 /**
  * The host request for one execution. A step's mock is its pin (under its
- * instance key, then its step ID), otherwise its last result, however old;
- * scripts and AI turns come from test data. Nothing else is sent.
+ * instance key, then its step ID), otherwise its last result, however old,
+ * except an AI agent's while it has saved turns; a call of an agent sends its
+ * pin as that tool's result. Scripts and AI turns come from test data.
+ * Nothing else is sent.
  */
 export function executeRequest(parts: ExecuteParts): ExecuteRequest {
   const { testData, results, workflow } = parts;
@@ -221,6 +231,12 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       (splitPhase(key) ? !!undoes(key) : mocked(steps.get(instanceStep(key))))
     )
       mocks[`node:${key}`] = pin.output;
+  // A mock of an agent wins over its saved turns, so its last result would
+  // hide them: while it has turns, they run.
+  const turns = testData.aiTurns ?? {};
+  const scripted = (key: string, step: string) =>
+    (steps.get(step)?.kind as string) === "agent" &&
+    (Object.hasOwn(turns, key) || Object.hasOwn(turns, step));
   for (const [key, result] of Object.entries(results?.steps ?? {})) {
     const step = instanceStep(key);
     if (
@@ -228,6 +244,7 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       !sent(key) ||
       fails(key) ||
       !replayed(steps.get(step)) ||
+      scripted(key, step) ||
       Object.hasOwn(pins, key) ||
       Object.hasOwn(pins, step)
     )
