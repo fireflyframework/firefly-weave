@@ -185,6 +185,9 @@ const RUN_SOURCED: Record<string, StudioTestData> = {
   "a scripted person's answer": withData({
     humans: { approve: { decision: "yes", data: {}, source: "run" } },
   }),
+  "a pin that names its run but says manual": withData({
+    pins: { check: { output: { ok: 1 }, source: "manual", ...RUN, ...PIN } },
+  }),
   "a simulated failure": withData({
     errors: { check: { code: "CRM.DOWN", source: "run" } },
   }),
