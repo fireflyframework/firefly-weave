@@ -134,7 +134,9 @@ SPDX-License-Identifier: Apache-2.0
               <span
                 class="entry-description"
                 [id]="id + '-description'"
-                [attr.title]="entry.disabled ?? entry.description"
+                [attr.title]="
+                  entry.tooltip ?? entry.disabled ?? entry.description
+                "
                 >{{ entry.disabled ?? entry.description }}</span
               >
             </span>

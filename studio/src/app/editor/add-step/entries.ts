@@ -78,6 +78,8 @@ export interface PanelEntry {
   aliases: string;
   /** Why it can't be used now; null when it can. */
   disabled: string | null;
+  /** The whole reason, shown on hover when `disabled` says it in fewer words. */
+  tooltip?: string;
   insert: EntryInsert | null;
   /** The view → or Enter opens. */
   open: string | null;

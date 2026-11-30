@@ -282,8 +282,12 @@ describe("the tools an agent can add", () => {
       [
         "Workflows",
         [
-          ["notify-team", "1.2.0", null],
-          ["billing", "2.0.0", "It doesn't allow calls from answer-requests."],
+          ["notify-team", "May change data · 1.2.0", null],
+          [
+            "billing",
+            "May change data · 2.0.0",
+            "It doesn't allow calls from answer-requests.",
+          ],
         ],
       ],
       [
@@ -291,7 +295,7 @@ describe("the tools an agent can add", () => {
         [
           [
             "Ask a person",
-            "The agent asks, a person answers in My tasks",
+            "The agent asks and a person answers in My tasks",
             null,
           ],
         ],

@@ -199,8 +199,16 @@ export interface ToolCatalog {
     document: Json | null;
     published: boolean;
   }[];
-  /** Workflows a step may call; `disabled` says why this one may not. */
-  workflows: readonly { uses: string; title: string; disabled?: string }[];
+  /**
+   * Workflows a step may call; `disabled` says why this one may not, and
+   * `detail` the whole reason when `disabled` says it in fewer words.
+   */
+  workflows: readonly {
+    uses: string;
+    title: string;
+    disabled?: string;
+    detail?: string;
+  }[];
 }
 export type ToolTarget =
   | {
@@ -217,6 +225,8 @@ export interface ToolEntry {
   description: string;
   icon: string;
   disabled: string | null;
+  /** The whole reason, on hover, when `disabled` says it in fewer words. */
+  tooltip?: string;
   target: ToolTarget;
 }
 export interface ToolGroup {
@@ -283,9 +293,10 @@ export function toolEntries(catalog: ToolCatalog, step: Step): ToolGroup[] {
       entries: catalog.workflows.map((entry) => ({
         id: `workflow:${entry.uses}`,
         label: entry.title,
-        description: versionOf(entry.uses),
+        description: `May change data · ${versionOf(entry.uses)}`,
         icon: "callWorkflow",
         disabled: full ?? entry.disabled ?? null,
+        ...(!full && entry.detail ? { tooltip: entry.detail } : {}),
         target: { kind: "workflow", uses: entry.uses },
       })),
     },
@@ -295,7 +306,7 @@ export function toolEntries(catalog: ToolCatalog, step: Step): ToolGroup[] {
         {
           id: "human",
           label: "Ask a person",
-          description: "The agent asks, a person answers in My tasks",
+          description: "The agent asks and a person answers in My tasks",
           icon: "humanTask",
           disabled: full,
           target: { kind: "human" },

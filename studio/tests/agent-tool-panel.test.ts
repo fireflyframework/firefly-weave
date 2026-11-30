@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
+import { notCallable } from "../src/app/editor/calls/callable-catalog";
 import type { ToolCatalog } from "../src/app/editor/agents/agent-tools";
 import {
   agentToolPort,
@@ -104,21 +105,49 @@ describe("the tool panel", () => {
       ],
     });
   });
-  it("says what it waits for, keeping Ask a person in every state", () => {
+  it("says it is loading, keeping Ask a person", () => {
     expect(outline(source("loading"))).toMatchObject({
       note: "Loading actions and workflows…",
       sections: [["People", ["Ask a person"]]],
     });
+  });
+  it("says how to connect when it isn't connected, keeping Ask a person", () => {
     expect(outline(source("offline"))).toMatchObject({
-      note: "Connect to add actions and workflows. Ask a person works without a connection.",
+      note: "Connect to a platform to add actions and workflows. Ask a person works without one.",
       sections: [["People", ["Ask a person"]]],
     });
+  });
+  it("offers to read actions and workflows again when the platform didn't answer", () => {
     expect(outline(source("error"))).toMatchObject({
-      note: "Couldn't read this project's actions. The platform didn't answer.",
+      note: "Couldn't read this project's actions and workflows. The platform didn't answer.",
       sections: [
         ["Actions", ["Try again"]],
         ["People", ["Ask a person"]],
       ],
+    });
+    const retry = shownOf(source("error")).options[0];
+    expect([retry.label, retry.description]).toEqual([
+      "Try again",
+      "Read actions and workflows again",
+    ]);
+  });
+  it("says the account can't read them, with no Try again, when it lacks access", () => {
+    expect(outline(source("forbidden"))).toEqual({
+      title: "Add a tool",
+      subtitle: "The agent decides when to call it.",
+      note: "Your account can't read this project's actions and workflows. Ask a person works without them.",
+      sections: [["People", ["Ask a person"]]],
+    });
+  });
+  it("says nothing is published yet when the project has no actions or workflows", () => {
+    const empty: ToolPanelSource = {
+      status: "ready",
+      catalog: { actions: [], workflows: [] },
+      step: newAgentStep("assistant"),
+    };
+    expect(outline(empty)).toMatchObject({
+      note: "This project has no published actions or workflows yet. Publish one to use it as a tool.",
+      sections: [["People", ["Ask a person"]]],
     });
   });
   it("says when the agent can take no more tools", () => {
@@ -315,6 +344,16 @@ describe("the port step details gives the tool panel", () => {
       openDetails: () => undefined,
     };
   };
+  it("can't read without catalog.read, and reads nothing", () => {
+    const { value, calls } = host();
+    value.can = () => false;
+    let asked = 0;
+    const port = agentToolPort(parts(value, async () => (asked++, [])));
+    openToolPanel(port, null);
+    expect(port.source().status).toBe("forbidden");
+    expect(calls.loads).toEqual([]);
+    expect(asked).toBe(0);
+  });
   it("is offline without a connection, and reads nothing", () => {
     const { value, calls } = host(null);
     const port = agentToolPort(parts(value, async () => []));
@@ -390,7 +429,9 @@ describe("the port step details gives the tool panel", () => {
 });
 
 describe("step details' port for an open agent", () => {
-  function opened() {
+  function opened(
+    workflows: { uses: string; title: string; disabled?: string }[] = [],
+  ) {
     const workflow = freshWorkflow();
     workflow.metadata.name = "answer-requests";
     workflow.spec.steps.push(newAgentStep("assistant", workflow));
@@ -416,7 +457,7 @@ describe("step details' port for an open agent", () => {
       step: () => workflow.spec.steps[0],
       callable: async (caller) => {
         seen.callers.push(caller);
-        return [];
+        return workflows;
       },
       commit: () => !!++seen.commits,
     });
@@ -431,6 +472,33 @@ describe("step details' port for an open agent", () => {
     expect(port.commit([])).toBe(true);
     port.openDetails(subNodeRequest("tools", 0));
     expect(seen.details).toEqual([["assistant", subNodeRequest("tools", 0)]]);
+  });
+  it("says in a few words that a workflow doesn't allow calls from this one, keeping the whole reason for its tooltip", async () => {
+    const { port } = opened([
+      {
+        uses: "billing@2.0.0",
+        title: "billing",
+        disabled: notCallable("answer-requests"),
+      },
+    ]);
+    port.retry();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(port.source().catalog.workflows).toEqual([
+      {
+        uses: "billing@2.0.0",
+        title: "billing",
+        disabled: "It doesn't allow calls from answer-requests.",
+        detail: notCallable("answer-requests"),
+      },
+    ]);
+    const entry = toolPanel(port.source()).entries.find(
+      (shown) => shown.label === "billing",
+    )!;
+    expect([entry.disabled, entry.tooltip]).toEqual([
+      "It doesn't allow calls from answer-requests.",
+      notCallable("answer-requests"),
+    ]);
   });
   it("reads, writes and opens nothing once another opening of the workflow is shown", () => {
     const { editor, port, seen } = opened();

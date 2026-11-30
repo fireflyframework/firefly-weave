@@ -22,6 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 // one undo step, then opens it in step details. Step details only forwards
 // here: what it needs is the AgentToolPort.
 import { catalogItems } from "../../integrations/catalog-picker";
+import { notCallable } from "../calls/callable-catalog";
 import { latestActions } from "../../integrations/action-picker";
 import type { Step, Workflow } from "../../model";
 import { memo } from "../memo";
@@ -41,7 +42,8 @@ import {
 
 /** What the panel reads now: the catalog, how far it got, and the agent as it is. */
 export interface ToolPanelSource {
-  status: "ready" | "loading" | "error" | "offline";
+  /** "forbidden": the account can't read the catalog, so reading again can't help. */
+  status: "ready" | "loading" | "error" | "forbidden" | "offline";
   catalog: ToolCatalog;
   step: Step;
 }
@@ -65,6 +67,7 @@ const panelEntry = (entry: ToolEntry): PanelEntry => ({
   keywords: "",
   aliases: "",
   disabled: entry.disabled,
+  ...(entry.tooltip ? { tooltip: entry.tooltip } : {}),
   insert: null,
   open: null,
   drag: null,
@@ -76,9 +79,14 @@ const NOTES: Record<ToolPanelSource["status"], string> = {
   ready: "",
   loading: "Loading actions and workflows…",
   offline:
-    "Connect to add actions and workflows. Ask a person works without a connection.",
-  error: "Couldn't read this project's actions. The platform didn't answer.",
+    "Connect to a platform to add actions and workflows. Ask a person works without one.",
+  error:
+    "Couldn't read this project's actions and workflows. The platform didn't answer.",
+  forbidden:
+    "Your account can't read this project's actions and workflows. Ask a person works without them.",
 };
+const NOTHING_PUBLISHED =
+  "This project has no published actions or workflows yet. Publish one to use it as a tool.";
 
 /** The panel for an agent, from what step details read so far. */
 export function toolPanel(source: ToolPanelSource): ToolPanel {
@@ -100,7 +108,7 @@ export function toolPanel(source: ToolPanelSource): ToolPanel {
         ...panelEntry({
           id: "retry",
           label: "Try again",
-          description: "Read this project's actions again",
+          description: "Read actions and workflows again",
           icon: "refresh",
           disabled: null,
           target: { kind: "human" },
@@ -115,10 +123,15 @@ export function toolPanel(source: ToolPanelSource): ToolPanel {
   const tools = Array.isArray(source.step["tools"])
     ? source.step["tools"].length
     : 0;
+  const published =
+    source.catalog.actions.some((action) => action.published) ||
+    source.catalog.workflows.length > 0;
   const note =
     tools >= MAX_TOOLS
       ? `This agent has ${MAX_TOOLS} tools, the most it can have. Remove one to add another.`
-      : NOTES[source.status];
+      : ready && !published
+        ? NOTHING_PUBLISHED
+        : NOTES[source.status];
   return {
     view: {
       id: "tools",
@@ -355,13 +368,13 @@ export function agentToolPort(parts: ToolPortParts): AgentToolPort {
       const step = parts.step();
       const status: ToolPanelSource["status"] = !host.profile
         ? "offline"
-        : !host.can("catalog.read") ||
-            host.catalogState === "error" ||
-            read === "error"
-          ? "error"
-          : host.catalogState === "ready" && read === "ready"
-            ? "ready"
-            : "loading";
+        : !host.can("catalog.read")
+          ? "forbidden"
+          : host.catalogState === "error" || read === "error"
+            ? "error"
+            : host.catalogState === "ready" && read === "ready"
+              ? "ready"
+              : "loading";
       return {
         status,
         catalog: catalogOf(
@@ -381,7 +394,7 @@ export function agentToolPort(parts: ToolPortParts): AgentToolPort {
             request: ToolPanelRequest,
             anchor: HTMLElement | null,
           ) => {
-            if (host.profile) {
+            if (host.profile && host.can("catalog.read")) {
               void host.loadActionCatalog();
               readWorkflows();
             }
@@ -457,14 +470,26 @@ export function stepDetailsToolPort(
     },
     step: () => (here() ? agent.step() : null),
     workflow: () => model.definition,
-    workflows: async () =>
-      (await agent.callable(model.definition.metadata.name)).map(
+    workflows: async () => {
+      const caller = model.definition.metadata.name;
+      const refused = notCallable(caller);
+      return (await agent.callable(caller)).map(
         ({ uses, title, disabled }) => ({
           uses,
           title,
-          ...(disabled ? { disabled } : {}),
+          // The compiler's sentence is long and names a field: the entry says
+          // it in a few words, and its tooltip keeps it whole.
+          ...(disabled === refused
+            ? {
+                disabled: `It doesn't allow calls from ${caller}.`,
+                detail: refused,
+              }
+            : disabled
+              ? { disabled }
+              : {}),
         }),
-      ),
+      );
+    },
     commit: (changes) => here() && agent.commit(changes),
     openDetails: (request) => {
       if (here()) void editor.openStepDetails?.(agent.id, request);
