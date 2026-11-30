@@ -413,6 +413,8 @@ def test_check_py_stops_any_offline_checks_stage_before_github_stops_the_job(mon
 def test_the_unit_and_contract_tests_run_in_parts_that_check_py_stops_before_github_does():
     job = jobs("ci.yml")["unit-tests"]
     assert job["strategy"]["fail-fast"] is False
+    # No include or exclude: either could add a part or drop one, whose tests would then run nowhere.
+    assert set(job["strategy"]["matrix"]) == {"part"}
     parts = job["strategy"]["matrix"]["part"]
     assert parts == list(range(1, len(parts) + 1)) and len(parts) >= 2
     assert job["name"] == f"unit and contract tests (${{{{ matrix.part }}}}/{len(parts)})"
