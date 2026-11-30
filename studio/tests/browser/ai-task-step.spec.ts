@@ -893,6 +893,47 @@ test.describe("the Model field's row", () => {
     ).toHaveAccessibleDescription(new RegExp(HINT.replace(/\./g, "\\.")));
   });
 
+  for (const [state, note, connect] of [
+    [
+      "without an AI connection",
+      "No AI connection yet. Set up AI to add one.",
+      (p: Page) => platform(p, { models: 0, endpoints: 0 }, []),
+    ],
+    ["offline", "Connect to a platform to choose a model.", undefined],
+  ] as const)
+    test(`${state}, the note says why the list is empty and the field asks for nothing, while the step's issues still list it`, async ({
+      page,
+    }) => {
+      const details = await openStepFixture(
+        page,
+        yamlFile("support-inbox.yaml", workflow),
+        connect,
+      );
+      await details.open("summarize");
+      await showParameters(page, details.dialog);
+      const model = details.field("model");
+      await expect(model.locator(".param-model-notice")).toHaveText(note);
+      // No red "Choose one." under a list with nothing to choose.
+      await expect(lineOf(model)).toBeHidden();
+      await expect(model.locator(":scope > .param")).not.toHaveClass(
+        /has-error/,
+      );
+      await expect(
+        model.getByRole("combobox", { name: "Model" }),
+      ).not.toHaveAttribute("aria-invalid");
+      // The step's issues still count and name it.
+      const issues = details.dialog.getByRole("button", {
+        name: /^\d+ issues?$/,
+      });
+      await issues.click();
+      await expect(
+        page
+          .getByRole("menu")
+          .getByRole("menuitem")
+          .filter({ hasText: "Model" }),
+      ).toContainText("Choose one.");
+    });
+
   test("a model's name too long for the field shows whole on hover", async ({
     page,
   }) => {

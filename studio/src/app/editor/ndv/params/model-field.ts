@@ -251,14 +251,20 @@ export class ModelField {
     const value = this.value();
     return value === UNLISTED ? null : modelSummary(this.groups ?? [], value);
   }
+  /** Why the list has nothing to choose: offline, no AI connection, or the list failed; else null. */
+  emptyReason(): string | null {
+    if (!this.session().host.profile) return OFFLINE;
+    if (this.failure) return this.failure;
+    if (this.groups && !this.groups.length) return NONE;
+    return null;
+  }
   /**
    * The sentences under the field: why it is off or empty, then whether the
    * settings are shared, and what Weave can't tell about the chosen model.
    */
   notices(): string[] {
-    if (!this.session().host.profile) return [OFFLINE];
-    if (this.failure) return [this.failure];
-    if (this.groups && !this.groups.length) return [NONE];
+    const empty = this.emptyReason();
+    if (empty) return [empty];
     const { workflow, step } = this.session().subject();
     const chosen = this.options().find(
       (option) => option.value === this.value(),

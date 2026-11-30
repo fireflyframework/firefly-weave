@@ -461,6 +461,15 @@ export class ParamField {
     const choices =
       this.spec().type === "resource" ? this.loadChoices() : this.choices;
     const line = this.session().line(this.spec(), this.entry());
+    // With nothing to choose, the Model field's note says why: the field asks
+    // for no choice, while the step's issues still count and list it.
+    if (
+      line.kind === "error" &&
+      this.modelField()?.emptyReason() &&
+      this.session().problems(this.spec(), this.readOnly())[0]?.code ===
+        "required"
+    )
+      return { kind: "none" as const, text: "" };
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
