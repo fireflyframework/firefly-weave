@@ -44,7 +44,9 @@ Expected: the last line is `All requested checks passed.` A failing stage stops
 the run, which then prints `Stage <name> failed.`, the node id of each failing
 test from pytest's short summary (never its output), and
 `Checks failed; inspect private evidence.`; each stage's log and a `checks.json`
-summary are in a new `build/checks-…` directory.
+summary are in a new `build/checks-…` directory. A stage that runs past its time
+limit is stopped, and the run prints
+`Stage <name> failed: it reached its limit of <time> and was stopped.` instead.
 
 A unit or contract test that takes more than 10 minutes counts as hung and ends
 the run. The gate names it as `FAILED` and prints where each of its threads
@@ -52,7 +54,7 @@ waits: only source files, lines, and functions. An `async` test's thread shows o
 the event loop. To find the `await` it is stuck on, run that test alone with
 `uv run pytest --full-trace <node id>` and press Ctrl+C. A test that has already
 failed and then hangs in its teardown has no such limit: pytest stops its timer when
-a test fails, so that run ends at the stage's one-hour limit.
+a test fails, so that run ends at the stage's own limit of 90 minutes.
 
 The unit and contract stage also fails when a pytest worker stops early or no test
 passes, even if pytest itself exits 0. A crash or a leaked thread after the last

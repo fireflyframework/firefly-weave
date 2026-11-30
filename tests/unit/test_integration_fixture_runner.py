@@ -314,11 +314,13 @@ def test_failed_stage_without_pytest_summary_names_only_the_stage(runner, monkey
 
 @pytest.fixture
 def stage(runner, monkeypatch, tmp_path, capsys):
-    """Run the unit and contract stage's own pytest command on a small tree; return its status and what it prints."""
+    """Run the unit and contract stage's own pytest command on a small tree; return its status and what it prints.
+
+    ``limit`` is the stage's limit in seconds."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
     run_command = runner.run_command
 
-    def run(files, *, addopts="", timeout=60):
+    def run(files, *, addopts="", timeout=60, limit=60):
         root = tmp_path / "root"
         (root / "tests/contracts").mkdir(parents=True)
         (root / "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\n")
@@ -330,9 +332,10 @@ def stage(runner, monkeypatch, tmp_path, capsys):
             if kwargs["log_path"].stem == "unit-contracts":
                 # pytest prints whole assertion messages in its summary only when CI is set, as it is on the runners.
                 options = {"cwd": root, "env": {**environment, "CI": "true", "PYTEST_ADDOPTS": addopts}}
-                run_command(argv, **{**kwargs, "timeout": 60}, **options)
+                run_command(argv, **kwargs, **options)
 
         monkeypatch.setattr(runner, "TEST_TIMEOUT_SECONDS", timeout)
+        monkeypatch.setattr(runner, "UNIT_SECONDS", limit)
         monkeypatch.setattr(runner, "run_command", command)
         status = runner.run(root, tmp_path / "checks", release=False, context=None)
         return status, capsys.readouterr().out
@@ -581,3 +584,11 @@ def test_only_the_unit_and_contract_stage_prints_stacks(runner, monkeypatch, tmp
     printed = capsys.readouterr().out
     assert f"Stage {stage_name} failed." in printed
     assert ("helper.py" in printed) is (stage_name == "unit-contracts")
+
+
+def test_a_stage_that_reaches_its_limit_says_so(stage, tmp_path):
+    status, printed = stage({"test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(60)\n"}, limit=2)
+    assert status == 1
+    assert "Stage unit-contracts failed: it reached its limit of 2 seconds and was stopped.\n" in printed
+    result = json.loads((tmp_path / "checks/checks.json").read_text())["stages"]["unit-contracts"]
+    assert result["status"] == "failed" and result["time_limit"] == 2 and result["seconds"] >= 2

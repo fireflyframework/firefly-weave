@@ -46,6 +46,17 @@ RELEASE_TESTS = (
 # busy machine, and a property test that fails may spend another 300 s shrinking its example before it says so.
 TEST_TIMEOUT_SECONDS = 600
 
+# About 13,600 tests: 44 to 60 minutes on one worker of a shared CI runner, so the limit leaves room for a slow
+# runner and then for one hung test to reach its own limit.
+UNIT_SECONDS = 5400
+
+
+def duration(seconds: int) -> str:
+    minutes, rest = divmod(seconds, 60)
+    if rest or not minutes:
+        return f"{seconds} second" + "s" * (seconds != 1)
+    return f"{minutes} minute" + "s" * (minutes != 1)
+
 
 def worker_stages() -> list[tuple[str, list[str], int]]:
     stages = []
@@ -217,9 +228,7 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
                     *("--dist", "load", "--tx", "popen", "--max-worker-restart", "0"),
                     *("-o", f"faulthandler_timeout={TEST_TIMEOUT_SECONDS}", "-o", "faulthandler_exit_on_timeout=true"),
                 ],
-                # About 13,600 tests: 35 to 60 minutes on a shared CI runner, so the limit leaves room for a slow
-                # runner and then for one hung test to reach its own limit.
-                5400,
+                UNIT_SECONDS,
             ),
             *worker_stages(),
             ("prepare", [python, "scripts/prepare_release.py", "--output", str(evidence / "release")], 300),
@@ -308,9 +317,15 @@ def run(root: Path, evidence: Path, *, release: bool, context: str | None, integ
                         os.environ[variable] = images["images"][closure]
                 results[name] = {"status": "passed", "seconds": round(time.monotonic() - started, 3)}
             except BaseException:
-                results[name] = {"status": "failed", "seconds": round(time.monotonic() - started, 3)}
+                seconds = time.monotonic() - started
+                results[name] = {"status": "failed", "seconds": round(seconds, 3)}
                 failed = True
-                print(f"Stage {name} failed.", flush=True)
+                # run_command stops a stage at its limit with the same error as any other failure.
+                reason = ""
+                if seconds >= timeout:
+                    results[name]["time_limit"] = timeout
+                    reason = f": it reached its limit of {duration(timeout)} and was stopped"
+                print(f"Stage {name} failed{reason}.", flush=True)
                 stacks = dumped_stacks(log) if name == "unit-contracts" else []
                 for line in (*failing_tests(log, root), *stacks):
                     print(line, flush=True)
