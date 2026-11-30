@@ -21,9 +21,14 @@ SPDX-License-Identifier: Apache-2.0
 // compiler's errors about the settings and the slot that don't exist yet.
 // Nothing here talks to the platform; the model field loads the lists.
 import type {
+  AiEndpoint,
   BindableConnection,
   AiModel,
 } from "../../../integrations/ai-setup-api";
+import {
+  cardInfo,
+  cardOfBindable,
+} from "../../../integrations/ai-models-model";
 import { canonicalJson, type Json } from "../../../forms/core/json";
 import type { SelectOption } from "../../../forms/ui/select";
 import type { Step, Workflow } from "../../../model";
@@ -286,6 +291,54 @@ export interface ConnectionModels {
   connection: BindableConnection;
   models: AiModel[] | null;
   error?: string;
+  /** Who serves its models ("Ollama"), when Studio could tell. */
+  providerName?: string;
+}
+/** OpenAI's own API; another address that speaks its API is "OpenAI compatible". */
+const OPENAI_ORIGIN = "https://api.openai.com";
+/**
+ * Who serves a connection's models, as Settings › AI models names it: Ollama
+ * for an approved Ollama endpoint, OpenAI only at OpenAI's own address.
+ */
+export function providerName(
+  connection: BindableConnection,
+  endpoints: readonly AiEndpoint[],
+): string {
+  const card = cardOfBindable(connection, endpoints);
+  return card === "openai" && connection.endpoint_origin !== OPENAI_ORIGIN
+    ? "OpenAI compatible"
+    : cardInfo(card).title;
+}
+/**
+ * Where a connection's models run, as the field and the heads of its list
+ * name it: the connection, then its provider ("ollama-local · Ollama"); the
+ * connection alone when Studio couldn't tell the provider.
+ */
+function servedBy({ connection, providerName }: ConnectionModels): string {
+  return providerName
+    ? `${connection.name} · ${providerName}`
+    : connection.name;
+}
+/**
+ * The chosen model as the field shows it beside its name: the connection and
+ * provider the data goes to, and "Calls tools" when the model does.
+ */
+export function modelSummary(
+  groups: readonly ConnectionModels[],
+  value: string,
+): { detail: string; tag: string | null } | null {
+  const parsed = parseModelValue(value);
+  const group = parsed
+    ? groups.find(
+        ({ connection }) => connection.revision_id === parsed.revisionId,
+      )
+    : undefined;
+  const model = group?.models?.find(({ name }) => name === parsed?.model);
+  if (!group || !model) return null;
+  return {
+    detail: `on ${servedBy(group)}`,
+    tag: model.tools === "yes" ? "Calls tools" : null,
+  };
 }
 export const modelValue = (revisionId: string, model: string): string =>
   `${revisionId}${SEPARATOR}${model}`;
@@ -332,8 +385,9 @@ export function modelOptions(
   usedBy: ModelFor = { kind: "llm" },
 ): SelectOption[] {
   const agent = usedBy.kind === "agent";
-  return groups.flatMap(({ connection, models, error }) => {
-    const group = connection.label;
+  return groups.flatMap((served) => {
+    const { connection, models, error } = served;
+    const group = servedBy(served);
     const unusable = !connection.provider
       ? "This AI connection doesn't name its provider. Edit it in Settings › AI models."
       : !models

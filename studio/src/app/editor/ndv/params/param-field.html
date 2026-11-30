@@ -567,6 +567,18 @@ SPDX-License-Identifier: Apache-2.0
      the value mode last, on the field's right edge. -->
 <ng-template #toolsTemplate>
   <div class="param-tools" (keydown)="toolsKey($event)">
+    <!-- An AI step's Model field adds a connection right of its label; a
+         read-only one asks for nothing. -->
+    @if (spec.type === "model" && !reason) {
+      <button
+        type="button"
+        class="text-link param-open param-set-up-ai"
+        [disabled]="!canSetUpAi()"
+        (click)="setUpAi()"
+      >
+        <weave-icon name="plus" [size]="16" />Set up AI
+      </button>
+    }
     @if (
       spec.type === "connection" &&
       !reason &&

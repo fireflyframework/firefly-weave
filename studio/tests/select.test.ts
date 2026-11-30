@@ -17,9 +17,11 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, it, expect } from "vitest";
 import {
+  detailParts,
   headingAt,
   optionText,
   selectOptions,
+  valueFit,
 } from "../src/app/forms/ui/select";
 
 describe("themed choice options", () => {
@@ -123,5 +125,39 @@ describe("themed choice options", () => {
       { value: "b@1", label: "b 1.0.0", heading: "b" },
     ];
     expect(selectOptions(options, "a 2")).toEqual([options[0]]);
+  });
+});
+
+describe("a chosen value with its detail and tag", () => {
+  const widths = { text: 60, detail: 140, tag: 70, gap: 8 };
+  it("keeps the value, its detail and its tag on one row when all fit", () => {
+    expect(valueFit({ ...widths, available: 286 })).toBe("one");
+  });
+  it("drops the tag whole before the detail gives way", () => {
+    expect(valueFit({ ...widths, available: 285 })).toBe("no-tag");
+    expect(valueFit({ ...widths, available: 208 })).toBe("no-tag");
+  });
+  it("moves the detail to a second line rather than cutting it", () => {
+    expect(valueFit({ ...widths, available: 207 })).not.toMatch(
+      /^(one|no-tag)$/,
+    );
+    expect(valueFit({ ...widths, tag: 0, available: 207 })).toBe("two");
+  });
+  it("brings the tag back at the end of the first line where it fits beside the value", () => {
+    expect(valueFit({ ...widths, available: 207 })).toBe("two-tag");
+    expect(valueFit({ ...widths, available: 138 })).toBe("two-tag");
+    expect(valueFit({ ...widths, available: 137 })).toBe("two");
+  });
+  it("needs no second line without a detail, and no room for a hidden tag", () => {
+    expect(valueFit({ ...widths, detail: 0, available: 40 })).toBe("no-tag");
+    expect(valueFit({ ...widths, tag: 0, available: 208 })).toBe("one");
+  });
+  it("breaks the detail's line only between its parts, never before a dot", () => {
+    expect(detailParts("on lab-server-eu-west-1 · OpenAI compatible")).toEqual([
+      "on lab-server-eu-west-1\u00a0·",
+      "OpenAI compatible",
+    ]);
+    expect(detailParts("on openai")).toEqual(["on openai"]);
+    expect(detailParts(null)).toEqual([]);
   });
 });

@@ -107,6 +107,10 @@ import {
 import { applySource } from "./owned-actions";
 import {
   AI_CAPABILITIES,
+  GEMMA,
+  OLLAMA_ENDPOINT,
+  OPENAI_ENDPOINT,
+  QWEN,
   mockAiPlatform,
   ollamaConnection,
   openaiConnection,
@@ -1661,6 +1665,126 @@ async function httpPlatform(
 const builder = (page: Page) =>
   page.getByRole("dialog", { name: "New API action" });
 
+/**
+ * Three AI tasks for the Model field: summarize and classify share qwen3:4b
+ * on ollama-local; draft-reply uses a model whose name leaves no room beside
+ * the long name of its lab server. A new AI task (summarize in `aiTaskNew`)
+ * has no model yet.
+ */
+const aiTask = (id: string, profile: string, slot: string, prompt: string) =>
+  `    - id: ${id}
+      kind: llm
+      uses: weave-agentic-generate@1.0.0
+      profile: ${profile}
+      connection: ${slot}
+      prompt: {literal: "${prompt}"}
+      context: {literal: {}}
+`;
+const aiProfile = (model: string) =>
+  `      provider: openai-chat
+      model: "${model}"
+      options: {max_tokens: 1024}
+      outputSchema: {type: string, maxLength: 20000}
+`;
+const aiTasks = `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: support-inbox, version: 1.0.0}
+spec:
+  inputSchema: {type: object, properties: {text: {type: string}}}
+  outputSchema: {}
+  connections:
+    ai: {connector: weave-agentic-provider@1.0.0, required: true}
+    lab: {connector: weave-agentic-provider@1.0.0, required: true}
+  llmProfiles:
+    triage:
+${aiProfile("qwen3:4b")}    reply:
+${aiProfile("llama-3.3-70b-instruct-q4-k-m")}  steps:
+${aiTask("summarize", "triage", "ai", "Summarize the ticket in two sentences.")}${aiTask("classify", "triage", "ai", "Name the ticket's topic in one word.")}${aiTask("draft-reply", "reply", "lab", "Draft a short, friendly reply.")}  output: {ref: /steps/draft-reply/output/result}
+`;
+const aiTaskNew = `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: support-inbox, version: 1.0.0}
+spec:
+  inputSchema: {type: object, properties: {text: {type: string}}}
+  outputSchema: {}
+  steps:
+${aiTask("summarize", "default", "ai", "")}  output: {ref: /steps/summarize/output/result}
+`;
+const aiConnection = (
+  ids: { connection: string; revision: string },
+  name: string,
+  label: string,
+  origin: string,
+) => ({
+  connection_id: ids.connection,
+  revision_id: ids.revision,
+  name,
+  connector: "weave-agentic-provider@1.0.0",
+  label,
+  enabled: true,
+  provider: "openai-chat",
+  endpoint_origin: origin,
+});
+const tourOllama = aiConnection(
+  {
+    connection: "11111111-1111-4111-8111-111111111111",
+    revision: "22222222-2222-4222-8222-222222222222",
+  },
+  "ollama-local",
+  "Ollama · ollama-local",
+  "http://ollama:11434",
+);
+const tourLab = aiConnection(
+  {
+    connection: "55555555-5555-4555-8555-555555555555",
+    revision: "66666666-6666-4666-8666-666666666666",
+  },
+  "lab-server-eu-west-1-inference-pool",
+  "lab-server-eu-west-1-inference-pool",
+  "http://lab-server:8000",
+);
+/**
+ * The platform with the AI connections Settings › AI models approved:
+ * ollama-local serves qwen3:4b (and a model nobody approved), the lab
+ * server serves one model with a long name.
+ */
+async function aiModelsPlatform(
+  page: Page,
+  connections: unknown[] = [tourOllama, tourLab],
+) {
+  await connected(page);
+  await page.route("**/environments/development/bindable-connections?*", (r) =>
+    r.fulfill({ json: { items: connections, next_cursor: null } }),
+  );
+  await page.route("**/environments/development/ai/endpoints", (r) =>
+    r.fulfill({
+      json: { policy: "loaded", endpoints: [OLLAMA_ENDPOINT, OPENAI_ENDPOINT] },
+    }),
+  );
+  await page.route("**/environments/development/ai/models?*", (r) => {
+    const lab =
+      new URL(r.request().url()).searchParams.get("connection") ===
+      tourLab.revision_id;
+    return r.fulfill({
+      json: {
+        approval: "served",
+        discovery: "ok",
+        discovered_at: "2026-10-20T10:00:00Z",
+        models: lab
+          ? [
+              {
+                name: "llama-3.3-70b-instruct-q4-k-m",
+                approved: true,
+                available: true,
+                tools: "yes",
+              },
+            ]
+          : [QWEN, { ...GEMMA, approved: false }],
+      },
+    });
+  });
+}
+
 // --------------------------------------------------------------- scenes
 
 /** Every role, a setup gap, a long step ID and a two-part condition. */
@@ -2916,6 +3040,65 @@ ${paths}
       page.getByRole("dialog", { name: "Workflow settings" }),
     ).toBeVisible();
     await shot("98-workflow-settings", { end: ".modal-panel", tabs: 3 });
+  },
+  // The AI task's Model field on one row: the model, where its data goes and
+  // Calls tools, with the sharing note under it; its list; and a model whose
+  // name leaves its connection no room beside it.
+  async "ai-task-model"({ page, shot }) {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", aiTasks),
+      aiModelsPlatform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const model = details.field("model");
+    await expect(model.locator(".choice-value-detail")).toHaveText(
+      "on ollama-local · Ollama",
+    );
+    await expect(model.locator(".param-model-notice")).toHaveText(
+      "Shared with 1 other AI step. A new model changes theirs too.",
+    );
+    await shot("110-ai-task-model", { tabs: 2 });
+    await model.getByRole("combobox", { name: "Model" }).click();
+    const list = page.getByRole("listbox", { name: "Model options" });
+    await expect(list.getByRole("option")).toHaveCount(3);
+    await shot("111-ai-task-model-list", { tabs: 0 });
+    await page.keyboard.press("Escape");
+    await details.close();
+    await details.open("draft-reply");
+    await showParameters(page, details.dialog);
+    await expect(
+      details.field("model").locator(".choice-value-detail"),
+    ).toHaveText("on lab-server-eu-west-1-inference-pool · OpenAI compatible");
+    await shot("112-ai-task-model-long-name", { tabs: 0 });
+  },
+  // A new AI task's Model field with no AI connection to choose from.
+  async "ai-task-model-none"({ page, shot }) {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", aiTaskNew),
+      (p) => aiModelsPlatform(p, []),
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    await expect(
+      details.field("model").locator(".param-model-notice"),
+    ).toHaveText("No AI connection yet. Set up AI to add one.");
+    await shot("113-ai-task-model-none", { tabs: 2 });
+  },
+  // Offline, the field and Set up AI are off and the note says why.
+  async "ai-task-model-offline"({ page, shot }) {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", aiTaskNew),
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    await expect(
+      details.field("model").locator(".param-model-notice"),
+    ).toHaveText("Connect to a platform to choose a model.");
+    await shot("114-ai-task-model-offline", { tabs: 0 });
   },
   async "step-details-owned-publish"({ page, shot }) {
     test.skip(!hasPython, "Needs the repository's Python environment.");

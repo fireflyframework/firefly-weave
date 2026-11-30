@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 import {
   Component,
   ElementRef,
+  afterRenderEffect,
   computed,
   inject,
   input,
@@ -84,6 +85,39 @@ export function selectOptions(
     return words.every((word) => text.includes(word));
   });
 }
+/**
+ * How a chosen value shows with its detail and tag: all on one row; without
+ * the tag, which gives way first and whole; or with the detail on a second
+ * line, so it is never cut, and the tag at the end of the first line where
+ * it fits there ("two-tag").
+ */
+export type ValueFit = "one" | "no-tag" | "two" | "two-tag";
+/** The layout for these natural widths (0 for a part that isn't shown) in the room there is. */
+export function valueFit(widths: {
+  text: number;
+  detail: number;
+  tag: number;
+  gap: number;
+  available: number;
+}): ValueFit {
+  const { text, detail, tag, gap, available } = widths;
+  const withDetail = text + (detail ? gap + detail : 0);
+  // Half a pixel for subpixel widths that round on either side.
+  if (withDetail + (tag ? gap + tag : 0) <= available + 0.5) return "one";
+  if (!detail || withDetail <= available + 0.5) return "no-tag";
+  // On a line of its own, the detail leaves the value's line room for the tag.
+  return tag && text + gap + tag <= available + 0.5 ? "two-tag" : "two";
+}
+/**
+ * A detail in the parts its line may break between ("on ollama-local ·",
+ * "Ollama"): each keeps the dot that follows it, so a line never starts with one.
+ */
+export function detailParts(detail: string | null): string[] {
+  const parts = detail ? detail.split(" · ") : [];
+  return parts.map((part, index) =>
+    index < parts.length - 1 ? `${part}\u00a0·` : part,
+  );
+}
 let sequence = 0;
 
 @Component({
@@ -98,7 +132,18 @@ let sequence = 0;
     <label [for]="controlId() || id + '-input'" [class.sr-only]="hideLabel()">{{
       label()
     }}</label>
-    <div #anchor class="choice-field" [class.is-disabled]="disabled()">
+    <div
+      #anchor
+      class="choice-field"
+      [class.is-disabled]="disabled()"
+      [class.is-rich]="rich()"
+      [class.is-searching]="rich() && open() && searchable()"
+      [attr.data-fit]="rich() ? fit() : null"
+      [attr.title]="rich() && cut() ? wholeText() : null"
+    >
+      @if (leadIcon(); as lead) {
+        <weave-icon class="choice-lead" [name]="lead" [size]="16" />
+      }
       <input
         [id]="controlId() || id + '-input'"
         type="text"
@@ -116,7 +161,7 @@ let sequence = 0;
         [attr.aria-label]="label()"
         [attr.data-value]="value()"
         [attr.aria-invalid]="invalid() || null"
-        [attr.aria-describedby]="describedBy() || null"
+        [attr.aria-describedby]="describedByIds() || null"
         [attr.aria-expanded]="open()"
         [attr.aria-controls]="id + '-list'"
         [attr.aria-autocomplete]="searchable() ? 'list' : 'none'"
@@ -127,6 +172,45 @@ let sequence = 0;
         (keydown)="key($event)"
         (input)="typed($event)"
       />
+      @if (rich()) {
+        <!-- What the box shows while it isn't being searched: the chosen
+             value, its detail and its tag, or the placeholder. The input
+             under it keeps the value for assistive technology and typing. -->
+        <span class="choice-value" aria-hidden="true">
+          @if (selected(); as chosen) {
+            <span class="choice-value-text">{{ chosen.label }}</span>
+            @if (parts().length) {
+              <!-- On a line of its own, it breaks only between its parts. -->
+              <span class="choice-value-detail">
+                @for (part of parts(); track $index) {
+                  @if (!$first) {
+                    {{ " " }}
+                  }
+                  <span class="choice-value-part">{{ part }}</span>
+                }
+              </span>
+            }
+            @if (tag(); as text) {
+              <span class="pill choice-value-tag">{{ text }}</span>
+            }
+          } @else {
+            <span class="choice-value-placeholder">{{ placeholder() }}</span>
+          }
+        </span>
+        <!-- The same parts on one row at their natural widths, out of sight:
+             what the room is measured against. Their classes are their own,
+             so nothing that finds the shown parts finds these. -->
+        <span class="choice-value-measure" aria-hidden="true">
+          <span>{{ selected()?.label }}</span>
+          <span>{{ detail() }}</span>
+          <span class="pill choice-measure-tag">{{ tag() }}</span>
+        </span>
+        <!-- Read as the input's description only: hidden, so a screen reader
+             moving line by line doesn't read it again after the field. -->
+        @if (selected() && spoken(); as text) {
+          <span hidden [id]="id + '-detail'">{{ text }}</span>
+        }
+      }
       <button
         type="button"
         tabindex="-1"
@@ -316,6 +400,174 @@ let sequence = 0;
         background: var(--disabled-bg);
         color: var(--muted);
       }
+      /* A box with an icon, a detail or a tag: the parts sit in a row of
+         their own over the input, which fills the box so a press anywhere
+         opens the list. The detail takes a second line rather than being
+         cut; the tag gives way first, whole, and comes back at the end of
+         the value's line when it fits there. */
+      .is-rich {
+        position: relative;
+        gap: var(--space-2);
+        padding-left: 10px;
+        /* Keeps the measuring row, as wide as its text, from widening a scroller. */
+        overflow: hidden;
+      }
+      .is-rich input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        padding-left: calc(10px + var(--choice-lead, 0px));
+        padding-right: 32px;
+        color: transparent;
+        caret-color: transparent;
+      }
+      .is-rich:has(.choice-lead) {
+        --choice-lead: 24px;
+      }
+      .is-rich input::placeholder {
+        color: transparent;
+      }
+      .is-rich.is-searching input {
+        color: inherit;
+        caret-color: auto;
+      }
+      .is-rich.is-searching input::placeholder {
+        color: var(--subtle);
+      }
+      .is-rich.is-searching .choice-value {
+        visibility: hidden;
+      }
+      /* Forced colors repaint every text in a system color, a transparent one
+         too: the input keeps its own colors, so the value isn't drawn twice.
+         They also drop the accent fill of the active option, so an outline in
+         the system's highlight color marks the row Enter would choose. */
+      @media (forced-colors: active) {
+        .is-rich:not(.is-searching) input {
+          forced-color-adjust: none;
+          color: transparent;
+        }
+        .choice-option.active,
+        .choice-action.active {
+          outline: 2px solid Highlight;
+          outline-offset: -2px;
+        }
+      }
+      .is-rich button {
+        position: relative;
+        margin-left: auto;
+      }
+      .choice-lead {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        color: var(--muted);
+        pointer-events: none;
+      }
+      /* On one row the parts center in the box's own height, so the 22 px
+         tag never makes the box taller than a control. */
+      .choice-value {
+        flex: 1;
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        pointer-events: none;
+      }
+      .choice-value-text {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+      .choice-value-detail {
+        flex: 0 1 auto;
+        min-width: 0;
+        white-space: nowrap;
+        color: var(--muted);
+      }
+      .choice-value-tag {
+        flex: none;
+        margin-left: auto;
+      }
+      /* Capabilities, not a status: no status dot. */
+      .choice-value-tag::before,
+      .choice-measure-tag::before {
+        display: none;
+      }
+      .choice-value-placeholder {
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        color: var(--subtle);
+      }
+      [data-fit="no-tag"] .choice-value .choice-value-tag,
+      [data-fit="two"] .choice-value .choice-value-tag {
+        display: none;
+      }
+      /* Two lines: the value, with the tag at the line's end when it fits,
+         then the detail on a line of its own. */
+      [data-fit^="two"] .choice-value {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-content: center;
+        align-items: center;
+        gap: 0;
+        padding: 8px 0;
+      }
+      [data-fit^="two"] .choice-value-text {
+        grid-area: 1 / 1;
+        justify-self: start;
+        max-width: 100%;
+      }
+      [data-fit^="two"] .choice-value-detail {
+        grid-area: 2 / 1 / 3 / 3;
+        justify-self: start;
+        max-width: 100%;
+        white-space: normal;
+        font: var(--type-caption);
+      }
+      /* The 22 px tag keeps the value's 18 px line, so the field stays 52 px. */
+      [data-fit="two-tag"] .choice-value-tag {
+        grid-area: 1 / 2;
+        margin-block: -2px;
+        margin-left: var(--space-2);
+      }
+      /* Each part stays on one line ("OpenAI compatible") unless it is longer
+         than the line, which it then wraps rather than be cut. */
+      .choice-value-part {
+        display: inline-block;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+      .choice-value-measure {
+        position: absolute;
+        top: 0;
+        left: 0;
+        display: flex;
+        gap: var(--space-2);
+        width: max-content;
+        font-size: 13px;
+        line-height: 18px;
+        white-space: nowrap;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      /* With touch or below 768 px the list says it; the box never shows a tag. */
+      @media (max-width: 767px), (pointer: coarse) {
+        .choice-value-tag {
+          display: none;
+        }
+      }
+      .is-disabled .choice-lead,
+      .is-disabled .choice-value,
+      .is-disabled .choice-value-detail,
+      .is-disabled .choice-value-placeholder {
+        color: var(--disabled-ink);
+      }
       /* The popup frames; the listbox inside it scrolls, so the listbox is
          the box people see and the one that pages and reveals options. */
       .choice-list {
@@ -493,6 +745,25 @@ export class Select {
    * title ("Connection for crm-lookup"); without one, they open at the field.
    */
   sheetTitle = input<string | null>(null);
+  /** An icon at the start of the box ("model"). */
+  leadIcon = input<string | null>(null);
+  /**
+   * Muted text after the chosen value ("on ollama-local · Ollama"). Where it
+   * doesn't fit beside the value it takes a second line; it is never cut.
+   */
+  detail = input<string | null>(null);
+  /**
+   * A short fact at the end of the chosen value ("Calls tools"). It gives way
+   * first, whole, and comes back at the end of the value's line once the
+   * detail has a line of its own; it never shows with touch or below 768 px.
+   */
+  tag = input<string | null>(null);
+  protected readonly parts = computed(() => detailParts(this.detail()));
+  /** The box draws its parts over the input: an icon, a detail or a tag. */
+  rich = computed(() => !!(this.leadIcon() || this.detail() || this.tag()));
+  fit = signal<ValueFit>("one");
+  /** The chosen value's text is wider than its row, so it shows shortened. */
+  cut = signal(false);
   choose = output<string>();
   id = `choice-${++sequence}`;
   open = signal(false);
@@ -506,6 +777,70 @@ export class Select {
   private host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private typeahead = "";
   private typedAt = 0;
+
+  constructor() {
+    // The room for the parts changes with the box's width and with what each
+    // part says: the shown row and every measured part resize, so one
+    // observer covers them. Only a box that draws its parts has one, from the
+    // render that first draws them (a detail can arrive after the first).
+    afterRenderEffect((onCleanup) => {
+      if (!this.rich() || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(() => this.measure());
+      for (const part of this.host.querySelectorAll(
+        ".choice-value, .choice-value-measure > *",
+      ))
+        observer.observe(part);
+      onCleanup(() => observer.disconnect());
+    });
+  }
+  /** What the detail and tag add for a screen reader, after the value. */
+  spoken(): string {
+    return [this.detail(), this.tag()].filter(Boolean).join(", ");
+  }
+  /** The whole value, on hover while its text is cut, worded as a screen reader hears it. */
+  wholeText(): string | null {
+    const chosen = this.selected();
+    return chosen
+      ? [chosen.label, this.spoken()].filter(Boolean).join(" ")
+      : null;
+  }
+  describedByIds(): string {
+    return [
+      this.rich() && this.selected() && this.spoken()
+        ? `${this.id}-detail`
+        : "",
+      this.describedBy() ?? "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
+  /**
+   * Chooses one row, one row without the tag, or the detail on a second line,
+   * and finds whether the text is cut.
+   */
+  private measure() {
+    const row = this.host.querySelector<HTMLElement>(".choice-value");
+    const measured = this.host.querySelector<HTMLElement>(
+      ".choice-value-measure",
+    );
+    if (!row || !measured) return;
+    const [text, detail, tag] = [...measured.children].map((part) =>
+      this.selected() && part.textContent?.trim()
+        ? part.getBoundingClientRect().width
+        : 0,
+    );
+    // Only the text can be cut: the tag gives way whole, the detail wraps.
+    this.cut.set(text > row.clientWidth + 0.5);
+    this.fit.set(
+      valueFit({
+        text,
+        detail: this.detail() ? detail : 0,
+        tag: this.tag() ? tag : 0,
+        gap: parseFloat(getComputedStyle(measured).columnGap) || 0,
+        available: row.clientWidth,
+      }),
+    );
+  }
 
   show() {
     if (this.disabled() || this.open()) return;

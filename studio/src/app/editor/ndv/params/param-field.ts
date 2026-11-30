@@ -26,6 +26,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   ViewContainerRef,
   effect,
   inject,
@@ -34,6 +35,7 @@ import {
   untracked,
   viewChild,
   type ComponentRef,
+  type OnInit,
   type Type,
   type WritableSignal,
 } from "@angular/core";
@@ -60,7 +62,7 @@ import { KeyValueField } from "./key-value-field";
 import { FieldsField } from "./fields-field";
 import { ResourceField } from "./resource-field";
 import { ConnectionField } from "./connection-field";
-import { ModelField } from "./model-field";
+import { ModelField, canSetUpAi, setUpAi } from "./model-field";
 import { ConditionsField } from "./conditions-field";
 import { parseCondition } from "../../../designer/conditions";
 import { EditFormulaDialog } from "./edit-formula-dialog";
@@ -136,7 +138,7 @@ const UNIT_CODE: Record<string, string> = {
       "!readOnly() && session().requiredEmpty(spec()) ? '' : null",
   },
 })
-export class ParamField {
+export class ParamField implements OnInit {
   session = input.required<FormSession>();
   spec = input.required<ParamSpec>();
   entry = input.required<FieldEntry>();
@@ -218,6 +220,7 @@ export class ParamField {
   private readonly formula = viewChild(FormulaField);
   private readonly resource = viewChild(ResourceField);
   private readonly conditions = viewChild(ConditionsField);
+  private readonly modelField = viewChild(ModelField);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
@@ -231,21 +234,33 @@ export class ParamField {
     read: ViewContainerRef,
   });
   private customRef: ComponentRef<unknown> | null = null;
-  private readonly customShown = effect(() => {
-    const host = this.customHost();
-    const type = host ? this.custom() : null;
-    untracked(() => {
-      if (!host || !type) {
-        this.customRef = null;
-        return;
-      }
-      if (this.customRef?.componentType !== type) {
-        host.clear();
-        this.customRef = host.createComponent(type);
-      }
-      this.customInputs();
-    });
-  });
+  private readonly injector = inject(Injector);
+  /**
+   * The custom field is drawn once Angular renders this field, so its effect
+   * starts here rather than in the constructor: an effect needs change
+   * detection's scheduler when it is created, and a ParamField built outside
+   * a rendered view (as the unit tests build one) has none.
+   */
+  ngOnInit(): void {
+    effect(
+      () => {
+        const host = this.customHost();
+        const type = host ? this.custom() : null;
+        untracked(() => {
+          if (!host || !type) {
+            this.customRef = null;
+            return;
+          }
+          if (this.customRef?.componentType !== type) {
+            host.clear();
+            this.customRef = host.createComponent(type);
+          }
+          this.customInputs();
+        });
+      },
+      { injector: this.injector },
+    );
+  }
   /** Its inputs on every check, as NgComponentOutlet does; an unchanged value changes nothing. */
   ngDoCheck(): void {
     this.customInputs();
@@ -460,9 +475,22 @@ export class ParamField {
     const choices =
       this.spec().type === "resource" ? this.loadChoices() : this.choices;
     const line = this.session().line(this.spec(), this.entry());
+    // With nothing to choose, the Model field's note says why: the field asks
+    // for no choice, while the step's issues still count and list it.
+    if (
+      line.kind === "error" &&
+      this.modelField()?.emptyReason() &&
+      this.session().problems(this.spec(), this.readOnly())[0]?.code ===
+        "required"
+    )
+      return { kind: "none" as const, text: "" };
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
+      return { kind: "none" as const, text: "" };
+    // A note under the Model field (why it is empty, a shared model) takes
+    // the hint's place: one sentence in one style under the field.
+    if (line.kind === "hint" && this.modelField()?.notices().length)
       return { kind: "none" as const, text: "" };
     if (this.choicesError) {
       const load = this.loadedChoices;
@@ -749,6 +777,13 @@ export class ParamField {
       }
       this.focusControl(session, spec, mode === "mapped");
     });
+  }
+  /** Set up AI beside the Model field's label: off while Studio isn't connected. */
+  canSetUpAi(): boolean {
+    return canSetUpAi(this.session().host);
+  }
+  setUpAi(): void {
+    if (!this.readOnly()) setUpAi(this.session().host);
   }
   toolsKey(event: KeyboardEvent) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;

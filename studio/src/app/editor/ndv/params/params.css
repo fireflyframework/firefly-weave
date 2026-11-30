@@ -2464,35 +2464,33 @@ weave-formula-field > button.formula-expand {
   }
 }
 
-/* An AI step's Model field: the list, what the model can do, Set up AI. */
+/* An AI step's Model field: one full-width row, then the sentences under it. */
 .param-model {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
   min-width: 0;
 }
-.param-model-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-}
-/* Capabilities, not a status: no status dot. */
-.param-model-facts > .pill::before {
-  display: none;
-}
-/* The footer starts on the field's edge: a note, then Set up AI after it or,
-   when there is no room, below it. */
-.param-model-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: var(--space-3);
-  min-width: 0;
+.param-model-select {
+  width: 100%;
 }
 .param-model-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
   color: var(--muted);
   font: var(--type-caption);
   overflow-wrap: anywhere;
+}
+.param-model-notice > weave-icon {
+  flex: none;
+}
+/* Set up AI right of the Model label: a link at the label row's target size. */
+:is(.step-details, .sd-form-scope) .param-label-row button.param-set-up-ai {
+  min-height: var(--sd-target);
+  height: var(--sd-target);
+  margin-block: calc((var(--sd-label-row) - var(--sd-target)) / 2);
 }
 /* A field's commands (Edit table, New table) sit under its control on the
    right, never in its label row. */
