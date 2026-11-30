@@ -64,6 +64,7 @@ def context(connector: str, adapter: str, config: dict[str, Any], output_schema:
         allowed_destinations=(ORIGIN,),
     )
     invocation = ConnectorInvocation(connection, config, "read", {"type": "object"}, output_schema, 1024, 1024)
+
     async def authorize() -> None:
         return None
 
