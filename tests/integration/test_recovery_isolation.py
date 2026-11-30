@@ -431,7 +431,10 @@ class Heavy:
         self.left = threading.Event()
 
     def reduce(self, state, event, artifact) -> None:
-        item = json.dumps([artifact.digest, state.input, event.data.get("input")], sort_keys=True, default=str)
+        self.hold(json.dumps([artifact.digest, state.input, event.data.get("input")], sort_keys=True, default=str))
+
+    def hold(self, item: str) -> None:
+        """While the heavy item works, its scan's bound runs out; it goes on once the visit has left."""
         bound = execution._bound.get()
         if self.light or bound is None or self.item not in {None, item}:
             return
@@ -464,6 +467,25 @@ def heavy(monkeypatch):
         return original(state, event, artifact)
 
     monkeypatch.setattr(kernel, "transition", transition)
+    yield found
+    found.left.set()
+
+
+@pytest.fixture
+def slow_read(monkeypatch):
+    """The first run a scan reads in a worker thread is heavy to read, before any of its transitions computes."""
+    from firefly_weave.runtime import service
+
+    found = Heavy()
+    original = service.view_of
+
+    def view_of(row):
+        # Only a read in a worker thread may wait: one on the event loop would hold up the visit it waits for.
+        if threading.current_thread().name.startswith("weave-pure"):
+            found.hold(str(row["id"]))
+        return original(row)
+
+    monkeypatch.setattr(service, "view_of", view_of)
     yield found
     found.left.set()
 
@@ -554,6 +576,25 @@ async def test_the_next_scan_takes_the_item_behind_a_cut_one(platform, heavy, er
     assert not await heavy.visit(platform) and await count() == 1
     platform.clock += 1
     assert not await heavy.visit(platform) and await count() == 2
+
+
+async def test_an_item_cut_while_its_run_is_read_is_put_off(platform, slow_read, errors):
+    done = await due_waits(platform)
+
+    async def count() -> int:
+        return (await platform.query(done))[0]["done"]
+
+    # Reading a run in a worker thread is that item's own work, as its transition is.
+    assert await slow_read.visit(platform) and slow_read.item is not None
+    assert await count() == 0
+    assert not await slow_read.visit(platform)
+    assert await count() == 1
+    [line] = errors()
+    assert line.startswith("Recovery was cut: deadline of ")
+    assert "the scan tries it again in 5 s" in line
+    slow_read.light = True
+    platform.clock += 5
+    assert not await slow_read.visit(platform) and await count() == 2
 
 
 async def test_a_call_that_outlives_its_scan_counts_for_its_own_tenant(
