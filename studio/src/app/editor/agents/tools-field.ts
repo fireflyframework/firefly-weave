@@ -109,7 +109,9 @@ const KIND_ICON: Record<string, string> = {
                 </span>
                 <span class="agent-tool-text">
                   <span class="agent-tool-name">{{ row.name }}</span>
-                  <span class="agent-tool-what">{{ row.what }}</span>
+                  <span class="agent-tool-what" [attr.title]="row.what">{{
+                    row.what
+                  }}</span>
                   @if (row.problem) {
                     <span class="agent-tool-problem">
                       <weave-icon name="warning" [size]="16" />{{ row.problem }}
@@ -151,8 +153,12 @@ const KIND_ICON: Record<string, string> = {
             />
             Tools
           </button>
-          <span class="agent-tool-name">{{ row.name }}</span>
-          <span class="agent-tool-what">{{ row.what }}</span>
+          <span class="agent-tool-back-text">
+            <span class="agent-tool-name">{{ row.name }}</span>
+            <span class="agent-tool-what" [attr.title]="row.what">{{
+              row.what
+            }}</span>
+          </span>
           <button
             type="button"
             class="icon-button agent-tool-remove"
@@ -337,8 +343,18 @@ const KIND_ICON: Record<string, string> = {
       font-weight: 500;
       color: var(--muted);
     }
+    /* One line that gives way first: an ellipsis, the whole text in its
+       title. */
+    .agent-tool-what {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* 12 px from the action line beside it (the row's gap is 10). */
     .agent-tool-effect {
       flex: none;
+      margin-inline-start: 2px;
     }
     .agent-tool-problem {
       display: flex;
@@ -365,8 +381,34 @@ const KIND_ICON: Record<string, string> = {
       border-bottom: 1px solid var(--field-border);
       margin-bottom: 12px;
     }
+    /* The tool's name keeps its room: the action line beside it shortens
+       first, and below a 480 px form it goes under the name. */
+    .agent-tool-back-text {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .agent-tool-back .agent-tool-name {
+      flex: 0 1 auto;
+    }
     .agent-tool-back .agent-tool-what {
-      margin-right: auto;
+      flex: 0 1000 auto;
+    }
+    @container (max-width: 479px) {
+      .agent-tool-back-text {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 0;
+      }
+      /* Two lines in the line's 36 px. */
+      .agent-tool-back .agent-tool-name {
+        line-height: 18px;
+      }
+      .agent-tool-back .agent-tool-what {
+        line-height: 16px;
+      }
     }
     .agent-tool-back-icon {
       transform: rotate(180deg);
