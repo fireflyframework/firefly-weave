@@ -118,6 +118,30 @@ async def test_upgrading_keeps_the_accounts_and_charges_step_writes_per_statemen
         await engine.dispose()
 
 
+async def test_both_charges_qualify_catalog_names_and_look_up_temporary_objects_last(empty_settings):
+    """The row charge keeps its definition except for the catalog name of pg_roles and its search path."""
+    definition = "SELECT pg_get_functiondef(cast(:function AS regprocedure))"
+    settings = "SELECT proconfig FROM pg_proc WHERE oid=cast(:function AS regprocedure)"
+    engine = create_async_engine(empty_settings.database_url.get_secret_value(), hide_parameters=True)
+    try:
+        async with engine.begin() as connection:
+            await upgrade(connection, PRIOR_HEAD)
+            before = await connection.scalar(text(definition), {"function": "weave_usage_charge()"})
+
+            await upgrade(connection, HEAD)
+
+            after = await connection.scalar(text(definition), {"function": "weave_usage_charge()"})
+            assert after == before.replace(
+                "SET search_path TO 'pg_catalog', 'public'\n", "SET search_path TO 'pg_catalog', 'public', 'pg_temp'\n"
+            ).replace(" FROM pg_roles WHERE ", " FROM pg_catalog.pg_roles WHERE ")
+            for function in ("weave_usage_charge()", "weave_usage_charge_rows()"):
+                assert await connection.scalar(text(settings), {"function": function}) == [
+                    "search_path=pg_catalog, public, pg_temp"
+                ]
+    finally:
+        await engine.dispose()
+
+
 async def test_upgrading_refuses_step_tables_with_other_triggers(empty_settings):
     """A trigger the upgrade does not know on a step table stops it; nothing is changed."""
     engine = create_async_engine(empty_settings.database_url.get_secret_value(), hide_parameters=True)

@@ -29,10 +29,13 @@ the name ``operation_usage`` and the arguments of the row trigger it replaces.
 Every amount charged stays the same. A refusal stays the same for every statement whose rows only grow or only shrink;
 a statement whose rows do both is checked against the usage limit once, with its net total. An update that changes a
 step row's key is refused, because the charge pairs each row before and after an update by that key; nothing changes a
-step's key.
+step's key. The charge runs only from the step tables of the public schema, with their exact key arguments.
 
-No row or counter changes here. Replacing the triggers locks both tables for the length of the upgrade transaction, so
-step writes, and the run transitions that make them, wait for it.
+Both charges, ``weave_usage_charge_rows`` and the row charge every other table keeps, read ``pg_catalog.pg_roles`` by
+its qualified name and look up temporary objects last on their search path. The row charge is otherwise unchanged.
+
+No row or counter changes here. Dropping the row triggers locks both tables against reads and writes for the length of
+the upgrade transaction, so step reads and writes, and the run transitions that make them, wait for it.
 """
 
 import sqlalchemy as sa
@@ -65,16 +68,20 @@ IDENTITY = (
 
 def charge_rows() -> str:
     single = IDENTITY.format(row="r")
-    expected = " ".join(f"WHEN '{table}' THEN '{','.join(keys)}'" for table, keys in KEYS.items())
+    expected = " ".join(
+        f"WHEN '{table}' THEN ARRAY[" + ",".join(f"'{key}'" for key in keys) + "]" for table, keys in KEYS.items()
+    )
     return f"""CREATE FUNCTION weave_usage_charge_rows() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-      SET search_path=pg_catalog,public AS $$
+      SET search_path=pg_catalog,public,pg_temp AS $$
       DECLARE relation_name text COLLATE "default" := TG_TABLE_NAME;
-        keys text[] := string_to_array(array_to_string(TG_ARGV,','),',');
+        -- TG_ARGV counts from 0; its slice counts from 1, as keys[1] below does.
+        keys text[] := TG_ARGV[0:TG_NARGS-1];
         zero constant uuid := '00000000-0000-0000-0000-000000000000';
         changes public.weave_usage_change[]; keyed boolean; limits jsonb; scope record; measured bigint;
         ceiling bigint; spend record; target uuid;
       BEGIN
-        IF TG_LEVEL<>'STATEMENT' OR array_to_string(keys,',') IS DISTINCT FROM (CASE relation_name {expected} END) THEN
+        IF TG_LEVEL<>'STATEMENT' OR TG_TABLE_SCHEMA<>'public'
+          OR keys IS DISTINCT FROM (CASE relation_name {expected} END) THEN
           RAISE EXCEPTION USING ERRCODE='WQ003',MESSAGE='Statement usage charge unsupported'; END IF;
         -- Allocations and reserve spending need each row's allocation key; without either, no row has one to read.
         keyed:=EXISTS(SELECT 1 FROM public.operation_control_context WHERE transaction_id=txid_current())
@@ -107,7 +114,7 @@ def charge_rows() -> str:
         FOR scope IN SELECT c.tenant_id,c.project_id,bool_or(c.rescoped) AS rescoped FROM unnest(changes) c
           WHERE c.tenant_id IS NOT NULL AND c.project_id IS NOT NULL GROUP BY 1,2 ORDER BY 1,2 LOOP
           IF NOT public.weave_operation_fenced(scope.tenant_id,scope.project_id) AND
-            NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=session_user AND rolsuper) THEN
+            NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=session_user AND rolsuper) THEN
             RAISE EXCEPTION USING ERRCODE='WQ002',MESSAGE='Outer operation admission required'; END IF;
           IF scope.rescoped THEN
             RAISE EXCEPTION USING ERRCODE='WQ002',MESSAGE='Immutable allocation scope required'; END IF;
@@ -223,6 +230,17 @@ def replace_triggers(table: str) -> None:
         )
 
 
+def patch_function(signature: str, anchor: str, replacement: str) -> None:
+    connection = op.get_bind()
+    body = connection.scalar(
+        sa.text("SELECT pg_get_functiondef(cast(:signature AS regprocedure))"), {"signature": signature}
+    )
+    if not isinstance(body, str) or body.count(anchor) != 1:
+        raise RuntimeError(f"Unexpected definition of {signature}; reconcile the usage charge migration")
+    # CREATE OR REPLACE keeps the owner, the grants and the SET options of the function.
+    connection.exec_driver_sql(body.replace(anchor, replacement))
+
+
 def upgrade() -> None:
     # One changed row of a charged statement: its scope and run, its allocation key, its bytes before and after, and
     # what weave_allocation_delta would decide for it.
@@ -234,6 +252,9 @@ def upgrade() -> None:
     op.execute("ALTER FUNCTION weave_usage_charge_rows() OWNER TO weave_retention_owner")
     op.execute("REVOKE CREATE ON SCHEMA public FROM weave_retention_owner")
     op.execute("REVOKE ALL ON FUNCTION weave_usage_charge_rows() FROM PUBLIC")
+    # The row charge, which every other charged table keeps, reads the same catalog name with the same search path.
+    patch_function("public.weave_usage_charge()", " FROM pg_roles WHERE ", " FROM pg_catalog.pg_roles WHERE ")
+    op.execute("ALTER FUNCTION weave_usage_charge() SET search_path=pg_catalog,public,pg_temp")
     for table in KEYS:
         replace_triggers(table)
     op.execute(f"UPDATE weave_schema_version SET version='{revision}'")

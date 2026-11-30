@@ -417,6 +417,54 @@ async def test_a_write_may_spend_exactly_what_is_left_of_the_reserve(operations_
         assert_same(per_row, statement)
 
 
+async def test_both_charges_read_pg_roles_from_the_catalog(operations_case):
+    """The superuser check of the operations lock reads pg_catalog.pg_roles, never a temporary view of that name."""
+    case = operations_case
+    params = await ids(case)
+    login = case.url.username
+    temporary_view = [
+        ("CREATE TEMP VIEW pg_roles AS SELECT session_user::name AS rolname, true AS rolsuper", {}),
+        ("GRANT SELECT ON pg_temp.pg_roles TO PUBLIC", {}),
+        (FACTS, {}),
+    ]
+    writes = [
+        ("without the operations lock", FACTS, {"node": "plain", "count": 1, "login": login}),
+        ("without it, beside a temporary pg_roles view", temporary_view, {"node": "view", "count": 1, "login": login}),
+    ]
+    for per_row in (True, False):
+        results, _ = await replay(case, params, writes, per_row=per_row, inventory=False)
+
+        assert [outcome for _, outcome, _ in results] == [("WQ002", "Outer operation admission required")] * 2, per_row
+
+
+async def test_the_statement_charge_refuses_other_trigger_arguments_and_schemas(operations_case):
+    """The charge reads each row's key from the trigger's arguments, so it runs only with the exact arguments of the
+    step tables in the public schema; any other trigger of it is refused before it charges anything."""
+    case = operations_case
+    params = await ids(case)
+    joined = (
+        "CREATE TRIGGER joined AFTER INSERT ON step_instances REFERENCING NEW TABLE AS new_rows "
+        "FOR EACH STATEMENT EXECUTE FUNCTION weave_usage_charge_rows('run_id,node_id')"
+    )
+    elsewhere = [
+        ("CREATE SCHEMA elsewhere", {}),
+        ("CREATE TABLE elsewhere.step_facts (LIKE public.step_facts INCLUDING DEFAULTS)", {}),
+        (
+            "CREATE TRIGGER copied AFTER INSERT ON elsewhere.step_facts REFERENCING NEW TABLE AS new_rows "
+            "FOR EACH STATEMENT EXECUTE FUNCTION weave_usage_charge_rows('run_id','node_id','instance_key')",
+            {},
+        ),
+        (FACTS.replace("INSERT INTO step_facts", "INSERT INTO elsewhere.step_facts"), {}),
+    ]
+    writes = [
+        ("one argument that names both keys", [(joined, {}), (INSTANCE, {})], {"node": "joined", "output": payload(5)}),
+        ("step facts in another schema", elsewhere, {"node": "elsewhere", "count": 1}),
+    ]
+    statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,), inventory=False)
+
+    assert [outcome for _, outcome, _ in statement] == [("WQ003", "Statement usage charge unsupported")] * 2
+
+
 async def test_charging_1335_step_facts_costs_little_more_than_inserting_them(operations_case):
     """The charge of one statement of 1,335 step facts against the same statement with the charge off."""
     case = operations_case
