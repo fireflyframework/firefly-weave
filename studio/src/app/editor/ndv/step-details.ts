@@ -495,6 +495,8 @@ export class StepDetails {
   readonly renaming = signal<string | null>(null);
   renameText = "";
   private readonly renames: { from: string; to: string }[] = [];
+  /** The step the last request opened, to tell another step from a rename. */
+  private openedStep: string | null = null;
   private lastInside: HTMLElement | null = null;
   private lastRegion: Region | null = null;
   /**
@@ -712,8 +714,11 @@ export class StepDetails {
         if (answering && answering.target !== request.target)
           this.controller().answering.set(null);
         this.chosenTab.set(request.tab);
-        // Another step's panes open at their tops on a phone.
-        this.paneOffsets.forget();
+        // Another step's panes open at their tops on a phone; a rename and
+        // its Undo keep the step, and where its panes were left.
+        if (!this.sameStep(this.openedStep, request.target))
+          this.paneOffsets.forget();
+        this.openedStep = request.target;
         this.startsRead.set(null);
         this.renaming.set(null);
         // Opening a step shows its form; the grid opens from Edit table.
@@ -1209,12 +1214,9 @@ export class StepDetails {
     const target = this.target();
     if (target.startsWith("$") || this.controller().step(target)) return;
     const selected = this.host().model.selected;
-    const followsRename = this.renames.some(
-      ({ from, to }) =>
-        (from === target && to === selected) ||
-        (to === target && from === selected),
-    );
-    if (followsRename && this.controller().step(selected)) {
+    // The target is gone (returned above when it isn't), so the same step
+    // here is the one a rename or its Undo named.
+    if (this.sameStep(target, selected) && this.controller().step(selected)) {
       this.controller().renamePending(target, selected);
       this.details.open({
         ...this.request(),
@@ -1224,6 +1226,15 @@ export class StepDetails {
       return;
     }
     this.details.close();
+  }
+  /** The same step, or one step under the names a rename here gave it. */
+  private sameStep(a: string | null, b: string | null): boolean {
+    return (
+      a === b ||
+      this.renames.some(
+        ({ from, to }) => (from === a && to === b) || (to === a && from === b),
+      )
+    );
   }
 
   // ------------------------------------------------------------- panes

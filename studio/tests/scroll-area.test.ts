@@ -92,4 +92,16 @@ describe("PaneOffsets", () => {
     expect(offsets.show("output")).toBe(0);
     expect(offsets.show("parameters")).toBe(0);
   });
+
+  it("opens the pane on screen at its top after forget, as another step's", () => {
+    const offsets = new PaneOffsets<string>();
+    offsets.show("parameters");
+    offsets.show("output");
+    offsets.scrolled(700);
+    offsets.forget();
+    expect(offsets.show("output")).toBe(0);
+    // Once at its top, the pane stays where the person scrolls it.
+    offsets.scrolled(40);
+    expect(offsets.show("output")).toBeNull();
+  });
 });

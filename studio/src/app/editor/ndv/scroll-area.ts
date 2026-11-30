@@ -88,6 +88,8 @@ export function revealTop(element: HTMLElement) {
 export class PaneOffsets<Pane> {
   private readonly offsets = new Map<Pane, number>();
   private shown: Pane | null = null;
+  /** The pane on screen belongs to a step that is no longer open. */
+  private stale = false;
   /** The scroller scrolled to `offset` while it showed its pane. */
   scrolled(offset: number) {
     if (this.shown !== null) this.offsets.set(this.shown, offset);
@@ -95,17 +97,22 @@ export class PaneOffsets<Pane> {
   /**
    * The scroller now shows `pane` (null: no single pane): the offset to
    * scroll it to, or null to leave its scroll alone (its first pane, the
-   * same pane).
+   * same pane of the same step).
    */
   show(pane: Pane | null): number | null {
-    if (pane === this.shown) return null;
+    if (pane === this.shown && !this.stale) return null;
     const switched = this.shown !== null;
     this.shown = pane;
+    this.stale = false;
     if (pane === null) this.offsets.clear();
     return pane !== null && switched ? (this.offsets.get(pane) ?? 0) : null;
   }
-  /** Another step opened: each pane opens at its top. */
+  /**
+   * Another step opened: each pane opens at its top, the one on screen
+   * too.
+   */
   forget() {
     this.offsets.clear();
+    this.stale = this.shown !== null;
   }
 }
