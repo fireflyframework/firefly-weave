@@ -168,14 +168,21 @@ export type MemoryChoice =
       scope: "conversation";
       /** The key expression; null until one is chosen (the form blocks it). */
       key: Expression | null;
-      /** Forget after; null keeps the platform's 30 days unwritten. */
+      /** Forget after, 3,600 to 31,536,000 seconds; null keeps the platform's 30 days unwritten, and leaving it out keeps the current one. */
       ttlSeconds?: number | null;
     };
 
 const memoryOf = (step: Step): Record_ =>
   isRecord(step["memory"]) ? step["memory"] : {};
 
-/** The memory settings for a scope, keeping the messages to keep and the context size. */
+/** How long the platform keeps a conversation: 1 hour to 365 days. */
+const MIN_TTL_SECONDS = 3_600;
+const MAX_TTL_SECONDS = 31_536_000;
+
+/**
+ * The memory settings for a scope, keeping the messages to keep, the context
+ * size and, across runs, the time to forget unless the choice sets it.
+ */
 export function setMemory(step: Step, choice: MemoryChoice): FormChange[] {
   const current = memoryOf(step);
   const window = current["window"] ?? AGENT_MEMORY.window;
@@ -184,8 +191,22 @@ export function setMemory(step: Step, choice: MemoryChoice): FormChange[] {
   if (choice.scope === "run") value["key"] = choice.name;
   if (choice.scope === "conversation" && choice.key) value["key"] = choice.key;
   value["window"] = window;
-  if (choice.scope === "conversation" && choice.ttlSeconds)
-    value["ttlSeconds"] = choice.ttlSeconds;
+  if (choice.scope === "conversation") {
+    const chosen = choice.ttlSeconds;
+    if (
+      chosen !== undefined &&
+      chosen !== null &&
+      !whole(chosen, MIN_TTL_SECONDS, MAX_TTL_SECONDS)
+    )
+      throw new FormWriteError("Choose 1 hour to 365 days.");
+    // Left out, the conversation keeps its time to forget as written; the
+    // compiler judges a value written by hand.
+    const ttl =
+      chosen === undefined && current["scope"] === "conversation"
+        ? current["ttlSeconds"]
+        : chosen;
+    if (ttl !== undefined && ttl !== null) value["ttlSeconds"] = ttl;
+  }
   value["contextTokens"] = contextTokens;
   return [{ scope: "step", path: ["memory"], value: value as never }];
 }

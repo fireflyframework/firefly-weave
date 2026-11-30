@@ -414,6 +414,53 @@ describe("an agent's memory", () => {
       contextTokens: 8192,
     });
   });
+  it("keeps the time to forget when the conversation's key changes, and drops it on null", () => {
+    let workflow = withAgent();
+    workflow = applied(
+      workflow,
+      "assistant",
+      setMemory(stepOf(workflow), {
+        scope: "conversation",
+        key: { ref: "/input/sender" },
+        ttlSeconds: 86400,
+      }),
+    );
+    const key = { ref: "/input/thread" };
+    workflow = applied(
+      workflow,
+      "assistant",
+      setMemory(stepOf(workflow), { scope: "conversation", key }),
+    );
+    expect(stepOf(workflow)["memory"]).toEqual({
+      scope: "conversation",
+      key,
+      window: 24,
+      ttlSeconds: 86400,
+      contextTokens: 8192,
+    });
+    workflow = applied(
+      workflow,
+      "assistant",
+      setMemory(stepOf(workflow), {
+        scope: "conversation",
+        key,
+        ttlSeconds: null,
+      }),
+    );
+    expect("ttlSeconds" in (stepOf(workflow)["memory"] as object)).toBe(false);
+  });
+  it("refuses a time to forget outside 1 hour to 365 days", () => {
+    const step = newAgentStep("assistant");
+    const key = { ref: "/input/sender" };
+    for (const ttlSeconds of [3599, 31_536_001, 7200.5])
+      expect(() =>
+        setMemory(step, { scope: "conversation", key, ttlSeconds }),
+      ).toThrow(new FormWriteError("Choose 1 hour to 365 days."));
+    for (const ttlSeconds of [3600, 31_536_000])
+      expect(
+        setMemory(step, { scope: "conversation", key, ttlSeconds })[0].value,
+      ).toMatchObject({ ttlSeconds });
+  });
   it("refuses messages to keep outside 2 to 200", () => {
     const step = newAgentStep("assistant");
     expect(() => setMemoryWindow(step, 1)).toThrow("Choose 2 to 200 messages.");
