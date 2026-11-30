@@ -26,10 +26,14 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  ViewContainerRef,
+  effect,
   inject,
   input,
   signal,
+  untracked,
   viewChild,
+  type ComponentRef,
   type Type,
   type WritableSignal,
 } from "@angular/core";
@@ -37,7 +41,7 @@ import {
   durationSeconds,
   splitDuration,
 } from "../../../designer/canvas-summary";
-import { NgComponentOutlet, NgTemplateOutlet } from "@angular/common";
+import { NgTemplateOutlet } from "@angular/common";
 import { canonicalJson } from "../../../forms/core/json";
 import { localDateTime, storedDateTime } from "../../../forms/core/form-model";
 import { Select, type SelectOption } from "../../../forms/ui/select";
@@ -99,7 +103,6 @@ const UNIT_CODE: Record<string, string> = {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
-    NgComponentOutlet,
     NgTemplateOutlet,
     Icon,
     RowMenu,
@@ -219,6 +222,41 @@ export class ParamField {
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
   private readonly lifetime = inject(DestroyRef);
+  /**
+   * Where a custom field's component goes. It is created here rather than
+   * with NgComponentOutlet, which would bring Angular's common directives
+   * into the first page.
+   */
+  private readonly customHost = viewChild("customHost", {
+    read: ViewContainerRef,
+  });
+  private customRef: ComponentRef<unknown> | null = null;
+  private readonly customShown = effect(() => {
+    const host = this.customHost();
+    const type = host ? this.custom() : null;
+    untracked(() => {
+      if (!host || !type) {
+        this.customRef = null;
+        return;
+      }
+      if (this.customRef?.componentType !== type) {
+        host.clear();
+        this.customRef = host.createComponent(type);
+      }
+      this.customInputs();
+    });
+  });
+  /** Its inputs on every check, as NgComponentOutlet does; an unchanged value changes nothing. */
+  ngDoCheck(): void {
+    this.customInputs();
+  }
+  private customInputs(): void {
+    const ref = this.customRef;
+    if (!ref) return;
+    ref.setInput("session", this.session());
+    ref.setInput("spec", this.spec());
+    ref.setInput("readOnly", this.readOnly());
+  }
   private loadedChoices: {
     session: FormSession;
     descriptor: string;

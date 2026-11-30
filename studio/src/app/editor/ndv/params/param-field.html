@@ -454,13 +454,8 @@ SPDX-License-Identifier: Apache-2.0
           ></textarea>
         }
         @case ("custom") {
-          @if (custom(); as component) {
-            <ng-container
-              *ngComponentOutlet="
-                component;
-                inputs: { session: session(), spec: spec, readOnly: reason }
-              "
-            />
+          @if (custom()) {
+            <ng-container #customHost />
           }
         }
         @case ("notice") {
