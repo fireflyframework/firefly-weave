@@ -266,6 +266,18 @@ for (const size of sizes)
 test.describe("step details in run mode", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("fields show what the version the run used set, not the draft's", async ({
+    page,
+  }) => {
+    const { runs } = await openRunsTab(page);
+    const details = await choose(page, runs, RUN_IDS.older);
+    await details.open("send");
+    // 1.2.0 sent the customer "nobody"; the draft maps it from fetch.
+    const customer = details.field("input.customer");
+    await expect(customer.locator("input")).toHaveValue("nobody");
+    await expect(customer).not.toContainText("fetch");
+  });
+
   test("the draft's pin stays out of run mode, and nothing there changes test data", async ({
     page,
   }) => {

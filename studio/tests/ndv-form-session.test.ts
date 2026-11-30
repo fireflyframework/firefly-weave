@@ -38,7 +38,10 @@ import { ListField } from "../src/app/editor/ndv/params/list-field";
 import type { Choice, ParamSpec } from "../src/app/editor/ndv/registry";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
-import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import {
+  FormSession,
+  type FormName,
+} from "../src/app/editor/ndv/params/form-session";
 import type { FieldEntry } from "../src/app/editor/ndv/params/form-model";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
@@ -1881,70 +1884,99 @@ describe("formula scope in loop bodies", () => {
   });
 });
 
+/** Step details of `target` in `definition`, with the formula previews the app uses. */
+function sessionOn(definition: unknown, target: string) {
+  const model = new StructuredCanvasAdapter();
+  model.replace(definition as Workflow);
+  const host = {
+    model,
+    perform: (edit: () => void) => edit(),
+    notify: () => undefined,
+    catalogContracts: new Map(),
+    decisionContracts: new Map(),
+    actionVersions: [],
+    label: (kind: string) => kind,
+    editingLocked: false,
+    profile: null,
+    api: {} as never,
+    diagnostics: null,
+    diagnosticsDefinition: null,
+    can: () => true,
+    refreshView: () => undefined,
+  } as unknown as StepDetailsHost;
+  const controller: StepDetailsController = new StepDetailsController(
+    host,
+    () => Date.now(),
+    formulaPreviews(() => controller.previewData()),
+  );
+  const form = new FormSession(host, controller, openRequest(target), {
+    confirm: async () => true,
+    announce: () => undefined,
+  });
+  return { form, controller, host };
+}
+/** Step details on the Runs tab read the run's own input. */
+const recordedRun = () =>
+  ({
+    runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
+    environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    version: () => 0,
+    input: () => ({ moveId: "m-0193" }),
+    read: () => undefined,
+    refused: () => undefined,
+    output: () => ({ kind: "missing" }),
+    state: () => "finished",
+    iterations: () => [],
+    failure: () => null,
+    handled: () => null,
+    childRun: () => null,
+    label: () => "run 1c0d7f8a",
+    definitionVersion: () => "1.0.0",
+    workflow: () => null,
+    transaction: () => null,
+  }) satisfies Partial<RunDataPort>;
+
 describe("a business key", () => {
   /**
    * move maps its business key and its result from the test input's moveId;
    * notify, a call after it, maps its business key from the same value.
    */
   function transactionSession(target = "move") {
-    const model = new StructuredCanvasAdapter();
-    model.replace({
-      apiVersion: "weave/v1alpha1",
-      kind: "Workflow",
-      metadata: { name: "move-between-systems", version: "1.0.0" },
-      spec: {
-        inputSchema: {
-          type: "object",
-          properties: { moveId: { type: "string" } },
+    return sessionOn(
+      {
+        apiVersion: "weave/v1alpha1",
+        kind: "Workflow",
+        metadata: { name: "move-between-systems", version: "1.0.0" },
+        spec: {
+          inputSchema: {
+            type: "object",
+            properties: { moveId: { type: "string" } },
+          },
+          outputSchema: {},
+          steps: [
+            {
+              id: "move",
+              kind: "transaction",
+              businessKey: { ref: "/input/moveId" },
+              steps: [
+                { id: "note", kind: "transform", value: { literal: {} } },
+              ],
+              output: { ref: "/input/moveId" },
+            },
+            {
+              id: "notify",
+              kind: "callWorkflow",
+              uses: "notify-customer@1.0.0",
+              mode: "wait",
+              with: { literal: {} },
+              businessKey: { ref: "/input/moveId" },
+            },
+          ],
+          output: { literal: null },
         },
-        outputSchema: {},
-        steps: [
-          {
-            id: "move",
-            kind: "transaction",
-            businessKey: { ref: "/input/moveId" },
-            steps: [{ id: "note", kind: "transform", value: { literal: {} } }],
-            output: { ref: "/input/moveId" },
-          },
-          {
-            id: "notify",
-            kind: "callWorkflow",
-            uses: "notify-customer@1.0.0",
-            mode: "wait",
-            with: { literal: {} },
-            businessKey: { ref: "/input/moveId" },
-          },
-        ],
-        output: { literal: null },
       },
-    } as unknown as Workflow);
-    const host = {
-      model,
-      perform: (edit: () => void) => edit(),
-      notify: () => undefined,
-      catalogContracts: new Map(),
-      decisionContracts: new Map(),
-      actionVersions: [],
-      label: (kind: string) => kind,
-      editingLocked: false,
-      profile: null,
-      api: {} as never,
-      diagnostics: null,
-      diagnosticsDefinition: null,
-      can: () => true,
-      refreshView: () => undefined,
-    } as unknown as StepDetailsHost;
-    // The formula previews step details use in the app.
-    const controller: StepDetailsController = new StepDetailsController(
-      host,
-      () => Date.now(),
-      formulaPreviews(() => controller.previewData()),
+      target,
     );
-    const form = new FormSession(host, controller, openRequest(target), {
-      confirm: async () => true,
-      announce: () => undefined,
-    });
-    return { form, controller, host };
   }
   /** Result shows the value the input gives; the business key never does, in previewOf or in line(). */
   function expectWithheld(form: FormSession) {
@@ -1985,26 +2017,6 @@ describe("a business key", () => {
     expectWithheld(form);
   });
 
-  /** Step details on the Runs tab read the run's own input. */
-  const recordedRun = () =>
-    ({
-      runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
-      environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-      version: () => 0,
-      input: () => ({ moveId: "m-0193" }),
-      read: () => undefined,
-      refused: () => undefined,
-      output: () => ({ kind: "missing" }),
-      state: () => "finished",
-      iterations: () => [],
-      failure: () => null,
-      handled: () => null,
-      childRun: () => null,
-      label: () => "run 1c0d7f8a",
-      definitionVersion: () => "1.0.0",
-      transaction: () => null,
-    }) satisfies Partial<RunDataPort>;
-
   it("never shows what it resolved to in a recorded run, while Result does", () => {
     const { form, host } = transactionSession();
     Object.assign(host, { runData: recordedRun() });
@@ -2028,5 +2040,77 @@ describe("a business key", () => {
     Object.assign(move.host, { runData: recordedRun() });
     expectWithheld(move.form);
     expectKeyWithheld(form, callKey(form));
+  });
+});
+
+describe("step details on the Runs tab", () => {
+  /** move-between-systems at `version`: move holds reservations `hold` seconds, note writes `note`. */
+  const workflow = (
+    version: string,
+    hold: number,
+    note: string,
+    more: object[] = [],
+  ) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "move-between-systems", version },
+    spec: {
+      inputSchema: { type: "object" },
+      outputSchema: {},
+      steps: [
+        {
+          id: "move",
+          kind: "transaction",
+          policy: { holdSeconds: hold },
+          steps: [{ id: "note", kind: "transform", value: { literal: note } }],
+        },
+        ...more,
+      ],
+      output: { literal: null },
+    },
+  });
+  /** The draft: 10 minutes, "draft", and a step the run's version doesn't have. */
+  const draft = workflow("1.1.0", 600, "draft", [
+    { id: "added", kind: "transform", value: { literal: "new" } },
+  ]);
+  /** The version the run used: 1 hour, "ran". */
+  const ran = workflow("1.0.0", 3600, "ran");
+  /** Step details of `target` on a run of `version`; null when Studio couldn't read it. */
+  function onRun(target: string, version: object | null) {
+    const { form, host } = sessionOn(draft, target);
+    Object.assign(host, {
+      runData: { ...recordedRun(), workflow: () => version },
+    });
+    return form;
+  }
+  /** What a field of a form reads, found by its path. */
+  const read = (form: FormSession, name: FormName, path: string) => {
+    const entry = form
+      .state(name)
+      .fields.find((found) => found.spec.path.join("/") === path);
+    expect(entry, path).toBeDefined();
+    return form.read(entry!.spec);
+  };
+
+  it("show the transaction's Settings and a step's fields as the version the run used has them", () => {
+    expect(read(onRun("move", ran), "settings", "policy/holdSeconds")).toEqual({
+      mode: "fixed",
+      value: 3600,
+    });
+    expect(read(onRun("note", ran), "parameters", "value")).toMatchObject({
+      value: "ran",
+    });
+  });
+
+  it("show the draft's values for a step that version doesn't have, or when it couldn't be read", () => {
+    expect(read(onRun("added", ran), "parameters", "value")).toMatchObject({
+      value: "new",
+    });
+    expect(read(onRun("move", null), "settings", "policy/holdSeconds")).toEqual(
+      { mode: "fixed", value: 600 },
+    );
+    expect(read(onRun("note", null), "parameters", "value")).toMatchObject({
+      value: "draft",
+    });
   });
 });
