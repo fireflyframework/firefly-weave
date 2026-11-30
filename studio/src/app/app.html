@@ -314,7 +314,7 @@ SPDX-License-Identifier: Apache-2.0
         @if (error) {
           <div class="error-banner" role="alert">
             <weave-icon name="fail" /><span
-              >{{ error }}
+              >{{ shownError }}
               @if (errorCode) {
                 <small class="support-code"
                   >Support code: {{ errorCode }}</small

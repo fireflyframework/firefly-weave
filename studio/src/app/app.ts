@@ -511,6 +511,9 @@ const decisionPast = (decision: string) =>
   `Decided "${decision}" for`;
 const sessionLostMessage =
   "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.";
+/** The same, when only test data is at stake and Reload and pair again shows. */
+const sessionLostReloadMessage =
+  "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.";
 const noHiddenFields: string[] = [];
 const actionPickerHiddenFields = ["connection", "uses"];
 const actionFieldsPickerHiddenFields = ["connection", "with", "uses"];
@@ -1690,6 +1693,12 @@ export class App implements CanvasHost {
     return (
       this.sessionLost && this.desktopShell && !this.dirty && !this.unsavedEdits
     );
+  }
+  /** The error banner's words: the ended session's own when Reload and pair again shows. */
+  get shownError() {
+    return this.error === sessionLostMessage && this.canReloadToPair
+      ? sessionLostReloadMessage
+      : this.error;
   }
   /** Set once the person chose to reload: the reload guard doesn't ask again. */
   private reloadChosen = false;

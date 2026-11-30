@@ -209,9 +209,10 @@ test("the desktop app doesn't reload to pair again while test data lasts this se
     .locator(".test-data-unread")
     .getByRole("button", { name: "Try again" })
     .click();
+  // Only test data is at stake: the banner says to export, then reload.
   await expect(
     page.getByText(
-      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+      "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.",
     ),
   ).toBeVisible();
   expect(loads).toBe(0);
@@ -441,6 +442,10 @@ test("the reload dialog names a run's data and how to keep it, also after an exp
   const banner = page.locator(".error-banner");
   const reload = banner.getByRole("button", { name: "Reload and pair again" });
   await expect(reload).toBeVisible({ timeout: 10_000 });
+  // Only test data is at stake: the banner says to export, then reload.
+  await expect(banner).toContainText(
+    "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.",
+  );
   const ask = page.getByRole("dialog", { name: "Reload and pair again?" });
   const runsOnly =
     "Reloading loses the test data from runs in this window. To keep it, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.";
