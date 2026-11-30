@@ -123,23 +123,119 @@ export interface AgentLog {
   };
 }
 export interface AgentLogPage {
-  items: AgentLog[];
+  items: (AgentLog | UnfitActivation)[];
   next_cursor: string | null;
+}
+/** An activation whose answer doesn't fit the contract (another platform version, a proxy): Studio can't show it. */
+export interface UnfitActivation {
+  unfit: true;
+  instance_key: string;
+}
+
+type Shape = (value: unknown) => boolean;
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const text: Shape = (value) => typeof value === "string";
+const count: Shape = (value) => typeof value === "number";
+const maybe =
+  (shape: Shape): Shape =>
+  (value) =>
+    value === null || shape(value);
+const list =
+  (shape: Shape): Shape =>
+  (value) =>
+    Array.isArray(value) && value.every(shape);
+const fields =
+  (shapes: Record<string, Shape>): Shape =>
+  (value) =>
+    isObject(value) &&
+    Object.entries(shapes).every(([name, shape]) => shape(value[name]));
+const projection = fields({
+  available: (value) => typeof value === "boolean",
+  omissions: list(fields({ path: text, reason: text })),
+});
+const coded = maybe(fields({ code: text }));
+const agentCall = fields({
+  instance_key: text,
+  name: text,
+  target: maybe(fields({ kind: text, reference: maybe(text) })),
+  status: text,
+  started_at: maybe(text),
+  ended_at: maybe(text),
+  arguments: projection,
+  output: maybe(projection),
+  error: coded,
+  review: maybe(fields({ decision: text, comment: maybe(text) })),
+  child_run_id: maybe(text),
+});
+const turn = fields({
+  turn: count,
+  forced: (value) => typeof value === "boolean",
+  input_tokens: maybe(count),
+  output_tokens: maybe(count),
+  started_at: maybe(text),
+  ended_at: maybe(text),
+  final: maybe(projection),
+  calls: list(agentCall),
+  dropped_tool_calls: count,
+  error: coded,
+});
+/** Whether an activation has every field, of the type, the log reads. */
+const fits = fields({
+  instance_key: text,
+  status: text,
+  error: coded,
+  started_at: maybe(text),
+  ended_at: maybe(text),
+  memory: fields({ scope: text, loaded: count }),
+  turns: list(turn),
+  totals: fields({
+    turns: count,
+    tool_calls: count,
+    input_tokens: count,
+    output_tokens: count,
+  }),
+});
+
+/** A page as the log can use it: a page that isn't one throws, an activation that doesn't fit is marked. */
+function checkedPage(value: unknown): AgentLogPage {
+  if (
+    !isObject(value) ||
+    !Array.isArray(value["items"]) ||
+    !maybe(text)(value["next_cursor"] ?? null)
+  )
+    throw new Error("The platform's answer doesn't fit the agent log.");
+  return {
+    items: value["items"].map((item, index) =>
+      fits(item)
+        ? (item as unknown as AgentLog)
+        : {
+            unfit: true,
+            instance_key:
+              isObject(item) && typeof item["instance_key"] === "string"
+                ? item["instance_key"]
+                : `#${index}`,
+          },
+    ),
+    next_cursor: (value["next_cursor"] as string | null | undefined) ?? null,
+  };
 }
 
 /**
  * One page of a run's agent log: `key` is the agent step's ID, which pages
  * through its activations, or one activation's instance key (`assistant[2]`).
  */
-export function readAgentLog(
+export async function readAgentLog(
   api: RunViewsApi,
   runId: string,
   key: string,
   cursor?: string,
 ): Promise<AgentLogPage> {
   const query = `limit=${AGENT_LOG_PAGE}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
-  return api.request<AgentLogPage>(
-    `${api.environment}/runs/${encodeURIComponent(runId)}/agents/${encodeURIComponent(key)}/log?${query}`,
+  return checkedPage(
+    await api.request<unknown>(
+      `${api.environment}/runs/${encodeURIComponent(runId)}/agents/${encodeURIComponent(key)}/log?${query}`,
+    ),
   );
 }
 

@@ -46,6 +46,7 @@ import {
   readAgentLog,
   retryWait,
   type AgentLog,
+  type UnfitActivation,
 } from "./agent-log-api";
 import {
   platformLog,
@@ -95,7 +96,10 @@ type Read =
   | { kind: "loading" }
   | { kind: "refused" }
   | { kind: "failed"; message: string }
-  | { kind: "ready"; items: AgentLog[]; cursor: string | null };
+  | { kind: "ready"; items: Listed[]; cursor: string | null };
+type Listed = AgentLog | UnfitActivation;
+const fitting = (item: Listed | undefined): item is AgentLog =>
+  !!item && !("unfit" in item);
 
 @Component({
   selector: "weave-agent-log",
@@ -205,6 +209,9 @@ type Read =
         }
         @case ("empty") {
           <div class="al-empty"><b>This run has no turns.</b></div>
+        }
+        @case ("unfit") {
+          <div class="al-empty"><b>Studio can't show this activation.</b></div>
         }
       }
       @if (log && s === "log") {
@@ -846,7 +853,12 @@ export class AgentLogPanel {
       ? `${feed.runId}|${feed.key}|${feed.scope}`
       : null;
   });
-  readonly view = computed<LogView | null>(() => {
+  /**
+   * The picked activation's view, or `unfit` when its answer doesn't fit
+   * the contract or its view can't be built: one bad activation never takes
+   * the picker or the rest of Output with it.
+   */
+  private readonly shown = computed<LogView | "unfit" | null>(() => {
     const feed = this.feed();
     if (feed.kind === "simulated")
       return simulatedLog({
@@ -859,14 +871,26 @@ export class AgentLogPanel {
     const read = this.read();
     if (read.kind !== "ready") return null;
     const log = read.items[this.picked()];
-    return log
-      ? platformLog(log, { source: feed.source, memoryName: feed.memoryName })
-      : null;
+    if (!log) return null;
+    if (!fitting(log)) return "unfit";
+    try {
+      return platformLog(log, {
+        source: feed.source,
+        memoryName: feed.memoryName,
+      });
+    } catch {
+      return "unfit";
+    }
+  });
+  readonly view = computed(() => {
+    const shown = this.shown();
+    return shown === "unfit" ? null : shown;
   });
   readonly status = computed(() => {
     const feed = this.feed();
     const read = this.read();
     if (feed.kind === "platform" && read.kind !== "ready") return read.kind;
+    if (this.shown() === "unfit") return "unfit";
     const log = this.view();
     return log && log.turns.length ? "log" : "empty";
   });
@@ -1015,7 +1039,7 @@ export class AgentLogPanel {
         this.root()?.nativeElement.contains(document.activeElement);
       this.retrying.set(false);
       const listed =
-        cursor && current.kind === "ready" ? current.items : ([] as AgentLog[]);
+        cursor && current.kind === "ready" ? current.items : ([] as Listed[]);
       const known = new Set(listed.map((item) => item.instance_key));
       const added = page.items.filter((item) => {
         if (known.has(item.instance_key)) return false;
@@ -1062,7 +1086,10 @@ export class AgentLogPanel {
     this.liveTimer = null;
     const read = this.read();
     const log = read.kind === "ready" ? read.items[this.picked()] : undefined;
-    if (!log || (log.status !== "running" && log.status !== "waiting")) {
+    if (
+      !fitting(log) ||
+      (log.status !== "running" && log.status !== "waiting")
+    ) {
       this.refreshes = 0;
       this.refreshFailed.set(false);
       this.refreshIn.clear();

@@ -549,6 +549,37 @@ test.describe("the agent log of a run", () => {
     );
   });
 
+  test("says it can't show an activation that doesn't fit, and the rest keeps working", async ({
+    page,
+  }) => {
+    const good = agentLog({
+      instance_key: "assistant[0]",
+      turns: [
+        turn({ final: { available: true, value: "Answer 0", omissions: [] } }),
+      ],
+    });
+    // A left-out value without its reasons: another version, or a proxy.
+    const broken = agentLog({
+      instance_key: "assistant[1]",
+      turns: [
+        turn({
+          calls: [call({ output: { available: false, value: null } as never })],
+        }),
+      ],
+    });
+    const { log, pane } = await openRunLog(page, json(logPage([good, broken])));
+    const items = log.getByRole("group", { name: "Activations" });
+    await items.getByRole("button", { name: "Next item" }).click();
+    await expect(log).toContainText("Studio can't show this activation.");
+    await items.getByRole("button", { name: "Previous item" }).click();
+    await expect(log.locator(".al-final-text")).toHaveText("Answer 0");
+    await pane.getByRole("radio", { name: "Table" }).click();
+    await expect(pane.getByRole("radio", { name: "Table" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {

@@ -99,6 +99,46 @@ describe("reading an agent log", () => {
     ]);
   });
 
+  it("marks an activation that doesn't fit the contract and keeps the others", async () => {
+    const broken = structuredClone(RECORDED) as unknown as Record<
+      string,
+      unknown
+    >;
+    // A left-out value without its reasons, and a turn whose calls aren't a list.
+    (broken["turns"] as Record<string, unknown>[])[0]["calls"] = "none";
+    const left = agentLog({
+      instance_key: "assistant[1]",
+      turns: [
+        turn({
+          calls: [
+            call({
+              output: { available: false, value: null } as never,
+            }),
+          ],
+        }),
+      ],
+    });
+    const platform = api(() => page([RECORDED, broken as never, left]));
+    const read = await readAgentLog(platform, LOG_RUN, "assistant");
+    expect(read.items.map((item) => "unfit" in item)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+    expect(read.items[0]).toEqual(RECORDED);
+    expect(read.items[2].instance_key).toBe("assistant[1]");
+  });
+
+  it("refuses an answer that isn't a page", async () => {
+    await expect(
+      readAgentLog(
+        api(() => ({ items: "none" })),
+        LOG_RUN,
+        "assistant",
+      ),
+    ).rejects.toThrow("The platform's answer doesn't fit the agent log.");
+  });
+
   it("waits 5 s after a failed read, doubling each time, never more than 60 s", () => {
     expect([1, 2, 3, 4, 5, 6, 9].map(retryWait)).toEqual([
       5, 10, 20, 40, 60, 60, 60,
