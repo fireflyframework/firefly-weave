@@ -20,6 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 // so and show the text cursor icon, and its form edits the value as Text.
 import "@angular/compiler";
 import { beforeAll, describe, expect, it } from "vitest";
+import { RunLogPanel } from "../src/app/editor/debugger/run-log-panel";
+import { groupRows } from "../src/app/editor/transactions/group-dialog";
 import { isIconName } from "../src/app/icon";
 import { headerSubtitle } from "../src/app/editor/ndv/header";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
@@ -162,6 +164,51 @@ describe("a Text template", () => {
       ["step:check", "transform"],
       ["step:greeting", "textTemplate"],
       ["input", "source"],
+    ]);
+  });
+});
+
+describe("a Text template in the run log and the group dialog", () => {
+  const steps: Step[] = [
+    transform(TEXT[1]![1]),
+    {
+      ...createStep("transform", "tally"),
+      value: { object: { count: { literal: 1 } } },
+    },
+    {
+      ...createStep("transform", "notify-team"),
+      value: { ref: "/steps/greeting/output" },
+    },
+  ];
+  const workflow = {
+    ...freshWorkflow(),
+    spec: { ...freshWorkflow().spec, steps },
+  };
+
+  it("draws the text cursor on a Text template's run log row, and each other step's own icon", () => {
+    const panel = Object.assign(Object.create(RunLogPanel.prototype), {
+      host: () => ({ model: { definition: workflow } }),
+    }) as RunLogPanel;
+    expect(panel.iconOf("greeting")).toBe("textTemplate");
+    expect(panel.iconOf("tally")).toBe("transform");
+    expect(panel.iconOf("gone")).toBe("action");
+  });
+
+  it("draws the text cursor beside the reads of a Text template in the group dialog", () => {
+    const rows = groupRows(workflow, [
+      { path: [], ref: "/steps/greeting/output", holder: "notify-team" },
+      { path: [], ref: "/steps/tally/output/count", holder: "" },
+    ]);
+    expect(
+      rows.map(({ icon, name, readIcon, read }) => [
+        icon,
+        name,
+        readIcon,
+        read,
+      ]),
+    ).toEqual([
+      ["transform", "notify-team", "textTemplate", "greeting"],
+      ["output", "Workflow result", "transform", "tally › count"],
     ]);
   });
 });
