@@ -631,6 +631,27 @@ const byMessage: Record<string, [string, Copy, Severity?][]> = {
   ],
 };
 
+const REVIEW_ON =
+  "Turn on Ask a person to review each call in the tool's details.";
+/**
+ * Copy by the cause the caller reads from the definition, where one finding
+ * at one path has several: an unreviewed tool says what its lock says, by its
+ * target and the effect Studio reads for it. Without a cause, the code's own
+ * copy (a tool that changes data) is used.
+ */
+const byCause: Record<string, Record<string, Copy>> = {
+  "WV-COMP-AGENT_UNREVIEWED_EFFECT": {
+    workflow: {
+      text: "This tool runs a workflow, which may change data, but is set to run without a review.",
+      hint: REVIEW_ON,
+    },
+    unknown: {
+      text: "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+      hint: REVIEW_ON,
+    },
+  },
+};
+
 export function describeDiagnostic(
   diagnostic: {
     code?: unknown;
@@ -642,6 +663,8 @@ export function describeDiagnostic(
   },
   /** The plain name of a field key, such as "Duration" for durationSeconds. */
   label?: (key: string) => string,
+  /** Which of the finding's causes the definition shows ("workflow"), when the caller can tell. */
+  cause?: string | null,
 ): DiagnosticView {
   const code = text(diagnostic.code);
   const technical = text(diagnostic.message);
@@ -657,6 +680,7 @@ export function describeDiagnostic(
       : "";
   const pointer = typeof diagnostic.path === "string" ? diagnostic.path : "";
   const specific =
+    (cause ? byCause[code]?.[cause] : undefined) ??
     atField[code]?.[field] ??
     atPathEnd[code]?.find(([end]) => pointer.endsWith(end))?.[1] ??
     byMessage[code]?.find(

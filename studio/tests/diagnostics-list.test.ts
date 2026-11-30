@@ -92,6 +92,59 @@ describe("diagnostic rows", () => {
     expect(notes).toHaveLength(1);
   });
 
+  it("says each cause of an unreviewed tool in its own words, as the tool's lock does", () => {
+    const tool = (target: Record<string, string>) => ({
+      name: "t",
+      description: "d",
+      approval: "auto",
+      ...target,
+    });
+    const agents = {
+      ...definition,
+      spec: {
+        ...definition.spec,
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            tools: [
+              tool({ action: "records.update@1.0.0" }),
+              tool({ workflow: "notify@1.0.0" }),
+              tool({ action: "records.unread@1.0.0" }),
+            ],
+          },
+        ],
+      },
+    };
+    const documents: Record<string, unknown> = {
+      "records.update@1.0.0": {
+        kind: "Action",
+        spec: { sideEffect: "non_idempotent" },
+      },
+    };
+    const { problems } = diagnosticRows(
+      [0, 1, 2].map((index) => ({
+        code: "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+        severity: "error",
+        path: `/spec/steps/0/tools/${index}/approval`,
+        message:
+          "This tool changes data, so a person reviews each call before it runs; remove approval: auto.",
+      })),
+      agents,
+      false,
+      (uses) => documents[uses] ?? null,
+    );
+    expect(problems.map((row) => row.view.text)).toEqual([
+      "This tool changes data but is set to run without a review.",
+      "This tool runs a workflow, which may change data, but is set to run without a review.",
+      "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+    ]);
+    for (const row of problems)
+      expect(row.view.hint).toBe(
+        "Turn on Ask a person to review each call in the tool's details.",
+      );
+  });
+
   it("labels case, branch and workflow fields", () => {
     expect(fieldName(["cases", 0, "when"])).toBe("Case 1 condition");
     expect(fieldName(["cases", 1, "output"])).toBe("Case 2 output");

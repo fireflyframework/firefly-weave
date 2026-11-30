@@ -657,6 +657,21 @@ export function toolEffect(
   return typeof effect === "string" ? (effect as SideEffect) : null;
 }
 
+/**
+ * Why a tool set to run without a review must be reviewed, as its lock says
+ * it: it runs a workflow, its action changes data, or Studio can't tell.
+ */
+export function unreviewedCause(
+  tool: Record_,
+  actionDocument: (uses: string) => Json | null,
+): "workflow" | "changes" | "unknown" {
+  const target = toolTarget(tool);
+  if (target === "workflow") return "workflow";
+  return target === "action" && toolEffect(tool, actionDocument)
+    ? "changes"
+    : "unknown";
+}
+
 /** Who reviews a tool's calls: its own reviewers, else the agent's; null when nobody is chosen. */
 export function reviewerOf(step: Step, tool: Record_): string | null {
   for (const review of [tool["review"], step["review"]])

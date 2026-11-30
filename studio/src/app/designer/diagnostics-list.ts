@@ -25,8 +25,10 @@ import {
   transactionFix,
   type TransactionFix,
 } from "../editor/transactions/fixes";
+import { unreviewedCause } from "../editor/agents/agent-tools";
 import { eventPlace, eventProblem } from "../editor/triggers/event-diagnostics";
 import { Icon } from "../icon";
+import type { Json } from "../forms/core/json";
 import type { Workflow } from "../model";
 import { describeDiagnostic, type DiagnosticView } from "./diagnostic-copy";
 import {
@@ -233,6 +235,8 @@ export function diagnosticRows(
   diagnostics: readonly DiagnosticInput[],
   definition: unknown,
   stepDetails = false,
+  /** A published action's document, for the effect an unreviewed tool's row names. */
+  actionDocument: (uses: string) => unknown = () => null,
 ): { problems: Row[]; notes: Row[] } {
   const problems: Row[] = [],
     notes: Row[] = [];
@@ -249,8 +253,23 @@ export function diagnosticRows(
       isRecord(step) && typeof step["kind"] === "string"
         ? step["kind"]
         : undefined;
-    const view = describeDiagnostic(diagnostic, (key) =>
-      fieldName([key], kind),
+    // An unreviewed tool's row names its cause, read from the tool.
+    const tool =
+      diagnostic.code === "WV-COMP-AGENT_UNREVIEWED_EFFECT" &&
+      isRecord(step) &&
+      Array.isArray(step["tools"]) &&
+      typeof path === "string"
+        ? step["tools"][Number(/\/tools\/(\d+)\/approval$/.exec(path)?.[1])]
+        : undefined;
+    const view = describeDiagnostic(
+      diagnostic,
+      (key) => fieldName([key], kind),
+      isRecord(tool)
+        ? unreviewedCause(
+            tool,
+            (uses) => (actionDocument(uses) ?? null) as Json | null,
+          )
+        : null,
     );
     const change = suggestedChange(diagnostic.suggestedEdit, definition);
     const fix = transactionFix(
@@ -434,6 +453,8 @@ export class DiagnosticsList {
   readonly = input(false);
   /** Whether step details can open what a problem is of. */
   stepDetails = input(false);
+  /** A published action's document, for what an agent's tool does. */
+  actionDocument = input<(uses: string) => unknown>(() => null);
   locate = output<DiagnosticLocation>();
   apply = output<SuggestedChange>();
   /** A transaction finding's fix was chosen. */
@@ -443,7 +464,12 @@ export class DiagnosticsList {
     return ["suggestion", "move", "clearUndo", "waitForCall"].includes(kind);
   }
   rows = computed(() =>
-    diagnosticRows(this.diagnostics(), this.definition(), this.stepDetails()),
+    diagnosticRows(
+      this.diagnostics(),
+      this.definition(),
+      this.stepDetails(),
+      this.actionDocument(),
+    ),
   );
   severity(value: keyof typeof severityLabels) {
     return severityLabels[value];
