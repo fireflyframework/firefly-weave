@@ -800,6 +800,46 @@ test.describe("an AI agent's Test answer", () => {
       await turns.tap();
       await changedTo("4");
     });
+
+    test("a rename and its Undo keep where Output was left", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const { details } = await opened(page, agent([ASK_LEAD]));
+      const sheet = details.dialog.locator(".sd-panes");
+      const offset = () => sheet.evaluate((element) => element.scrollTop);
+      // A finger taps the tab where it is, so nothing scrolls the pane left.
+      const tap = async (name: string) => {
+        const tab = details.dialog
+          .getByRole("tablist", { name: "Step details panes" })
+          .getByRole("tab", { name, exact: true });
+        const box = (await tab.boundingBox())!;
+        await page.touchscreen.tap(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        );
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+      };
+      await tap("Output");
+      await sheet.evaluate((element) => element.scrollTo(0, 240));
+      await expect.poll(offset).toBe(240);
+      await tap("Parameters");
+      await details.dialog
+        .getByRole("button", { name: "Rename assistant" })
+        .click();
+      await details.dialog
+        .getByRole("textbox", { name: "Step name" })
+        .fill("helper");
+      await page.keyboard.press("Enter");
+      await expect(details.dialogFor("helper")).toBeVisible();
+      await tap("Output");
+      await expect.poll(offset).toBe(240);
+      await tap("Parameters");
+      await page.keyboard.press("ControlOrMeta+z");
+      await expect(details.dialogFor("assistant")).toBeVisible();
+      await tap("Output");
+      await expect.poll(offset).toBe(240);
+    });
   });
 
   // A touch tablet's data pane can't fit an agent's four views and the
