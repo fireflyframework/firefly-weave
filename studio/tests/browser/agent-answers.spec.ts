@@ -681,6 +681,30 @@ test.describe("an AI agent's Test answer", () => {
       await expect(pencil).toBeFocused();
     });
 
+  test("with Agent log chosen, what Keep as test data can't do yet shows above the log", async ({
+    page,
+  }) => {
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    const pane = await showOutput(details);
+    await pane.getByRole("radio", { name: "Agent log" }).click();
+    const log = pane.locator("weave-agent-log");
+    await expect(log).toContainText("The test answer has no turns.");
+    // Not ready yet (aria-disabled), it still answers a press with why.
+    const keep = pane.getByRole("button", { name: "Keep as test data" });
+    await expect(keep).toHaveAttribute("aria-disabled", "true");
+    await keep.focus();
+    await page.keyboard.press("Enter");
+    const said = pane.locator(".pane-problem");
+    await expect(said).toHaveAttribute("role", "alert");
+    await expect(said).toHaveText(
+      "Set test output or generate a sample to pin it.",
+    );
+    const box = (await said.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      (await log.boundingBox())!.y,
+    );
+  });
+
   test("when Save names a problem, its field takes focus and the sentence under it is in view", async ({
     page,
   }) => {
