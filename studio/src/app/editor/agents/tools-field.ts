@@ -98,7 +98,7 @@ const KIND_ICON: Record<string, string> = {
                   <span class="agent-tool-what">{{ row.what }}</span>
                   @if (row.problem) {
                     <span class="agent-tool-problem">
-                      <weave-icon name="warning" [size]="14" />{{ row.problem }}
+                      <weave-icon name="warning" [size]="16" />{{ row.problem }}
                     </span>
                   }
                 </span>
