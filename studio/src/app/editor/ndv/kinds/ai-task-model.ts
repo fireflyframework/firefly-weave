@@ -368,7 +368,9 @@ export function modelOptions(
                   .join(" · "),
                 ...(agent && model.tools === "unknown"
                   ? {
-                      note: `Weave can't tell whether this model calls tools. Try it with Execute in ${usedBy.environment || "an environment"}.`,
+                      note: usedBy.environment
+                        ? `Weave can't tell whether this model calls tools. Try it with Execute in ${usedBy.environment}.`
+                        : "Weave can't tell whether this model calls tools. To try it, choose an environment in Settings.",
                     }
                   : {}),
                 group,

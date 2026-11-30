@@ -79,6 +79,15 @@ describe("the models an agent may run", () => {
       },
     ]);
   });
+  it("says to choose an environment first when none is chosen", () => {
+    for (const environment of [null, undefined, ""])
+      expect(
+        modelOptions(groups, { kind: "agent", environment })[2].note,
+        String(environment),
+      ).toBe(
+        "Weave can't tell whether this model calls tools. To try it, choose an environment in Settings.",
+      );
+  });
   it("keeps an AI task's list as it was: every approved model, Local included", () => {
     expect(modelOptions(groups).map((option) => option.disabled)).toEqual([
       undefined,
