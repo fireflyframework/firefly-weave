@@ -663,7 +663,7 @@ describe("emoji in a final answer", () => {
   });
 
   it("falls back to today's escapes where the engine refuses the pattern", () => {
-    const refused = emojiPattern("gvx");
+    const refused = emojiPattern("gvv");
     expect(refused).toBeNull();
     expect(shownProse("I ❤\ufe0f it", refused)).toBe("I ❤\\ufe0f it");
   });

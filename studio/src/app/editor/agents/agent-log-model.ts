@@ -146,10 +146,8 @@ function escapeCharacters(text: string, keepLines = false): string {
  */
 export function emojiPattern(flags = "gv"): RegExp | null {
   try {
-    return new RegExp(
-      "(\\p{RGI_Emoji})|(?![\\n\\t])[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\\p{Default_Ignorable_Code_Point}\\u2800]",
-      flags,
-    );
+    // Today's unsafe class, kept as one source: a change there reaches final answers too.
+    return new RegExp(`(\\p{RGI_Emoji})|${UNSAFE_KEEPING_LINES.source}`, flags);
   } catch (error) {
     if (error instanceof SyntaxError) return null;
     throw error;
