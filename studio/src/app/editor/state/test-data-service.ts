@@ -28,6 +28,12 @@ SPDX-License-Identifier: Apache-2.0
 // on this computer only, listed beside the copy, and sent once publishing
 // makes them classifiable. A value the platform refuses as secret leaves
 // every copy at once.
+//
+// Data from a run or a test call never reaches this computer's copy of a
+// platform draft: it lives in memory until the platform has it, and comes
+// back from the platform (under its own check of who may read the run) when
+// the draft opens. A draft on this computer has no platform copy: its
+// agents' entries from a run last the session, its other entries stay.
 import { signal } from "@angular/core";
 import type { StudioApi } from "../../api";
 import {
@@ -49,6 +55,8 @@ import {
   ownerOf,
   pruneEntries,
   renameEntries,
+  runDerived,
+  withoutRunData,
 } from "./test-data-ops";
 import { canonicalJson } from "../../forms/core/json";
 import type { CheckCode } from "./execution";
@@ -134,6 +142,8 @@ export interface TestDataHost {
   inputs(): CheckInputs | Promise<CheckInputs>;
   /** Called after each change is kept (a platform draft then saves it with the draft). */
   changed?(): void;
+  /** Whether a step of the open workflow is an AI agent (its run data stays off a local draft's copy). */
+  isAgent?(stepId: string): boolean;
 }
 export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
@@ -195,6 +205,12 @@ export class TestDataService {
   private platformRevision: number | undefined;
   /** The platform refused to read this draft's test data: nothing is saved over it. */
   private saveRefused = false;
+  /**
+   * The platform's copy was read since this opening. Until then nothing is
+   * saved there: this computer's copy holds no run data, so a save would
+   * remove the platform's.
+   */
+  private platformRead = false;
   /** The platform can't save simulated failures: they stay in this session only. */
   private failuresKept = false;
 
@@ -252,6 +268,7 @@ export class TestDataService {
     this.key = key;
     this.problem = null;
     this.saveRefused = false;
+    this.platformRead = false;
     this.failuresKept = false;
     this.platformRevision = undefined;
     this.waitingKey =
@@ -284,9 +301,12 @@ export class TestDataService {
       if (reading.ok) data = reading.data;
       else this.problem = UNREADABLE;
     }
+    // A copy an earlier Studio wrote may hold run data: it leaves at once.
+    const copy = this.copyOf(data);
     this.loaded++;
-    this.set(data);
+    this.set(copy);
     this.carried = carried;
+    if (copy !== data) this.write();
   }
   /**
    * Carries what was set in memory into this copy: entries it lacks are
@@ -339,6 +359,7 @@ export class TestDataService {
     this.waiting = new Set();
     this.problem = null;
     this.failuresKept = false;
+    this.platformRead = false;
     this.platformRevision = undefined;
     this.loaded++;
     this.set(emptyTestData(this.stamp()));
@@ -431,9 +452,15 @@ export class TestDataService {
     this.loaded++;
     this.set(emptyTestData(this.stamp()));
   }
-  /** Whether the platform's copy may be saved over (false after a refused read of run data). */
+  /**
+   * Whether the platform's copy may be saved over: not after a refused read
+   * of run data, and for a platform draft not before its copy was read.
+   */
   platformSaveAllowed(): boolean {
-    return !this.saveRefused;
+    return (
+      !this.saveRefused &&
+      (this.where.kind !== "connected" || this.platformRead)
+    );
   }
   restore(previous: StudioTestData, ifVersion: number): boolean {
     if (this.version() !== ifVersion) return false;
@@ -522,6 +549,8 @@ export class TestDataService {
   // --- the platform side (platform drafts) ---------------------------------
   /** The platform's document: it replaces this copy, except entries waiting for publishing. */
   syncFrom(document: StudioDocument | null): void {
+    // Read, even when the platform holds none yet: saving may start.
+    this.platformRead = true;
     if (!document) return;
     // Their copy replaces this one: what deleted steps held here is gone with it.
     this.deleted.clear();
@@ -608,7 +637,10 @@ export class TestDataService {
   private keepWaiting(): void {
     const key = this.waitingKey;
     if (!key) return;
-    const list = [...this.waiting].sort();
+    // One from a run lasts this session only: the copy doesn't hold it.
+    const list = [...this.waiting]
+      .filter((pointer) => !runDerived(entryAt(this.current, pointer)))
+      .sort();
     this.writing = this.writing.then(async () => {
       if (this.forgotten.has(key)) return;
       if (list.length) await this.host.backend.set(key, JSON.stringify(list));
@@ -641,9 +673,30 @@ export class TestDataService {
       this.write();
     }, KEEP_MS);
   }
+  /**
+   * What this computer's copy holds: no failure kept for the session, no
+   * entry from a run of a platform draft, and no agent's entry from a run of
+   * a local draft. The same document when nothing is left out.
+   */
+  private copyOf(data: StudioTestData): StudioTestData {
+    const kept = this.withoutKeptFailures(data);
+    if (this.where.kind === "connected")
+      return withoutRunData(kept, kept.updatedAt);
+    const isAgent = this.host.isAgent;
+    if (this.where.kind !== "local" || !isAgent) return kept;
+    let next = kept;
+    for (const { path, entry } of entriesOf(kept)) {
+      const at = locate(path);
+      if (!at || !("key" in at) || "reference" in at || !runDerived(entry))
+        continue;
+      if (isAgent(ownerOf(at.key, entry)))
+        next = withEntry(next, path, undefined);
+    }
+    return next;
+  }
   private write(): void {
     const key = this.key;
-    const data = this.withoutKeptFailures(this.current);
+    const data = this.copyOf(this.current);
     if (!key) return;
     this.writing = this.writing.then(async () => {
       if (this.forgotten.has(key)) return;

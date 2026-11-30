@@ -7605,6 +7605,11 @@ export class App implements CanvasHost {
           changed: () => {
             if (this.profile) this.autosave.touch();
           },
+          isAgent: (stepId) =>
+            (tools.findStep(
+              this.model.definition.spec.steps ?? [],
+              (item) => item.id === stepId,
+            )?.kind as string) === "agent",
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,
