@@ -28,6 +28,7 @@ import { connected, newWorkflow, showView, tokenColor } from "./support";
 import {
   RECORDED,
   agentLog,
+  call,
   page as logPage,
   turn,
 } from "../agent-log-fixture";
@@ -650,6 +651,48 @@ test.describe("the agent log's geometry", () => {
       expect(parameters.width).toBeGreaterThanOrEqual(368);
       expect(Math.round(output.width)).toBeGreaterThanOrEqual(400);
     });
+
+  test("at 360 px the log's totals stick below the pane tabs as the sheet scrolls", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const turns = Array.from({ length: 8 }, (_, index) =>
+      turn({
+        turn: index + 1,
+        calls: [call({ instance_key: `assistant#${index + 1}.1` })],
+      }),
+    );
+    const { log } = await openRunLog(
+      page,
+      json(logPage([agentLog({ turns })])),
+    );
+    await log.getByRole("button", { name: "Expand all" }).click();
+    const head = log.locator(".al-head");
+    // Scroll whatever scrolls the log by 600 px.
+    await head.evaluate((element) => {
+      let scroller = element.parentElement;
+      while (
+        scroller &&
+        !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+      )
+        scroller = scroller.parentElement;
+      scroller?.scrollBy(0, 600);
+    });
+    const tabs = (await page
+      .getByRole("tablist", { name: "Step details panes" })
+      .boundingBox())!;
+    const box = (await head.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(tabs.y + tabs.height - 1);
+    const covered = await head.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        rect.x + rect.width / 2,
+        rect.y + rect.height / 2,
+      );
+      return !hit || !element.contains(hit);
+    });
+    expect(covered).toBe(false);
+  });
 
   test("the activation picker comes first and counts the first activations while more exist", async ({
     page,

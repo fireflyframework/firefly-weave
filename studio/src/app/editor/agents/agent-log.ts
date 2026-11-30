@@ -464,9 +464,11 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
        next one whole. */
     .al-head {
       position: sticky;
-      /* Flush with the pane's top edge, over the pane body's top padding
-         (--space-3), so no scrolled turn shows in a strip above it. */
-      top: calc(-1 * var(--space-3));
+      /* In the phone sheet, under step details' own sticky bars, as an
+         agent's tool line sticks; elsewhere flush with the pane's top edge,
+         over the pane body's top padding (--space-3), so no scrolled turn
+         shows in a strip above it. */
+      top: var(--sd-sticky-top, calc(-1 * var(--space-3)));
       z-index: 1;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
@@ -492,6 +494,10 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       justify-self: end;
     }
     @container (max-width: 399px) {
+      /* The totals take a second row: 24 px more to clear. */
+      .al-turn {
+        scroll-margin-top: calc(max(0px, var(--sd-sticky-top, 0px)) + 76px);
+      }
       .al-head {
         grid-template-columns: auto minmax(0, 1fr);
         grid-template-areas:
@@ -590,8 +596,9 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       list-style: none;
     }
     .al-turn {
-      /* Below the sticky totals when it scrolls into view. */
-      scroll-margin-top: 52px;
+      /* Below the sticky bars and the totals (44 px and 8 px of room) when
+         it scrolls into view. */
+      scroll-margin-top: calc(max(0px, var(--sd-sticky-top, 0px)) + 52px);
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       overflow: hidden;
