@@ -78,3 +78,34 @@ export function revealTop(element: HTMLElement) {
   if (top < view.top || top >= view.bottom)
     scroller.scrollTop += top - view.top;
 }
+
+/**
+ * Where each pane of a scroller that shows one pane at a time (the phone
+ * sheet) was scrolled when it was left: a pane shown again goes back there,
+ * and a pane shown for the first time to its top, never to the offset of
+ * the pane before it.
+ */
+export class PaneOffsets<Pane> {
+  private readonly offsets = new Map<Pane, number>();
+  private shown: Pane | null = null;
+  /** The scroller scrolled to `offset` while it showed its pane. */
+  scrolled(offset: number) {
+    if (this.shown !== null) this.offsets.set(this.shown, offset);
+  }
+  /**
+   * The scroller now shows `pane` (null: no single pane): the offset to
+   * scroll it to, or null to leave its scroll alone (its first pane, the
+   * same pane).
+   */
+  show(pane: Pane | null): number | null {
+    if (pane === this.shown) return null;
+    const switched = this.shown !== null;
+    this.shown = pane;
+    if (pane === null) this.offsets.clear();
+    return pane !== null && switched ? (this.offsets.get(pane) ?? 0) : null;
+  }
+  /** Another step opened: each pane opens at its top. */
+  forget() {
+    this.offsets.clear();
+  }
+}

@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // 8 px below a sticky line over it: only when it starts higher, and only
 // when it fits below the line.
 import { describe, expect, it } from "vitest";
-import { clearOfLine } from "../src/app/editor/ndv/scroll-area";
+import { PaneOffsets, clearOfLine } from "../src/app/editor/ndv/scroll-area";
 
 // The line's bottom edge and the view's bottom edge, in viewport pixels.
 const LINE = 100;
@@ -50,5 +50,46 @@ describe("clearOfLine", () => {
 
   it("leaves a field taller than the room below the line to the browser", () => {
     expect(clearOfLine({ top: 50, bottom: 543 }, LINE, VIEW)).toBeNull();
+  });
+});
+
+// A scroller that shows one pane at a time (the phone sheet) keeps where
+// each pane was scrolled when it was left.
+describe("PaneOffsets", () => {
+  it("brings a pane shown again back to where it was left", () => {
+    const offsets = new PaneOffsets<string>();
+    offsets.show("parameters");
+    offsets.scrolled(900);
+    expect(offsets.show("output")).toBe(0);
+    offsets.scrolled(120);
+    expect(offsets.show("parameters")).toBe(900);
+    expect(offsets.show("output")).toBe(120);
+  });
+
+  it("opens a pane shown for the first time at its top, not where the last pane was", () => {
+    const offsets = new PaneOffsets<string>();
+    offsets.show("parameters");
+    offsets.scrolled(900);
+    expect(offsets.show("input")).toBe(0);
+  });
+
+  it("leaves the scroll alone on its first pane and while the pane stays", () => {
+    const offsets = new PaneOffsets<string>();
+    expect(offsets.show("parameters")).toBeNull();
+    offsets.scrolled(300);
+    expect(offsets.show("parameters")).toBeNull();
+  });
+
+  it("forgets every pane when the scroller stops showing panes, or with forget", () => {
+    const offsets = new PaneOffsets<string>();
+    offsets.show("parameters");
+    offsets.scrolled(900);
+    expect(offsets.show(null)).toBeNull();
+    expect(offsets.show("output")).toBeNull();
+    expect(offsets.show("parameters")).toBe(0);
+    offsets.scrolled(500);
+    offsets.forget();
+    expect(offsets.show("output")).toBe(0);
+    expect(offsets.show("parameters")).toBe(0);
   });
 });

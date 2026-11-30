@@ -165,6 +165,20 @@ async function execute(page: Page, details: StepDetailsPage, status = 200) {
   await run.click();
   expect((await answered).status()).toBe(status);
 }
+/**
+ * Whether the element shows whole: inside the window, with nothing (a sticky
+ * bar) painted over its top or bottom edge.
+ */
+const wholeOnScreen = (target: Locator) =>
+  target.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > innerHeight) return false;
+    const x = box.left + box.width / 2;
+    return [box.top + 1, box.bottom - 1].every((y) => {
+      const hit = document.elementFromPoint(x, y);
+      return !!hit && element.contains(hit);
+    });
+  });
 const lastScripts = (calls: LocalCalls[]) =>
   (executions(calls).at(-1)!.body as { scripts: Record<string, unknown> })
     .scripts;
@@ -680,6 +694,94 @@ test.describe("an AI agent's Test answer", () => {
       await expect(log.locator(".al-turns")).toBeVisible();
       await expect(pencil).toBeFocused();
     });
+
+  // A phone shows one pane at a time and keeps where each was scrolled: back
+  // on Output after Open Limits and a new Turns, the stop shows where it was
+  // left, its changed-limit line and Execute step whole.
+  test.describe("on a 360 px touchscreen", () => {
+    test.use({ hasTouch: true });
+    test("Output opens where it was left after Open Limits, with the stop's changed-limit line and Execute step in view, in the data view and the agent log", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const ask = {
+        toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
+      };
+      const pins = Object.fromEntries(
+        [1, 2, 3].map((n) => [
+          `assistant#${n}.1`,
+          {
+            output: { answer: "yes" },
+            source: "manual",
+            pinnedAt: "2026-11-30T10:00:00Z",
+            configHash: "fnv1a64:0000000000000001",
+            contractHash: "fnv1a64:0000000000000002",
+            upstreamHash: "fnv1a64:0000000000000003",
+          },
+        ]),
+      );
+      const { details } = await opened(
+        page,
+        agent([ASK_LEAD], { limits: { ...LIMITS, maxIterations: 2 } }),
+        {
+          aiTurns: {
+            assistant: { turns: [ask, ask, ask, { final: "Done." }] },
+          },
+          pins,
+        },
+      );
+      await execute(page, details, 422);
+      const pane = await showOutput(details);
+      // The views and the search share one row on a phone.
+      const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+      expect(
+        Math.abs(
+          (await top(pane.getByRole("button", { name: "Search output" }))) -
+            (await top(pane.getByRole("radiogroup", { name: "Output view" }))),
+        ),
+      ).toBeLessThan(8);
+      const stop = pane.locator(".pane-agent-stop");
+      const turns = details.dialog.getByLabel("Turns", { exact: true });
+      // A finger taps where the tab is: Playwright's own tap would first
+      // scroll the sticky tab "into view" and move the pane being left.
+      const tap = async (name: string) => {
+        const box = (await details.dialog
+          .getByRole("tablist", { name: "Step details panes" })
+          .getByRole("tab", { name, exact: true })
+          .boundingBox())!;
+        await page.touchscreen.tap(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        );
+      };
+      const changedTo = async (value: string) => {
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.keyboard.type(value);
+        await page.keyboard.press("Tab");
+        await tap("Output");
+        const line = stop.getByText(
+          `You changed Turns to ${value}. Execute step to try the new limit.`,
+        );
+        await expect(line).toBeVisible();
+        await expect.poll(() => wholeOnScreen(line)).toBe(true);
+        await expect
+          .poll(() =>
+            wholeOnScreen(stop.getByRole("button", { name: "Execute step" })),
+          )
+          .toBe(true);
+      };
+      // The data view: Open Limits scrolls Parameters to Turns.
+      await stop.getByRole("button", { name: "Open Limits" }).click();
+      await expect(turns).toBeFocused();
+      await changedTo("3");
+      // The agent log: Parameters shows again at Turns, where it was left.
+      await pane.getByRole("radio", { name: "Agent log" }).click();
+      await tap("Parameters");
+      await expect(turns).toBeInViewport({ ratio: 1 });
+      await turns.tap();
+      await changedTo("4");
+    });
+  });
 
   test("with Agent log chosen, what Keep as test data can't do yet shows above the log", async ({
     page,

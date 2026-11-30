@@ -122,6 +122,7 @@ import { Icon } from "../../icon";
 import { coveredBy, keepUsable } from "../../modal-sheet";
 import {
   clearOfLine,
+  PaneOffsets,
   revealTop,
   scrollingParent,
   visibleBox,
@@ -508,6 +509,10 @@ export class StepDetails {
   };
 
   readonly pane = signal<"input" | "parameters" | "output">("parameters");
+  /** The phone sheet scrolls its panes as one: where each was left. */
+  private readonly paneOffsets = new PaneOffsets<
+    ReturnType<StepDetails["pane"]>
+  >();
   readonly dataPane = signal<"input" | "output">("input");
   /** The side panes the person folded to rails in table view. */
   readonly folds = signal<PaneFolds>({
@@ -707,6 +712,8 @@ export class StepDetails {
         if (answering && answering.target !== request.target)
           this.controller().answering.set(null);
         this.chosenTab.set(request.tab);
+        // Another step's panes open at their tops on a phone.
+        this.paneOffsets.forget();
         this.startsRead.set(null);
         this.renaming.set(null);
         // Opening a step shows its form; the grid opens from Edit table.
@@ -838,6 +845,7 @@ export class StepDetails {
       this.paneRefs?.input.setInput("foldable", this.foldable());
       this.paneRefs?.output.setInput("foldable", this.foldable());
       this.coverShell();
+      this.keepPaneOffset();
       this.recoverLayoutFocus();
       this.measureSticky(sticky);
       const menu = this.mapMenu();
@@ -858,7 +866,14 @@ export class StepDetails {
     afterNextRender(
       () => {
         const panes = this.panes()?.nativeElement;
-        if (panes) observer.observe(panes);
+        if (!panes) return;
+        observer.observe(panes);
+        // Where the sheet scrolls to belongs to the pane it shows.
+        panes.addEventListener(
+          "scroll",
+          () => this.paneOffsets.scrolled(panes.scrollTop),
+          { passive: true },
+        );
       },
       { injector: this.injector },
     );
@@ -895,6 +910,21 @@ export class StepDetails {
     if (panes.style.getPropertyValue("--sd-sticky") === value) return;
     if (value) panes.style.setProperty("--sd-sticky", value);
     else panes.style.removeProperty("--sd-sticky");
+  }
+
+  /**
+   * A pane the phone sheet shows again goes back to where it was left, and
+   * one it shows for the first time to its top, never to the offset of the
+   * pane before it. A move that reveals a field (Open Limits to Turns)
+   * scrolls on from there, after this.
+   */
+  private keepPaneOffset() {
+    const panes = this.panes()?.nativeElement;
+    if (!panes) return;
+    const offset = this.paneOffsets.show(
+      this.layout() === "sheet" ? this.pane() : null,
+    );
+    if (offset !== null) panes.scrollTop = offset;
   }
 
   // ---------------------------------------------------------- modality
