@@ -76,9 +76,6 @@ import {
   type AnswerPlace,
   type AnswerStop,
 } from "../../agents/agent-answers";
-
-/** An AI agent's stop as the pane shows it; a refusal may open Test answer on no row. */
-type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
 import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
 import { errorResultSource } from "../../step-blocks";
@@ -114,6 +111,8 @@ import {
 } from "../../../operate/run-contracts";
 import { durationText, shortId } from "../../../format";
 
+/** An AI agent's stop as the pane shows it; a refusal may open Test answer on no row. */
+type ShownStop = Omit<AnswerStop, "at"> & { at: AnswerPlace | null };
 /** Numbers each pane's answer, for its Show all button's aria-controls. */
 let answerSequence = 0;
 /** The most pages of a run's child runs read for one card: 20 pages of 100. */
