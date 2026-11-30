@@ -21,7 +21,11 @@ SPDX-License-Identifier: Apache-2.0
 import "@angular/compiler";
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
-import { renameSlotIn, usesSlot } from "../src/app/editor/agents/agent-slots";
+import {
+  renameSlotIn,
+  slotRemovalMessage,
+  usesSlot,
+} from "../src/app/editor/agents/agent-slots";
 import { takesTestOutput } from "../src/app/editor/debugger/run-log-panel";
 import {
   aiTaskSetup,
@@ -321,5 +325,45 @@ describe("an agent's connection slots", () => {
       "connection" in (removed["tools"] as Record<string, unknown>[])[0],
     ).toBe(false);
     expect(renameSlotIn(agent(), "ai", null)["connection"]).toBeUndefined();
+  });
+  const then =
+    " Removing it clears those assignments. Steps that require a connection will need another slot.";
+  it("counts the steps when no agent uses a slot being removed", () => {
+    expect(slotRemovalMessage("records", 1, [])).toBe(
+      `records is used by 1 step.${then}`,
+    );
+    expect(slotRemovalMessage("records", 2, [])).toBe(
+      `records is used by 2 steps.${then}`,
+    );
+  });
+  it("names the agents, and counts no step, when only agents use it", () => {
+    expect(slotRemovalMessage("records", 1, ["assistant"])).toBe(
+      `records is used by the AI agent assistant.${then}`,
+    );
+    expect(slotRemovalMessage("records", 2, ["assistant", "triage"])).toBe(
+      `records is used by the AI agents assistant and triage.${then}`,
+    );
+    expect(
+      slotRemovalMessage("records", 3, ["assistant", "triage", "intake"]),
+    ).toBe(
+      `records is used by the AI agents assistant, triage and intake.${then}`,
+    );
+  });
+  it("counts the steps, including the agents named once, when other steps use it too", () => {
+    expect(slotRemovalMessage("records", 3, ["assistant"])).toBe(
+      `records is used by 3 steps, including the AI agent assistant.${then}`,
+    );
+    expect(slotRemovalMessage("records", 4, ["assistant", "triage"])).toBe(
+      `records is used by 4 steps, including the AI agents assistant and triage.${then}`,
+    );
+  });
+  it("names two agents and counts the rest when more than three use it", () => {
+    const four = ["assistant", "triage", "intake", "billing"];
+    expect(slotRemovalMessage("records", 6, four)).toBe(
+      `records is used by 6 steps, including the AI agents assistant, triage and 2 more.${then}`,
+    );
+    expect(slotRemovalMessage("records", 4, four)).toBe(
+      `records is used by the AI agents assistant, triage and 2 more.${then}`,
+    );
   });
 });

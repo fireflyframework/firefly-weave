@@ -16,8 +16,8 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // The connection slots an AI agent uses: its model's, and each tool's. Kept
-// small, without step details: the connection list, slot renames and paste
-// read it.
+// small, without step details: the connection list, slot renames, the slot
+// removal dialog and paste read it.
 import type { Step } from "../../model";
 
 type Record_ = Record<string, unknown>;
@@ -55,4 +55,33 @@ export function renameSlotIn(
   move(copy);
   for (const tool of toolsOf(copy)) move(tool);
   return copy;
+}
+
+/** Agents by ID: all of up to three, else the first two and how many more. */
+function agentNames(agents: readonly string[]): string {
+  const noun = agents.length === 1 ? "the AI agent" : "the AI agents";
+  if (agents.length === 1) return `${noun} ${agents[0]}`;
+  const [shown, rest] =
+    agents.length > 3
+      ? [agents.slice(0, 2), `${agents.length - 2} more`]
+      : [agents.slice(0, -1), agents.at(-1)!];
+  return `${noun} ${shown.join(", ")} and ${rest}`;
+}
+
+/**
+ * What the dialog says before a slot is removed: the steps using it
+ * (`count`, agents included) and the agents named, never counting an agent
+ * as a step and then naming it again.
+ */
+export function slotRemovalMessage(
+  name: string,
+  count: number,
+  agents: readonly string[],
+): string {
+  const used = !agents.length
+    ? `${count} ${count === 1 ? "step" : "steps"}`
+    : count <= agents.length
+      ? agentNames(agents)
+      : `${count} steps, including ${agentNames(agents)}`;
+  return `${name} is used by ${used}. Removing it clears those assignments. Steps that require a connection will need another slot.`;
 }

@@ -30,7 +30,7 @@ import { triggerChoiceTarget } from "./editor/triggers/trigger-target";
 import type { AddStepRequest } from "./editor/add-step/add-step-host";
 import type { ToolPanelRequest } from "./editor/agents/tool-panel";
 import { isAiStep } from "./editor/agents/ai-steps";
-import { usesSlot } from "./editor/agents/agent-slots";
+import { slotRemovalMessage, usesSlot } from "./editor/agents/agent-slots";
 import type { AlertWatch } from "./operate/alerts/alert-watch";
 import { EarlyKeys, type EarlyKey } from "./editor/add-step/early-keys";
 import { placeMark } from "./editor/add-step/place";
@@ -5759,16 +5759,6 @@ export class App implements CanvasHost {
         usesSlot(node.step, name),
     ).length;
   }
-  /** The agents whose model or tools run on a slot, named when it is removed. */
-  private slotAgents(name: string): string {
-    const agents = this.nodes
-      .filter((node) => usesSlot(node.step, name))
-      .map((node) => node.step.id);
-    if (!agents.length) return "";
-    return agents.length === 1
-      ? ` The AI agent ${agents[0]} uses it.`
-      : ` The AI agents ${agents.slice(0, -1).join(", ")} and ${agents.at(-1)} use it.`;
-  }
   slotConnectorOptions() {
     return [
       ...new Set([
@@ -5800,7 +5790,14 @@ export class App implements CanvasHost {
     if (
       !(await this.dialogs.confirm({
         title: "Remove connection slot?",
-        message: `${name} is used by ${count} ${count === 1 ? "step" : "steps"}.${this.slotAgents(name)} Removing it clears those assignments. Steps that require a connection will need another slot.`,
+        // The agents whose model or tools run on it are named, not counted twice.
+        message: slotRemovalMessage(
+          name,
+          count,
+          this.nodes
+            .filter((node) => usesSlot(node.step, name))
+            .map((node) => node.step.id),
+        ),
         confirmLabel: "Remove slot",
       }))
     )
