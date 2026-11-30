@@ -34,8 +34,8 @@ async def held(
 
     The threads are also added to ``threads``, so a call that raises still shows where its check ran.
 
-    The check waits in its own thread only when it runs in a worker: on the event loop it would stop the loop, the wait
-    would end the call with an error, and the call would be done before ``meanwhile`` ran.
+    Only a check that runs in a worker thread waits without holding up the test: in the test's own thread, its wait
+    ends the call with an error, and the call is done before ``meanwhile`` runs.
     """
     checking, served, real = threading.Event(), threading.Event(), getattr(module, name)
     threads = [] if threads is None else threads
