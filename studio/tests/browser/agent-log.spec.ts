@@ -372,6 +372,58 @@ test.describe("the agent log of a run", () => {
       expect(platform.reads).toHaveLength(heldRead);
     });
 
+  test("reads the picked running activation again by its key, on any page, and stops for a finished one", async ({
+    page,
+  }) => {
+    const done = agentLog({
+      instance_key: "assistant[0]",
+      turns: [
+        turn({ final: { available: true, value: "Done 0", omissions: [] } }),
+      ],
+    });
+    const running = (final: string | null) =>
+      agentLog({
+        instance_key: "assistant[1]",
+        status: final ? "succeeded" : "running",
+        stop: final ? "final" : null,
+        ended_at: null,
+        turns: [
+          turn({
+            ...(final
+              ? { final: { available: true, value: final, omissions: [] } }
+              : { ended_at: null, input_tokens: null, output_tokens: null }),
+          }),
+        ],
+      });
+    let answered: string | null = null;
+    const { log, platform } = await openRunLog(page, (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith("/agents/assistant%5B1%5D/log"))
+        return route.fulfill({ json: logPage([running(answered)]) });
+      return url.searchParams.get("cursor")
+        ? route.fulfill({ json: logPage([running(null)]) })
+        : route.fulfill({ json: logPage([done], "page-2") });
+    });
+    const items = log.getByRole("group", { name: "Activations" });
+    await items.getByRole("button", { name: "Show more" }).click();
+    await expect(items).toContainText("Item 1 of 2");
+    await items.getByRole("button", { name: "Next item" }).click();
+    await expect(log.locator('[data-turn="1"]')).toContainText(
+      "The model is answering",
+    );
+    answered = "Done 1";
+    await page.clock.fastForward(5_000);
+    await expect(log.locator(".al-final-text")).toHaveText("Done 1");
+    const keys = platform.reads.map((url) => url.pathname.split("/").at(-2));
+    expect(keys).toEqual(["assistant", "assistant", "assistant%5B1%5D"]);
+    // Finished now: nothing more is read, whatever is picked.
+    await items.getByRole("button", { name: "Previous item" }).click();
+    for (let minute = 0; minute < 3; minute++)
+      await page.clock.fastForward(60_000);
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    expect(platform.reads).toHaveLength(3);
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {

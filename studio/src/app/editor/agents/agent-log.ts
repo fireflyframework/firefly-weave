@@ -788,8 +788,9 @@ export class AgentLogPanel {
   /** Every read made since the feed last changed; an older answer is dropped. */
   private generation = 0;
   private failures = 0;
-  private polls = 0;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Re-reads of the picked activation since it was picked: each waits twice as long. */
+  private refreshes = 0;
+  private liveTimer: ReturnType<typeof setTimeout> | null = null;
   private ticker: ReturnType<typeof setInterval> | null = null;
 
   /** What identifies one log: another run, key, account or environment starts over. */
@@ -898,6 +899,8 @@ export class AgentLogPanel {
     this.toggled.set(new Map());
     this.openedValues.set(new Set());
     this.wholeValues.set(new Set());
+    this.refreshes = 0;
+    this.followPicked();
   }
   short(id: string): string {
     return id.slice(0, 8);
@@ -916,7 +919,6 @@ export class AgentLogPanel {
     this.stop();
     this.generation += 1;
     this.failures = 0;
-    this.polls = 0;
     this.waiting.set(0);
     this.loadingMore.set(false);
     this.read.set({ kind: "loading" });
@@ -924,78 +926,106 @@ export class AgentLogPanel {
     if (identity !== null) void this.load();
   }
   private stop(): void {
-    if (this.timer) clearTimeout(this.timer);
+    if (this.liveTimer) clearTimeout(this.liveTimer);
     if (this.ticker) clearInterval(this.ticker);
-    this.timer = null;
+    this.liveTimer = null;
     this.ticker = null;
   }
+  /** The platform refused: the log says so, reads no more, and the run's data must go. */
+  private refuse(): void {
+    this.stop();
+    this.read.set({ kind: "refused" });
+    this.refused.emit();
+  }
 
-  /** Reads the first page (or the page after `cursor`) for the feed as it is now. */
+  /** Reads the first page, or the page after `cursor`, for the feed as it is now. */
   private async load(cursor?: string): Promise<void> {
     const feed = this.feed();
     if (feed.kind !== "platform") return;
     const generation = this.generation;
-    const before = this.read();
     if (cursor) this.loadingMore.set(true);
-    else if (before.kind !== "ready") this.read.set({ kind: "loading" });
+    else this.read.set({ kind: "loading" });
     try {
       const page = await readAgentLog(feed.api, feed.runId, feed.key, cursor);
       if (generation !== this.generation) return;
       this.failures = 0;
       const current = this.read();
-      const items =
-        cursor && current.kind === "ready"
-          ? [...current.items, ...page.items]
-          : merge(current.kind === "ready" ? current.items : [], page.items);
-      const keepCursor =
-        !cursor &&
-        current.kind === "ready" &&
-        current.items.length > page.items.length;
       this.read.set({
         kind: "ready",
-        items,
-        cursor: keepCursor ? current.cursor : page.next_cursor,
+        items:
+          cursor && current.kind === "ready"
+            ? [...current.items, ...page.items]
+            : page.items,
+        cursor: page.next_cursor,
       });
       this.loadingMore.set(false);
-      this.readAgainWhileLive();
     } catch (error) {
       if (generation !== this.generation) return;
       this.loadingMore.set(false);
       const failure = logFailure(error);
-      if (failure.kind === "refused") {
-        this.stop();
-        this.read.set({ kind: "refused" });
-        this.refused.emit();
-        return;
-      }
+      if (failure.kind === "refused") return this.refuse();
       this.failures += 1;
-      // A log already shown stays; a live one is read again after the wait.
-      if (before.kind !== "ready")
-        this.read.set({ kind: "failed", message: failure.message });
-      this.wait(retryWait(this.failures), before.kind === "ready" && !cursor);
-    }
-  }
-
-  /** While the picked agent runs or waits, read its page again: 5 s, doubling to 60 s. */
-  private readAgainWhileLive(): void {
-    if (!this.view()?.live) {
-      this.polls = 0;
+      if (!cursor) this.read.set({ kind: "failed", message: failure.message });
+      this.wait(retryWait(this.failures));
       return;
     }
-    this.polls += 1;
+    if (!cursor) this.followPicked();
+  }
+
+  /**
+   * While the picked activation runs or waits, read it again by its own
+   * key, wherever its page was: 5 s, doubling to 60 s. Picking another
+   * activation starts over, or stops for one that has ended.
+   */
+  private followPicked(): void {
+    if (this.liveTimer) clearTimeout(this.liveTimer);
+    this.liveTimer = null;
+    const read = this.read();
+    const log = read.kind === "ready" ? read.items[this.picked()] : undefined;
+    if (!log || (log.status !== "running" && log.status !== "waiting")) {
+      this.refreshes = 0;
+      return;
+    }
+    this.refreshes += 1;
     const generation = this.generation;
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(
+    const key = log.instance_key;
+    this.liveTimer = setTimeout(
       () => {
-        this.timer = null;
-        if (generation === this.generation) void this.load();
+        this.liveTimer = null;
+        if (generation === this.generation) void this.refresh(key);
       },
-      retryWait(this.polls) * 1000,
+      retryWait(this.refreshes) * 1000,
     );
   }
 
-  /** Counts `seconds` down for the button; reads again at the end when `again`. */
-  private wait(seconds: number, again: boolean): void {
+  /** Reads one activation again and puts it in its place; a failure tries again after the next wait. */
+  private async refresh(key: string): Promise<void> {
+    const feed = this.feed();
+    if (feed.kind !== "platform") return;
+    const generation = this.generation;
+    try {
+      const page = await readAgentLog(feed.api, feed.runId, key);
+      if (generation !== this.generation) return;
+      const fresh =
+        page.items.find((item) => item.instance_key === key) ??
+        (page.items.length === 1 ? page.items[0] : undefined);
+      const current = this.read();
+      if (fresh && current.kind === "ready")
+        this.read.set({
+          ...current,
+          items: current.items.map((item) =>
+            item.instance_key === key ? fresh : item,
+          ),
+        });
+    } catch (error) {
+      if (generation !== this.generation) return;
+      if (logFailure(error).kind === "refused") return this.refuse();
+    }
+    this.followPicked();
+  }
+
+  /** Counts `seconds` down for Try again and Show more. */
+  private wait(seconds: number): void {
     if (this.ticker) clearInterval(this.ticker);
     const generation = this.generation;
     const until = Date.now() + seconds * 1000;
@@ -1007,7 +1037,6 @@ export class AgentLogPanel {
       if (left > 0) return;
       if (this.ticker) clearInterval(this.ticker);
       this.ticker = null;
-      if (again) void this.load();
     }, 1000);
   }
 }
@@ -1029,13 +1058,4 @@ function memoryScope(step: Step): "step" | "run" | "conversation" {
   const memory = step["memory"];
   const scope = isRecord(memory) ? memory["scope"] : null;
   return scope === "run" || scope === "conversation" ? scope : "step";
-}
-
-/** The fresh page's activations in place of the ones read before; the others stay. */
-function merge(before: AgentLog[], fresh: AgentLog[]): AgentLog[] {
-  if (!before.length) return fresh;
-  const byKey = new Map(fresh.map((item) => [item.instance_key, item]));
-  const merged = before.map((item) => byKey.get(item.instance_key) ?? item);
-  const known = new Set(before.map((item) => item.instance_key));
-  return [...merged, ...fresh.filter((item) => !known.has(item.instance_key))];
 }
