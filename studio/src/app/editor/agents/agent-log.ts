@@ -307,6 +307,12 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
                             [size]="16"
                             class="al-kind"
                           />
+                        } @else {
+                          <!-- A kind without an icon keeps its place, so names line up. -->
+                          <span
+                            class="al-kind al-no-icon"
+                            aria-hidden="true"
+                          ></span>
                         }
                         <b class="al-call-name" [attr.title]="call.name">{{
                           call.name
@@ -667,6 +673,10 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       flex: none;
       color: var(--muted);
     }
+    .al-no-icon {
+      width: 16px;
+      height: 16px;
+    }
     .al-call-name {
       min-width: 0;
       overflow: hidden;
@@ -713,18 +723,18 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
     .al-kv {
       display: grid;
       grid-template-columns: 72px minmax(0, 1fr);
-      gap: 2px 8px;
+      gap: 0 8px;
       margin: 0;
       font: var(--type-caption);
       color: var(--muted);
     }
     .al-kv dt {
-      line-height: 20px;
+      line-height: 24px;
     }
     .al-kv dd {
       margin: 0;
       min-width: 0;
-      line-height: 20px;
+      line-height: 24px;
     }
     .al-kv code {
       font: var(--type-mono);

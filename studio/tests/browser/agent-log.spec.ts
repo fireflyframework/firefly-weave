@@ -691,6 +691,39 @@ test.describe("the agent log of a run", () => {
     );
   });
 
+  test("lines up call names with or without an icon, and steps value rows 24 px", async ({
+    page,
+  }) => {
+    const { log } = await openRunLog(
+      page,
+      json(
+        logPage([
+          agentLog({
+            turns: [
+              turn({
+                calls: [
+                  call({ name: "find_record", target: null }),
+                  call({ instance_key: "assistant#1.2" }),
+                ],
+              }),
+            ],
+          }),
+        ]),
+      ),
+    );
+    const box = async (selector: string) =>
+      (await log.locator(selector).boundingBox())!;
+    const unknown = await box('[data-call="assistant#1.1"] .al-call-name');
+    const known = await box('[data-call="assistant#1.2"] .al-call-name');
+    expect(unknown.x).toBe(known.x);
+    const [args, result] = await log
+      .locator('[data-call="assistant#1.2"] .al-value')
+      .all();
+    expect(
+      (await result.boundingBox())!.y - (await args.boundingBox())!.y,
+    ).toBe(24);
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {
@@ -827,6 +860,8 @@ test.describe("the agent log when the workspace changes", () => {
       .check();
     await page.getByRole("button", { name: "Start working" }).click();
     await expect(runs.canvas.locator(".run-header")).toHaveCount(0);
+    // Staging's Runs tab has settled before the old answer arrives.
+    await expect(runs.panel).toContainText("in Staging");
     release();
     for (let minute = 0; minute < 6; minute++)
       await page.clock.fastForward(60_000);
