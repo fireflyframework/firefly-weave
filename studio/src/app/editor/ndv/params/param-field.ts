@@ -218,6 +218,7 @@ export class ParamField {
   private readonly formula = viewChild(FormulaField);
   private readonly resource = viewChild(ResourceField);
   private readonly conditions = viewChild(ConditionsField);
+  private readonly modelField = viewChild(ModelField);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
@@ -463,6 +464,10 @@ export class ParamField {
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
+      return { kind: "none" as const, text: "" };
+    // A note under the Model field (why it is empty, a shared model) takes
+    // the hint's place: one sentence in one style under the field.
+    if (line.kind === "hint" && this.modelField()?.notices().length)
       return { kind: "none" as const, text: "" };
     if (this.choicesError) {
       const load = this.loadedChoices;

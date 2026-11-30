@@ -693,6 +693,24 @@ const answer = {
 const keep = (pane: Locator) =>
   pane.getByRole("button", { name: "Keep as test data" });
 
+/** Two AI tasks that share summarize's AI settings. */
+const shared = chosen.replace(
+  "  output: {ref: /steps/summarize/output/result}",
+  `    - id: classify
+      kind: llm
+      uses: weave-agentic-generate@1.0.0
+      profile: summarize
+      connection: ai
+      prompt: {literal: "Name the ticket's topic in one word."}
+      context: {literal: {}}
+  output: {ref: /steps/summarize/output/result}`,
+);
+const HINT =
+  "Models are grouped by AI connection. The connection becomes the slot the step uses.";
+/** The line under a field: its message, hint or reason. */
+const lineOf = (field: Locator) =>
+  field.locator(":scope > .param > .param-line");
+
 /** The Model field's row where a window size or a system setting changes how it draws. */
 test.describe("the Model field's row", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -802,6 +820,62 @@ test.describe("the Model field's row", () => {
     const field = details.field("model").locator(".choice-field");
     await expect(field).toHaveAttribute("data-fit", "one");
     await expect(field).not.toHaveAttribute("title");
+  });
+
+  test("a note under the field takes the hint's place, for the eye and for a screen reader", async ({
+    page,
+  }) => {
+    // Errors of the page's code, such as a value changed while it was drawn;
+    // requests this mock platform doesn't answer are not the field's.
+    const errors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        !message.text().startsWith("Failed to load resource")
+      )
+        errors.push(message.text());
+    });
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", shared),
+      platform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const model = details.field("model");
+    const note = model.locator(".param-model-notice");
+    await expect(note).toHaveText(
+      "Shared with 1 other AI step. A new model changes theirs too.",
+    );
+    await expect(lineOf(model)).toBeHidden();
+    const combobox = model.getByRole("combobox", { name: "Model" });
+    const described = (await combobox.getAttribute("aria-describedby")) ?? "";
+    expect(described.split(" ")).toContain(await note.getAttribute("id"));
+    await expect(combobox).toHaveAccessibleDescription(
+      /Shared with 1 other AI step\. A new model changes theirs too\./,
+    );
+    await expect(combobox).not.toHaveAccessibleDescription(
+      /grouped by AI connection/,
+    );
+    expect(errors).toEqual([]);
+  });
+
+  test("without a note the hint shows under the field and describes it", async ({
+    page,
+  }) => {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", chosen),
+      platform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const model = details.field("model");
+    await expect(model.locator(".param-model-notice")).toHaveCount(0);
+    await expect(lineOf(model)).toHaveText(HINT);
+    await expect(
+      model.getByRole("combobox", { name: "Model" }),
+    ).toHaveAccessibleDescription(new RegExp(HINT.replace(/\./g, "\\.")));
   });
 
   test("a model's name too long for the field shows whole on hover", async ({

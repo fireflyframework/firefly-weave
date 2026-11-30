@@ -143,12 +143,12 @@ const cache = new WeakMap<
       [detail]="chosen?.detail ?? null"
       [tag]="chosen?.tag ?? null"
       [disabled]="!!readOnly() || !session().host.profile"
-      [describedBy]="describedBy()"
+      [describedBy]="described()"
       placeholder="Choose a model"
       (choose)="choose($event)"
     />
-    @for (text of notices(); track text) {
-      <p class="param-model-notice">
+    @for (text of notices(); track text; let index = $index) {
+      <p class="param-model-notice" [id]="controlId() + '-notice-' + index">
         <weave-icon name="info" [size]="16" /><span>{{ text }}</span>
       </p>
     }
@@ -266,6 +266,20 @@ export class ModelField {
     return [step ? sharingNote(workflow, step) : "", chosen?.note ?? ""].filter(
       Boolean,
     );
+  }
+  /**
+   * What describes the field: its notes, which take the hint's place under
+   * it, then the field's own line and help.
+   */
+  described(): string {
+    return [
+      ...this.notices().map(
+        (_, index) => `${this.controlId()}-notice-${index}`,
+      ),
+      this.describedBy(),
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
   /** Keeps the chosen connection as the slot's binding in this environment; says so when it can't. */
   private async bind(
