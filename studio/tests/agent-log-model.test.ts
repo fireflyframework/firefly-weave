@@ -455,6 +455,35 @@ describe("text a model, a tool or a person wrote", () => {
     expect(small?.size).toBeNull();
     expect(small?.text).toBe(small?.full);
   });
+
+  it("cuts a long value at 16 KiB of UTF-8, never inside a character, and gives its own size", () => {
+    const bytes = (text: string) => new TextEncoder().encode(text).length;
+    // 3-byte characters and a 4-byte emoji, 60,002 bytes as JSON.
+    const wide = "界".repeat(19_999) + "😀";
+    const result = shown(
+      one({ output: { available: true, value: wide, omissions: [] } }).result,
+    );
+    // '"' and 5,461 three-byte characters: 16,384 bytes.
+    expect(bytes(result!.text)).toBe(16_384);
+    expect(result?.text).toBe('"' + "界".repeat(5_461));
+    expect(result?.size).toBe("59 KB");
+  });
+
+  it("escapes after the cut, so a direction character at the edge is left out whole", () => {
+    const final = "a".repeat(16_383) + "\u202e" + "b".repeat(100);
+    const log = platformLog(
+      agentLog({
+        turns: [
+          turn({ final: { available: true, value: final, omissions: [] } }),
+        ],
+      }),
+      { source: RUN },
+    );
+    const text = shown(log.turns[0].final)!;
+    expect(text.text).toBe("a".repeat(16_383));
+    expect(text.full).toBe("a".repeat(16_383) + "\\u202e" + "b".repeat(100));
+    expect(text.size).toBe("16 KB");
+  });
 });
 
 describe("a simulated log, from saved turns and their calls' results", () => {

@@ -124,7 +124,6 @@ const count = (n: number) => n.toLocaleString("en-US");
 const plural = (n: number, noun: string) =>
   `${count(n)} ${noun}${n === 1 ? "" : "s"}`;
 const shortRun = (id: string) => id.slice(0, 8);
-const bytes = (text: string) => new TextEncoder().encode(text).length;
 function size(length: number): string {
   return length >= 1024 * 1024
     ? `${(length / (1024 * 1024)).toFixed(1)} MB`
@@ -136,20 +135,40 @@ function head(text: string, limit: number): string {
   const code = text.charCodeAt(limit - 1);
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? limit - 1 : limit);
 }
+/** How many leading UTF-16 units of `text` fit in `limit` bytes of UTF-8, whole characters only. */
+function fitBytes(text: string, limit: number): number {
+  let used = 0;
+  let units = 0;
+  for (const character of text) {
+    const point = character.codePointAt(0)!;
+    const size = point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+    if (used + size > limit) break;
+    used += size;
+    units += character.length;
+  }
+  return units;
+}
 
-/** A value shown as text: a string as written, anything else as JSON. */
+/**
+ * A value shown as text: a string as written, anything else as JSON. A value
+ * over 16 KiB of UTF-8 opens at its first 16 KiB, cut between characters
+ * before it is escaped, and says its own size.
+ */
 function shownValue(value: unknown, prose: boolean): LogValue {
-  const full =
+  const raw =
     prose && typeof value === "string"
-      ? shownText(value, true)
-      : shownText(JSON.stringify(value) ?? "null");
-  const text = head(full, SHOWN_BYTES);
+      ? value
+      : (JSON.stringify(value) ?? "null");
+  const escape = (text: string) => shownText(text, prose);
+  const fit = fitBytes(raw, SHOWN_BYTES);
+  const cut = fit < raw.length;
+  const full = escape(raw);
   return {
     kind: "shown",
-    line: head(full, LINE).replace(/[\n\t]+/g, " "),
-    text,
+    line: escape(head(raw, LINE)).replace(/[\n\t]+/g, " "),
+    text: cut ? escape(raw.slice(0, fit)) : full,
     full,
-    size: text.length < full.length ? size(bytes(full)) : null,
+    size: cut ? size(new TextEncoder().encode(raw).length) : null,
   };
 }
 const LEFT_OUT: Readonly<Record<OmissionReason, string>> = {
