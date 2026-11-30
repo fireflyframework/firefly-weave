@@ -16,7 +16,11 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { describe, it, expect } from "vitest";
-import { LumiConversation, unchangedDraft } from "../src/app/lumi/lumi-state";
+import {
+  LumiConversation,
+  proposalProblems,
+  unchangedDraft,
+} from "../src/app/lumi/lumi-state";
 describe("Lumi local conversation", () => {
   it("clears history and invalidates pending replies on identity or workspace change", () => {
     const state = new LumiConversation();
@@ -59,5 +63,87 @@ describe("Lumi local conversation", () => {
       });
     expect(state.history()).toHaveLength(16);
     expect(state.history()[0]).toEqual({ role: "user", content: "4" });
+  });
+});
+
+describe("a Weave AI proposal with an AI step that has no model", () => {
+  const agent = (extra: object = {}) => ({
+    id: "assistant",
+    kind: "agent",
+    uses: "weave-agentic-turn@1.0.0",
+    instructions: { literal: "Answer." },
+    ...extra,
+  });
+  const workflow = (steps: object[], profiles: object = {}) =>
+    JSON.stringify({
+      apiVersion: "weave/v1alpha1",
+      kind: "Workflow",
+      metadata: { name: "support", version: "1.0.0" },
+      spec: { llmProfiles: profiles, steps, output: { literal: null } },
+    });
+  const error = (
+    path: string,
+    message = "Value does not satisfy the declared contract.",
+  ) =>
+    ({
+      severity: "error",
+      code: "WV-SCHEMA-INVALID_INSTANCE",
+      path,
+      message,
+    }) as const;
+
+  it("asks for a model instead of the step's errors, and may be applied", () => {
+    const checked = proposalProblems(
+      workflow([{ id: "wait", kind: "wait", durationSeconds: 60 }, agent()]),
+      "json",
+      [error("/spec/steps/1"), error("/spec/steps/1/prompt")],
+    );
+    expect(checked).toEqual({
+      errors: [],
+      setup: ["assistant: Choose a model"],
+    });
+  });
+
+  it("asks for a model when the agent names settings the proposal doesn't have", () => {
+    expect(
+      proposalProblems(workflow([agent({ profile: "gone" })]), "json", [
+        error("/spec/steps/0"),
+      ]),
+    ).toEqual({ errors: [], setup: ["assistant: Choose a model"] });
+  });
+
+  it("keeps every other error, and an agent's own once it has a model", () => {
+    const profile = { provider: "openai-chat", model: "qwen3:4b" };
+    expect(
+      proposalProblems(
+        workflow([agent({ profile: "assistant" })], { assistant: profile }),
+        "json",
+        [
+          error("/spec/steps/0", "Tools need names."),
+          error("/spec/llmProfiles/assistant"),
+        ],
+      ),
+    ).toEqual({
+      errors: [
+        "Tools need names.",
+        "Value does not satisfy the declared contract.",
+      ],
+      setup: [],
+    });
+    expect(
+      proposalProblems(workflow([agent()]), "json", [
+        error("/spec/steps/0"),
+        error("/spec/inputSchema", "The input schema is invalid."),
+      ]),
+    ).toEqual({
+      errors: ["The input schema is invalid."],
+      setup: ["assistant: Choose a model"],
+    });
+  });
+
+  it("reads a proposal that doesn't parse as having only errors", () => {
+    expect(
+      proposalProblems("{not json", "json", [error("/spec/steps/0", "Bad.")]),
+    ).toEqual({ errors: ["Bad."], setup: [] });
   });
 });

@@ -15,6 +15,15 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
+import { parse } from "yaml";
+import type { Diagnostic } from "../api";
+import { locateDiagnostic } from "../designer/diagnostic-location";
+import {
+  SETUP,
+  deferredToSetup,
+  isAiWorkflow,
+} from "../editor/ndv/kinds/ai-task-setup";
+
 export interface DraftRevision {
   opened: number;
   revision: number;
@@ -66,6 +75,10 @@ export interface ProposalReview extends LumiProposal {
   base: DraftRevision;
   validated: string | null;
   problems: string[];
+  /** The AI steps that only need a model, which the editor asks for once applied. */
+  setup?: string[];
+  /** Weave AI's answer that came with it: what it kept of the draft's safeguards, among the rest. */
+  answer?: string;
 }
 export interface LumiTurn {
   role: "user" | "assistant";
@@ -98,3 +111,36 @@ export const unchangedDraft = (base: DraftRevision, current: DraftRevision) =>
   base.revision === current.revision &&
   base.source === current.source &&
   base.buffer === current.buffer;
+
+/**
+ * A proposal's validation as its review shows it: the errors that block
+ * Apply, and the AI steps that only need a model ("assistant: Choose a
+ * model"). The editor asks for that model on the step, as for an AI step
+ * added there, so those steps' own errors don't block Apply.
+ */
+export function proposalProblems(
+  source: string,
+  format: "yaml" | "json",
+  diagnostics: readonly Diagnostic[],
+): { errors: string[]; setup: string[] } {
+  let document: unknown;
+  try {
+    document = format === "json" ? JSON.parse(source) : parse(source);
+  } catch {
+    document = null;
+  }
+  const errors: string[] = [];
+  const setup = new Set<string>();
+  for (const item of diagnostics) {
+    if (item.severity !== "error") continue;
+    const path = typeof item["path"] === "string" ? item["path"] : null;
+    const { stepId } = locateDiagnostic(path, document);
+    if (isAiWorkflow(document) && deferredToSetup(document, stepId))
+      setup.add(stepId);
+    else errors.push(item.message);
+  }
+  return {
+    errors,
+    setup: [...setup].map((stepId) => `${stepId}: ${SETUP}`),
+  };
+}

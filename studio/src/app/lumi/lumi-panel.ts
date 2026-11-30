@@ -33,6 +33,7 @@ import {
   LumiConversation,
   fixRequest,
   problemLabel,
+  proposalProblems,
   unchangedDraft,
   type DraftRevision,
   type LumiProposal,
@@ -94,6 +95,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             <p class="hint">
               Review this {{ item.kind }} draft before using it.
             </p>
+            @if (item.answer) {
+              <p class="lumi-text">{{ item.answer }}</p>
+            }
             @if (item.kind === "workflow") {
               <details>
                 <summary>Current local source</summary>
@@ -113,6 +117,13 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               <ul class="field-error" role="alert">
                 @for (problem of item.problems; track $index) {
                   <li>{{ problem }}</li>
+                }
+              </ul>
+            }
+            @if (item.setup?.length && item.validated === item.source) {
+              <ul class="notice" data-tone="warning" role="note">
+                @for (line of item.setup; track $index) {
+                  <li>{{ line }}</li>
                 }
               </ul>
             }
@@ -553,6 +564,7 @@ export class LumiPanel implements DoCheck {
             base,
             validated: null,
             problems: [],
+            answer: reply.answer,
           }),
         ),
         followUps: reply.followUps,
@@ -572,6 +584,7 @@ export class LumiPanel implements DoCheck {
     this.review.source = this.text(event);
     this.review.validated = null;
     this.review.problems = [];
+    this.review.setup = [];
   }
   async validateProposal() {
     const item = this.review;
@@ -592,11 +605,16 @@ export class LumiPanel implements DoCheck {
       const result = await this.host.api.validate(source, item.format);
       if (generation !== this.conversation.generation || item.source !== source)
         return;
-      item.problems = result.diagnostics
-        .filter((problem) => problem.severity === "error")
-        .map((problem) => problem.message);
+      // An AI step without a model is applied as the editor adds one: it
+      // asks for the model there, so only the other errors block Apply.
+      const checked = proposalProblems(source, item.format, result.diagnostics);
+      item.problems = checked.errors;
+      item.setup = checked.setup;
       item.validated =
-        result.validationOk && !result.errorCount ? source : null;
+        (result.validationOk && !result.errorCount) ||
+        (!checked.errors.length && checked.setup.length)
+          ? source
+          : null;
       if (!item.validated && !item.problems.length)
         item.problems = ["The proposal did not pass validation."];
     } catch (error) {
