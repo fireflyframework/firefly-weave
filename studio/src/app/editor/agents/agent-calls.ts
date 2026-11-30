@@ -226,6 +226,25 @@ function edited(turns: Placed[], edit: TurnsEdit): Placed[] | null {
 }
 
 /**
+ * Whether the calls at `owner` (`support`, or an item `support[2]`) run the
+ * saved turns at `agent`: its own, and when `agent` is the step's, every
+ * item's that has none of its own (`savedCall`). An edit of those turns moves
+ * their calls' pins and review answers with them.
+ */
+export function runsTurnsOf(
+  data: StudioTestData,
+  agent: string,
+  owner: string,
+): boolean {
+  return (
+    owner === agent ||
+    (agent === instanceStep(agent) &&
+      instanceStep(owner) === agent &&
+      !Object.hasOwn(data.aiTurns ?? {}, owner))
+  );
+}
+
+/**
  * The test data after one edit of the saved turns at `agent` (an agent's
  * key, `support` or `support[2]`), in one change: the turns, and the pins
  * and review answers of their calls under their new keys, also those of
@@ -254,13 +273,7 @@ export function editTurns(
       if (place) places.set(place, `${index + 1}.${call + 1}`);
     }),
   );
-  // The step's turns are every item's that has none of its own (`savedCall`),
-  // so those items' calls move with them.
-  const follows = (owner: string) =>
-    owner === agent ||
-    (agent === instanceStep(agent) &&
-      instanceStep(owner) === agent &&
-      !Object.hasOwn(data.aiTurns ?? {}, owner));
+  const follows = (owner: string) => runsTurnsOf(data, agent, owner);
   const rekeyed = <T>(
     entries: Record<string, T> | undefined,
     suffix: string,

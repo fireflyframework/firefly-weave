@@ -27,6 +27,7 @@ SPDX-License-Identifier: Apache-2.0
   [attr.data-run-mode]="controller().viewingRuns() ? '' : null"
   [attr.data-table]="table() ? '' : null"
   [attr.data-data-folded]="folded('data') ? '' : null"
+  [attr.data-answering]="answering() ? '' : null"
   (keydown)="key($event)"
 >
   <div class="sd-top">
@@ -492,6 +493,19 @@ SPDX-License-Identifier: Apache-2.0
     >
       @if (tablePanes()) {
         <ng-container #tableOutputHost />
+      } @else if (answering(); as opened) {
+        <!-- An AI agent's Test answer takes the Output pane's place until
+             Save test answer or Cancel. -->
+        @defer (on immediate) {
+          <weave-agent-answer-editor
+            #answerEditor
+            [session]="session()"
+            [opening]="opened"
+            (closed)="answerClosed($event)"
+          />
+        } @placeholder {
+          <p class="pane-empty-text">Opening the editor…</p>
+        }
       } @else {
         <weave-output-pane [session]="session()" />
       }

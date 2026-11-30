@@ -130,6 +130,12 @@ import {
   textSample,
   type TurnProvenance,
 } from "./kinds/ai-task-model";
+import {
+  savedAnswer,
+  type AnswerDraft,
+  type AnswerOpening,
+  type AnswerPlace,
+} from "../agents/agent-answers";
 import { TestDataService } from "../state/test-data-service";
 import { checkInputsOf } from "../state/test-data-inputs";
 import {
@@ -355,6 +361,14 @@ export interface ExecuteNotice {
   message: string;
   /** Why the run stopped there; null for a refusal or a failure. */
   reason: BlockedReason | null;
+  /** Where in the step it stopped: an AI agent's turn, call or review (`assistant#1.1`). */
+  instanceKey?: string;
+  /** Why Execute refused to run at all (`WV-DEBUG-MOCK-OUTPUT`). */
+  code?: string;
+  /** Where in the request a refusal points (`/scripts/aiTurns/assistant`). */
+  paths?: string[];
+  /** An AI agent's limit of turns when it was executed. */
+  turns?: number;
   /** "Edit test input" is the way out. */
   input?: boolean;
   /** The undo step whose test output is asked for, by its key. */
@@ -1057,6 +1071,59 @@ export class StepDetailsController {
   /** Whether Execute is available here at all (the host loaded it). */
   canExecute(): boolean {
     return !!this.host.execution && !this.readOnlyReason();
+  }
+
+  // --------------------------------------------------- an AI agent's Test answer
+  /** The Test answer editor of an AI agent, open on a row (or on its first turn); null while it's closed. */
+  readonly answering = signal<AnswerOpening | null>(null);
+  openAnswer(target: string, at: AnswerPlace | null = null): void {
+    this.answering.set({ target, at });
+  }
+  /**
+   * Keeps an AI agent's test answer at `key` (the agent, or one of its
+   * items in a loop): its saved turns, its calls' results and review
+   * answers, in one change, checked as all test data is. Replacing an
+   * answer offers Undo, which takes back the turns and the results at once.
+   */
+  async keepAnswer(
+    key: string,
+    draft: AnswerDraft,
+  ): Promise<
+    { ok: true } | { ok: false; message: string; at: AnswerPlace | null }
+  > {
+    const locked = this.readOnlyReason(key);
+    if (locked) return { ok: false, message: locked, at: null };
+    if (this.stale())
+      return {
+        ok: false,
+        message: "This workflow's test data is still opening.",
+        at: null,
+      };
+    const step = this.step(instanceStep(key));
+    if (!step) return { ok: false, message: "This step is gone.", at: null };
+    const service = this.testData;
+    const previous = service.data();
+    const saved = savedAnswer(
+      previous,
+      step,
+      key,
+      draft,
+      this.kindContext(),
+      resultSchemaOf(this.host.model.definition, step),
+      new Date().toISOString(),
+    );
+    if ("problem" in saved) {
+      const { problem, ...at } = saved;
+      return { ok: false, message: problem, at };
+    }
+    const outcome = await service.change(saved.data, saved.pointers);
+    if (!outcome.ok) return { ok: false, message: outcome.message, at: null };
+    if (Object.hasOwn(previous.aiTurns ?? {}, key))
+      this.offerUndo(
+        `Replaced the test answer of ${answerSubject(key)}.`,
+        outcome.previous,
+      );
+    return { ok: true };
   }
 
   // --------------------------------------------------- test answers

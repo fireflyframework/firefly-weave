@@ -505,6 +505,26 @@ weave-step-details {
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   margin-top: 0;
 }
+/* An AI agent's Test answer covers both columns until Save test answer or
+   Cancel: Parameters and the data tabs leave the page and the tab order, and
+   its title names the step they showed. */
+.step-details[data-layout="two"][data-answering] :is(.sd-main, .sd-data-tabs) {
+  display: none;
+}
+.step-details[data-layout="two"][data-answering] .sd-output {
+  grid-column: 1 / -1;
+  grid-row: 1 / span 2;
+  border-left: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.step-details:not([data-layout="two"]) .answer-of {
+  display: none;
+}
+/* A field of an agent's Limits that scrolls into view or takes focus (Open
+   Limits on the turn-limit stop) brings the group's heading with it. */
+.step-details [data-param="limits"] [data-param] {
+  scroll-margin-block-start: 32px;
+}
 .step-details[data-layout="sheet"] {
   --sd-inset: 0px;
   inset: 0;
