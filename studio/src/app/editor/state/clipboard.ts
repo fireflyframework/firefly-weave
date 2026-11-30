@@ -1026,12 +1026,12 @@ export function pastedAgentNotice(plan: PastePlan): PastedAgentNotice {
   const notes: string[] = [];
   let open: PastedAgentNotice["open"] = null;
   for (const [previous, next] of Object.entries(plan.renamedSlots)) {
-    const using = agents.filter((step) => usesSlot(step, next));
-    if (!using.length) continue;
+    const onSlot = agents.filter((step) => usesSlot(step, next));
+    if (!onSlot.length) continue;
     notes.push(
-      `The pasted ${listed(using.map((step) => step.id))} ${using.length === 1 ? "uses" : "use"} a new slot, ${next}, because ${previous} here is another kind of connection. Choose its connection.`,
+      `The pasted ${listed(onSlot.map((step) => step.id))} ${onSlot.length === 1 ? "uses" : "use"} a new slot, ${next}, because ${previous} here is another kind of connection. Choose its connection.`,
     );
-    open ??= { step: using[0].id, tool: null };
+    open ??= { step: onSlot[0].id, tool: null };
   }
   if (open) {
     const renamed = new Set(Object.values(plan.renamedSlots));
