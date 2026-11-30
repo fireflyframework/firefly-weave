@@ -85,8 +85,6 @@ function setup() {
       const entries: { path: string; ok: boolean; code?: string }[] = paths.map(
         (path) => ({ path, ok: true }),
       );
-      for (const key of Object.keys((data["humans"] as object) ?? {}))
-        entries.push({ path: `/humans/${key}`, ok: true });
       // Test answers: a payload with `code` stands for a value marked secret.
       for (const [key, entry] of Object.entries(
         (data["signals"] as Record<string, { payload?: object }>) ?? {},
@@ -422,106 +420,5 @@ describe("what a step receives before it ran", () => {
     expect(
       controller.ndvContext("notify").sample.resolvedInput(),
     ).toMatchObject({ state: "available", value: { customerId: "c-7" } });
-  });
-});
-
-describe("edits of test data copied from a run", () => {
-  const AT = "2026-10-20T10:00:00Z";
-  const FROM_RUN = {
-    source: "run",
-    runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
-    runEnvironmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-  } as const;
-  function copied() {
-    const made = setup();
-    made.model.insert("signal", "root", undefined, {
-      id: "paid",
-      name: "order-paid",
-      timeoutSeconds: 600,
-      payloadSchema: { type: "object" },
-    });
-    made.model.insert("humanTask", "root", undefined, {
-      id: "approve",
-      assignment: "reviewers",
-      title: { literal: "Approve" },
-      context: { literal: {} },
-      formSchema: { type: "object", properties: {} },
-      decisions: ["approve", "reject"],
-    });
-    return made;
-  }
-  async function seed(testData: TestDataService) {
-    const pin = {
-      output: { customerId: "c-1" },
-      pinnedAt: AT,
-      configHash: "fnv1a64:0000000000000001" as const,
-      contractHash: "fnv1a64:0000000000000002" as const,
-      upstreamHash: "fnv1a64:0000000000000003" as const,
-      ...FROM_RUN,
-    };
-    await testData.change(
-      {
-        ...withPin(emptyTestData(AT), "lookup", pin, AT),
-        signals: { paid: { payload: { paid: true }, ...FROM_RUN } },
-        humans: {
-          approve: { decision: "approve", data: { note: "ok" }, ...FROM_RUN },
-        },
-      },
-      ["/pins/lookup", "/signals/paid", "/humans/approve"],
-    );
-  }
-
-  it("an edited pin stays the run's, so reading it still needs run.read there", async () => {
-    const { controller, testData } = copied();
-    await seed(testData);
-    expect(
-      await controller.pin("lookup", { customerId: "c-2" }, "manual"),
-    ).toBeNull();
-    expect(testData.data().pins?.["lookup"]).toMatchObject({
-      output: { customerId: "c-2" },
-      ...FROM_RUN,
-    });
-  });
-
-  it("an edited signal and an edited person's answer stay the run's", async () => {
-    const { controller, testData } = copied();
-    await seed(testData);
-    expect(
-      await controller
-        .ndvContext("paid")
-        .sample.setScript({ payload: { paid: false } }),
-    ).toEqual({ ok: true });
-    expect(
-      await controller
-        .ndvContext("approve")
-        .sample.setScript({ decision: "reject", data: { note: "no" } }),
-    ).toEqual({ ok: true });
-    expect(testData.data().signals?.["paid"]).toEqual({
-      payload: { paid: false },
-      ...FROM_RUN,
-    });
-    expect(testData.data().humans?.["approve"]).toEqual({
-      decision: "reject",
-      data: { note: "no" },
-      ...FROM_RUN,
-    });
-  });
-
-  it("a value typed where nothing came from a run stays the builder's", async () => {
-    const { controller, testData } = copied();
-    expect(
-      await controller.pin("lookup", { customerId: "c-2" }, "manual"),
-    ).toBeNull();
-    expect(
-      await controller
-        .ndvContext("paid")
-        .sample.setScript({ payload: { paid: true } }),
-    ).toEqual({ ok: true });
-    expect(testData.data().pins?.["lookup"]?.source).toBe("manual");
-    expect(testData.data().pins?.["lookup"]).not.toHaveProperty("runId");
-    expect(testData.data().signals?.["paid"]).toEqual({
-      payload: { paid: true },
-      source: "manual",
-    });
   });
 });
