@@ -985,7 +985,7 @@ def test_the_secret_scan_checks_the_files_and_each_new_commit_against_the_review
     (files,) = [step for step in job["steps"] if '/gitleaks" dir ' in step.get("run", "")]
     (commits,) = [step for step in job["steps"] if '/gitleaks" git ' in step.get("run", "")]
     for step in (files, commits):
-        assert "--config .github/gitleaks.toml" in step["run"] and "--redact" in step["run"]
+        assert "--config .gitleaks.toml" in step["run"] and "--redact" in step["run"]
     assert commits["if"] == "github.event_name != 'workflow_dispatch'"
     pull_request = "${{ github.event_name == 'pull_request' && github.event.pull_request"
     assert commits["env"] == {
@@ -1059,7 +1059,7 @@ def test_the_commit_scan_fails_when_either_end_is_not_in_the_checkout(tmp_path, 
 def test_every_accepted_secret_finding_names_its_rule_its_files_its_exact_value_and_why():
     # An entry that left out the value would accept any secret in the file; one that left out the file would accept
     # the value anywhere.
-    config = tomllib.loads((ROOT / ".github/gitleaks.toml").read_text(encoding="utf-8"))
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
     assert config["extend"] == {"useDefault": True}
     assert set(config) == {"title", "extend", "allowlists"}
     for entry in config["allowlists"]:
@@ -1067,6 +1067,29 @@ def test_every_accepted_secret_finding_names_its_rule_its_files_its_exact_value_
         assert entry["description"].strip() and entry["targetRules"] and entry["condition"] == "AND"
         assert all(path.startswith("^") and path.endswith("$") for path in entry["paths"]), entry["paths"]
         assert all(regex.startswith("^") and regex.endswith("$") for regex in entry["regexes"]), entry["regexes"]
+
+
+def test_the_reviewed_secret_findings_are_where_gitleaks_reads_them_without_a_config_flag():
+    # gitleaks reads <source>/.gitleaks.toml when no --config names another file. A copy anywhere else would hold the
+    # reviewed findings for the workflow only, and a scan or pre-commit hook on a contributor's machine would report
+    # them again.
+    assert (ROOT / ".gitleaks.toml").is_file()
+    assert sorted(path.name for path in (ROOT / ".github").rglob("*gitleaks*.toml")) == []
+
+
+def test_each_accepted_secret_finding_names_its_file_whether_the_scan_path_is_relative_or_absolute():
+    # gitleaks matches an accepted path against the file's path as the scan names it: `dir .` in the workflow gives
+    # docs/..., a scan given the checkout's full path gives /home/runner/work/.../docs/.... Both must name the file.
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
+    tracked = (
+        subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout.decode().split("\0")
+    )
+    for entry in config["allowlists"]:
+        for pattern in entry["paths"]:
+            named = [name for name in tracked if re.search(pattern, name)]
+            assert named, pattern
+            for name in named:
+                assert re.search(pattern, f"/home/runner/work/firefly-weave/firefly-weave/{name}"), (pattern, name)
 
 
 def test_the_file_scan_fails_on_high_and_critical_findings_with_its_releases_own_checks():
