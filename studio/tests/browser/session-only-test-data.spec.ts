@@ -22,11 +22,14 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Page } from "@playwright/test";
 import { StepDetailsPage } from "./step-details-po";
 import { setTestInput } from "./formula-po";
+import { command } from "./support";
 import { routeTestDataCheck } from "./support";
 import {
   PIN,
   definition,
+  edit,
   fresh,
+  project,
   openDraft,
   testData,
   type Platform,
@@ -77,7 +80,7 @@ test("a pinned output from a run the platform couldn't check says it lasts until
   state.documents.set("test-data", {
     revision: 1,
     document: testData(
-      { name: "Grace" },
+      {},
       { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
     ),
   });
@@ -208,8 +211,79 @@ test("the desktop app doesn't reload to pair again while test data lasts this se
     .click();
   await expect(
     page.getByText(
-      "Your Studio session ended. Export your workflow to keep your edits, then quit and reopen Firefly Weave Studio.",
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
     ),
   ).toBeVisible();
   expect(loads).toBe(0);
+});
+
+test("after the desktop session ends, export still writes the test data and asks first about a run's data", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.documents.set("test-data", {
+    revision: 1,
+    document: testData(
+      {},
+      { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
+    ),
+  });
+  unclassified(state, ["/pins/check-customer"]);
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  // The platform can't check the run's pin: it lasts this session only.
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  await expect.poll(() => testDataSaves(state), { timeout: 6000 }).toBe(2);
+  // The session ends: the next save of the draft says so.
+  await page.route(`**/projects/${project}/drafts/*`, (route) =>
+    route.request().method() === "PUT"
+      ? route.fulfill({
+          status: 401,
+          json: {
+            status: 401,
+            code: "WV-STUDIO-SESSION",
+            message: "Pair again",
+          },
+        })
+      : route.fallback(),
+  );
+  await edit(page);
+  await expect(
+    page.getByText(
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+    ),
+  ).toBeVisible({ timeout: 10_000 });
+  const files = new Map<string, string>();
+  page.on("download", async (download) => {
+    const path = await download.path();
+    const { readFile } = await import("node:fs/promises");
+    files.set(download.suggestedFilename(), await readFile(path, "utf8"));
+  });
+  await command(page, "Save to file");
+  const ask = page.getByRole("dialog", {
+    name: "Save data recorded from runs?",
+  });
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Save anyway" }).click();
+  await expect
+    .poll(() => [...files.keys()].sort())
+    .toEqual([
+      "order-intake.canvas.json",
+      "order-intake.testdata.json",
+      "order-intake.yaml",
+    ]);
+  const kept = JSON.parse(files.get("order-intake.testdata.json")!);
+  expect(kept.pins["check-customer"]).toMatchObject({
+    source: "run",
+    runId: RUN.runId,
+  });
+  // The test input typed in this window goes with it.
+  expect(kept.input).toMatchObject({
+    value: { name: "Ada" },
+    source: "manual",
+  });
 });

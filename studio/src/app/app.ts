@@ -509,7 +509,7 @@ const decisionPast = (decision: string) =>
   ({ approve: "Approved", reject: "Rejected" })[decision] ??
   `Decided "${decision}" for`;
 const sessionLostMessage =
-  "Your Studio session ended. Export your workflow to keep your edits, then quit and reopen Firefly Weave Studio.";
+  "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.";
 const noHiddenFields: string[] = [];
 const actionPickerHiddenFields = ["connection", "uses"];
 const actionFieldsPickerHiddenFields = ["connection", "with", "uses"];
