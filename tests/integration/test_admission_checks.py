@@ -20,6 +20,7 @@ import asyncio
 import threading
 from collections.abc import Awaitable, Callable
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import test_runs
@@ -187,4 +188,62 @@ async def test_a_runs_records_are_written_from_a_worker_thread(
         lambda: client.get(env_url + "/runs", headers=headers),
     )
     assert (started.status_code, meanwhile.status_code) == (201, 200), (started.text, meanwhile.text)
+    assert threads and set(threads) == {"weave-pure"}
+
+
+REQUESTS = {
+    "read": ("GET", "", None, 200),
+    "calls": ("GET", "/calls", None, 200),
+    "transactions": ("GET", "/transactions", None, 200),
+    "signal": ("POST", "/signals", test_waits.EVENT, 202),
+    "pause": ("POST", "/pause", {"expected_revision": 0, "reason": "Review"}, 200),
+    "cancel": ("POST", "/cancel", {"reason": "Stop"}, 200),
+}
+
+
+@pytest.mark.parametrize("request_name", REQUESTS)
+async def test_a_run_request_reads_the_run_in_a_worker_thread(
+    client, headers, env_url, waiting_run, monkeypatch, request_name
+):
+    method, path, body, status = REQUESTS[request_name]
+    module = signals if request_name == "signal" else runs
+    answered, threads, meanwhile = await held(
+        monkeypatch,
+        module,
+        "view_of",
+        lambda: client.request(
+            method, f"{env_url}/runs/{waiting_run}{path}", headers={**headers, "Idempotency-Key": "one"}, json=body
+        ),
+        # Another run's read that reads no run: it isn't found.
+        lambda: client.get(f"{env_url}/runs/{uuid4()}", headers=headers),
+    )
+    assert (answered.status_code, meanwhile.status_code) == (status, 404), answered.text
+    assert threads and set(threads) == {"weave-pure"}
+
+
+async def test_a_run_start_imports_its_artifact_in_a_worker_thread(
+    client, headers, env_url, start_request, monkeypatch
+):
+    started, threads, meanwhile = await held(
+        monkeypatch,
+        runs,
+        "import_artifact",
+        lambda: client.post(env_url + "/runs", headers={**headers, "Idempotency-Key": "run"}, json=start_request),
+        lambda: client.get(env_url + "/runs", headers=headers),
+    )
+    assert (started.status_code, meanwhile.status_code) == (201, 200), started.text
+    assert threads and set(threads) == {"weave-pure"}
+
+
+@pytest.mark.parametrize("name", ["view_of", "validate_action", "action_schemas"])
+async def test_a_workers_result_is_checked_in_a_worker_thread(
+    queued_task, transaction_factory, task_service, worker_ids, monkeypatch, name
+):
+    async def complete() -> object:
+        async with transaction_factory() as tx:
+            lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+            return await task_service.complete(tx, lease.proof, uuid4(), 9)
+
+    receipt, threads, _ = await held(monkeypatch, runs, name, complete)
+    assert receipt.status == "completed"
     assert threads and set(threads) == {"weave-pure"}

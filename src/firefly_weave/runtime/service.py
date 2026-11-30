@@ -30,9 +30,10 @@ from firefly_weave.access.models import Principal
 from firefly_weave.access.repository import load_principal
 from firefly_weave.access.service import audit
 from firefly_weave.api.transport import encode_cursor, encode_cursor_v2
-from firefly_weave.compiler.api import import_artifact
+from firefly_weave.compiler.api import CompiledArtifact, import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.expressions import ExpressionFailure
+from firefly_weave.compiler.ir import WorkflowIR
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.catalog import Activation
 from firefly_weave.contracts.human_tasks import ManualControlRequest
@@ -87,6 +88,29 @@ def view_of(row: dict[str, Any]) -> RunView:
         external_effects_may_continue=row["state"]["status"] == "cancelled",
         caller=run_caller(row.get("call_link")),
     )
+
+
+async def read_view(row: dict[str, Any]) -> RunView:
+    """``view_of`` in a worker thread."""
+    return await execute_pure(partial(view_of, row))
+
+
+async def imported(source: Any) -> CompiledArtifact:
+    """A stored artifact, imported in a worker thread."""
+    return await execute_pure(partial(import_artifact, source))
+
+
+def _workflow_of(source: Any) -> tuple[CompiledArtifact, WorkflowIR]:
+    """An artifact and its workflow, read together in a worker thread."""
+    artifact = import_artifact(source)
+    return artifact, workflow(artifact)
+
+
+def _read(row: dict[str, Any]) -> tuple[RunView, CompiledArtifact, WorkflowIR]:
+    """A stored run's view, artifact and workflow, read together in a worker thread."""
+    view = view_of(row)
+    artifact = import_artifact(row["artifact"])
+    return view, artifact, workflow(artifact)
 
 
 def run_caller(link: dict[str, Any] | None) -> RunCaller | None:
@@ -164,7 +188,7 @@ class RuntimeService:
 
             await settle(repository, row, terminal_only=True)
             row = await repository.run(identifier)
-            view = view_of(row)
+            view = await read_view(row)
             if view.state.status in TERMINAL or view.state.manual_paused == paused:
                 raise CatalogError(409, "WV-RUN-CONTROL", "Run cannot apply this manual control")
             if view.state.control_revision != request.expected_revision:
@@ -180,7 +204,7 @@ class RuntimeService:
                     "control_revision": request.expected_revision + 1,
                 },
             )
-            result = await transition(view.state, event, import_artifact(row["artifact"]))
+            result = await transition(view.state, event, await imported(row["artifact"]))
             view = view.model_copy(update={"state": result.state})
             await repository.persist(view, event, result, event_hash(event))
             await replay.save(view.model_dump(mode="json"))
@@ -237,15 +261,15 @@ class RuntimeService:
             if prior is not None:
                 from firefly_weave.runtime.admission import require_available
 
-                require_available(await RuntimeRepository(enlisted, self.definitions.outbox).run(UUID(prior["id"])))
+                stored = await RuntimeRepository(enlisted, self.definitions.outbox).run(UUID(prior["id"]))
+                await execute_pure(partial(require_available, stored))
                 return RunView.model_validate_json(json.dumps(prior))
             self.definitions.registry.require_operational()
             activation, envelope = await self.definitions.runtime_snapshot(
                 actor, scope, request.activation_id, context=context, tx=enlisted, test=test_activation
             )
             try:
-                artifact = import_artifact(envelope)
-                ir = workflow(artifact)
+                artifact, ir = await execute_pure(partial(_workflow_of, envelope))
                 pins = await self.definitions.execution_readiness(
                     actor, scope, activation.request, artifact, capability=capability, context=context, tx=enlisted
                 )
@@ -335,7 +359,7 @@ class RuntimeService:
     ) -> RunView:
         self.require(actor, scope, "run.read", context)
         async with self.definitions.transaction(scope, tx, mutation=False) as enlisted:
-            return view_of(await RuntimeRepository(enlisted, self.definitions.outbox).run(identifier))
+            return await read_view(await RuntimeRepository(enlisted, self.definitions.outbox).run(identifier))
 
     async def calls(
         self,
@@ -354,7 +378,7 @@ class RuntimeService:
         async with self.definitions.transaction(scope, None, mutation=False) as tx:
             self.require(await load_principal(tx.session, actor.id), scope, "run.read", context)
             repository = RuntimeRepository(tx, self.definitions.outbox)
-            view_of(await repository.run(identifier))
+            await read_view(await repository.run(identifier))
             from firefly_weave.runtime.calls import call_page
 
             return await call_page(repository, identifier, limit, cursor)
@@ -376,7 +400,7 @@ class RuntimeService:
         async with self.definitions.transaction(scope, None, mutation=False) as tx:
             self.require(await load_principal(tx.session, actor.id), scope, "run.read", context)
             repository = RuntimeRepository(tx, self.definitions.outbox)
-            view_of(await repository.run(identifier))
+            await read_view(await repository.run(identifier))
             from firefly_weave.runtime.settlement import transaction_page
 
             return await transaction_page(repository, identifier, limit, cursor)
@@ -404,14 +428,14 @@ class RuntimeService:
             if prior is not None:
                 if prior["request_hash"] != fingerprint:
                     raise CatalogError(409, "WV-EVENT-CONFLICT", "Event ID was used for another payload")
-                view_of(row)
+                await read_view(row)
                 return RunView.model_validate_json(json.dumps(prior["response"]))
-            previous = view_of(row)
+            previous = await read_view(row)
             accepted = event.model_copy(
                 update={"sequence": previous.state.accepted_sequence + 1, "timestamp": await repository.now()}
             )
             try:
-                result = await transition(previous.state, accepted, import_artifact(row["artifact"]))
+                result = await transition(previous.state, accepted, await imported(row["artifact"]))
             except KernelError as error:
                 raise CatalogError(409, str(error), "Event cannot advance this run") from error
             view = previous.model_copy(update={"state": result.state})
@@ -484,8 +508,7 @@ class RuntimeService:
             raise AccessDenied()
         tx.session.info["weave_runtime_candidate"] = verified.run["id"]
         repository = RuntimeRepository(tx, self.definitions.outbox)
-        previous = view_of(verified.run)
-        artifact = import_artifact(verified.run["artifact"])
+        previous, artifact, ir = await execute_pure(partial(_read, verified.run))
         key, generation = verified.task["node_id"], verified.attempt["generation"]
         data: dict[str, JsonValue] = {
             "node_id": key,
@@ -523,7 +546,6 @@ class RuntimeService:
             from firefly_weave.files.authority import require_task_output_files
 
             await require_task_output_files(verified, output)
-            ir = workflow(artifact)
             action = next(
                 d
                 for d in ir.dependencies
@@ -531,7 +553,8 @@ class RuntimeService:
             )
             from firefly_weave.contracts.definitions import ActionDefinition, load_definition
 
-            validate_action(ir, cast(ActionDefinition, load_definition(action.document)), "output", output)
+            definition = cast(ActionDefinition, load_definition(action.document))
+            await execute_pure(partial(validate_action, ir, definition, "output", output))
         result = await transition(previous.state, event, artifact)
         from firefly_weave.workers.repository import WorkerRepository
 
@@ -719,7 +742,7 @@ class RuntimeService:
                 )
                 previous = TerminalControl(id=run_id, scope=scope, state=state)
             else:
-                previous = view_of(row)
+                previous = await read_view(row)
             if previous.state.status == "cancelled":
                 return (
                     UnavailableRunAcknowledgment(id=run_id, accepted_sequence=previous.state.accepted_sequence)
@@ -756,7 +779,7 @@ class RuntimeService:
 
             try:
                 result = await transition(
-                    previous.state, event, None if quarantined else import_artifact(row["artifact"])
+                    previous.state, event, None if quarantined else await imported(row["artifact"])
                 )
             except RuntimeCapacityError:
                 if skip_undo:
@@ -831,7 +854,7 @@ class RuntimeService:
             replay = Idempotency(tx, actor.id, f"run.retry:{run_id}", idempotency_key, request.model_dump(mode="json"))
             prior = await replay.replay()
             if prior is not None:
-                view_of(await repository.run(UUID(prior["id"])))
+                await read_view(await repository.run(UUID(prior["id"])))
                 return RunView.model_validate_json(json.dumps(prior))
             if parent["state"]["status"] not in TERMINAL:
                 raise CatalogError(409, "WV-RUNTIME-STATE", "Only a terminal run can create a linked retry")
