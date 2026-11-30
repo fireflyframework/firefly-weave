@@ -240,6 +240,25 @@ import {
   type OnErrorWrite,
 } from "./settings/on-error";
 
+/** The run a value came from, as test data names it: a step test's, or a run's copied from the Runs tab. */
+export interface RunOrigin {
+  source: "test-call" | "run";
+  runId: string;
+  runEnvironmentId: string;
+}
+/** The run a test data entry holds; null for one made up, typed or simulated. */
+function runOf(entry: unknown): RunOrigin | null {
+  if (!entry || typeof entry !== "object") return null;
+  const { source, runId, runEnvironmentId } = entry as Record<string, unknown>;
+  return (source === "test-call" || source === "run") &&
+    typeof runId === "string" &&
+    !!runId &&
+    typeof runEnvironmentId === "string" &&
+    !!runEnvironmentId
+    ? { source, runId, runEnvironmentId }
+    : null;
+}
+
 /**
  * A pin's step as toasts name it: the step, and inside a loop's body the
  * item as people count it ("send for item 3", "reserve for item 3 › 1"),
@@ -941,7 +960,7 @@ export class StepDetailsController {
    * task's answer becomes the turn Execute step replays instead.
    */
   async pinReal(target: string): Promise<string | null> {
-    const run = this.shownRun(target);
+    const run = this.testCallRun(target);
     const data = this.pickedStepData(target);
     if (!run || !data) return "There's no output from a real run to pin.";
     if (this.answerSection(target) === "aiTurns") {
@@ -951,10 +970,7 @@ export class StepDetailsController {
       if (answer === undefined)
         return "There's no output from a real run to pin.";
       const key = this.pinKey(target);
-      const kept = await this.keepTurn(key, answer, {
-        source: "test-call",
-        ...run,
-      });
+      const kept = await this.keepTurn(key, answer, run);
       if (!kept.ok) return kept.message;
       // A replaced answer's toast offers Undo instead.
       if (!kept.replaced)
@@ -963,34 +979,63 @@ export class StepDetailsController {
         );
       return null;
     }
-    return this.pin(this.pinKey(target), data.value, "test-call", run);
+    const { source, ...provenance } = run;
+    return this.pin(this.pinKey(target), data.value, source, provenance);
   }
-  /**
-   * The run whose output the step shows, as test data names it; null when it
-   * shows none. Edit output starts from what the step shows, so the editor
-   * reads it when it opens: a value saved from a run's output keeps that run,
-   * edited or not, and the platform reads it back only for people who may
-   * read that run.
-   */
-  shownRun(target: string): Required<Provenance> | null {
+  /** The step test whose result the step shows, as test data names its run; null when it shows none. */
+  private testCallRun(target: string): RunOrigin | null {
     const real = this.realResult(target);
     return real && this.pickedStepData(target)?.source === "test-call"
-      ? { runId: real.runId, runEnvironmentId: real.environmentId }
+      ? {
+          source: "test-call",
+          runId: real.runId,
+          runEnvironmentId: real.environmentId,
+        }
       : null;
   }
   /**
+   * The run the output a step shows came from (with `phase`, its undo step's
+   * pin); null when it was made up or typed. Edit output starts from that
+   * output, so the editor reads it when it opens: a value saved from run data
+   * keeps the run and its source, edited or not, and the platform reads it
+   * back only for people who may read that run. Run data is a step test's
+   * result, a pin kept from a run (Pin output, Debug from run), or an AI
+   * task's answer kept from one, which Execute step replays.
+   */
+  shownRun(target: string, phase: Phase | null = null): RunOrigin | null {
+    if (phase) {
+      const pin = this.phasePin(target, phase);
+      return pin ? runOf(this.testData.data().pins?.[pin.key]) : null;
+    }
+    switch (this.pickedStepData(target)?.source) {
+      case "test-call":
+        return this.testCallRun(target);
+      case "pinned":
+        return runOf(
+          (this.pinOfTarget(this.pinKey(target)) ?? this.pinOfTarget(target))
+            ?.entry,
+        );
+      case "simulated":
+        return this.answerSection(target) === "aiTurns"
+          ? runOf(this.scriptOf(this.pinKey(target)))
+          : null;
+      default:
+        return null;
+    }
+  }
+  /**
    * Pins a value set by hand (Edit output, Set test output): with the run it
-   * started from, as Pin output keeps a run's output, else as made by hand.
-   * Null when pinned, else why not.
+   * started from and its source, as Pin output keeps a run's output, else as
+   * made by hand. Null when pinned, else why not.
    */
   pinByHand(
     target: string,
     value: Json,
-    from: Required<Provenance> | null,
+    from: RunOrigin | null,
   ): Promise<string | null> {
-    return from
-      ? this.pin(target, value, "test-call", from)
-      : this.pin(target, value, "manual");
+    if (!from) return this.pin(target, value, "manual");
+    const { source, ...provenance } = from;
+    return this.pin(target, value, source, provenance);
   }
   /** Whether the answer an AI task shows is the one its saved turn holds, which Execute step replays. */
   keptAnswer(target: string): boolean {

@@ -145,6 +145,40 @@ test("Edit output on a real result keeps its run, edited or not", async ({
   });
 });
 
+test("Edit output on a pinned real result keeps its run", async ({ page }) => {
+  const { details, steps } = await executed(
+    page,
+    succeeded({ name: "Ana", open: 2 }),
+  );
+  const pane = output(details);
+  await expect(pane).toContainText(
+    `From Production · run ${RUN_ID.slice(0, 8)}`,
+  );
+  await pane.getByRole("button", { name: "Pin output" }).click();
+  await expect(pane).toContainText("Pinned");
+  await pane.getByRole("button", { name: "Edit output" }).click();
+  const editor = pane.locator(".output-editor-field .cm-content");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.insertText('{"name": "Ana C.", "open": 3}');
+  await pane.getByRole("button", { name: "Save" }).click();
+  const pinned = () =>
+    steps.documents.find((request) =>
+      (request.postData() ?? "").includes("Ana C."),
+    );
+  await expect.poll(pinned, { timeout: 15_000 }).toBeTruthy();
+  const document = (
+    pinned()!.postDataJSON() as { document: { pins: Record<string, unknown> } }
+  ).document;
+  expect(document.pins["crm-lookup"]).toMatchObject({
+    output: { name: "Ana C.", open: 3 },
+    source: "test-call",
+    runId: RUN_ID,
+    runEnvironmentId: PRODUCTION,
+  });
+});
+
 test("an output the platform left out says why", async ({ page }) => {
   const { details } = await executed(
     page,

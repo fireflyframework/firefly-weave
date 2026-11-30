@@ -29,6 +29,7 @@ import { StructuredCanvasAdapter } from "../src/app/model";
 import { signal } from "@angular/core";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import type { LastResults } from "../src/app/editor/state/last-results";
+import type { Json } from "../src/app/editor/ndv/registry";
 
 beforeAll(() => loadKindRegistrations());
 
@@ -385,6 +386,99 @@ describe("a real run's output pinned by hand", () => {
       source: "test-call",
       runId: RUN,
       runEnvironmentId: ENVIRONMENT,
+    });
+  });
+  it("keeps the run of a pin kept from it, through Edit output and Set test output", async () => {
+    const { controller, testData, results } = tested();
+    expect(await controller.pinReal("lookup")).toBeNull();
+    // A reload: the run's result was in memory only; the pin holds the run.
+    results.set(null);
+    expect(controller.pickedStepData("lookup")?.source).toBe("pinned");
+    const run = {
+      source: "test-call",
+      runId: RUN,
+      runEnvironmentId: ENVIRONMENT,
+    };
+    // Edit output, as the Output pane opens and saves it.
+    expect(
+      await controller.pinByHand(
+        "lookup",
+        { customerId: "REAL-c-77 edited" },
+        controller.shownRun("lookup"),
+      ),
+    ).toBeNull();
+    expect(testData.data().pins?.["lookup"]).toMatchObject({
+      output: { customerId: "REAL-c-77 edited" },
+      ...run,
+    });
+    // Set test output in a kind's own pane.
+    expect(
+      await controller
+        .ndvContext("lookup")
+        .sample.setPin({ customerId: "REAL-c-77 again" }),
+    ).toEqual({ ok: true });
+    expect(testData.data().pins?.["lookup"]).toMatchObject({
+      output: { customerId: "REAL-c-77 again" },
+      ...run,
+    });
+  });
+  it("keeps a pin copied from a run as run data, with its run, after an edit", async () => {
+    const { controller, testData } = setup();
+    const at = "2026-10-20T10:00:00Z";
+    const fromRun = (output: Json) => ({
+      output,
+      source: "run" as const,
+      runId: RUN,
+      runEnvironmentId: ENVIRONMENT,
+      pinnedAt: at,
+      configHash: "fnv1a64:0000000000000001" as const,
+      contractHash: "fnv1a64:0000000000000002" as const,
+      upstreamHash: "fnv1a64:0000000000000003" as const,
+    });
+    // Debug from run: the step's output, and its confirm step's.
+    await testData.change(
+      withPin(
+        withPin(
+          emptyTestData(at),
+          "lookup",
+          fromRun({ customerId: "c-run" }),
+          at,
+        ),
+        "lookup#confirm",
+        fromRun({ confirmed: true }),
+        at,
+      ),
+      ["/pins/lookup", "/pins/lookup#confirm"],
+    );
+    const run = { source: "run", runId: RUN, runEnvironmentId: ENVIRONMENT };
+    expect(
+      await controller.pinByHand(
+        "lookup",
+        { customerId: "c-edited" },
+        controller.shownRun("lookup"),
+      ),
+    ).toBeNull();
+    expect(testData.data().pins?.["lookup"]).toMatchObject({
+      output: { customerId: "c-edited" },
+      ...run,
+    });
+    expect(
+      await controller
+        .ndvContext("lookup")
+        .sample.setPin({ customerId: "c-2" }),
+    ).toEqual({ ok: true });
+    expect(testData.data().pins?.["lookup"]).toMatchObject(run);
+    // Edit output of the confirm step.
+    expect(
+      await controller.pinByHand(
+        "lookup#confirm",
+        { confirmed: false },
+        controller.shownRun("lookup", "confirm"),
+      ),
+    ).toBeNull();
+    expect(testData.data().pins?.["lookup#confirm"]).toMatchObject({
+      output: { confirmed: false },
+      ...run,
     });
   });
   it("a value typed by hand with no run shown stays manual", async () => {
