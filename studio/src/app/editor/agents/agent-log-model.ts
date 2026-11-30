@@ -110,8 +110,13 @@ const OPEN_ALL = 5;
 /** What opens of a long value before Show all. */
 export const SHOWN_BYTES = 16 * 1024;
 const LINE = 512;
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
-const UNSAFE_KEEPING_LINES = /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+// Control, format, separator and direction characters, and every character
+// that draws nothing (variation selectors, fillers, the Braille blank), so no
+// text can hide or turn round in what the log shows.
+const UNSAFE =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+const UNSAFE_KEEPING_LINES =
+  /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const escape = (character: string) =>
   `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
 

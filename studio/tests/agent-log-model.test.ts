@@ -442,6 +442,56 @@ describe("text a model, a tool or a person wrote", () => {
     );
   });
 
+  it("writes characters that draw nothing as escapes, so no text hides in a name, a value, an answer, a comment or a code", () => {
+    // Hangul fillers, a grapheme joiner, Khmer and Mongolian vowel and
+    // separator marks, a Braille blank and a variation selector.
+    const hidden = "a\u3164\u115f\uffa0\u034f\u17b4\u180b\u2800\ufe0fb";
+    const seen = "a\\u3164\\u115f\\uffa0\\u034f\\u17b4\\u180b\\u2800\\ufe0fb";
+    const log = platformLog(
+      agentLog({
+        turns: [
+          turn({
+            calls: [
+              call({
+                name: hidden,
+                target: { kind: "mcp", reference: hidden },
+                arguments: {
+                  available: true,
+                  value: { q: hidden },
+                  omissions: [],
+                },
+              }),
+              call({
+                instance_key: "assistant#1.2",
+                status: "rejected",
+                output: null,
+                review: { decision: "reject", comment: hidden },
+              }),
+              call({
+                instance_key: "assistant#1.3",
+                status: "failed",
+                output: null,
+                error: { code: hidden },
+              }),
+            ],
+          }),
+          turn({
+            turn: 2,
+            final: { available: true, value: hidden, omissions: [] },
+          }),
+        ],
+      }),
+      { source: RUN },
+    );
+    const [named, rejected, failed] = log.turns[0].calls;
+    expect(named.name).toBe(seen);
+    expect(named.reference).toBe(seen);
+    expect(shown(named.arguments)?.line).toBe(`{"q":"${seen}"}`);
+    expect(rejected.notes[0].text).toBe(seen);
+    expect(failed.notes[0].text).toBe(seen);
+    expect(shown(log.turns[1].final)?.text).toBe(seen);
+  });
+
   it("starts a 1 MB value shortened: one line, then its first 16 KiB, and says its size for Show all", () => {
     const big = "x".repeat(1024 * 1024);
     const result = shown(
