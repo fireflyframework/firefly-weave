@@ -383,7 +383,7 @@ describe("an answer from another platform version", () => {
 describe("text a model, a tool or a person wrote", () => {
   const MARKUP =
     '<img src=x onerror="alert(1)"><a href="https://evil.example">Approve</a>';
-  const BIDI = "pay‮tnuocca⁦x⁩";
+  const BIDI = "pay\u202etnuocca\u2066x\u2069";
 
   it("keeps markup as the text it is in names, arguments, results, final answers, comments and error codes", () => {
     const log = platformLog(
@@ -449,7 +449,10 @@ describe("text a model, a tool or a person wrote", () => {
                 instance_key: "assistant#1.2",
                 status: "rejected",
                 output: null,
-                review: { decision: "reject", comment: `no\u0007 ${BIDI}` },
+                review: {
+                  decision: "reject",
+                  comment: `no\u0007\u2028${BIDI}`,
+                },
               }),
             ],
           }),
@@ -526,7 +529,8 @@ describe("text a model, a tool or a person wrote", () => {
   });
 
   it("never shows an escape the same as text that spells one", () => {
-    // A real U+202E, the six characters ‮, and a tag character past U+FFFF.
+    // A real U+202E, the six characters \u202e typed as text, and a tag character
+    // past U+FFFF.
     const log = platformLog(
       agentLog({
         turns: [
@@ -537,12 +541,12 @@ describe("text a model, a tool or a person wrote", () => {
                 output: null,
                 review: {
                   decision: "reject",
-                  comment: "x‮y \\u202e \u{e0041}",
+                  comment: "x\u202ey \\u202e \u{e0041}",
                 },
               }),
               call({
                 instance_key: "assistant#1.2",
-                output: { available: true, value: "a\\b‮", omissions: [] },
+                output: { available: true, value: "a\\b\u202e", omissions: [] },
               }),
             ],
           }),
@@ -560,7 +564,7 @@ describe("text a model, a tool or a person wrote", () => {
     // The platform's shown_name sends a real BEL as the text \u0007 and a
     // backslash as two; the model typed the six characters \u0007 in a value.
     const named = one({
-      name: "a\\u0007b \\\\ ㅤ",
+      name: "a\\u0007b \\\\ \u3164",
       output: { available: true, value: "a\\u0007b", omissions: [] },
     });
     expect(named.name).toBe("a\\u0007b \\\\ \\u3164");
@@ -626,24 +630,24 @@ describe("emoji in a final answer", () => {
 
   it("shows whole recommended emoji as written, selectors, joiners and tags included", () => {
     const written =
-      "I ❤️ it \u{1f469}‍\u{1f4bb} 1️⃣ " +
-      `\u{1f3f3}️‍\u{1f308} ${ENGLAND} ` +
-      "\u{1f469}\u{1f3fb}‍❤️‍\u{1f48b}‍\u{1f468}\u{1f3fc}";
+      "I ❤\ufe0f it \u{1f469}\u200d\u{1f4bb} 1\ufe0f⃣ " +
+      `\u{1f3f3}\ufe0f\u200d\u{1f308} ${ENGLAND} ` +
+      "\u{1f469}\u{1f3fb}\u200d❤\ufe0f\u200d\u{1f48b}\u200d\u{1f468}\u{1f3fc}";
     expect(answer(written)).toBe(written);
   });
 
   it.each([
-    ["1︎2️", "1\\ufe0e2\\ufe0f"],
-    ["⭐️", "⭐\\ufe0f"],
-    ["❤︎", "❤\\ufe0e"],
-    ["❤️️", "❤️\\ufe0f"],
-    ["a︎", "a\\ufe0e"],
+    ["1\ufe0e2\ufe0f", "1\\ufe0e2\\ufe0f"],
+    ["⭐\ufe0f", "⭐\\ufe0f"],
+    ["❤\ufe0e", "❤\\ufe0e"],
+    ["❤\ufe0f\ufe0f", "❤\ufe0f\\ufe0f"],
+    ["a\ufe0e", "a\\ufe0e"],
     ["葛\u{e0100}", "葛\\u{e0100}"],
-    ["a‍b", "a\\u200db"],
-    ["\u{1f600}‍\u{1f600}", "\u{1f600}\\u200d\u{1f600}"],
-    ["\u{1f469}‍", "\u{1f469}\\u200d"],
+    ["a\u200db", "a\\u200db"],
+    ["\u{1f600}\u200d\u{1f600}", "\u{1f600}\\u200d\u{1f600}"],
+    ["\u{1f469}\u200d", "\u{1f469}\\u200d"],
     [`${ENGLAND}\u{e0041}`, `${ENGLAND}\\u{e0041}`],
-    ["‮\\u202e", "\\u202e\\\\u202e"],
+    ["\u202e\\u202e", "\\u202e\\\\u202e"],
   ])("escapes what no recommended emoji holds: %j", (written, seen) => {
     expect(answer(written)).toBe(seen);
   });
@@ -651,8 +655,9 @@ describe("emoji in a final answer", () => {
   it("keeps today's escapes in a call's arguments", () => {
     expect(
       shown(
-        one({ arguments: { available: true, value: "❤️", omissions: [] } })
-          .arguments,
+        one({
+          arguments: { available: true, value: "❤\ufe0f", omissions: [] },
+        }).arguments,
       )?.line,
     ).toBe('"❤\\ufe0f"');
   });
@@ -660,7 +665,7 @@ describe("emoji in a final answer", () => {
   it("falls back to today's escapes where the engine refuses the pattern", () => {
     const refused = emojiPattern("gvx");
     expect(refused).toBeNull();
-    expect(shownProse("I ❤️ it", refused)).toBe("I ❤\\ufe0f it");
+    expect(shownProse("I ❤\ufe0f it", refused)).toBe("I ❤\\ufe0f it");
   });
 });
 
