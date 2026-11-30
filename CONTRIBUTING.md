@@ -48,13 +48,21 @@ summary are in a new `build/checks-…` directory. A stage that runs past its ti
 limit is stopped, and the run prints
 `Stage <name> failed: it reached its limit of <time> and was stopped.` instead.
 
+CI runs the same stages on five runners. `python scripts/check.py --skip-unit-tests`
+runs every stage but the unit and contract tests, and
+`python scripts/check.py --unit-part N/4` runs part N of those tests, on one
+pytest worker, with a limit of 45 minutes. The parts split the test files by size,
+so on the same commit a part's command runs the same tests on your machine as in
+CI. The check named `offline` passes only when all five jobs passed.
+
 A unit or contract test that takes more than 10 minutes counts as hung and ends
 the run. The gate names it as `FAILED` and prints where each of its threads
 waits: only source files, lines, and functions. An `async` test's thread shows only
 the event loop. To find the `await` it is stuck on, run that test alone with
 `uv run pytest --full-trace <node id>` and press Ctrl+C. A test that has already
 failed and then hangs in its teardown has no such limit: pytest stops its timer when
-a test fails, so that run ends at the stage's own limit of 90 minutes.
+a test fails, so that run ends at the stage's own limit: 90 minutes for the whole
+suite, 45 for a part.
 
 The unit and contract stage also fails when a pytest worker stops early or no test
 passes, even if pytest itself exits 0. A crash or a leaked thread after the last

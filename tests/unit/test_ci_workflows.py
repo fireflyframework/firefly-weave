@@ -17,6 +17,7 @@
 """CI pins its Linux image and its actions, and runs a cross-platform tier on macOS and Windows (acceptance spec §4)."""
 
 import hashlib
+import importlib.util
 import math
 import os
 import re
@@ -107,7 +108,8 @@ def test_every_rust_toolchain_step_installs_the_same_exact_release():
 
 def test_linux_check_and_documentation_jobs_run_on_ubuntu_24_04():
     checks = jobs("ci.yml")
-    assert checks["offline"]["runs-on"] == checks["studio"]["runs-on"] == "ubuntu-24.04"
+    linux = ("offline", "offline-checks", "unit-tests", "studio")
+    assert {checks[name]["runs-on"] for name in linux} == {"ubuntu-24.04"}
     assert {job["runs-on"] for job in jobs("docs.yml").values()} == {"ubuntu-24.04"}
 
 
@@ -372,6 +374,49 @@ def test_the_studio_check_fails_unless_every_studio_job_passed():
     job = jobs("ci.yml")["studio"]
     assert job["if"] == "always()"
     assert job["needs"] == ["studio-checks", "studio-browser", "studio-performance"]
+    (step,) = job["steps"]
+    assert step["env"]["RESULTS"] == "${{ join(needs.*.result, ' ') }}"
+    assert '[ "$result" = success ] || exit 1' in step["run"]
+
+
+CHECK = (
+    "uv run --locked --no-editable --reinstall-package firefly-weave --all-extras --group docs python scripts/check.py"
+)
+
+
+def check_runner():
+    spec = importlib.util.spec_from_file_location("workflow_check_runner", ROOT / "scripts/check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_offline_checks_run_every_stage_but_the_unit_tests_on_one_runner():
+    assert runs(jobs("ci.yml")["offline-checks"])[-1] == f"{CHECK} --skip-unit-tests"
+
+
+def test_the_unit_and_contract_tests_run_in_parts_that_check_py_stops_before_github_does():
+    job = jobs("ci.yml")["unit-tests"]
+    assert job["strategy"]["fail-fast"] is False
+    parts = job["strategy"]["matrix"]["part"]
+    assert parts == list(range(1, len(parts) + 1)) and len(parts) >= 2
+    assert job["name"] == f"unit and contract tests (${{{{ matrix.part }}}}/{len(parts)})"
+    step = job["steps"][-1]
+    assert step["env"] == {"PART": f"${{{{ matrix.part }}}}/{len(parts)}"}
+    assert step["run"] == f'{CHECK} --unit-part "$PART"'
+    # A part that runs too long reaches check.py's limit, which names the stage and why it stopped, at least five
+    # minutes before the job's own timeout, which says only that the job was cancelled.
+    assert job["timeout-minutes"] * 60 >= check_runner().unit_limit(len(parts)) + 5 * 60
+
+
+def test_the_offline_check_fails_unless_every_job_that_runs_check_py_passed():
+    checks = jobs("ci.yml")
+    job = checks["offline"]
+    assert job["if"] == "always()"
+    # Every job that runs a part of the offline checks, so none can fail, be cancelled or be skipped unnoticed.
+    assert set(job["needs"]) == {
+        name for name, other in checks.items() if any("scripts/check.py" in c for c in runs(other))
+    }
     (step,) = job["steps"]
     assert step["env"]["RESULTS"] == "${{ join(needs.*.result, ' ') }}"
     assert '[ "$result" = success ] || exit 1' in step["run"]
