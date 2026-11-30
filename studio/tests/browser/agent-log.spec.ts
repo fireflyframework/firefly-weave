@@ -34,12 +34,10 @@ import {
   callRow,
   json,
   openRunLog,
+  openSimulatedLog,
   problem,
   turnButton,
 } from "./agent-log-po";
-import { openStoredWorkflow } from "./canvas-po";
-import { StepDetailsPage } from "./step-details-po";
-import { outputPane } from "./test-data-po";
 
 test.describe("the agent log of a run", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
@@ -355,61 +353,7 @@ test.describe("the agent log of a simulation", () => {
   test("shows the saved turns with each call's test result, with no times and no tokens", async ({
     page,
   }) => {
-    const id = "agent-log-simulated";
-    await page.addInitScript((draft) => {
-      localStorage.setItem(
-        `local:weave.localDraft.${draft}.testData`,
-        JSON.stringify({
-          schemaVersion: 1,
-          kind: "weave.studio/testData",
-          updatedAt: "2026-10-13T09:00:00.000Z",
-          aiTurns: {
-            assistant: {
-              turns: [
-                {
-                  toolCalls: [
-                    {
-                      name: "look_up_record",
-                      arguments: { record_id: "REF-1029" },
-                    },
-                  ],
-                },
-                {
-                  toolCalls: [
-                    {
-                      name: "update_record",
-                      arguments: { record_id: "REF-1029", status: "closed" },
-                    },
-                  ],
-                },
-                { final: "REF-1029 is closed. <b>I told the team.</b>" },
-              ],
-              memory: [
-                { role: "user", content: "What is REF-1029?" },
-                { role: "assistant", content: "An open request." },
-              ],
-              autoApprove: true,
-            },
-          },
-          pins: {
-            "assistant#1.1": {
-              output: { status: "open", owner: "team-a" },
-              source: "manual",
-              pinnedAt: "2026-10-13T09:00:00.000Z",
-              configHash: "fnv1a64:0000000000000000",
-              contractHash: "fnv1a64:0000000000000000",
-              upstreamHash: "fnv1a64:0000000000000000",
-            },
-          },
-        }),
-      );
-    }, id);
-    await openStoredWorkflow(page, { id, source: JSON.stringify(WORKFLOW) });
-    const details = new StepDetailsPage(page);
-    await details.open("assistant");
-    const pane = await outputPane(details);
-    await pane.getByRole("radio", { name: "Agent log" }).click();
-    const log = pane.locator("weave-agent-log");
+    const log = await openSimulatedLog(page);
     await expect(log.locator(".al-pill")).toHaveText("Simulated");
     await expect(log.locator(".al-totals")).toHaveText(
       "3 turns · 2 tool calls",
