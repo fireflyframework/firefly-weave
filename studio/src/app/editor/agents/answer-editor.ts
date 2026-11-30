@@ -660,8 +660,11 @@ export class AgentAnswerEditor {
   private fresh = new WeakSet<TurnDraft>();
   /** Fields left once, whose problem shows from then on. */
   private readonly touched = signal(new Set<string>());
-  /** Every problem shows: after a Save, or when a stop opened the editor. */
-  private readonly checked = signal(false);
+  /**
+   * Whose problems show at once: every turn's after a Save; the turns a
+   * stop opened the editor on, but not those added since; else none.
+   */
+  private readonly checked = signal<WeakSet<TurnDraft> | "all" | null>(null);
   readonly refused = signal("");
   /** Save test answer is being checked and kept. */
   readonly saving = signal(false);
@@ -690,11 +693,11 @@ export class AgentAnswerEditor {
     const at = opening.at;
     if (at?.field === "sample") return this.generate();
     if (at) {
-      this.checked.set(true);
       if (at.field === "approve")
         this.draft.update((current) => ({ ...current, autoApprove: true }));
       if (at.field === "final" && at.turn >= draft.turns.length)
         this.draft.set(addTurn(draft, this.step()!, this.context(), "final"));
+      this.checked.set(new WeakSet(this.draft().turns));
     }
     setTimeout(() => this.focusAt(at));
   }
@@ -775,7 +778,11 @@ export class AgentAnswerEditor {
     );
     if (!found) return null;
     const id = `${this.fieldId(turn, call)}-${field}`;
-    return field === "tool" || this.checked() || this.touched().has(id)
+    const checked = this.checked();
+    const shown =
+      checked === "all" ||
+      (!!checked && checked.has(this.draft().turns[turn]!));
+    return field === "tool" || shown || this.touched().has(id)
       ? found.text
       : null;
   }
@@ -835,6 +842,10 @@ export class AgentAnswerEditor {
   private replaceTurn(index: number, turn: TurnDraft) {
     const before = this.draft().turns[index];
     if (before && this.fresh.has(before)) this.fresh.add(turn);
+    // An edited turn a stop opened on still shows its problems.
+    const checked = this.checked();
+    if (before && checked instanceof WeakSet && checked.has(before))
+      checked.add(turn);
     this.setTurns(
       this.draft().turns.map((item, at) => (at === index ? turn : item)),
     );
@@ -1072,7 +1083,7 @@ export class AgentAnswerEditor {
   async saveEdit(): Promise<boolean> {
     // A second press while the first is checked sends nothing.
     if (this.saving()) return false;
-    this.checked.set(true);
+    this.checked.set("all");
     const session = this.session();
     this.saving.set(true);
     const outcome = await session.controller

@@ -258,6 +258,42 @@ test.describe("an AI agent's Test answer", () => {
     await expect(pane.locator(".pane-notice")).toHaveCount(0);
   });
 
+  test("a turn added after a stop opened Test answer shows no problem until Save, while the stop's row keeps its own", async ({
+    page,
+  }) => {
+    const { details } = await opened(page, agent([ASK_LEAD]), {
+      aiTurns: {
+        assistant: {
+          turns: [
+            {
+              toolCalls: [
+                { name: "ask_lead", arguments: { question: "Close it?" } },
+              ],
+            },
+            { final: "Done." },
+          ],
+        },
+      },
+    });
+    await execute(page, details);
+    await (await showOutput(details))
+      .locator(".pane-agent-stop")
+      .getByRole("button", { name: "Answer ask_lead" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Add a turn" }).click();
+    const turns = answer.getByRole("region", { name: /^Turn \d+$/ });
+    await expect(turns).toHaveCount(3);
+    await expect(turns.nth(0)).toContainText(
+      "ask_lead needs a result for this call.",
+    );
+    await expect(turns.nth(1).locator(".answer-problem")).toHaveCount(0);
+    await answer.getByRole("button", { name: "Save test answer" }).click();
+    await expect(turns.nth(1)).toContainText(
+      "ask_lead needs a result for this call.",
+    );
+  });
+
   test("turns that end too soon open Test answer on a new final answer, and Add a turn starts from the tool's required fields", async ({
     page,
   }) => {
