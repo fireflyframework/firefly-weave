@@ -1,0 +1,576 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An AI agent's test answer: what the model does turn by turn when Execute
+// step simulates it. The Test answer editor works on a draft (the turns, each
+// call's arguments and result as typed, the remembered messages and the
+// review shortcut); saving writes the saved turns, each call's result as a
+// pin under the call's key stamped with the call's own fingerprints, and
+// moves each call's review answer with it, in one change. DOM-free.
+import type { Step } from "../../model";
+import type { Json, KindContext } from "../ndv/registry";
+import { sampleFromSchema } from "../ndv/panes/sample";
+import { stampedPin } from "../state/pins-stale";
+import { instanceStep } from "../state/instance-keys";
+import type {
+  AiTurnsEntry,
+  PinEntry,
+  StudioTestData,
+} from "../state/test-data";
+import type { Blocked } from "../state/execution";
+import { callKey, callOf, callPrints } from "./agent-calls";
+import { toolsOf } from "./agent-slots";
+import { modelParameters, toolTarget, wireJson } from "./agent-tools";
+
+type Record_ = Record<string, unknown>;
+const isRecord = (value: unknown): value is Record_ =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+
+/** One call as the editor holds it: the tool, and its arguments and result as typed. */
+export interface CallDraft {
+  tool: string;
+  args: string;
+  result: string;
+  /** Its place when the editor opened ("2.1"), so its review answer moves with it; null for a new call. */
+  from: string | null;
+}
+export type TurnDraft =
+  | { kind: "calls"; calls: CallDraft[] }
+  | { kind: "final"; final: string };
+/** An earlier exchange the agent remembers: the person's prompt and its answer, as typed. */
+export interface MessageDraft {
+  prompt: string;
+  answer: string;
+}
+export interface AnswerDraft {
+  turns: TurnDraft[];
+  memory: MessageDraft[];
+  autoApprove: boolean;
+}
+/** Where Studio reads a tool's action or workflow. */
+export type AnswerTools = Pick<
+  KindContext,
+  "actionContract" | "workflowContract"
+>;
+/** The row a problem or a stop is on; places count from 0. */
+export interface AnswerPlace {
+  turn: number;
+  call?: number;
+  field: "tool" | "args" | "result" | "final" | "end" | "add" | "approve";
+}
+export interface AnswerProblem extends AnswerPlace {
+  text: string;
+  /** Execute stops there, but the turns can be kept as they are. */
+  warning?: true;
+}
+
+export const NOT_JSON = "This isn't JSON yet. Check the brackets and quotes.";
+export const ENDS_EARLY = "The saved turns end before the agent answers.";
+export const notATool = (name: string) =>
+  `${name} isn't one of this agent's tools.`;
+export const needsResult = (name: string) =>
+  `${name} needs a result for this call.`;
+
+// ------------------------------------------------------------ values
+
+/** A value on one line, as the editor's fields show it: `{ "record_id": "R-1" }`. */
+export function shown(value: Json): string {
+  if (Array.isArray(value)) return `[${value.map(shown).join(", ")}]`;
+  if (isRecord(value)) {
+    const entries = Object.entries(value);
+    return entries.length
+      ? `{ ${entries.map(([key, item]) => `${JSON.stringify(key)}: ${shown(item as Json)}`).join(", ")} }`
+      : "{}";
+  }
+  return JSON.stringify(value);
+}
+const parsed = (text: string): { value: Json } | null => {
+  try {
+    return { value: JSON.parse(text) as Json };
+  } catch {
+    return null;
+  }
+};
+/** Whether the agent answers in words (its output is text) rather than fields. */
+export const answersInText = (result: Json | null): boolean =>
+  !isRecord(result) || result["type"] === "string";
+/** An answer as typed: words as they are, fields as JSON. */
+const answerText = (value: Json, text: boolean): string =>
+  text && typeof value === "string" ? value : shown(value);
+const answerValue = (typed: string, text: boolean) =>
+  text ? { value: typed as Json } : parsed(typed);
+
+// ------------------------------------------------------------ tools
+
+const specOf = (document: Json | null): Record_ | null =>
+  isRecord(document) && isRecord(document["spec"]) ? document["spec"] : null;
+const fixedNames = (tool: Record_): string[] => {
+  const fixed = tool["fixed"];
+  const object = isRecord(fixed) ? fixed["object"] : null;
+  return isRecord(object) ? Object.keys(object) : [];
+};
+/** What the model fills in for a tool (its input without the fixed fields), and what the tool returns; null when unknown. */
+export function toolFields(
+  tool: Record_,
+  tools: AnswerTools,
+): { parameters: Json | null; result: Json | null } {
+  const target = toolTarget(tool);
+  let input: unknown = null;
+  let output: unknown = null;
+  if (target === "human" && isRecord(tool["human"])) {
+    input = tool["human"]["questionSchema"];
+    output = tool["human"]["formSchema"];
+  } else if (target === "action" && typeof tool["action"] === "string") {
+    const spec = specOf(tools.actionContract(tool["action"]));
+    input = spec?.["inputSchema"];
+    output = spec?.["outputSchema"];
+  } else if (target === "workflow" && typeof tool["workflow"] === "string") {
+    const contract = tools.workflowContract(tool["workflow"]);
+    input = isRecord(contract) ? contract["inputSchema"] : null;
+    output = isRecord(contract) ? contract["outputSchema"] : null;
+  }
+  return {
+    parameters: isRecord(input)
+      ? modelParameters(input as Json, fixedNames(tool))
+      : null,
+    result: isRecord(output) ? (output as Json) : null,
+  };
+}
+const requiredOf = (schema: Json | null): string[] =>
+  isRecord(schema) && Array.isArray(schema["required"])
+    ? schema["required"].filter(
+        (name): name is string => typeof name === "string",
+      )
+    : [];
+const sample = (schema: Json | null): Json | undefined => {
+  try {
+    return schema ? (sampleFromSchema(schema) as Json) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+/** A tool's arguments with its required fields: sample values when `filled`, else empty. */
+function startingArgs(parameters: Json | null, filled: boolean): Json {
+  const made = filled ? sample(parameters) : undefined;
+  return Object.fromEntries(
+    requiredOf(parameters).map((name) => [
+      name,
+      isRecord(made) && name in made ? (made[name] as Json) : "",
+    ]),
+  );
+}
+const toolNamed = (step: Step, name: string) =>
+  toolsOf(step).find((tool) => tool["name"] === name);
+
+// ------------------------------------------------------------ reading
+
+/** The saved turns that answer `key`: the item's own, else the step's for every item; with the key that holds them. */
+export function answerEntry(
+  data: StudioTestData,
+  key: string,
+): { key: string; entry: AiTurnsEntry } | null {
+  const turns = data.aiTurns ?? {};
+  for (const held of [key, instanceStep(key)])
+    if (Object.hasOwn(turns, held)) return { key: held, entry: turns[held]! };
+  return null;
+}
+
+/** The draft the Test answer editor opens with for `key` (an agent, or one of its items in a loop). */
+export function answerDraft(
+  data: StudioTestData,
+  key: string,
+  result: Json | null,
+): AnswerDraft {
+  const found = answerEntry(data, key);
+  if (!found) return { turns: [], memory: [], autoApprove: false };
+  const text = answersInText(result);
+  const turns = found.entry.turns.map((turn, index): TurnDraft => {
+    if ("final" in turn)
+      return { kind: "final", final: answerText(turn["final"]!, text) };
+    const calls = Array.isArray(turn["toolCalls"]) ? turn["toolCalls"] : [];
+    return {
+      kind: "calls",
+      calls: calls.map((call, place) => {
+        const record = isRecord(call) ? call : {};
+        const pin = data.pins?.[callKey(found.key, index + 1, place + 1)];
+        return {
+          tool: typeof record["name"] === "string" ? record["name"] : "",
+          args: shown((record["arguments"] ?? {}) as Json),
+          result: pin ? shown(pin.output) : "",
+          from: `${index + 1}.${place + 1}`,
+        };
+      }),
+    };
+  });
+  const memory: MessageDraft[] = [];
+  for (const message of found.entry.memory ?? []) {
+    const content = message.content;
+    if (message.role === "user")
+      memory.push({
+        prompt: typeof content === "string" ? content : shown(content),
+        answer: "",
+      });
+    else {
+      const last = memory[memory.length - 1];
+      const answer = answerText(content, text);
+      if (last && !last.answer) last.answer = answer;
+      else memory.push({ prompt: "", answer });
+    }
+  }
+  return { turns, memory, autoApprove: found.entry.autoApprove === true };
+}
+
+// ------------------------------------------------------------ checking
+
+/** Each row's problem, in the order of the rows: the tool, its arguments, its result; a final answer; the end. */
+export function answerProblems(
+  draft: AnswerDraft,
+  step: Step,
+  tools: AnswerTools,
+  result: Json | null,
+): AnswerProblem[] {
+  const problems: AnswerProblem[] = [];
+  const text = answersInText(result);
+  draft.turns.forEach((turn, index) => {
+    if (turn.kind === "final") {
+      if (!answerValue(turn.final, text))
+        problems.push({ turn: index, field: "final", text: NOT_JSON });
+      return;
+    }
+    turn.calls.forEach((call, place) => {
+      const at = { turn: index, call: place };
+      const tool = toolNamed(step, call.tool);
+      if (!tool) {
+        problems.push({ ...at, field: "tool", text: notATool(call.tool) });
+        return;
+      }
+      const args = parsed(call.args);
+      if (!args || !isRecord(args.value))
+        problems.push({ ...at, field: "args", text: NOT_JSON });
+      else {
+        const { parameters } = toolFields(tool, tools);
+        const missing = requiredOf(parameters).find(
+          (name) => !(name in (args.value as Record_)),
+        );
+        if (missing)
+          problems.push({
+            ...at,
+            field: "args",
+            text: `${missing} is missing.`,
+          });
+      }
+      if (!call.result.trim())
+        problems.push({ ...at, field: "result", text: needsResult(call.tool) });
+      else if (!parsed(call.result))
+        problems.push({ ...at, field: "result", text: NOT_JSON });
+    });
+  });
+  const last = draft.turns[draft.turns.length - 1];
+  if (last && last.kind !== "final")
+    problems.push({
+      turn: draft.turns.length,
+      field: "end",
+      text: ENDS_EARLY,
+      warning: true,
+    });
+  return problems;
+}
+
+// ------------------------------------------------------------ making turns
+
+const callOfTool = (
+  tool: Record_,
+  tools: AnswerTools,
+  filled: boolean,
+): CallDraft => {
+  const fields = toolFields(tool, tools);
+  const made = filled ? sample(fields.result) : undefined;
+  return {
+    tool: String(tool["name"] ?? ""),
+    args: shown(startingArgs(fields.parameters, filled)),
+    result: made === undefined ? (filled ? "{}" : "") : shown(made),
+    from: null,
+  };
+};
+
+/**
+ * Generate a sample: one turn per tool, each calling it with its required
+ * fields filled and a result made from what it returns, then a final answer
+ * made from the agent's output.
+ */
+export function sampleAnswer(
+  step: Step,
+  tools: AnswerTools,
+  result: Json | null,
+): AnswerDraft {
+  const text = answersInText(result);
+  const final = sample(result) ?? (text ? "text" : {});
+  return {
+    turns: [
+      ...toolsOf(step).map(
+        (tool): TurnDraft => ({
+          kind: "calls",
+          calls: [callOfTool(tool, tools, true)],
+        }),
+      ),
+      { kind: "final", final: answerText(final, text) },
+    ],
+    memory: [],
+    autoApprove: false,
+  };
+}
+
+/**
+ * Add a turn: a call of the first tool, its required fields empty, before
+ * the final answer; or, with `final` or an agent without tools, the final
+ * answer the turns end without.
+ */
+export function addTurn(
+  draft: AnswerDraft,
+  step: Step,
+  tools: AnswerTools,
+  kind: "calls" | "final" = "calls",
+): AnswerDraft {
+  const first = toolsOf(step)[0];
+  const ends = draft.turns[draft.turns.length - 1]?.kind === "final";
+  if (kind === "final" || !first)
+    return ends
+      ? draft
+      : { ...draft, turns: [...draft.turns, { kind: "final", final: "" }] };
+  const turn: TurnDraft = {
+    kind: "calls",
+    calls: [callOfTool(first, tools, false)],
+  };
+  const at = ends ? draft.turns.length - 1 : draft.turns.length;
+  return {
+    ...draft,
+    turns: [...draft.turns.slice(0, at), turn, ...draft.turns.slice(at)],
+  };
+}
+
+// ------------------------------------------------------------ saving
+
+const pointer = (section: string, key: string) =>
+  `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+/** A call's place in `key`'s saved turns, from its key: "2.1", or null for any other key. */
+const placeIn = (key: string, of: string): string | null => {
+  const suffix = of.endsWith(".review") ? ".review" : "";
+  const at = callOf(of.slice(0, of.length - suffix.length));
+  return at && at.agent === key ? `${at.turn}.${at.call}` : null;
+};
+
+/**
+ * The test data with `draft` kept as `key`'s saved turns, in one change: the
+ * turns; each call's result as its pin (an unchanged result keeps its pin as
+ * it was, an edited or new one is stamped with the call's fingerprints of
+ * now); the pins and person answers of calls that are gone removed, and
+ * those of calls that moved under their new keys. The entry keeps where it
+ * came from, and so does an edited result: data from a run stays run data.
+ * Refused, naming the first, while a row has a problem.
+ */
+export function savedAnswer(
+  data: StudioTestData,
+  step: Step,
+  key: string,
+  draft: AnswerDraft,
+  tools: AnswerTools,
+  result: Json | null,
+  now: string,
+):
+  | { data: StudioTestData; pointers: string[] }
+  | ({ problem: string } & AnswerPlace) {
+  const first = answerProblems(draft, step, tools, result).find(
+    (problem) => !problem.warning,
+  );
+  if (first) {
+    const { text, ...at } = first;
+    return { problem: text, ...at };
+  }
+  const text = answersInText(result);
+  const before = data.aiTurns?.[key];
+  const provenance = before?.runId
+    ? {
+        runId: before.runId,
+        runEnvironmentId: before.runEnvironmentId,
+      }
+    : {};
+  const source = before?.source ?? "manual";
+  const moves = new Map<string, string>();
+  const pins: Record<string, PinEntry> = {};
+  const turns = draft.turns.map((turn, index): { [key: string]: Json } => {
+    if (turn.kind === "final")
+      return { final: answerValue(turn.final, text)!.value };
+    return {
+      toolCalls: turn.calls.map((call, place) => {
+        const at = `${index + 1}.${place + 1}`;
+        if (call.from) moves.set(call.from, at);
+        const args = parsed(call.args)!.value;
+        const output = parsed(call.result)!.value;
+        const earlier = call.from
+          ? data.pins?.[`${key}#${call.from}`]
+          : undefined;
+        const tool = toolNamed(step, call.tool)!;
+        pins[`${key}#${at}`] =
+          earlier && wireJson(earlier.output) === wireJson(output)
+            ? earlier
+            : stampedPin(
+                output,
+                earlier?.source ?? (before?.runId ? source : "manual"),
+                callPrints(tool, { name: call.tool, arguments: args }),
+                now,
+                earlier?.runId
+                  ? {
+                      runId: earlier.runId,
+                      runEnvironmentId: earlier.runEnvironmentId,
+                    }
+                  : provenance,
+              );
+        return { name: call.tool, arguments: args };
+      }),
+    };
+  });
+  const memory = draft.memory.flatMap((message) => [
+    { role: "user" as const, content: message.prompt as Json },
+    {
+      role: "assistant" as const,
+      content: answerValue(message.answer, text)?.value ?? message.answer,
+    },
+  ]);
+  const entry: AiTurnsEntry = {
+    turns,
+    ...(memory.length ? { memory } : {}),
+    ...(draft.autoApprove ? { autoApprove: true } : {}),
+    ...(before
+      ? Object.fromEntries(
+          (["configHash", "upstreamHash"] as const)
+            .filter((name) => before[name])
+            .map((name) => [name, before[name]]),
+        )
+      : {}),
+    source,
+    ...provenance,
+  };
+  const keptPins: Record<string, PinEntry> = {};
+  for (const [pinKey, pin] of Object.entries(data.pins ?? {}))
+    if (!placeIn(key, pinKey)) keptPins[pinKey] = pin;
+  const humans: NonNullable<StudioTestData["humans"]> = {};
+  for (const [humanKey, answer] of Object.entries(data.humans ?? {})) {
+    const place = placeIn(key, humanKey);
+    if (!place) humans[humanKey] = answer;
+    else if (moves.has(place))
+      humans[
+        `${key}#${moves.get(place)}${humanKey.endsWith(".review") ? ".review" : ""}`
+      ] = answer;
+  }
+  const next: StudioTestData = {
+    ...data,
+    updatedAt: now,
+    aiTurns: { ...data.aiTurns, [key]: entry },
+    pins: { ...keptPins, ...pins },
+    humans,
+  };
+  if (!Object.keys(next.pins!).length) delete next.pins;
+  if (!Object.keys(next.humans!).length) delete next.humans;
+  return {
+    data: next,
+    pointers: [
+      pointer("aiTurns", key),
+      ...Object.keys(pins).map((pinKey) => pointer("pins", pinKey)),
+    ],
+  };
+}
+
+// ------------------------------------------------------------ Execute's stops
+
+/** What a blocked Execute says about an agent's test answer, and the row its one action opens. */
+export interface AnswerStop {
+  title: string;
+  detail: string | null;
+  action: string;
+  /** Generate a sample is offered beside the action. */
+  sample?: true;
+  at: AnswerPlace;
+}
+const KEY = /^(.+?)#([1-9][0-9]*)(?:\.([1-9][0-9]*))?(\.review)?$/;
+const assignmentOf = (value: unknown): string | null =>
+  isRecord(value) && typeof value["assignment"] === "string"
+    ? value["assignment"]
+    : null;
+
+/** The stop of a blocked Execute at one of `step`'s turns, calls or reviews; null for any other stop. */
+export function answerStop(
+  blocked: Pick<Blocked, "reason" | "nodeId" | "instanceKey">,
+  step: Step,
+  data: StudioTestData,
+): AnswerStop | null {
+  if (blocked.nodeId !== step.id) return null;
+  const match = KEY.exec(blocked.instanceKey);
+  if (!match || instanceStep(match[1]!) !== step.id) return null;
+  const agent = match[1]!;
+  const turn = Number(match[2]) - 1;
+  const call = match[3] ? Number(match[3]) - 1 : null;
+  const saved = answerEntry(data, agent)?.entry.turns ?? [];
+  if (call === null) {
+    if (blocked.reason !== "missing_mock") return null;
+    return turn === 0 && !saved.length
+      ? {
+          title: `${step.id} has no test answer.`,
+          detail: "Say what the model does, turn by turn.",
+          action: "Add a turn",
+          sample: true,
+          at: { turn: 0, field: "add" },
+        }
+      : {
+          title: ENDS_EARLY,
+          detail: null,
+          action: `Add turn ${turn + 1}`,
+          at: { turn, field: "final" },
+        };
+  }
+  const calls = saved[turn]?.["toolCalls"];
+  const named = Array.isArray(calls) ? calls[call] : undefined;
+  const name =
+    isRecord(named) && typeof named["name"] === "string" ? named["name"] : "";
+  const tool = toolNamed(step, name);
+  const at = { turn, call };
+  if (match[4]) {
+    if (blocked.reason !== "human") return null;
+    const who = assignmentOf(tool?.["review"]) ?? assignmentOf(step["review"]);
+    return {
+      title: `${name} waits for a review.`,
+      detail: who ? `In a real run, ${who} would review it.` : null,
+      action: "Approve reviews",
+      at: { ...at, field: "approve" },
+    };
+  }
+  if (blocked.reason === "human") {
+    const who = assignmentOf(tool?.["human"]);
+    return {
+      title: `${name} waits for an answer.`,
+      detail: who ? `In a real run, ${who} would answer it.` : null,
+      action: `Answer ${name}`,
+      at: { ...at, field: "result" },
+    };
+  }
+  if (blocked.reason !== "missing_mock") return null;
+  return {
+    title: needsResult(name),
+    detail: null,
+    action: "Add the result",
+    at: { ...at, field: "result" },
+  };
+}

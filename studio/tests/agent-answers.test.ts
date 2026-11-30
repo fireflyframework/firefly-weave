@@ -1,0 +1,607 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An AI agent's test answer: the turns Execute step replays, each call's
+// result, the remembered messages and the review shortcut, as the Test
+// answer editor reads, checks, makes up and keeps them.
+import { describe, expect, it } from "vitest";
+import {
+  addTurn,
+  answerDraft,
+  answerProblems,
+  answerStop,
+  sampleAnswer,
+  savedAnswer,
+  type AnswerDraft,
+  type AnswerTools,
+} from "../src/app/editor/agents/agent-answers";
+import { callPrints } from "../src/app/editor/agents/agent-calls";
+import type { Json } from "../src/app/editor/ndv/registry";
+import type { Step } from "../src/app/model";
+import type {
+  PinEntry,
+  StudioTestData,
+} from "../src/app/editor/state/test-data";
+
+const LOOK_UP = {
+  name: "look_up_record",
+  description: "Reads a record.",
+  action: "records.get@1.0.0",
+  connection: "records",
+};
+const UPDATE = {
+  name: "update_record",
+  description: "Updates a record.",
+  action: "records.update@1.0.0",
+  connection: "records",
+  review: { assignment: "editors" },
+};
+const ASK = {
+  name: "ask_lead",
+  description: "Asks a lead.",
+  human: {
+    assignment: "leads",
+    questionSchema: {
+      type: "object",
+      required: ["question"],
+      properties: { question: { type: "string" } },
+    },
+    formSchema: {
+      type: "object",
+      required: ["decision"],
+      properties: { decision: { enum: ["yes", "no"] } },
+    },
+  },
+};
+const AGENT = {
+  id: "assistant",
+  kind: "agent",
+  tools: [LOOK_UP, UPDATE, ASK],
+  review: { assignment: "leads" },
+} as unknown as Step;
+const action = (input: Json, output: Json) => ({
+  kind: "Action",
+  spec: { inputSchema: input, outputSchema: output },
+});
+const ACTIONS: Record<string, Json> = {
+  "records.get@1.0.0": action(
+    {
+      type: "object",
+      required: ["record_id"],
+      properties: {
+        record_id: { type: "string" },
+        fields: { type: "array", items: { type: "string" } },
+      },
+    },
+    {
+      type: "object",
+      properties: { status: { type: "string" }, owner: { type: "string" } },
+    },
+  ),
+  "records.update@1.0.0": action(
+    {
+      type: "object",
+      required: ["record_id", "status"],
+      properties: {
+        record_id: { type: "string" },
+        status: { type: "string" },
+      },
+    },
+    { type: "object", properties: { status: { type: "string" } } },
+  ),
+};
+const TOOLS: AnswerTools = {
+  actionContract: (uses) => ACTIONS[uses] ?? null,
+  workflowContract: () => null,
+};
+const FIELDS: Json = {
+  type: "object",
+  required: ["answer"],
+  properties: { answer: { type: "string" } },
+};
+const TEXT: Json = { type: "string", maxLength: 20000 };
+const NOW = "2026-11-30T11:00:00Z";
+const RUN = {
+  source: "run" as const,
+  runId: "0b6a6f62-0d0c-4b39-9a51-5f2b2c3f6e11",
+  runEnvironmentId: "6e1c3c7a-0a43-4b44-8b1c-6c8d0c2c9a77",
+};
+const empty = (): StudioTestData => ({
+  schemaVersion: 1,
+  kind: "weave.studio/testData",
+  updatedAt: "2026-11-30T10:00:00Z",
+});
+const pinned = (output: Json, extra: Partial<PinEntry> = {}): PinEntry => ({
+  output,
+  source: "manual",
+  pinnedAt: "2026-11-30T10:00:00Z",
+  configHash: "fnv1a64:0000000000000001",
+  contractHash: "fnv1a64:0000000000000002",
+  upstreamHash: "fnv1a64:0000000000000003",
+  ...extra,
+});
+const draft = (turns: AnswerDraft["turns"]): AnswerDraft => ({
+  turns,
+  memory: [],
+  autoApprove: false,
+});
+const callTurn = (
+  tool: string,
+  args: string,
+  result: string,
+  from: string | null = null,
+) => ({ kind: "calls" as const, calls: [{ tool, args, result, from }] });
+const finalTurn = (final: string) => ({ kind: "final" as const, final });
+
+describe("the test answer an agent opens with", () => {
+  it("reads its turns, each call's pinned result, the remembered messages and the review shortcut", () => {
+    const data: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: {
+          turns: [
+            {
+              toolCalls: [
+                { name: "look_up_record", arguments: { record_id: "R-1" } },
+              ],
+            },
+            { final: { answer: "Open." } },
+          ],
+          memory: [
+            { role: "user", content: "What is R-1?" },
+            { role: "assistant", content: { answer: "A record." } },
+          ],
+          autoApprove: true,
+        },
+      },
+      pins: { "assistant#1.1": pinned({ status: "open" }) },
+    };
+    expect(answerDraft(data, "assistant", FIELDS)).toEqual({
+      turns: [
+        callTurn(
+          "look_up_record",
+          '{ "record_id": "R-1" }',
+          '{ "status": "open" }',
+          "1.1",
+        ),
+        finalTurn('{ "answer": "Open." }'),
+      ],
+      memory: [{ prompt: "What is R-1?", answer: '{ "answer": "A record." }' }],
+      autoApprove: true,
+    });
+  });
+
+  it("shows a text answer as its words, and a call with no result as an empty result", () => {
+    const data: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: {
+          turns: [
+            { toolCalls: [{ name: "look_up_record", arguments: {} }] },
+            { final: "It is open." },
+          ],
+        },
+      },
+    };
+    const opened = answerDraft(data, "assistant", TEXT);
+    expect(opened.turns[0]).toEqual(
+      callTurn("look_up_record", "{}", "", "1.1"),
+    );
+    expect(opened.turns[1]).toEqual(finalTurn("It is open."));
+  });
+
+  it("in a loop reads the item's own turns first, then the step's for every item", () => {
+    const data: StudioTestData = {
+      ...empty(),
+      aiTurns: {
+        assistant: { turns: [{ final: "Every item." }] },
+        "assistant[2]": { turns: [{ final: "Item 3." }] },
+      },
+    };
+    expect(answerDraft(data, "assistant[2]", TEXT).turns).toEqual([
+      finalTurn("Item 3."),
+    ]);
+    expect(answerDraft(data, "assistant[4]", TEXT).turns).toEqual([
+      finalTurn("Every item."),
+    ]);
+  });
+});
+
+describe("what the Test answer editor says is wrong", () => {
+  const problems = (turns: AnswerDraft["turns"], result: Json = FIELDS) =>
+    answerProblems(draft(turns), AGENT, TOOLS, result);
+
+  it("names a tool the agent doesn't have, arguments that aren't JSON and a missing required field, each on its row", () => {
+    expect(
+      problems([
+        callTurn("find_record", "{}", "{}"),
+        callTurn("look_up_record", '{ "record_id": REF }', "{}"),
+        callTurn("update_record", '{ "record_id": "R-1" }', "{}"),
+        finalTurn('{ "answer": "Done." }'),
+      ]),
+    ).toEqual([
+      {
+        turn: 0,
+        call: 0,
+        field: "tool",
+        text: "find_record isn't one of this agent's tools.",
+      },
+      {
+        turn: 1,
+        call: 0,
+        field: "args",
+        text: "This isn't JSON yet. Check the brackets and quotes.",
+      },
+      { turn: 2, call: 0, field: "args", text: "status is missing." },
+    ]);
+  });
+
+  it("asks for a call's result, and says when the turns end before the agent answers", () => {
+    expect(
+      problems([callTurn("look_up_record", '{"record_id":"R"}', "")]),
+    ).toEqual([
+      {
+        turn: 0,
+        call: 0,
+        field: "result",
+        text: "look_up_record needs a result for this call.",
+      },
+      {
+        turn: 1,
+        field: "end",
+        text: "The saved turns end before the agent answers.",
+        warning: true,
+      },
+    ]);
+  });
+
+  it("checks a final answer as JSON when the agent answers in fields, and takes any words when it answers in text", () => {
+    const words = [finalTurn("It is open.")];
+    expect(problems(words, FIELDS)).toEqual([
+      {
+        turn: 0,
+        field: "final",
+        text: "This isn't JSON yet. Check the brackets and quotes.",
+      },
+    ]);
+    expect(problems(words, TEXT)).toEqual([]);
+  });
+});
+
+describe("Generate a sample", () => {
+  it("writes one turn per tool with its required fields filled, then a final answer that fits the output", () => {
+    const sample = sampleAnswer(AGENT, TOOLS, FIELDS);
+    expect(sample.turns.map((turn) => turn.kind)).toEqual([
+      "calls",
+      "calls",
+      "calls",
+      "final",
+    ]);
+    const calls = sample.turns.flatMap((turn) =>
+      turn.kind === "calls" ? turn.calls : [],
+    );
+    expect(calls.map((call) => [call.tool, JSON.parse(call.args)])).toEqual([
+      ["look_up_record", { record_id: "text" }],
+      ["update_record", { record_id: "text", status: "text" }],
+      ["ask_lead", { question: "text" }],
+    ]);
+    expect(JSON.parse(calls[2]!.result)).toEqual({ decision: "yes" });
+    const final = sample.turns[3];
+    expect(final?.kind === "final" && JSON.parse(final.final)).toEqual({
+      answer: "text",
+    });
+    expect(answerProblems(sample, AGENT, TOOLS, FIELDS)).toEqual([]);
+  });
+
+  it("answers at once for an agent with no tools", () => {
+    const alone = { ...AGENT, tools: [] } as unknown as Step;
+    expect(sampleAnswer(alone, TOOLS, TEXT).turns).toEqual([finalTurn("text")]);
+  });
+});
+
+describe("Add a turn", () => {
+  it("adds a call of the first tool with its required fields empty, before the final answer", () => {
+    const added = addTurn(draft([finalTurn("Done.")]), AGENT, TOOLS);
+    expect(added.turns).toEqual([
+      callTurn("look_up_record", '{ "record_id": "" }', ""),
+      finalTurn("Done."),
+    ]);
+  });
+
+  it("adds the final answer when the turns end without one", () => {
+    const added = addTurn(
+      draft([callTurn("look_up_record", "{}", "{}")]),
+      AGENT,
+      TOOLS,
+      "final",
+    );
+    expect(added.turns[1]).toEqual(finalTurn(""));
+  });
+});
+
+describe("Save test answer", () => {
+  const data = (): StudioTestData => ({
+    ...empty(),
+    aiTurns: {
+      assistant: {
+        turns: [
+          {
+            toolCalls: [
+              { name: "look_up_record", arguments: { record_id: "A" } },
+              {
+                name: "update_record",
+                arguments: { record_id: "A", status: "x" },
+              },
+            ],
+          },
+          { final: { answer: "Done." } },
+        ],
+        ...RUN,
+      },
+      other: { turns: [{ final: "Kept." }] },
+    },
+    pins: {
+      "assistant#1.1": pinned({ status: "open" }, RUN),
+      "assistant#1.2": pinned({ status: "x" }),
+      other: pinned("kept"),
+    },
+    humans: {
+      "assistant#1.2.review": { decision: "approve", data: {} },
+      "assistant#1.1.review": { decision: "reject", data: {} },
+    },
+  });
+
+  it("keeps the turns, and stamps each result as its call's pin with the call's own fingerprints", () => {
+    const saved = savedAnswer(
+      empty(),
+      AGENT,
+      "assistant",
+      draft([
+        callTurn(
+          "look_up_record",
+          '{ "record_id": "R-1" }',
+          '{ "status": "open" }',
+        ),
+        finalTurn('{ "answer": "Open." }'),
+      ]),
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(saved.data.aiTurns?.["assistant"]).toEqual({
+      turns: [
+        {
+          toolCalls: [
+            { name: "look_up_record", arguments: { record_id: "R-1" } },
+          ],
+        },
+        { final: { answer: "Open." } },
+      ],
+      source: "manual",
+    });
+    const prints = callPrints(LOOK_UP, {
+      name: "look_up_record",
+      arguments: { record_id: "R-1" },
+    });
+    expect(saved.data.pins?.["assistant#1.1"]).toEqual({
+      output: { status: "open" },
+      source: "manual",
+      pinnedAt: NOW,
+      configHash: prints.config,
+      contractHash: prints.contract,
+      upstreamHash: prints.upstream,
+    });
+    expect(saved.pointers).toEqual([
+      "/aiTurns/assistant",
+      "/pins/assistant#1.1",
+    ]);
+  });
+
+  it("moves a call's pin and review answer with the call, drops a removed call's, and keeps where the turns came from", () => {
+    const opened = answerDraft(data(), "assistant", FIELDS);
+    const [first, final] = opened.turns;
+    if (first?.kind !== "calls") throw new Error("calls expected");
+    // The update moves to a turn of its own before the look-up; the look-up's
+    // result is edited, and nothing else of the other agent changes.
+    const edited: AnswerDraft = {
+      ...opened,
+      turns: [
+        { kind: "calls", calls: [first.calls[1]!] },
+        {
+          kind: "calls",
+          calls: [{ ...first.calls[0]!, result: '{ "status": "closed" }' }],
+        },
+        final!,
+      ],
+    };
+    const saved = savedAnswer(
+      data(),
+      AGENT,
+      "assistant",
+      edited,
+      TOOLS,
+      FIELDS,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(saved.data.aiTurns?.["assistant"]).toMatchObject(RUN);
+    expect(saved.data.aiTurns?.["other"]).toEqual({
+      turns: [{ final: "Kept." }],
+    });
+    expect(Object.keys(saved.data.pins ?? {}).sort()).toEqual([
+      "assistant#1.1",
+      "assistant#2.1",
+      "other",
+    ]);
+    expect(saved.data.pins?.["assistant#1.1"]?.output).toEqual({ status: "x" });
+    expect(saved.data.pins?.["assistant#2.1"]).toMatchObject({
+      output: { status: "closed" },
+      ...RUN,
+    });
+    expect(saved.data.humans).toEqual({
+      "assistant#1.1.review": { decision: "approve", data: {} },
+      "assistant#2.1.review": { decision: "reject", data: {} },
+    });
+  });
+
+  it("writes the remembered messages and the review shortcut only when they say something", () => {
+    const saved = savedAnswer(
+      empty(),
+      AGENT,
+      "assistant",
+      {
+        turns: [finalTurn("Hello.")],
+        memory: [{ prompt: "Hi", answer: "Hello before." }],
+        autoApprove: true,
+      },
+      TOOLS,
+      TEXT,
+      NOW,
+    );
+    if ("problem" in saved) throw new Error(saved.problem);
+    expect(saved.data.aiTurns?.["assistant"]).toEqual({
+      turns: [{ final: "Hello." }],
+      memory: [
+        { role: "user", content: "Hi" },
+        { role: "assistant", content: "Hello before." },
+      ],
+      autoApprove: true,
+      source: "manual",
+    });
+    const off = savedAnswer(
+      empty(),
+      AGENT,
+      "assistant",
+      draft([finalTurn("Hello.")]),
+      TOOLS,
+      TEXT,
+      NOW,
+    );
+    if ("problem" in off) throw new Error(off.problem);
+    expect(off.data.aiTurns?.["assistant"]).toEqual({
+      turns: [{ final: "Hello." }],
+      source: "manual",
+    });
+  });
+
+  it("is refused while a row has a problem, naming the first", () => {
+    expect(
+      savedAnswer(
+        empty(),
+        AGENT,
+        "assistant",
+        draft([callTurn("find_record", "{}", "{}"), finalTurn("{}")]),
+        TOOLS,
+        FIELDS,
+        NOW,
+      ),
+    ).toEqual({
+      problem: "find_record isn't one of this agent's tools.",
+      turn: 0,
+      call: 0,
+      field: "tool",
+    });
+  });
+});
+
+describe("where a blocked Execute opens the Test answer editor", () => {
+  const blocked = (reason: "missing_mock" | "human", instanceKey: string) => ({
+    reason,
+    nodeId: "assistant",
+    instanceKey,
+    message: "",
+  });
+  const saved: StudioTestData = {
+    ...empty(),
+    aiTurns: {
+      assistant: {
+        turns: [
+          { toolCalls: [{ name: "look_up_record", arguments: {} }] },
+          { toolCalls: [{ name: "update_record", arguments: {} }] },
+          { toolCalls: [{ name: "ask_lead", arguments: {} }] },
+        ],
+      },
+    },
+  };
+
+  it("with no turns: say what the model does, from the first turn", () => {
+    expect(
+      answerStop(blocked("missing_mock", "assistant#1"), AGENT, empty()),
+    ).toEqual({
+      title: "assistant has no test answer.",
+      detail: "Say what the model does, turn by turn.",
+      action: "Add a turn",
+      sample: true,
+      at: { turn: 0, field: "add" },
+    });
+  });
+
+  it("with a call and no result: opens that call's result", () => {
+    expect(
+      answerStop(blocked("missing_mock", "assistant#1.1"), AGENT, saved),
+    ).toEqual({
+      title: "look_up_record needs a result for this call.",
+      detail: null,
+      action: "Add the result",
+      at: { turn: 0, call: 0, field: "result" },
+    });
+  });
+
+  it("with a review: the box that approves reviews, naming who would review", () => {
+    expect(
+      answerStop(blocked("human", "assistant#2.1.review"), AGENT, saved),
+    ).toEqual({
+      title: "update_record waits for a review.",
+      detail: "In a real run, editors would review it.",
+      action: "Approve reviews",
+      at: { turn: 1, call: 0, field: "approve" },
+    });
+  });
+
+  it("with a question to a person: the person's answer", () => {
+    expect(answerStop(blocked("human", "assistant#3.1"), AGENT, saved)).toEqual(
+      {
+        title: "ask_lead waits for an answer.",
+        detail: "In a real run, leads would answer it.",
+        action: "Answer ask_lead",
+        at: { turn: 2, call: 0, field: "result" },
+      },
+    );
+  });
+
+  it("when the turns end too soon: the next turn, as a final answer", () => {
+    expect(
+      answerStop(blocked("missing_mock", "assistant#4"), AGENT, saved),
+    ).toEqual({
+      title: "The saved turns end before the agent answers.",
+      detail: null,
+      action: "Add turn 4",
+      at: { turn: 3, field: "final" },
+    });
+  });
+
+  it("is none for a stop of another step or a key that isn't the agent's", () => {
+    expect(
+      answerStop(
+        { ...blocked("missing_mock", "lookup"), nodeId: "lookup" },
+        AGENT,
+        saved,
+      ),
+    ).toBeNull();
+  });
+});
