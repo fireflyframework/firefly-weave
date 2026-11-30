@@ -2189,6 +2189,9 @@ describe("step details on the Runs tab", () => {
     );
     // A step the run's version has shows its values, and the note says nothing more.
     expect(note("note", ran)).toBe(LOOKING);
+    // The trigger and End aren't steps, so their note never says a step is missing.
+    expect(note("$trigger", ran)).toBe(LOOKING);
+    expect(note("$end", ran)).toBe(LOOKING);
   });
 
   it("end their note by saying the values are the draft's when Studio couldn't read the run's version", () => {
