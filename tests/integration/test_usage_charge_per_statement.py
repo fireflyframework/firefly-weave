@@ -1,0 +1,358 @@
+# Copyright 2026 Firefly Software Foundation.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Author: Firefly Software Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+"""The usage charge of step instances and step facts, once per statement, on real PostgreSQL.
+
+Each comparison runs one fixed list of writes twice, each time in a transaction it rolls back: first under the charge
+these two tables had before, ``weave_usage_charge`` once for every row, then as migrated. After every write both runs
+must hold the same usage counters, allocations and reservations, and refuse the same writes with the same error.
+"""
+
+import json
+
+import pytest
+from operations_support import assert_usage
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+pytestmark = pytest.mark.integration
+
+KEYS = {"step_instances": "'run_id','node_id'", "step_facts": "'run_id','node_id','instance_key'"}
+SNAPSHOT = (
+    "SELECT 'usage',environment_id::text,metric,value::text FROM operation_usage "
+    "WHERE tenant_id=:tenant AND project_id=:project "
+    "UNION ALL SELECT 'allocation',relation,row_key,control_bytes::text FROM operation_allocations "
+    "WHERE tenant_id=:tenant AND project_id=:project "
+    "UNION ALL SELECT 'reservation',kind,resource_id::text,amount||'/'||outbox_slots FROM operation_reservations "
+    "WHERE tenant_id=:tenant AND project_id=:project ORDER BY 1,2,3"
+)
+FENCE = (
+    "SELECT pg_advisory_xact_lock(hashtextextended('weave.operations:'||cast(cast(:tenant AS uuid) AS text)||':'"
+    "||cast(cast(:project AS uuid) AS text),0))"
+)
+SCOPE = (
+    "SELECT set_config('weave.tenant_id',cast(cast(:tenant AS uuid) AS text),true),"
+    "set_config('weave.project_id',cast(cast(:project AS uuid) AS text),true),"
+    "set_config('weave.environment_id',cast(cast(:environment AS uuid) AS text),true)"
+)
+INSTANCE = (
+    "INSERT INTO step_instances VALUES(:tenant,:project,:environment,:run,:node,'completed',cast(:output AS jsonb)) "
+    "ON CONFLICT(run_id,node_id) DO UPDATE SET status=excluded.status,output=excluded.output"
+)
+# One fixed time: the text of a timestamp drops trailing zeros, so a clock time would vary the bytes charged.
+AT = "timestamptz '2026-11-29 10:00:00.5+00'"
+FACTS = (
+    "INSERT INTO step_facts(tenant_id,project_id,environment_id,run_id,node_id,instance_key,kind,status,started_at) "
+    f"SELECT :tenant,:project,:environment,:run,:node,:node||'['||g||']','transform','running',{AT} "
+    "FROM generate_series(1,cast(:count AS integer)) g"
+)
+# The statement the operations projection writes a transition's step facts with (operations/facts.py).
+PROJECTION = (
+    "WITH projected AS (INSERT INTO step_facts(tenant_id,project_id,environment_id,run_id,node_id,"
+    "instance_key,kind,status,scheduled_at,started_at,ended_at,error_code) "
+    "SELECT :tenant,:project,:environment,:run,s.node_id,s.instance_key,coalesce(s.kind,known.kind),"
+    "s.status,s.scheduled_at,s.started_at,s.ended_at,s.error_code FROM jsonb_to_recordset(cast(:steps AS jsonb)) "
+    "AS s(node_id text,instance_key text,kind text,status text,scheduled_at timestamptz,started_at timestamptz,"
+    "ended_at timestamptz,error_code text) LEFT JOIN step_facts known ON known.run_id=:run "
+    "AND known.tenant_id=:tenant AND known.project_id=:project AND known.environment_id=:environment "
+    "AND known.node_id=s.node_id AND known.instance_key=s.instance_key "
+    "WHERE coalesce(s.kind,known.kind) IS NOT NULL ON CONFLICT(run_id,node_id,instance_key) DO UPDATE SET "
+    "status=excluded.status,scheduled_at=coalesce(step_facts.scheduled_at,excluded.scheduled_at),"
+    "started_at=coalesce(step_facts.started_at,excluded.started_at),"
+    "ended_at=CASE WHEN step_facts.status=excluded.status THEN coalesce(step_facts.ended_at,excluded.ended_at) "
+    "ELSE excluded.ended_at END,error_code=excluded.error_code WHERE step_facts.handled IS NULL "
+    f"RETURNING node_id,instance_key) UPDATE step_facts SET status='cancelled',ended_at={AT} "
+    "WHERE tenant_id=:tenant AND project_id=:project AND environment_id=:environment AND run_id=:run "
+    "AND status IN ('scheduled','running','waiting') AND node_id='loop' "
+    "AND NOT EXISTS(SELECT 1 FROM projected p WHERE p.node_id=step_facts.node_id "
+    "AND p.instance_key=step_facts.instance_key)"
+)
+PROJECTED = json.dumps(
+    [
+        {"node_id": "loop", "instance_key": f"loop[{n}]", "status": "succeeded", "ended_at": "2026-11-29T10:00:00Z"}
+        for n in range(1, 101)
+    ]
+    + [
+        {"node_id": "loop", "instance_key": f"loop[{n}]", "kind": "transform", "status": "scheduled"}
+        for n in range(2001, 2401)
+    ]
+)
+
+
+def payload(size: int) -> str:
+    return json.dumps({"text": "x" * size})
+
+
+WRITES = [
+    ("one step instance", INSTANCE, {"node": "probe", "output": payload(1000)}),
+    ("a step instance grows", INSTANCE, {"node": "probe", "output": payload(4000)}),
+    ("a step instance shrinks", INSTANCE, {"node": "probe", "output": "{}"}),
+    (
+        "step instances of two runs",
+        "INSERT INTO step_instances SELECT :tenant,:project,:environment,r.id,'many['||g||']','completed',"
+        "jsonb_build_object('n',g,'pad',repeat('y',g)) FROM generate_series(1,200) g "
+        "CROSS JOIN (VALUES(cast(:run AS uuid)),(cast(:second AS uuid))) r(id)",
+        {},
+    ),
+    (
+        "step instances grow and shrink",
+        "UPDATE step_instances SET output=CASE WHEN (output->>'n')::int%2=0 "
+        "THEN output||jsonb_build_object('more',repeat('z',50)) ELSE jsonb_build_object('n',output->'n') END "
+        "WHERE run_id IN (:run,:second) AND node_id LIKE 'many[%'",
+        {},
+    ),
+    (
+        "step instances deleted",
+        "DELETE FROM step_instances WHERE run_id=:run AND node_id LIKE 'many[%' AND (output->>'n')::int%3=0",
+        {},
+    ),
+    ("1,335 step facts", FACTS, {"node": "loop", "count": 1335}),
+    ("step facts projected", PROJECTION, {"steps": PROJECTED}),
+    (
+        "step facts updated",
+        "UPDATE step_facts SET status=CASE WHEN instance_key LIKE 'loop[1%' THEN 'succeeded' ELSE 'waiting' END,"
+        f"ended_at=CASE WHEN instance_key LIKE 'loop[1%' THEN {AT} END WHERE run_id=:run AND node_id='loop' "
+        "AND instance_key<'loop[5'",
+        {},
+    ),
+    (
+        "step facts deleted",
+        "DELETE FROM step_facts WHERE run_id=:run AND node_id='loop' AND instance_key LIKE 'loop[2%'",
+        {},
+    ),
+    ("control of the second run", "SELECT weave_control_begin('run',:second)", {}),
+    ("step facts spend the reserve", FACTS, {"run_key": "second", "node": "spend", "count": 20}),
+    (
+        "step facts grow from the reserve",
+        "UPDATE step_facts SET status='failed',error_code=repeat('e',100) WHERE run_id=:second AND node_id='spend' "
+        "AND instance_key<'spend[3'",
+        {},
+    ),
+    (
+        "a step instance grows from the reserve",
+        INSTANCE,
+        {"run_key": "second", "node": "spend", "output": payload(3000)},
+    ),
+    ("step instances of the reserve shrink", "UPDATE step_instances SET output='{}' WHERE run_id=:second", {}),
+    (
+        "step facts of the reserve deleted",
+        "DELETE FROM step_facts WHERE run_id=:second AND node_id='spend' AND instance_key<'spend[5'",
+        {},
+    ),
+]
+
+
+async def charge_per_row(session) -> None:
+    """Put back the charge the two step tables had before: one call of weave_usage_charge per row."""
+    for table, keys in KEYS.items():
+        for name in ("operation_usage", "operation_usage_update", "operation_usage_delete"):
+            await session.execute(text(f"DROP TRIGGER IF EXISTS {name} ON {table}"))
+        await session.execute(
+            text(
+                f"CREATE TRIGGER operation_usage AFTER INSERT OR UPDATE OR DELETE ON {table} "
+                f"FOR EACH ROW EXECUTE FUNCTION weave_usage_charge({keys})"
+            )
+        )
+
+
+async def calls(session, name: str) -> int:
+    return await session.scalar(
+        text(
+            "SELECT coalesce(sum(calls),0) FROM pg_stat_xact_user_functions WHERE schemaname='public' AND funcname=:n"
+        ),
+        {"n": name},
+    )
+
+
+async def ids(case) -> dict:
+    first, second = await case.start("first"), await case.start("second")
+    return {
+        "tenant": case.scope.tenant_id,
+        "project": case.scope.project_id,
+        "environment": case.scope.environment_id,
+        "run": first.id,
+        "second": second.id,
+    }
+
+
+async def replay(case, params, writes, *, per_row: bool, setup=(), inventory=True):
+    """Each write's outcome and the accounting after it, and the charge functions each write called.
+
+    A write is one statement, or a list of statements with their own parameters that succeed or fail together. A write
+    whose parameters name ``login`` runs as the test's application login instead of the database owner. As migrated,
+    the counters must also equal an inventory of the charged rows at the end, unless ``inventory`` is off because the
+    writes change a reservation by hand.
+    """
+    results, charged = [], []
+    async with case.owner() as session:
+        try:
+            await session.execute(text("SET LOCAL track_functions='pl'"))
+            if per_row:
+                await charge_per_row(session)
+            await session.execute(text(SCOPE), params)
+            for statement in setup:
+                await session.execute(text(statement), params)
+            for name, sql, extra in writes:
+                statements = sql if isinstance(sql, list) else [(sql, {})]
+                values = {**params, **extra}
+                if "run_key" in extra:
+                    values["run"] = params[extra["run_key"]]
+                before = [await calls(session, f) for f in ("weave_usage_charge", "weave_usage_charge_rows")]
+                try:
+                    async with session.begin_nested():
+                        if "login" in extra:
+                            await session.execute(text(f'SET LOCAL SESSION AUTHORIZATION "{extra["login"]}"'))
+                        for statement, own in statements:
+                            await session.execute(text(statement), {**values, **own})
+                    outcome = "ok"
+                except DBAPIError as error:
+                    outcome = (error.orig.sqlstate, str(error.orig).rsplit(": ", 1)[-1])
+                after = [await calls(session, f) for f in ("weave_usage_charge", "weave_usage_charge_rows")]
+                charged.append((name, after[0] - before[0], after[1] - before[1]))
+                results.append((name, outcome, (await session.execute(text(SNAPSHOT), params)).all()))
+            if inventory and not per_row:
+                await assert_usage(await session.connection(), params)
+        finally:
+            await session.rollback()
+    return results, charged
+
+
+def assert_same(per_row, statement):
+    assert [name for name, *_ in statement] == [name for name, *_ in per_row]
+    for (name, before, accounts_before), (_, after, accounts_after) in zip(per_row, statement, strict=True):
+        assert after == before, name
+        assert accounts_after == accounts_before, name
+
+
+async def test_step_writes_charge_the_same_usage_once_per_statement(operations_case):
+    params = await ids(operations_case)
+    per_row, _ = await replay(operations_case, params, WRITES, per_row=True, setup=(FENCE,))
+    statement, charged = await replay(operations_case, params, WRITES, per_row=False, setup=(FENCE,))
+
+    assert [outcome for _, outcome, _ in per_row] == ["ok"] * len(WRITES)
+    assert_same(per_row, statement)
+    # Every write is charged by statement: never once per row, and at most once per kind of change it makes.
+    for name, per_row_calls, statement_calls in charged:
+        if name != "control of the second run":
+            assert (name, per_row_calls) == (name, 0)
+            assert 1 <= statement_calls <= 2, name
+
+
+async def test_step_writes_meet_the_same_refusals(operations_case):
+    case = operations_case
+    params = await ids(case)
+    login = case.url.username
+    limits = (
+        "UPDATE operation_policy SET limits=limits||jsonb_build_object('ordinary_bytes',"
+        "(SELECT value+60000 FROM operation_usage WHERE tenant_id=:tenant AND project_id=:project "
+        "AND environment_id='00000000-0000-0000-0000-000000000000' AND metric='ordinary_bytes'),"
+        "'control_bytes',(SELECT sum(value)+5000 FROM operation_usage WHERE tenant_id=:tenant "
+        "AND project_id=:project AND metric IN ('control_bytes','control_reserved'))) WHERE singleton"
+    )
+    writes = [
+        # Without the project's operations lock, as the application role, every charged write is refused.
+        ("unfenced", FACTS, {"node": "unfenced", "count": 1, "login": login}),
+        ("operations lock", FENCE, {}),
+        ("limits", limits, {}),
+        ("two step facts fit the control limit", FACTS, {"node": "fits", "count": 2}),
+        ("a third grows the reservation past the control limit", FACTS, {"node": "past", "count": 1}),
+        (
+            "the control limit raised again",
+            "UPDATE operation_policy SET limits=limits||jsonb_build_object('control_bytes',4294967296) WHERE singleton",
+            {},
+        ),
+        ("a step instance fits the usage limit", INSTANCE, {"node": "fits", "output": payload(30000)}),
+        ("a second one passes it", INSTANCE, {"node": "past", "output": payload(30000)}),
+        ("1,335 step facts pass it", FACTS, {"node": "loop", "count": 1335}),
+        ("a step instance shrinks within it", INSTANCE, {"node": "fits", "output": payload(10)}),
+        ("control of the second run", "SELECT weave_control_begin('run',:second)", {}),
+        (
+            "a small reserve",
+            "UPDATE operation_reservations SET amount=3000 WHERE kind='run' AND resource_id=:second",
+            {},
+        ),
+        (
+            "a step instance spends from the reserve",
+            INSTANCE,
+            {"run_key": "second", "node": "a", "output": payload(1000)},
+        ),
+        ("another one overspends it", INSTANCE, {"run_key": "second", "node": "b", "output": payload(2000)}),
+        ("step facts overspend it", FACTS, {"run_key": "second", "node": "spend", "count": 20}),
+    ]
+    per_row, _ = await replay(case, params, writes, per_row=True)
+    statement, charged = await replay(case, params, writes, per_row=False, inventory=False)
+
+    refused = {name: outcome for name, outcome, _ in per_row if outcome != "ok"}
+    assert refused == {
+        "unfenced": ("WQ002", "Outer operation admission required"),
+        "a third grows the reservation past the control limit": ("WQ001", "Control allocation limit"),
+        "a second one passes it": ("WQ001", "Operation allocation limit"),
+        "1,335 step facts pass it": ("WQ001", "Operation allocation limit"),
+        "another one overspends it": ("WQ001", "Reserved control bound exceeded"),
+        "step facts overspend it": ("WQ001", "Reserved control bound exceeded"),
+    }
+    assert_same(per_row, statement)
+    assert all(per_row_calls == 0 for name, per_row_calls, _ in charged if name in refused)
+
+
+async def test_an_update_that_changes_a_step_key_is_refused(operations_case):
+    """The charge pairs a step's row before and after an update by its key, so an update may not change the key."""
+    case = operations_case
+    params = await ids(case)
+    writes = [
+        ("a step fact", FACTS, {"node": "keyed", "count": 1}),
+        ("its key changes", "UPDATE step_facts SET instance_key='moved' WHERE run_id=:run AND node_id='keyed'", {}),
+        ("its status changes", "UPDATE step_facts SET status='succeeded' WHERE run_id=:run AND node_id='keyed'", {}),
+    ]
+    statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,))
+
+    assert [outcome for _, outcome, _ in statement] == [
+        "ok",
+        ("WQ002", "Immutable allocation scope required"),
+        "ok",
+    ]
+
+
+async def test_charging_1335_step_facts_costs_little_more_than_inserting_them(operations_case):
+    """The charge of one statement of 1,335 step facts against the same statement with the charge off."""
+    case = operations_case
+    params = await ids(case)
+    plan = "EXPLAIN (ANALYZE,FORMAT JSON) " + FACTS
+
+    async def best(session, *, charged: bool) -> float:
+        times = []
+        for _ in range(3):
+            async with session.begin_nested() as savepoint:
+                if not charged:
+                    await session.execute(text("ALTER TABLE step_facts DISABLE TRIGGER USER"))
+                result = (await session.execute(text(plan), {**params, "node": "loop", "count": 1335})).scalar()
+                [explained] = json.loads(result) if isinstance(result, str) else result
+                times.append(explained["Execution Time"] / 1000)
+                await savepoint.rollback()
+        return min(times)
+
+    async with case.owner() as session:
+        try:
+            await session.execute(text(SCOPE), params)
+            await session.execute(text(FENCE), params)
+            bare = await best(session, charged=False)
+            charged = await best(session, charged=True)
+        finally:
+            await session.rollback()
+    print(json.dumps({"rows": 1335, "bare_seconds": round(bare, 4), "charged_seconds": round(charged, 4)}))
+    # Once per row the charge took about 80 times the insert alone (1.2 s against 15 ms). Once per statement it adds
+    # 30 to 50 ms, most of it measuring each row's JSON text, which the charge counts in bytes.
+    assert charged < 4 * bare + 0.1
