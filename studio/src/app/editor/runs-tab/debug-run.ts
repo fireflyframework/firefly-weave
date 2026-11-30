@@ -18,7 +18,8 @@ SPDX-License-Identifier: Apache-2.0
 // Debug in editor (a failed run) and Copy to editor (any other): the run's
 // data becomes the draft's test data, then Execute workflow runs on the
 // Studio host with it and stops where the run failed, with the run's error
-// on that step. Every read is the person's own (run.read); the host's check
+// on that step. An AI agent's turns and its tools' results come from its
+// agent log. Every read is the person's own (run.read); the host's check
 // sees every entry before it is kept; a change of account, environment or
 // workflow while it works changes nothing.
 import { ApiError } from "../../api";
@@ -26,6 +27,15 @@ import type { DialogChoice, DialogOptions } from "../../dialog";
 import { describeError } from "../../errors";
 import { shortId } from "../../format";
 import type { StructuredCanvasAdapter, Workflow } from "../../model";
+import {
+  agentDataFromLogs,
+  agentLeftOutText,
+  agentPointer,
+  withoutAgentTurns,
+  type AgentCopy,
+} from "../agents/agent-from-run";
+import { readAgentLog, type AgentLog } from "../agents/agent-log-api";
+import { allSteps } from "../ndv/step-walk";
 import {
   listRunSteps,
   type RunViewsApi,
@@ -90,6 +100,7 @@ export type DebugOutcome =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OUTPUT_PAGE = 200;
+const PATTERN = "WV-STUDIO-TESTDATA-PATTERN";
 export const LOCAL_ONLY =
   "This workflow is kept on this computer only. Save it to the platform to copy a run's data into its test data.";
 export const ROLE_CANT = "Your role can't change this workflow's test data.";
@@ -155,6 +166,29 @@ export class DebugRun {
     }
     if (!holds()) return { kind: "stale" };
     const now = new Date().toISOString();
+    const stopKey = failedStepOf(chosen)?.key ?? null;
+    const read = await readAgentLogs(
+      host.api,
+      chosen.id,
+      facts,
+      host.model.definition,
+      stopKey,
+    );
+    if (!holds()) return { kind: "stale" };
+    let agents: AgentCopy | undefined;
+    if (read.logs.length || read.notes.length) {
+      agents = agentDataFromLogs(
+        read.logs,
+        host.model.definition,
+        {
+          source: "run",
+          runId: chosen.id,
+          runEnvironmentId: fence.environment,
+        },
+        now,
+      );
+      agents.notes.unshift(...read.notes);
+    }
     const built = testDataFromRun(
       {
         runId: chosen.id,
@@ -166,6 +200,7 @@ export class DebugRun {
         failedStep: failedStepOf(chosen),
         // As the tab read them for this run: what undid a transaction is copied.
         ...(transactions ? { transactions } : {}),
+        ...(agents ? { agents } : {}),
       },
       host.model.definition,
       runPrints(definition, record.input as Json, host.model),
@@ -197,10 +232,37 @@ export class DebugRun {
       if (choice === "confirm")
         next = mergedTestData(service.data(), built, now);
     }
-    const kept = await service.keepFromRun(next, built.pointers, holds);
+    const kept = await service.keepFromRun(
+      next,
+      built.pointers,
+      holds,
+      (data, agent, turns) => withoutAgentTurns(data, agent, turns, now),
+    );
     if (!holds() || (!kept.ok && "stale" in kept)) return { kind: "stale" };
     if (!kept.ok) return { kind: "refused", message: kept.message };
-    const left = leftOutText(built.leftOut, kept.refused);
+    // An agent's turns and results the host found shaped like a key or a
+    // token are named by their tool and turn, after the rest.
+    const shaped = (item: { pointer: string; code: string }) =>
+      !!built.agents &&
+      item.code === PATTERN &&
+      agentPointer(built.agents, item.pointer);
+    const left = [
+      leftOutText(
+        built.leftOut,
+        kept.refused.filter((item) => !shaped(item)),
+      ),
+      built.agents
+        ? agentLeftOutText(
+            built.agents,
+            kept.refused.filter(shaped).map((item) => ({
+              pointer: item.pointer,
+              turns: item.turns ?? null,
+            })),
+          )
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     // Said once Execute has answered, with where it stopped; Undo puts the
     // test data back as it was.
     const say = (stop: string) =>
@@ -282,6 +344,71 @@ async function readOutputs(
     if (!page.next_cursor || facts.length > OVERLAY_FACTS_LIMIT) return facts;
     cursor = page.next_cursor;
   }
+}
+
+/**
+ * The agent log of every activation of the draft's agents that finished in
+ * the run, but the one it failed at: page by page for each agent, as many
+ * pages as its activations fill. A log that can't be read leaves that
+ * agent's turns out and says so; the rest is copied.
+ */
+async function readAgentLogs(
+  api: RunViewsApi,
+  runId: string,
+  facts: readonly StepFact[],
+  draft: Workflow,
+  stopKey: string | null,
+): Promise<{ logs: AgentLog[]; notes: string[] }> {
+  const agents = new Set(
+    allSteps(draft.spec.steps)
+      .filter((step) => (step.kind as string) === "agent")
+      .map((step) => step.id),
+  );
+  const wanted = new Map<string, Set<string>>();
+  for (const fact of facts) {
+    const key = fact.instance_key || fact.node_id;
+    if (
+      (fact.kind as string) !== "agent" ||
+      fact.status !== "succeeded" ||
+      !agents.has(fact.node_id) ||
+      key === stopKey
+    )
+      continue;
+    if (!wanted.has(fact.node_id)) wanted.set(fact.node_id, new Set());
+    wanted.get(fact.node_id)!.add(key);
+  }
+  const logs: AgentLog[] = [];
+  const notes: string[] = [];
+  for (const [node, keys] of wanted) {
+    let cursor: string | undefined;
+    // A page holds 20 activations: never more pages than the run has of them, and one more.
+    let pages = Math.ceil(keys.size / 20) + 1;
+    try {
+      for (;;) {
+        const page = await readAgentLog(api, runId, node, cursor);
+        for (const item of page.items) {
+          if ("unfit" in item) {
+            if (keys.has(item.instance_key))
+              notes.push(
+                `${item.instance_key}'s turns aren't copied: the platform sent a record this version of Studio doesn't read.`,
+              );
+            continue;
+          }
+          if (keys.has(item.instance_key || item.node_id)) logs.push(item);
+        }
+        pages--;
+        if (!page.next_cursor || pages <= 0) break;
+        cursor = page.next_cursor;
+      }
+    } catch (error) {
+      notes.push(
+        error instanceof ApiError && error.status === 403
+          ? `${node}'s turns aren't copied: you need permission to read runs to see its agent log.`
+          : `${node}'s turns aren't copied: Studio couldn't read its agent log.`,
+      );
+    }
+  }
+  return { logs, notes };
 }
 
 /** The version the run used, as the Runs tab read it. */
