@@ -174,8 +174,12 @@ async def test_a_webhooks_payload(answered, webhook_setup, access_db, scheduler_
 
 @pytest.mark.parametrize(
     ("module", "name"),
-    [("firefly_weave.operations.exports", "transition_digest"), ("firefly_weave.runtime.models", "Transition")],
-    ids=["evidence digest", "transition record"],
+    [
+        ("firefly_weave.operations.exports", "transition_digest"),
+        ("firefly_weave.runtime.models", "Transition"),
+        ("firefly_weave.runtime.repository", "step_statements"),
+    ],
+    ids=["evidence digest", "transition record", "step statements"],
 )
 async def test_a_runs_records_are_written_from_a_worker_thread(
     client, headers, env_url, start_request, monkeypatch, module, name
