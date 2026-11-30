@@ -657,6 +657,10 @@ const MISSING_TOOL: Copy = {
   text: "This tool's version isn't in this project.",
   hint: "Remove the tool and add it again from Add a tool.",
 };
+const UNFOUND_TOOL: Copy = {
+  text: "Studio couldn't find this tool's version in this project.",
+  hint: "Remove the tool and add it again from Add a tool.",
+};
 const byCause: Record<string, Record<string, Copy>> = {
   "WV-COMP-AGENT_UNREVIEWED_EFFECT": {
     workflow: {
@@ -673,6 +677,7 @@ const byCause: Record<string, Record<string, Copy>> = {
     },
     "unreadable-final": { text: UNREAD_AUTO, hint: REVIEW_ON },
     missing: MISSING_TOOL,
+    unfound: UNFOUND_TOOL,
   },
   "WV-COMP-AGENT_REVIEW": {
     added: {
@@ -688,6 +693,7 @@ const byCause: Record<string, Record<string, Copy>> = {
       hint: "Set Who reviews in the tool's details.",
     },
     missing: MISSING_TOOL,
+    unfound: UNFOUND_TOOL,
   },
 };
 

@@ -77,6 +77,26 @@ const workflow = (
       output: { literal: null },
     },
   });
+/** A published HTTP action that changes data, as the project's catalog holds it. */
+const actionDocument = (name: string, sideEffect = "non_idempotent") => ({
+  apiVersion: "weave/v1alpha1",
+  kind: "Action",
+  metadata: { name, version: "1.0.0" },
+  spec: {
+    implementation: { uses: "weave-http@2.0.0" },
+    sideEffect,
+    timeoutSeconds: 30,
+    inputSchema: { type: "object", properties: { id: { type: "string" } } },
+    outputSchema: { type: "object" },
+    connection: { connector: "weave-http@2.0.0" },
+  },
+});
+const UPDATE = {
+  name: "update_record",
+  description: "Updates a record.",
+  action: "records.update@1.0.0",
+  connection: "records",
+};
 const toast = (page: Page, text: string) =>
   page.locator(".toast").filter({ hasText: text });
 const chip = (page: Page, slot: string) =>
@@ -397,6 +417,53 @@ test.describe("an AI agent", () => {
     await expect(
       tools.locator('[role="radio"][aria-checked="true"]').first(),
     ).toBeFocused();
+  });
+
+  test("when Try again finds the version isn't in this project, focus moves to that sentence", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+      ] as never,
+    });
+    let status = 500;
+    await page.route("**/actions/act-update/export", (route) =>
+      route.fulfill({
+        status,
+        json: { code: "WV-UNAVAILABLE", message: "No answer" },
+      }),
+    );
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow("agent-gone", [agent([{ ...UPDATE, approval: "auto" }])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    await expect(tools).toContainText("Couldn't read this action.");
+    status = 404;
+    const retry = tools.getByRole("button", { name: "Try again", exact: true });
+    await retry.focus();
+    await retry.press("Enter");
+    const said = tools.locator(".agent-tool-read-text");
+    await expect(said).toHaveText(
+      "records.update@1.0.0 isn't in this project.",
+    );
+    await expect(retry).toHaveCount(0);
+    await expect(said).toBeFocused();
+    // The review fails closed in words that claim no failed read.
+    await expect(
+      tools.getByRole("switch", { name: "Ask a person to review each call" }),
+    ).toBeVisible();
+    await expect(tools).toContainText(
+      "This tool uses a version the project doesn't have, but it is set to run without a review.",
+    );
   });
 
   test("on a phone, the outline's panel names the agent and opens its step details", async ({

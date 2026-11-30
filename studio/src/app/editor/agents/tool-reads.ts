@@ -37,8 +37,12 @@ export interface ToolReadsHost {
   canRead(): boolean;
   /** The Action documents Studio holds, by `name@version`. */
   documents(): ReadonlyMap<string, Record<string, unknown>>;
-  /** The export ID of `uses` in the project's action list, or null when the list doesn't have that version. */
-  actionId(uses: string): Promise<string | null>;
+  /**
+   * The export ID of `uses` in the project's action list, null when the
+   * whole list doesn't have that version, or `unlisted` when Studio stopped
+   * reading the list before its end.
+   */
+  actionId(uses: string): Promise<string | null | typeof UNLISTED>;
   /** `GET {project}/actions/{id}/export`. */
   exportAction(id: string): Promise<unknown>;
   /** Keeps a document read here, for every reader of the catalog's documents. */
@@ -49,6 +53,9 @@ export interface ToolReadsHost {
 
 const READING: ToolRead = { state: "reading" };
 const MISSING: ToolRead = { state: "missing" };
+const UNFOUND: ToolRead = { state: "unfound" };
+/** What finding an export ID answers when Studio stopped reading the action list before its end. */
+export const UNLISTED = Symbol("past the pages Studio reads");
 /** Exports asked for at once, as the tool panel's queue asks. */
 const AT_ONCE = 3;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -62,6 +69,7 @@ export class ToolReads {
   private scope: unknown = null;
   private readonly failed = new Map<string, ReadFailure>();
   private readonly missing = new Set<string>();
+  private readonly unfound = new Set<string>();
   private readonly pending = new Set<string>();
   private readonly queue: string[] = [];
   private running = 0;
@@ -78,6 +86,7 @@ export class ToolReads {
     const document = this.host.documents().get(uses);
     if (document) return { state: "read", document: document as Json };
     if (this.missing.has(uses)) return MISSING;
+    if (this.unfound.has(uses)) return UNFOUND;
     const cause = this.failed.get(uses);
     if (cause)
       return this.pending.has(uses)
@@ -93,6 +102,7 @@ export class ToolReads {
     if (!scope) return;
     this.follow(scope);
     this.missing.delete(uses);
+    this.unfound.delete(uses);
     this.ask(uses);
     this.changed.update((n) => n + 1);
   }
@@ -103,6 +113,7 @@ export class ToolReads {
     this.scope = scope;
     this.failed.clear();
     this.missing.clear();
+    this.unfound.clear();
     this.pending.clear();
     this.queue.length = 0;
   }
@@ -126,12 +137,19 @@ export class ToolReads {
   }
 
   private async read(uses: string, scope: unknown): Promise<void> {
-    let outcome: { document: Record<string, unknown> } | ReadFailure | null;
+    let outcome:
+      | { document: Record<string, unknown> }
+      | ReadFailure
+      | typeof UNLISTED
+      | null;
     try {
       const id = await this.host.actionId(uses);
-      const answer = id === null ? null : await this.host.exportAction(id);
-      const document = isRecord(answer) ? answer["document"] : null;
-      outcome = isRecord(document) ? { document } : null;
+      if (id === null || id === UNLISTED) outcome = id;
+      else {
+        const answer = await this.host.exportAction(id);
+        const document = isRecord(answer) ? answer["document"] : null;
+        outcome = isRecord(document) ? { document } : "no-definition";
+      }
     } catch (error) {
       const status = describeError(error).status;
       outcome =
@@ -140,9 +158,9 @@ export class ToolReads {
     // Studio moved to another account or project while this read ran.
     if (scope !== this.scope || this.host.scope() !== scope) return;
     this.pending.delete(uses);
-    if (outcome === null) {
+    if (outcome === null || outcome === UNLISTED) {
       this.failed.delete(uses);
-      this.missing.add(uses);
+      (outcome === null ? this.missing : this.unfound).add(uses);
     } else if (typeof outcome === "string") this.failed.set(uses, outcome);
     else {
       this.failed.delete(uses);
@@ -210,7 +228,9 @@ export function editorToolReads(editor: ToolReadsEditor): ToolReads {
     editor.actionVersions.find(
       (row) => `${String(row["name"])}@${String(row["version"])}` === uses,
     );
-  const lookUp = async (uses: string): Promise<string | null> => {
+  const lookUp = async (
+    uses: string,
+  ): Promise<string | null | typeof UNLISTED> => {
     const state = () => editor.catalogState ?? "idle";
     // Another reader's list request may be running: read the list anew.
     if (state() !== "ready")
@@ -236,8 +256,7 @@ export function editorToolReads(editor: ToolReadsEditor): ToolReads {
     }
     if (row) return String(row["id"] ?? "") || null;
     // Only a list read to its end, every page answered, lacks the version.
-    if (editor.actionNextCursor) throw new Error(UNREAD_LIST);
-    return null;
+    return editor.actionNextCursor ? UNLISTED : null;
   };
   reads = new ToolReads({
     scope: () => editor.profile,

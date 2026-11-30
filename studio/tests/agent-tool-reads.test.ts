@@ -126,6 +126,22 @@ describe("an agent tool's action, as Studio reads it", () => {
     });
   });
 
+  it("couldn't be read when the export answers with no definition, and is read again on Try again", async () => {
+    const host = fake({ "records.update@2.0.0": "id-2" });
+    host.answers.set("id-2", () => Promise.resolve({}));
+    const reads = new ToolReads(host);
+    reads.action("records.update@2.0.0");
+    await settle();
+    expect(reads.action("records.update@2.0.0")).toEqual({
+      state: "failed",
+      cause: "no-definition",
+    });
+    host.answers.delete("id-2");
+    reads.retry("records.update@2.0.0");
+    await settle();
+    expect(reads.action("records.update@2.0.0").state).toBe("read");
+  });
+
   it("can't be read without a platform or the catalog permission, and asks nothing", () => {
     const host = fake({ "records.get@1.0.0": "id-1" });
     const reads = new ToolReads(host);
@@ -349,5 +365,16 @@ describe("finding an action's export in the project's action list", () => {
     await settle();
     expect(reads.action("c@1.0.0").state).toBe("read");
     expect(host.asked).toEqual(["/p/actions/id-c%401.0.0/export"]);
+  });
+  it("couldn't be found past 40 pages of the list, which isn't the same as missing", async () => {
+    const pages = Array.from({ length: 45 }, (_, n) => [`a${n}@1.0.0`]);
+    const host = editor(pages);
+    const reads = editorToolReads(host);
+    reads.action("a44@1.0.0");
+    await settle();
+    await settle();
+    expect(reads.action("a44@1.0.0")).toEqual({ state: "unfound" });
+    expect(host.appends).toBe(40);
+    expect(host.asked).toEqual([]);
   });
 });

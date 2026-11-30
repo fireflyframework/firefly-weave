@@ -27,7 +27,7 @@ import {
   toolRow,
   type ToolRead,
 } from "../src/app/editor/agents/agent-tools";
-import { toolList } from "../src/app/editor/agents/tool-list";
+import { readView, toolList } from "../src/app/editor/agents/tool-list";
 import { agentKind } from "../src/app/editor/ndv/kinds/agent";
 import { agentForm } from "../src/app/editor/ndv/kinds/forms/agent-forms";
 import { stepSubject } from "../src/app/editor/ndv/params/form-env";
@@ -606,6 +606,39 @@ describe("a saved tool whose action Studio couldn't read", () => {
       ).rows[0],
     ).toMatchObject({ effect: "Couldn't read the action", problem: null });
   });
+  it("says a version the project doesn't have needs a review until the tool uses one it has", () => {
+    const { step, ctx } = agent([
+      { ...CHANGE, action: "records.look-up@1.2.0" },
+    ]);
+    const read = reading(ctx, {
+      "records.look-up@1.2.0": { state: "missing" },
+    });
+    expect(field(step, read, "tools.0.reviewed").hint).toBe(
+      "Until this tool uses a version the project has, each call needs a review.",
+    );
+    const auto = agent([
+      { ...CHANGE, action: "records.look-up@1.2.0", approval: "auto" },
+    ]);
+    const autoRead = reading(auto.ctx, {
+      "records.look-up@1.2.0": { state: "missing" },
+    });
+    const box = field(auto.step, autoRead, "tools.0.approval");
+    expect(box.note!(auto.step, autoRead)).toEqual({
+      kind: "error",
+      text: "This tool uses a version the project doesn't have, but it is set to run without a review.",
+    });
+  });
+  it("says on its row that Studio couldn't find a version past the list it reads", () => {
+    const { step, ctx } = agent([{ ...READ, action: "records.far@1.0.0" }]);
+    const read = reading(ctx, { "records.far@1.0.0": { state: "unfound" } });
+    expect(toolList(step, read).rows[0]).toMatchObject({
+      effect: "Couldn't read the action",
+      problem: "Studio couldn't find records.far@1.0.0 in this project.",
+    });
+    expect(field(step, read, "tools.0.reviewed").hint).toBe(
+      "Until Studio can read the action, each call needs a review.",
+    );
+  });
   it("says on its row that its version isn't in this project", () => {
     const { step, ctx } = agent([{ ...READ, action: "records.look-up@1.2.0" }]);
     const read = reading(ctx, {
@@ -614,6 +647,31 @@ describe("a saved tool whose action Studio couldn't read", () => {
     expect(toolList(step, read).rows[0].problem).toBe(
       "records.look-up@1.2.0 isn't in this project.",
     );
+  });
+});
+
+describe("what an open tool says in its target's place after a read", () => {
+  const lines = (read: ToolRead) => {
+    const view = readView("action", "records.far@1.0.0", read);
+    return view && [view.lines, view.again];
+  };
+  it("says the platform's answer had no definition, with Try again", () => {
+    expect(lines({ state: "failed", cause: "no-definition" })).toEqual([
+      [
+        "Couldn't read this action.",
+        "The platform's answer had no definition.",
+      ],
+      "Read records.far 1.0.0 again",
+    ]);
+  });
+  it("says Studio couldn't find a version past the list it reads, with no Try again", () => {
+    expect(lines({ state: "unfound" })).toEqual([
+      [
+        "Studio couldn't find records.far@1.0.0 in this project.",
+        "Remove the tool and add it again from Add a tool.",
+      ],
+      null,
+    ]);
   });
 });
 

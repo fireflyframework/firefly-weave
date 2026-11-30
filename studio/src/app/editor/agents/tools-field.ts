@@ -186,7 +186,7 @@ const KIND_ICON: Record<string, string> = {
               @case ("failed") {
                 <div class="agent-tool-read">
                   @for (attempt of [read.attempt]; track attempt) {
-                    <p class="agent-tool-read-text" role="alert">
+                    <p class="agent-tool-read-text" role="alert" tabindex="-1">
                       @for (line of read.lines; track $index) {
                         <span>{{ line }}</span>
                       }
@@ -509,7 +509,9 @@ export class AgentToolsField {
   /**
    * After Try again: once the target arrives, focus goes to the first
    * control in its place, else Description; when it fails again, focus
-   * stays and the failure is read once more.
+   * stays and the failure is read once more. When the answer offers no
+   * Try again (a version the project doesn't have, or one Studio didn't
+   * find), focus that was on it moves to the answer's first sentence.
    */
   private followRead(index: number, read: ToolRead): void {
     if (this.retrying !== index) return;
@@ -517,6 +519,15 @@ export class AgentToolsField {
     this.retrying = null;
     if (read.state === "failed") {
       this.attempts++;
+      return;
+    }
+    if (read.state === "missing" || read.state === "unfound") {
+      const root = this.element.nativeElement;
+      if (!root.querySelector(".agent-tool-retry:focus")) return;
+      afterNextRender(
+        () => root.querySelector<HTMLElement>(".agent-tool-read-text")?.focus(),
+        { injector: this.injector },
+      );
       return;
     }
     afterNextRender(

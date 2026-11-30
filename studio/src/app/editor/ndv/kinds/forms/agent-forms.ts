@@ -275,7 +275,9 @@ function lockWords(basis: ReviewBasis, tool: Record_): string {
     case "missing":
       return tool["approval"] === "required"
         ? "This tool asks a person to review each call."
-        : "Until Studio can read the action, each call needs a review.";
+        : basis === "missing"
+          ? "Until this tool uses a version the project has, each call needs a review."
+          : "Until Studio can read the action, each call needs a review.";
     default:
       return "Studio can't tell whether this action changes data, so a person reviews each call.";
   }

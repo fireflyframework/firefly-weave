@@ -32,19 +32,27 @@ import { MAX_TOOLS } from "./agent-model";
 
 export type ToolTargetKind = "action" | "workflow" | "human";
 export type Approval = "auto" | "required";
-/** Why Studio couldn't read a tool's action or workflow: no answer, no permission, or no platform. */
-export type ReadFailure = "unavailable" | "forbidden" | "offline";
+/**
+ * Why Studio couldn't read a tool's action or workflow: no answer, an answer
+ * with no definition, no permission, or no platform.
+ */
+export type ReadFailure =
+  | "unavailable"
+  | "no-definition"
+  | "forbidden"
+  | "offline";
 /**
  * What Studio knows of a tool's action or workflow: its document (an
  * Action, or a workflow's call contract), still being read, a read that
- * failed (`retrying` while Try again reads), or a version the project
- * doesn't have.
+ * failed (`retrying` while Try again reads), a version the project
+ * doesn't have, or one Studio stopped looking for in a long action list.
  */
 export type ToolRead =
   | { state: "read"; document: Json | null }
   | { state: "reading" }
   | { state: "failed"; cause: ReadFailure; retrying?: true }
-  | { state: "missing" };
+  | { state: "missing" }
+  | { state: "unfound" };
 
 /** The name a structured final answer is given through; no tool may use it. */
 export const RESERVED_TOOL_NAME = "final_result";
@@ -141,7 +149,7 @@ export function reviewBasis(tool: Record_, read: ToolRead): ReviewBasis {
   if (target === "workflow") return "workflow";
   if (target !== "action") return "unknown";
   if (read.state === "reading") return "reading";
-  if (read.state === "failed") return "unreadable";
+  if (read.state === "failed" || read.state === "unfound") return "unreadable";
   if (read.state === "missing") return "missing";
   const effect = specOf(read.document)?.["sideEffect"];
   return effect === "read_only"
@@ -639,6 +647,8 @@ export function toolProblem(
   const basis = reviewBasis(tool, read);
   if (basis === "missing")
     return `${String(tool[target as "action" | "workflow"])} isn't in this project.`;
+  if (read.state === "unfound")
+    return `Studio couldn't find ${String(tool["action"])} in this project.`;
   if (tool["approval"] === "auto" && basis !== "reading") {
     const words = unreviewedWords(basis);
     if (words) return words;
@@ -679,8 +689,9 @@ export function unreviewedWords(basis: ReviewBasis): string | null {
     case "unknown":
       return "Studio can't tell whether this action changes data, but this tool is set to run without a review.";
     case "unreadable":
-    case "missing":
       return "Studio couldn't read this action, but this tool is set to run without a review.";
+    case "missing":
+      return "This tool uses a version the project doesn't have, but it is set to run without a review.";
     default:
       return null;
   }
@@ -880,7 +891,7 @@ export function toolRow(
   if (kind === "action" || kind === "workflow") {
     if (read.state === "reading")
       return { kind, what, effect: READING_WORDS[kind] };
-    if (read.state === "failed")
+    if (read.state === "failed" || read.state === "unfound")
       return { kind, what, effect: UNREAD_WORDS[kind] };
   }
   const basis = reviewBasis(tool, read);

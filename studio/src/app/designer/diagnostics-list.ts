@@ -309,8 +309,10 @@ function reviewCause(
   )
     return DROP;
   if (basis === "missing") return "missing";
+  if (read.state === "unfound") return "unfound";
   if (basis === "unreadable")
-    return read.state === "failed" && read.cause === "unavailable"
+    return read.state === "failed" &&
+      (read.cause === "unavailable" || read.cause === "no-definition")
       ? "unreadable"
       : "unreadable-final";
   if (
@@ -369,14 +371,20 @@ export function diagnosticRows(
       (key) => fieldName([key], kind),
       cause,
     );
-    // A version the project doesn't have is named, as the tool's row names it.
+    // A version the project doesn't have, or one Studio couldn't find, is
+    // named, as the tool's row names it.
     const view =
       cause === "missing"
         ? {
             ...described,
             text: `${missingUses(step, location)} isn't in this project.`,
           }
-        : described;
+        : cause === "unfound"
+          ? {
+              ...described,
+              text: `Studio couldn't find ${missingUses(step, location)} in this project.`,
+            }
+          : described;
     const change = suggestedChange(diagnostic.suggestedEdit, definition);
     const fix = transactionFix(
       view.code,

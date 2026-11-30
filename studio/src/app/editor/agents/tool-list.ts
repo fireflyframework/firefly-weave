@@ -123,11 +123,17 @@ export function readView(
   const what = target === "action" ? "action" : "workflow";
   const at = uses.lastIndexOf("@");
   const named = at < 0 ? uses : `${uses.slice(0, at)} ${uses.slice(at + 1)}`;
-  if (read.state === "missing")
+  if (read.state === "missing" || read.state === "unfound")
     return {
       view: "failed",
       reading,
-      lines: [`${uses} isn't in this project.`],
+      lines:
+        read.state === "missing"
+          ? [`${uses} isn't in this project.`]
+          : [
+              `Studio couldn't find ${uses} in this project.`,
+              "Remove the tool and add it again from Add a tool.",
+            ],
       again: null,
       retrying: false,
       attempt,
@@ -138,12 +144,18 @@ export function readView(
       ? [`Your account can't read this ${what}.`]
       : read.cause === "offline"
         ? [`Connect to a platform to read this ${what}.`]
-        : [`Couldn't read this ${what}.`, "The platform didn't answer."];
+        : [
+            `Couldn't read this ${what}.`,
+            read.cause === "no-definition"
+              ? "The platform's answer had no definition."
+              : "The platform didn't answer.",
+          ];
+  const again = read.cause === "unavailable" || read.cause === "no-definition";
   return {
     view: "failed",
     reading,
     lines,
-    again: read.cause === "unavailable" ? `Read ${named} again` : null,
+    again: again ? `Read ${named} again` : null,
     retrying: !!read.retrying,
     attempt,
   };

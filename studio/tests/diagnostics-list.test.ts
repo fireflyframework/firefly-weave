@@ -161,6 +161,8 @@ describe("diagnostic rows", () => {
       { name: "secret", action: "records.secret@1.0.0" },
       { name: "gone", action: "records.look-up@1.2.0" },
       { name: "vague", action: "records.vague@1.0.0" },
+      { name: "far", action: "records.far@1.0.0" },
+      { name: "blank", action: "records.blank@1.0.0" },
     ];
     const reads: Record<string, ToolRead> = {
       "records.update@1.0.0": {
@@ -177,6 +179,8 @@ describe("diagnostic rows", () => {
       "records.secret@1.0.0": { state: "failed", cause: "forbidden" },
       "records.look-up@1.2.0": { state: "missing" },
       "records.vague@1.0.0": { state: "read", document: { spec: {} } },
+      "records.far@1.0.0": { state: "unfound" },
+      "records.blank@1.0.0": { state: "failed", cause: "no-definition" },
     };
     const agentWith = (extra: Record<string, unknown>) => ({
       ...definition,
@@ -223,6 +227,10 @@ describe("diagnostic rows", () => {
       "records.look-up@1.2.0 isn't in this project.",
       "Remove the tool and add it again from Add a tool.",
     ];
+    const UNFOUND = [
+      "Studio couldn't find records.far@1.0.0 in this project.",
+      "Remove the tool and add it again from Add a tool.",
+    ];
 
     it("says who reviews nobody: none while reading or for an action that reads data, the couldn't-read words after a failed read", () => {
       expect(rows("AGENT_REVIEW", "", {})).toEqual([
@@ -236,6 +244,12 @@ describe("diagnostic rows", () => {
         ["tools/5", UNREAD_REVIEW, "Set Who reviews in the tool's details."],
         ["tools/6", ...MISSING],
         ["tools/7", NOBODY, ADD],
+        ["tools/8", ...UNFOUND],
+        [
+          "tools/9",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
       ]);
     });
     it("points to Reviewers in the form once the agent has that option, empty", () => {
@@ -273,6 +287,12 @@ describe("diagnostic rows", () => {
           "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
           REVIEW_ON,
         ],
+        ["tools/8/approval", ...UNFOUND],
+        [
+          "tools/9/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+        ],
       ]);
     });
     it("keeps every finding of Validate against the catalog, where the platform read each action", () => {
@@ -280,7 +300,9 @@ describe("diagnostic rows", () => {
         rows("AGENT_REVIEW", "", {}, { catalogChecked: true }).map(
           ([field]) => field,
         ),
-      ).toEqual([0, 1, 2, 3, 4, 5, 6, 7].map((index) => `tools/${index}`));
+      ).toEqual(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => `tools/${index}`),
+      );
     });
   });
 
