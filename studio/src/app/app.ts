@@ -59,7 +59,7 @@ import {
   studioStorage,
 } from "./editor/state/studio-storage";
 import { Autosave } from "./editor/state/autosave";
-import { reloadLoses } from "./editor/state/session-only";
+import { reloadLoses, sessionEndedWords } from "./editor/state/session-only";
 import {
   readStudioDocument,
   saveStudioDocument,
@@ -509,11 +509,10 @@ const decisionVerb = (decision: string) =>
 const decisionPast = (decision: string) =>
   ({ approve: "Approved", reject: "Rejected" })[decision] ??
   `Decided "${decision}" for`;
-const sessionLostMessage =
-  "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.";
-/** The same, when only test data is at stake and Reload and pair again shows. */
-const sessionLostReloadMessage =
-  "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.";
+const sessionLostMessage = sessionEndedWords({
+  canReload: false,
+  testDataAtStake: true,
+});
 const noHiddenFields: string[] = [];
 const actionPickerHiddenFields = ["connection", "uses"];
 const actionFieldsPickerHiddenFields = ["connection", "with", "uses"];
@@ -1695,15 +1694,17 @@ export class App implements CanvasHost {
     );
   }
   /**
-   * The error banner's words: the ended session's own when Reload and pair again shows
-   * and test data lasts this session only; otherwise the plain ended-session sentence.
+   * The error banner's words. For the ended session, by what Reload and pair
+   * again would lose: while it shows, test data that lasts this session only
+   * says to export first, and with none, that nothing is lost; otherwise the
+   * plain ended-session sentence (export, then quit and reopen).
    */
   get shownError() {
-    return this.error === sessionLostMessage &&
-      this.canReloadToPair &&
-      this.testData?.sessionOnlyWork()
-      ? sessionLostReloadMessage
-      : this.error;
+    if (this.error !== sessionLostMessage) return this.error;
+    return sessionEndedWords({
+      canReload: this.canReloadToPair,
+      testDataAtStake: !!this.testData?.sessionOnlyWork(),
+    });
   }
   /** Set once the person chose to reload: the reload guard doesn't ask again. */
   private reloadChosen = false;

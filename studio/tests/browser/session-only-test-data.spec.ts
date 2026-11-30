@@ -633,7 +633,7 @@ test("once nothing lasts this session only, Reload and pair again reloads withou
     .click();
   await details.close();
   await expect(banner).toContainText(
-    "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+    "Your Studio session ended. Reload and pair again to keep working. Nothing in this window is lost.",
   );
   const loaded = page.waitForEvent("load");
   await reload.click();

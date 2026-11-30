@@ -21,6 +21,7 @@ import {
   keptUntilClosed,
   readFailedNotice,
   reloadLoses,
+  sessionEndedWords,
   sessionOnlyNotice,
 } from "../src/app/editor/state/session-only";
 
@@ -85,6 +86,19 @@ describe("the words for test data that lasts this session only", () => {
     );
     expect(reloadLoses({ runs: true, changes: true })).toBe(
       "Reloading loses the test data from runs in this window and your changes to test data since Studio couldn't read the platform's copy. To keep them, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.",
+    );
+  });
+
+  it("says what an ended desktop session leaves to do, by what a reload would lose", () => {
+    // Edits or nothing to reload with: export, then quit and reopen.
+    expect(sessionEndedWords({ canReload: false, testDataAtStake: true })).toBe(
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+    );
+    expect(sessionEndedWords({ canReload: true, testDataAtStake: true })).toBe(
+      "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.",
+    );
+    expect(sessionEndedWords({ canReload: true, testDataAtStake: false })).toBe(
+      "Your Studio session ended. Reload and pair again to keep working. Nothing in this window is lost.",
     );
   });
 });

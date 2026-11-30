@@ -69,6 +69,22 @@ export function reloadLoses(lost: {
     : `Reloading loses ${runs}. To keep it, cancel, ${keepRuns}.`;
 }
 
+/**
+ * The banner after the desktop session ended, by what Reload and pair again
+ * would lose: it can't reload (edits are at stake), it would lose test data
+ * that lasts this session only, or nothing.
+ */
+export function sessionEndedWords(state: {
+  canReload: boolean;
+  testDataAtStake: boolean;
+}): string {
+  if (!state.canReload)
+    return "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.";
+  return state.testDataAtStake
+    ? "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again."
+    : "Your Studio session ended. Reload and pair again to keep working. Nothing in this window is lost.";
+}
+
 /** Where the Test event says how its input is kept, after a failed read of the platform's copy. */
 export const TEST_INPUT_AFTER_FAILED_READ = `Test input stays only ${UNTIL}, because Studio couldn't read the platform's copy.`;
 
