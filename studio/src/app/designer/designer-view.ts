@@ -532,9 +532,12 @@ const SPLIT_MIN_WIDTH = 1024;
           <strong>{{ unread[0] }}</strong
           ><br />{{ unread[1] }}
         </p>
-        <button type="button" class="sm" (click)="h.retryTestDataRead()">
-          Try again
-        </button>
+        <!-- After the session ended, a read can only fail again. -->
+        @if (!h.sessionLost) {
+          <button type="button" class="sm" (click)="h.retryTestDataRead()">
+            Try again
+          </button>
+        }
       </div>
     }
     @if (h.recoveryOffer) {

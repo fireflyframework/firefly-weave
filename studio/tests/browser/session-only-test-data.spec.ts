@@ -530,3 +530,33 @@ for (const width of [1440, 360])
     }
   });
 
+test("after the desktop session ends, the failed-read notice doesn't offer Try again", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  state.refuseRead = {
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  };
+  const notice = page.locator(".test-data-unread");
+  await notice.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".error-banner")).toContainText(
+    "Your Studio session ended.",
+  );
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
+});
+
