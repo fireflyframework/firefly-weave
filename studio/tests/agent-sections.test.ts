@@ -713,6 +713,41 @@ describe("an agent's Memory", () => {
       value: { scope: "conversation", window: 24, contextTokens: 8192 },
     });
   });
+  it("keeps each option's name, key and time to forget until step details close, so a wrong click loses nothing", () => {
+    const { step: start, ctx: base } = agent([], {
+      memory: {
+        scope: "conversation",
+        key: { ref: "/input/sender" },
+        window: 24,
+        ttlSeconds: 7200,
+        contextTokens: 8192,
+      },
+    });
+    const kept = new Map<string, unknown>();
+    const ctx: KindContext = { ...base, kept: () => kept };
+    const choose = (step: Step, option: string): Step => {
+      const change = valueOf(
+        field(step, ctx, "memory.scope").write!(step, fixed(option), ctx),
+      ) as FormChange;
+      return { ...step, memory: change.value } as Step;
+    };
+    const run = choose(start, "run");
+    const named = {
+      ...run,
+      memory: { ...(run["memory"] as object), key: "triage" },
+    } as Step;
+    const step = choose(named, "step");
+    const back = choose(step, "conversation");
+    expect(back["memory"]).toMatchObject({
+      scope: "conversation",
+      key: { ref: "/input/sender" },
+      ttlSeconds: 7200,
+    });
+    expect(choose(back, "run")["memory"]).toMatchObject({
+      scope: "run",
+      key: "triage",
+    });
+  });
   it("shows the name for a run and the key, time to forget and note across runs", () => {
     const run = agent([], {
       memory: { scope: "run", key: "shared", window: 24, contextTokens: 8192 },

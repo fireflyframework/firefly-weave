@@ -1556,6 +1556,12 @@ export class StepDetailsController {
     return { item: innermost.item, index: innermost.index, loops };
   }
   private addedBy = new Map<string, Set<string>>();
+  /** What forms keep while step details stay open, by step. */
+  private readonly keptBy = new Map<string, Map<string, unknown>>();
+  /** Step details closed: what the forms kept goes. */
+  forgetKept(): void {
+    this.keptBy.clear();
+  }
   private touchedBy = new Map<string, Set<string>>();
   private burst: { key: string; revision: number; at: number } | null = null;
   private session: { model: StructuredCanvasAdapter; opened: number } | null =
@@ -1635,6 +1641,11 @@ export class StepDetailsController {
       features: this.features(),
       actionContract: (uses) => this.actionContract(uses),
       toolRead: editorToolRead(this.host, (uses) => this.actionContract(uses)),
+      kept: (stepId) => {
+        let kept = this.keptBy.get(stepId);
+        if (!kept) this.keptBy.set(stepId, (kept = new Map()));
+        return kept;
+      },
       retryToolRead: (kind, uses) => {
         if (kind === "workflow") void this.callSources().lock.refresh();
         else editorToolReads(this.host).retry(uses);

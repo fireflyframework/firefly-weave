@@ -80,6 +80,12 @@ export interface KindContext {
    * shows none beside the step.
    */
   findings?(stepId: string): readonly { at: string; text: string }[];
+  /**
+   * Values a step's form keeps while step details stay open, by step (an
+   * agent's memory options the person switched away from); forgotten when
+   * step details close.
+   */
+  kept?(stepId: string): Map<string, unknown>;
   /** Try again on a read of a tool's action or workflow that failed. */
   retryToolRead?(kind: "action" | "workflow", uses: string): void;
   /** DecisionTable document. */

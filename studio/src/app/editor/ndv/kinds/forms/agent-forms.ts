@@ -549,29 +549,44 @@ function memoryScope(ctx: KindContext): Choice[] {
   ];
 }
 
-/** The option chosen, keeping what the step has for the option it already uses. */
-function chooseScope(step: Step, scope: string): FormChange[] {
+/**
+ * The option chosen. What the option left had (its name, or its key and
+ * time to forget) is kept while step details stay open, and an option
+ * chosen again gets it back, so a wrong click loses nothing.
+ */
+function chooseScope(
+  step: Step,
+  scope: string,
+  kept: Map<string, unknown> = new Map(),
+): FormChange[] {
   const memory = memoryOf(step);
   const key = memory["key"];
-  const choice: MemoryChoice =
-    scope === "run"
-      ? {
-          scope: "run",
-          name:
-            memory["scope"] === "run" && typeof key === "string"
-              ? key
-              : step.id,
-        }
-      : scope === "conversation"
-        ? {
-            scope: "conversation",
-            key:
-              memory["scope"] === "conversation" && isRecord(key)
-                ? (key as never)
-                : null,
-          }
-        : { scope: "step" };
-  return setMemory(step, choice);
+  if (memory["scope"] === "run" && typeof key === "string")
+    kept.set("run", key);
+  if (memory["scope"] === "conversation")
+    kept.set("conversation", {
+      key: isRecord(key) ? key : null,
+      ttlSeconds: memory["ttlSeconds"],
+    });
+  if (scope === "run") {
+    const name = kept.get("run");
+    return setMemory(step, {
+      scope: "run",
+      name: typeof name === "string" ? name : step.id,
+    });
+  }
+  if (scope === "conversation") {
+    const earlier = kept.get("conversation") as
+      | { key: unknown; ttlSeconds: unknown }
+      | undefined;
+    return setMemory(step, {
+      scope: "conversation",
+      key: (earlier?.key ?? null) as never,
+      ttlSeconds:
+        typeof earlier?.ttlSeconds === "number" ? earlier.ttlSeconds : null,
+    });
+  }
+  return setMemory(step, { scope: "step" });
 }
 
 function memoryFields(step: Step): ParamSpec[] {
@@ -682,10 +697,11 @@ function memoryField(): ParamSpec {
         display: "cards",
         default: "step",
         choices: memoryScope(ctx),
-        write: (step, value) =>
+        write: (step, value, ctx) =>
           chooseScope(
             step,
             value.mode === "fixed" ? String(value.value) : "step",
+            ctx.kept?.(step.id),
           ),
       },
       ...memoryFields(step),
