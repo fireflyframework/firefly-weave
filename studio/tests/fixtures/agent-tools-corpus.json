@@ -1,5 +1,5 @@
 {
-  "description": "Which AI agent tools a person reviews by default (default_approval) and how many bytes of parameters a model reads for each tool (model_parameters without the fixed fields, written by wire_json), as the platform decides them. Studio's tool rules and the platform test against the same cases; tests/unit/test_agent_tools_corpus.py checks every expected value against the platform. Numbers are whole or fractional as JSON writes them: Studio can't tell 1 from 1.0, so the cases hold neither a fraction ending in .0 nor a whole number written with an exponent.",
+  "description": "Which AI agent tools a person reviews by default (default_approval) and the exact parameters a model reads for each tool and their bytes (model_parameters without the fixed fields, written by wire_json as each case's wire string), as the platform decides them. Studio's tool rules and the platform test against the same cases; tests/unit/test_agent_tools_corpus.py checks every expected value against the platform. Numbers are whole or fractional as JSON writes them: Studio can't tell 1 from 1.0, so the cases hold neither a fraction ending in .0 nor a whole number written with an exponent.",
   "approvals": [
     {
       "target": "action",
@@ -47,6 +47,7 @@
       "parameters": {
         "type": "object"
       },
+      "wire": "{\"type\":\"object\"}",
       "bytes": 17
     },
     {
@@ -82,6 +83,7 @@
           }
         }
       },
+      "wire": "{\"properties\":{\"id\":{\"maxLength\":64,\"type\":\"string\"}},\"required\":[\"id\"],\"type\":\"object\"}",
       "bytes": 88
     },
     {
@@ -133,21 +135,23 @@
           }
         }
       },
+      "wire": "{\"properties\":{\"a\":{\"items\":{\"type\":\"string\"},\"type\":\"array\"},\"z\":{\"properties\":{\"a\":{\"minimum\":0.5,\"type\":\"number\"},\"b\":{\"type\":\"integer\"}},\"type\":\"object\"}},\"type\":\"object\"}",
       "bytes": 175
     },
     {
       "name": "text kept as UTF-8, quotes and controls escaped",
       "inputSchema": {
         "type": "object",
-        "description": "Ñandú “quoted” \"plain\" tab\there\nnew \u0001  😀",
+        "description": "\u00d1and\u00fa \u201cquoted\u201d \"plain\" tab\there\nnew \u0001 \u007f \ud83d\ude00",
         "properties": {}
       },
       "fixed": [],
       "parameters": {
         "type": "object",
-        "description": "Ñandú “quoted” \"plain\" tab\there\nnew \u0001  😀",
+        "description": "\u00d1and\u00fa \u201cquoted\u201d \"plain\" tab\there\nnew \u0001 \u007f \ud83d\ude00",
         "properties": {}
       },
+      "wire": "{\"description\":\"\u00d1and\u00fa \u201cquoted\u201d \\\"plain\\\" tab\\there\\nnew \\u0001 \u007f \ud83d\ude00\",\"properties\":{},\"type\":\"object\"}",
       "bytes": 109
     },
     {
@@ -155,10 +159,10 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "😀": {
+          "\ud83d\ude00": {
             "type": "string"
           },
-          "ａ": {
+          "\uff41": {
             "type": "string"
           },
           "a": {
@@ -170,10 +174,10 @@
       "parameters": {
         "type": "object",
         "properties": {
-          "😀": {
+          "\ud83d\ude00": {
             "type": "string"
           },
-          "ａ": {
+          "\uff41": {
             "type": "string"
           },
           "a": {
@@ -181,6 +185,7 @@
           }
         }
       },
+      "wire": "{\"properties\":{\"a\":{\"type\":\"string\"},\"\uff41\":{\"type\":\"string\"},\"\ud83d\ude00\":{\"type\":\"string\"}},\"type\":\"object\"}",
       "bytes": 103
     },
     {
@@ -210,6 +215,7 @@
           }
         }
       },
+      "wire": "{\"properties\":{\"x\":{\"exclusiveMinimum\":-2.5e-05,\"maximum\":0.0001,\"minimum\":0.00012345,\"multipleOf\":1e-07,\"type\":\"number\"}},\"type\":\"object\"}",
       "bytes": 139
     },
     {
@@ -233,6 +239,7 @@
         "required": [],
         "properties": {}
       },
+      "wire": "{\"properties\":{},\"required\":[],\"type\":\"object\"}",
       "bytes": 47
     },
     {
@@ -264,6 +271,7 @@
           }
         }
       },
+      "wire": "{\"properties\":{\"a\":{\"default\":false,\"type\":\"boolean\"},\"b\":{\"type\":\"null\"}},\"type\":\"object\"}",
       "bytes": 91
     }
   ]

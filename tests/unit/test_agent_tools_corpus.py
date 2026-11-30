@@ -43,4 +43,5 @@ def test_the_corpus_covers_every_tool_target_and_side_effect() -> None:
 def test_parameter_bytes_match_the_corpus(case: dict[str, Any]) -> None:
     parameters = model_parameters(case["inputSchema"], case["fixed"])
     assert parameters == case["parameters"]
-    assert len(wire_json(parameters).encode()) == case["bytes"]
+    assert wire_json(parameters) == case["wire"]
+    assert len(case["wire"].encode()) == case["bytes"]

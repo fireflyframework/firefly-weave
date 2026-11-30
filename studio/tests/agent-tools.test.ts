@@ -26,6 +26,7 @@ import {
 } from "../src/app/editor/agents/agent-model";
 import {
   defaultApproval,
+  modelParameters,
   needsReview,
   newTool,
   parameterBytes,
@@ -36,6 +37,7 @@ import {
   sizeNotes,
   toolEntries,
   toolsSize,
+  wireJson,
   type ToolCatalog,
   type ToolTarget,
 } from "../src/app/editor/agents/agent-tools";
@@ -190,7 +192,9 @@ describe("which tools a person reviews, as the platform decides", () => {
 describe("the bytes of parameters a model reads, as the platform counts them", () => {
   it.each(corpus.sizes)(
     "$name: $bytes bytes",
-    ({ inputSchema, fixed, bytes }) => {
+    ({ inputSchema, fixed, parameters, wire, bytes }) => {
+      expect(modelParameters(inputSchema, fixed)).toEqual(parameters);
+      expect(wireJson(parameters)).toBe(wire);
       expect(parameterBytes(inputSchema, fixed)).toBe(bytes);
     },
   );
