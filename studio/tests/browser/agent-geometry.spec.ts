@@ -581,6 +581,11 @@ test.describe("the agent log's geometry", () => {
           const box = (await pane.boundingBox())!;
           const found = (await search.boundingBox())!;
           expect(found.x + found.width).toBeLessThanOrEqual(box.x + box.width);
+          // At the end of its row, under the views' end.
+          const head = (await pane.locator(".sd-pane-head").boundingBox())!;
+          expect(found.x + found.width).toBeGreaterThanOrEqual(
+            head.x + head.width - 24,
+          );
         } else
           expect(
             Math.abs((await top(search)) - (await top(views))),
@@ -619,10 +624,10 @@ test.describe("the agent log's geometry", () => {
       ).toBe("rgba(0, 0, 0, 0)");
     const shown = field.locator(".choice-value-placeholder");
     await expect(shown).toHaveText("Choose a model");
-    await expect(shown).toHaveCSS(
-      "color",
-      await tokenColor(page, "--warning-ink"),
-    );
+    const warning = await tokenColor(page, "--warning-ink");
+    await expect(shown).toHaveCSS("color", warning);
+    // What paints the text, past run mode's text fill for its fields.
+    await expect(shown).toHaveCSS("-webkit-text-fill-color", warning);
   });
 
   for (const input of ["as it opens", "at its widest"] as const)
@@ -716,28 +721,38 @@ test.describe("the agent log's geometry", () => {
     await context.close();
   });
 
-  test("the activation picker comes first and counts the first activations while more exist", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const activation = (n: number) =>
-      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
-    const { log } = await openRunLog(page, (route) =>
-      new URL(route.request().url()).searchParams.get("cursor")
-        ? route.fulfill({ json: logPage([activation(20)]) })
-        : route.fulfill({
-            json: logPage(
-              Array.from({ length: 20 }, (_, n) => activation(n)),
-              "next",
-            ),
-          }),
-    );
-    const items = log.getByRole("group", { name: "Items of assistant" });
-    await expect(items).toContainText("Item 1 of the first 20");
-    const picker = (await items.boundingBox())!;
-    const head = (await log.locator(".al-head").boundingBox())!;
-    expect(picker.y).toBeLessThan(head.y);
-    await log.getByRole("button", { name: "Show more" }).click();
-    await expect(items).toContainText("Item 1 of 21");
-  });
+  for (const size of [
+    { width: 1440, height: 900 },
+    { width: 360, height: 640 },
+  ])
+    test(`at ${size.width} px the activation picker comes first and counts the first activations while more exist`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(size);
+      const activation = (n: number) =>
+        agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+      const { log } = await openRunLog(page, (route) =>
+        new URL(route.request().url()).searchParams.get("cursor")
+          ? route.fulfill({ json: logPage([activation(20)]) })
+          : route.fulfill({
+              json: logPage(
+                Array.from({ length: 20 }, (_, n) => activation(n)),
+                "next",
+              ),
+            }),
+      );
+      const items = log.getByRole("group", { name: "Items of assistant" });
+      await expect(items).toContainText("Item 1 of the first 20");
+      const picker = (await items.boundingBox())!;
+      const head = (await log.locator(".al-head").boundingBox())!;
+      expect(picker.y).toBeLessThan(head.y);
+      // Show more sits at the picker row's end.
+      const row = (await log.locator(".al-items").boundingBox())!;
+      const more = (await log
+        .getByRole("button", { name: "Show more" })
+        .boundingBox())!;
+      expect(more.x + more.width).toBeGreaterThanOrEqual(row.x + row.width - 1);
+      await log.getByRole("button", { name: "Show more" }).click();
+      await expect(items).toContainText("Item 1 of 21");
+    });
 });

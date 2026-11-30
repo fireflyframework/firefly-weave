@@ -1415,3 +1415,15 @@ dialog.simulate-failure::backdrop {
     min-width: 44px;
   }
 }
+/* There the views lead the row and the search ends it, also when it wraps
+   onto a row of its own on a touch tablet. */
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .pane-views {
+  margin-left: 0;
+}
+.step-details:is([data-layout="sheet"], [data-layout="two"])
+  .sd-pane-head:has(> .pane-views.compact)
+  > .pane-search-toggle {
+  margin-inline-start: auto;
+}

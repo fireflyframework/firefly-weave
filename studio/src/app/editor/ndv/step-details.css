@@ -1013,6 +1013,8 @@ weave-issues-indicator {
   .param-model
   .choice-value-placeholder {
   color: var(--warning-ink);
+  /* Past run mode's text fill for its fields, which paints over color. */
+  -webkit-text-fill-color: var(--warning-ink);
 }
 .step-details.step-details[data-run-mode] .param-resource-modes {
   border: 0;

@@ -510,7 +510,8 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
+      /* Show more ends the row, under the picker's end when it wraps. */
+      justify-content: flex-end;
       gap: var(--space-2);
     }
     .al-empty {
