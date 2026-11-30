@@ -783,9 +783,12 @@ class DefinitionService:
                 from firefly_weave.compiler.admission import admit_stored
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
-                # Every revision of an export is read in one worker call, with one total of time for the export.
+                # Every revision of an export is read in one worker call, with one total of time for the export. The
+                # newest one is read first, and when it can't be read the export is refused without reading the others.
                 documents = [row["document"] for row in rows]
-                readable = await execute_pure(bind_call(admit_stored, documents, snapshot)) if rows else []
+                readable = (
+                    await execute_pure(bind_call(admit_stored, documents, snapshot, needs_first=True)) if rows else []
+                )
                 # A newer revision replaced one that can't be read, such as one over the CPU time of a draft, one nested
                 # deeper than a value may, or one after the total: an export marks that one unavailable, as the list of
                 # drafts does.

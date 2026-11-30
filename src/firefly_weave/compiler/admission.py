@@ -140,16 +140,18 @@ def admit_authoring(
         _admit(document, _Admission(catalog, limits), unresolved_literals=unresolved_literals, incomplete=incomplete)
 
 
-def admit_stored(documents: Sequence[JsonObject], catalog: CatalogSnapshot) -> list[bool]:
+def admit_stored(documents: Sequence[JsonObject], catalog: CatalogSnapshot, *, needs_first: bool = False) -> list[bool]:
     """Whether each stored draft can be read, as ``admit_authoring`` reads one, with one total of time for them all.
 
     Drafts saved before the limits of one definition can each take its whole CPU time to read. A page of drafts or an
-    export shares that time: once it is spent, the documents left are not read and answer as unreadable.
+    export shares that time: once it is spent, the documents left are not read and answer as unreadable. With
+    ``needs_first``, the others are of no use when the first can't be read, as for an export, which is refused when its
+    newest revision can't be read: they are then not read either, and answer as unreadable.
     """
     readable: list[bool] = []
     with check_total(SchemaLimits(), counted=False):
         for document in documents:
-            if total_issue() is not None:
+            if total_issue() is not None or (needs_first and readable and not readable[0]):
                 readable.append(False)
                 continue
             try:

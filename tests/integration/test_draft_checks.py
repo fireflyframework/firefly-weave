@@ -34,6 +34,7 @@ pytestmark = pytest.mark.integration
 author = test_definitions.author
 publication_request = test_definitions.publication_request
 store_revision = test_definitions.store_revision
+work = test_definitions.work
 
 
 def costly() -> dict[str, Any]:
@@ -157,6 +158,19 @@ async def test_the_older_revisions_of_an_export_after_its_total_are_unavailable(
     ] == [(3, None, {"stage": 3}), (2, True, None), (1, True, None)]
     read = await author[0].get(url, headers=headers)
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 3})
+
+
+async def test_an_export_whose_newest_revision_cant_be_read_reads_no_older_one(
+    author, headers, project_url, access_db, work
+):
+    identifier = uuid4()
+    for revision, document in ((1, {"stage": 1}), (2, {"stage": 2}), (3, test_definitions.REFUSED)):
+        await store_revision(access_db, author[2], identifier, revision, document)
+    exported = await author[0].get(f"{project_url}/drafts/{identifier}/export", headers=headers)
+    assert (exported.status_code, exported.json()["code"]) == (409, "WV-LEGACY-UNAVAILABLE"), exported.text
+    assert exported.json()["result"]["revision"] == 3
+    # The answer comes from the newest revision alone.
+    assert work[1] == [test_definitions.REFUSED]
 
 
 @pytest.mark.parametrize("path", ["", "/{id}", "/{id}/export", "replay"])
