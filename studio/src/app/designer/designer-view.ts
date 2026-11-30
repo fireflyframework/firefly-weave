@@ -156,7 +156,7 @@ const SPLIT_MIN_WIDTH = 1024;
       .test-data-unread p {
         flex: 1 1 0;
         min-width: 0;
-        max-inline-size: 75ch;
+        max-inline-size: 60ch;
         margin: 0;
       }
       .test-data-unread button {

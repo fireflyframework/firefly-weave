@@ -516,11 +516,11 @@ for (const width of [1440, 360])
       const { text, button } = await place();
       // Beside the text, which stays at a readable line length.
       expect(button!.y).toBeLessThan(text!.y + text!.height);
-      // At most 75 characters of the text's own font a line ("0" is 1ch).
+      // At most 60 characters of the text's own font a line ("0" is 1ch).
       const fits = await notice.locator("p").evaluate((p) => {
         const ruler = document.createElement("span");
         ruler.style.cssText = "position:absolute;white-space:nowrap";
-        ruler.textContent = "0".repeat(75);
+        ruler.textContent = "0".repeat(60);
         p.append(ruler);
         const limit = ruler.getBoundingClientRect().width;
         ruler.remove();
