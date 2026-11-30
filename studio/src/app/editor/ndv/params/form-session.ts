@@ -1417,6 +1417,13 @@ export class FormSession {
   }
 
   // ------------------------------------------------------- what shows
+  /** The field's live sentence, once the person changed it in step details; "" until then. */
+  status(spec: ParamSpec): string {
+    if (!spec.status || !this.controller.touched(this.target).has(spec.id))
+      return "";
+    const env = this.controller.env(this.target);
+    return spec.status(env.step, env.kind) ?? "";
+  }
   touch(spec: ParamSpec): void {
     this.controller.touch(this.target, spec.id);
   }

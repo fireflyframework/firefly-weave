@@ -587,6 +587,15 @@ SPDX-License-Identifier: Apache-2.0
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+.param-live {
+  margin: var(--space-1, 4px) 0 0;
+  font: var(--type-small);
+  color: var(--muted);
+}
+/* Empty, it stays in the page so the sentence that comes is announced. */
+.param-live:empty {
+  margin: 0;
+}
 .param-line > weave-icon {
   flex: none;
   margin-block: 2px;

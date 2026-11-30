@@ -411,4 +411,57 @@ test.describe("an AI agent", () => {
     await expect(details.dialogFor("assistant")).toBeVisible();
     await expect(details.field("tools")).toBeVisible();
   });
+
+  test("Reviews: leads goes to Who reviews, and a new value names the tools it changes", async ({
+    page,
+  }) => {
+    const reviewed = {
+      ...agent([
+        { ...LOOK_UP, name: "update_record" },
+        {
+          name: "notify_team",
+          description: "Tells the team.",
+          workflow: "notify-team@1.2.0",
+        },
+        {
+          name: "ask_lead",
+          description: "Asks a lead.",
+          human: {
+            questionSchema: { type: "object", properties: {} },
+            formSchema: { type: "object", properties: {} },
+            assignment: "leads",
+          },
+        },
+      ]),
+      review: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    };
+    await openStoredWorkflow(page, {
+      id: "agent-reviewers",
+      source: workflow("agent-reviewers", [reviewed], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    await details
+      .field("tools")
+      .getByRole("button", { name: "Reviews: leads", exact: true })
+      .click();
+    const who = details.field("review.assignment");
+    await expect(who.locator("input")).toBeFocused();
+    const live = who.getByRole("status");
+    await expect(live).toHaveText("");
+    await who.locator("input").fill("ops");
+    await who.locator("input").press("Tab");
+    await expect(live).toHaveText(
+      "This changes 2 tools: update_record and notify_team. ask_lead still asks leads.",
+    );
+    // One undo brings back leads.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(who.locator("input")).toHaveValue("leads");
+  });
 });

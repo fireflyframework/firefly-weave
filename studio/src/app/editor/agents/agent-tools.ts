@@ -761,6 +761,50 @@ export function toolEffect(
   return typeof effect === "string" ? (effect as SideEffect) : null;
 }
 
+const listed = (names: readonly string[]): string =>
+  names.length > 3
+    ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
+    : names.length > 1
+      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+      : (names[0] ?? "");
+/**
+ * What a change of the agent's reviewers changes, under Who reviews: the
+ * tools that use them now, then each tool that keeps its own reviewers or
+ * asks its own person, three at most; null without reviewers.
+ */
+export function reviewersStatus(step: Step, reader: ToolReader): string | null {
+  const review = step["review"];
+  const who = isRecord(review) ? review["assignment"] : null;
+  if (typeof who !== "string" || !who) return null;
+  const changed: string[] = [];
+  const kept: string[] = [];
+  for (const tool of toolsOf(step)) {
+    const name = String(tool["name"] ?? "");
+    const human = tool["human"];
+    if (toolTarget(tool) === "human") {
+      if (isRecord(human) && typeof human["assignment"] === "string")
+        kept.push(`${name} still asks ${human["assignment"]}.`);
+      continue;
+    }
+    if (!reviewedOn(tool, reviewBasis(tool, reader(tool)))) continue;
+    const own = tool["review"];
+    if (isRecord(own) && typeof own["assignment"] === "string")
+      kept.push(`${name} is still reviewed by ${own["assignment"]}.`);
+    else changed.push(name);
+  }
+  const head = changed.length
+    ? `This changes ${changed.length} tool${changed.length === 1 ? "" : "s"}: ${listed(changed)}.`
+    : "No tool needs a review now, so this changes none. Tools you add later use it.";
+  const rest =
+    kept.length > 3
+      ? [
+          ...kept.slice(0, 3),
+          `${kept.length - 3} more tool${kept.length - 3 === 1 ? "" : "s"} keep their own.`,
+        ]
+      : kept;
+  return [head, ...rest].join(" ");
+}
+
 /** Who reviews a tool's calls: its own reviewers, else the agent's; null when nobody is chosen. */
 export function reviewerOf(step: Step, tool: Record_): string | null {
   for (const review of [tool["review"], step["review"]])

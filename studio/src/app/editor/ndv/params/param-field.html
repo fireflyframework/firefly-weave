@@ -558,6 +558,10 @@ SPDX-License-Identifier: Apache-2.0
       {{ line.text }}
     }
   </p>
+  @if (spec.status) {
+    <!-- A polite live sentence, empty until the person changed the field. -->
+    <p class="param-live" role="status">{{ session().status(spec) }}</p>
+  }
 </ng-template>
 <!-- A field's tools, in the order they sit: what appears on hover first,
      the value mode last, on the field's right edge. -->

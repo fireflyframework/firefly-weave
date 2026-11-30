@@ -328,6 +328,12 @@ export interface ParamSpec {
     step: Step,
     ctx: KindContext,
   ): { kind: "error" | "warning"; text: string } | null;
+  /**
+   * A polite live sentence under the field, said once the person changed
+   * the field in step details (the tools an agent's reviewers change); null
+   * says nothing.
+   */
+  status?(step: Step, ctx: KindContext): string | null;
   /** type "connection" only: the connector of a slot that isn't the step's own (an agent tool's action's). */
   connector?(step: Step, ctx: KindContext): string | null;
 }

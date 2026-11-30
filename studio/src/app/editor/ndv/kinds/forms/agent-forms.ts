@@ -37,6 +37,7 @@ import {
   reviewBasis,
   reviewedOn,
   reviewerOf,
+  reviewersStatus,
   setAgentReview,
   setApproval,
   setFixed,
@@ -715,6 +716,8 @@ function reviewersField(): ParamSpec {
           ? {
               ...spec,
               required: false,
+              status: (step: Step, ctx: KindContext) =>
+                reviewersStatus(step, toolReader(ctx)),
               write: (step, value) =>
                 value.mode === "absent"
                   ? setAgentReview(step, null)

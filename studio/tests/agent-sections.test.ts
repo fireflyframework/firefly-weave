@@ -799,6 +799,77 @@ describe("an agent's Memory", () => {
   });
 });
 
+describe("the sentence under the agent's Who reviews", () => {
+  const status = (
+    tools: Record<string, unknown>[],
+    assignment: string | null,
+  ) => {
+    const { step, ctx } = agent(
+      tools,
+      assignment
+        ? {
+            review: {
+              assignment,
+              expirySeconds: 86400,
+              distinctReviewer: false,
+            },
+          }
+        : {},
+    );
+    return field(step, ctx, "review.assignment").status!(step, ctx);
+  };
+  const ASK = {
+    ...PERSON,
+    human: { ...PERSON.human, assignment: "leads" },
+  };
+  it("names the tools the agent's reviewers now review, and the ones that keep their own", () => {
+    expect(
+      status(
+        [
+          { ...CHANGE, name: "update_record" },
+          { ...FLOW, name: "notify_team" },
+          ASK,
+          { ...READ, name: "look_up" },
+        ],
+        "ops",
+      ),
+    ).toBe(
+      "This changes 2 tools: update_record and notify_team. ask_lead still asks leads.",
+    );
+  });
+  it("names one tool, and more than three by count", () => {
+    expect(status([{ ...CHANGE, name: "update_record" }], "ops")).toBe(
+      "This changes 1 tool: update_record.",
+    );
+    const many = ["a", "b", "c", "d", "e"].map((name) => ({ ...CHANGE, name }));
+    expect(status(many, "ops")).toBe(
+      "This changes 5 tools: a, b, c and 2 more.",
+    );
+  });
+  it("says a tool with its own reviewers is still reviewed by them, three at most", () => {
+    const own = (name: string) => ({
+      ...CHANGE,
+      name,
+      review: {
+        assignment: "ops",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    expect(
+      status([own("a"), own("b"), own("c"), own("d"), own("e")], "leads"),
+    ).toBe(
+      "No tool needs a review now, so this changes none. Tools you add later use it. a is still reviewed by ops. b is still reviewed by ops. c is still reviewed by ops. 2 more tools keep their own.",
+    );
+  });
+  it("says no tool needs a review with only read-only tools, and nothing once emptied", () => {
+    expect(status([READ], "ops")).toBe(
+      "No tool needs a review now, so this changes none. Tools you add later use it.",
+    );
+    expect(status([CHANGE], null)).toBeNull();
+  });
+});
+
 describe("an agent's reviewers", () => {
   it("is an option that writes who reviews with the platform's defaults", () => {
     const { step, ctx } = agent([]);
