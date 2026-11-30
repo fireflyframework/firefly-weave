@@ -20,6 +20,7 @@ import {
   LumiConversation,
   proposalProblems,
   unchangedDraft,
+  withModelPlaceholders,
 } from "../src/app/lumi/lumi-state";
 describe("Lumi local conversation", () => {
   it("clears history and invalidates pending replies on identity or workspace change", () => {
@@ -74,12 +75,12 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
     instructions: { literal: "Answer." },
     ...extra,
   });
-  const workflow = (steps: object[], profiles: object = {}) =>
+  const workflow = (steps: object[], spec: object = {}) =>
     JSON.stringify({
       apiVersion: "weave/v1alpha1",
       kind: "Workflow",
       metadata: { name: "support", version: "1.0.0" },
-      spec: { llmProfiles: profiles, steps, output: { literal: null } },
+      spec: { steps, output: { literal: null }, ...spec },
     });
   const error = (
     path: string,
@@ -92,58 +93,97 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
       message,
     }) as const;
 
-  it("asks for a model instead of the step's errors, and may be applied", () => {
-    const checked = proposalProblems(
-      workflow([{ id: "wait", kind: "wait", durationSeconds: 60 }, agent()]),
+  it("checks a copy where each step without a model has a placeholder model and connection", () => {
+    const placed = withModelPlaceholders(
+      workflow([{ id: "wait", kind: "wait", durationSeconds: 60 }, agent()], {
+        connections: { "model-to-choose": { connector: "x@1.0.0" } },
+      }),
       "json",
-      [error("/spec/steps/1"), error("/spec/steps/1/prompt")],
-    );
-    expect(checked).toEqual({
+    )!;
+    const copy = JSON.parse(placed.source);
+    const step = copy.spec.steps[1];
+    // A name the proposal already uses gets another.
+    expect(step.profile).toBe("model-to-choose-2");
+    expect(step.connection).toBe("model-to-choose-2");
+    expect(copy.spec.llmProfiles["model-to-choose-2"]).toMatchObject({
+      provider: "openai-chat",
+      outputSchema: {},
+    });
+    expect(copy.spec.connections["model-to-choose-2"]).toEqual({
+      connector: "weave-agentic-provider@1.0.0",
+      required: true,
+    });
+    expect(copy.spec.connections["model-to-choose"]).toEqual({
+      connector: "x@1.0.0",
+    });
+    expect(placed.steps).toEqual(["assistant"]);
+  });
+
+  it("asks for a model, and blocks Apply on nothing more, when the copy has no other error", () => {
+    const placed = withModelPlaceholders(
+      workflow([agent({ profile: "gone" })]),
+      "json",
+    )!;
+    expect(proposalProblems([], placed)).toEqual({
       errors: [],
       setup: ["assistant: Choose a model"],
     });
-  });
-
-  it("asks for a model when the agent names settings the proposal doesn't have", () => {
-    expect(
-      proposalProblems(workflow([agent({ profile: "gone" })]), "json", [
-        error("/spec/steps/0"),
-      ]),
-    ).toEqual({ errors: [], setup: ["assistant: Choose a model"] });
-  });
-
-  it("keeps every other error, and an agent's own once it has a model", () => {
-    const profile = { provider: "openai-chat", model: "qwen3:4b" };
+    // An error about the placeholder itself is the model the editor asks for.
     expect(
       proposalProblems(
-        workflow([agent({ profile: "assistant" })], { assistant: profile }),
-        "json",
         [
-          error("/spec/steps/0", "Tools need names."),
-          error("/spec/llmProfiles/assistant"),
+          error("/spec/steps/0/profile"),
+          error("/spec/llmProfiles/model-to-choose"),
+          error("/spec/connections/model-to-choose/connector"),
         ],
-      ),
-    ).toEqual({
-      errors: [
-        "Tools need names.",
-        "Value does not satisfy the declared contract.",
-      ],
-      setup: [],
-    });
-    expect(
-      proposalProblems(workflow([agent()]), "json", [
-        error("/spec/steps/0"),
-        error("/spec/inputSchema", "The input schema is invalid."),
-      ]),
-    ).toEqual({
-      errors: ["The input schema is invalid."],
-      setup: ["assistant: Choose a model"],
-    });
+        placed,
+      ).errors,
+    ).toEqual([]);
   });
 
-  it("reads a proposal that doesn't parse as having only errors", () => {
+  it.each([
+    [
+      "a tool that changes data with nobody to review it",
+      "/spec/steps/0/tools/0",
+      "This tool's calls are reviewed.",
+    ],
+    [
+      "an empty conversation key",
+      "/spec/steps/0/memory/key",
+      "A conversation's key must be text of 1 to 256 characters.",
+    ],
+    [
+      "negative limits",
+      "/spec/steps/0",
+      "Value does not satisfy the declared contract.",
+    ],
+  ])(
+    "keeps blocking Apply on %s in the step that has no model",
+    (_, path, message) => {
+      const placed = withModelPlaceholders(workflow([agent()]), "json")!;
+      expect(proposalProblems([error(path, message)], placed)).toEqual({
+        errors: [message],
+        setup: ["assistant: Choose a model"],
+      });
+    },
+  );
+
+  it("has nothing to place in a proposal whose AI steps have a model, or that doesn't parse", () => {
+    const profile = {
+      provider: "openai-chat",
+      model: "qwen3:4b",
+      options: { max_tokens: 1024 },
+      outputSchema: {},
+    };
     expect(
-      proposalProblems("{not json", "json", [error("/spec/steps/0", "Bad.")]),
-    ).toEqual({ errors: ["Bad."], setup: [] });
+      withModelPlaceholders(
+        workflow([agent({ profile: "assistant" })], {
+          llmProfiles: { assistant: profile },
+        }),
+        "json",
+      ),
+    ).toBeNull();
+    expect(withModelPlaceholders("{not json", "json")).toBeNull();
+    expect(withModelPlaceholders("spec: [1", "yaml")).toBeNull();
   });
 });

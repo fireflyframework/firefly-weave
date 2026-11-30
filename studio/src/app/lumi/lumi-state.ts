@@ -17,12 +17,14 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { parse } from "yaml";
 import type { Diagnostic } from "../api";
-import { locateDiagnostic } from "../designer/diagnostic-location";
+import { AI_CONNECTOR } from "../editor/ndv/kinds/ai-task-model";
 import {
   SETUP,
-  deferredToSetup,
+  aiTaskSetup,
   isAiWorkflow,
+  isRecord,
 } from "../editor/ndv/kinds/ai-task-setup";
+import type { Step } from "../model";
 
 export interface DraftRevision {
   opened: number;
@@ -112,35 +114,112 @@ export const unchangedDraft = (base: DraftRevision, current: DraftRevision) =>
   base.source === current.source &&
   base.buffer === current.buffer;
 
+/** A proposal made checkable for every AI step without a model: see `withModelPlaceholders`. */
+export interface ModelPlaceholders {
+  /** The copy to validate, as JSON. */
+  source: string;
+  /** The AI steps that had no model, by ID. */
+  steps: string[];
+  /** Where an error is about the placeholder, which the editor asks a model for. */
+  placeholder: string[];
+}
+const PLACEHOLDER = "model-to-choose";
+
 /**
- * A proposal's validation as its review shows it: the errors that block
- * Apply, and the AI steps that only need a model ("assistant: Choose a
- * model"). The editor asks for that model on the step, as for an AI step
- * added there, so those steps' own errors don't block Apply.
+ * A copy of the proposal where each AI step without a model has a
+ * placeholder model and connection, so its validation reports what the
+ * step would still get wrong once a model is chosen, and nothing about the
+ * missing model; null when no AI step lacks a model, or the proposal
+ * doesn't parse.
  */
-export function proposalProblems(
+export function withModelPlaceholders(
   source: string,
   format: "yaml" | "json",
-  diagnostics: readonly Diagnostic[],
-): { errors: string[]; setup: string[] } {
+): ModelPlaceholders | null {
   let document: unknown;
   try {
     document = format === "json" ? JSON.parse(source) : parse(source);
   } catch {
-    document = null;
+    return null;
   }
-  const errors: string[] = [];
-  const setup = new Set<string>();
-  for (const item of diagnostics) {
-    if (item.severity !== "error") continue;
-    const path = typeof item["path"] === "string" ? item["path"] : null;
-    const { stepId } = locateDiagnostic(path, document);
-    if (isAiWorkflow(document) && deferredToSetup(document, stepId))
-      setup.add(stepId);
-    else errors.push(item.message);
+  if (!isAiWorkflow(document)) return null;
+  const copy = structuredClone(document);
+  const spec = copy.spec as Record<string, unknown>;
+  const profiles = isRecord(spec["llmProfiles"]) ? spec["llmProfiles"] : {};
+  const slots = isRecord(spec["connections"]) ? spec["connections"] : {};
+  let name = PLACEHOLDER;
+  for (let n = 2; name in profiles || name in slots; n++)
+    name = `${PLACEHOLDER}-${n}`;
+  const steps: string[] = [];
+  const placeholder: string[] = [];
+  // Walked with a list, not by recursion: a proposal's nesting is the model's to choose.
+  const pending: { value: unknown; at: string }[] = [
+    { value: spec["steps"], at: "/spec/steps" },
+  ];
+  while (pending.length) {
+    const { value, at } = pending.pop()!;
+    if (Array.isArray(value)) {
+      value.forEach((item, index) =>
+        pending.push({ value: item, at: `${at}/${index}` }),
+      );
+      continue;
+    }
+    if (!isRecord(value)) continue;
+    if (typeof value["id"] === "string" && aiTaskSetup(copy, value as Step)) {
+      steps.push(value["id"]);
+      value["profile"] = name;
+      value["connection"] = name;
+      placeholder.push(`${at}/profile`, `${at}/connection`);
+    }
+    for (const [key, child] of Object.entries(value))
+      pending.push({
+        value: child,
+        at: `${at}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`,
+      });
   }
+  if (!steps.length) return null;
+  spec["llmProfiles"] = {
+    ...profiles,
+    [name]: {
+      provider: "openai-chat",
+      model: PLACEHOLDER,
+      options: { max_tokens: 1024 },
+      outputSchema: {},
+    },
+  };
+  spec["connections"] = {
+    ...slots,
+    [name]: { connector: AI_CONNECTOR, required: true },
+  };
+  placeholder.push(`/spec/llmProfiles/${name}`, `/spec/connections/${name}`);
+  return {
+    source: JSON.stringify(copy),
+    steps: [...new Set(steps)],
+    placeholder,
+  };
+}
+
+/**
+ * The validation of a proposal's placeholder copy as its review shows it:
+ * the errors that block Apply, and the AI steps that only need a model
+ * ("assistant: Choose a model"), which the editor asks for once applied.
+ * Only errors about the placeholder model and connection are left out.
+ */
+export function proposalProblems(
+  diagnostics: readonly Diagnostic[],
+  placed: ModelPlaceholders,
+): { errors: string[]; setup: string[] } {
+  const about = (path: string) =>
+    placed.placeholder.some((at) => path === at || path.startsWith(`${at}/`));
+  const errors = diagnostics
+    .filter(
+      (item) =>
+        item.severity === "error" &&
+        !(typeof item["path"] === "string" && about(item["path"])),
+    )
+    .map((item) => item.message);
   return {
     errors,
-    setup: [...setup].map((stepId) => `${stepId}: ${SETUP}`),
+    setup: placed.steps.map((stepId) => `${stepId}: ${SETUP}`),
   };
 }

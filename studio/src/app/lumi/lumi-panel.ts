@@ -35,6 +35,7 @@ import {
   problemLabel,
   proposalProblems,
   unchangedDraft,
+  withModelPlaceholders,
   type DraftRevision,
   type LumiProposal,
   type ProposalReview,
@@ -127,7 +128,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                 }
               </ul>
             }
-            @if (item.validated === item.source) {
+            @if (item.validated === item.source && item.setup?.length) {
+              <p role="status">
+                Apart from the model to choose, the proposal passed local
+                validation.
+              </p>
+            } @else if (item.validated === item.source) {
               <p role="status">The proposal passed local validation.</p>
             } @else if (item.diagnostics) {
               <p class="notice" data-tone="warning" role="note">
@@ -602,19 +608,36 @@ export class LumiPanel implements DoCheck {
       }[item.kind];
       if (object(parse(source))["kind"] !== expected)
         throw Error(`This proposal must contain a ${expected} document.`);
-      const result = await this.host.api.validate(source, item.format);
+      // An AI step without a model is applied as the editor adds one, which
+      // asks for the model there: a copy with a placeholder model is checked
+      // instead, so every error the model doesn't explain still blocks Apply.
+      const placed =
+        item.kind === "workflow"
+          ? withModelPlaceholders(source, item.format)
+          : null;
+      const result = await this.host.api.validate(
+        placed?.source ?? source,
+        placed ? "json" : item.format,
+      );
       if (generation !== this.conversation.generation || item.source !== source)
         return;
-      // An AI step without a model is applied as the editor adds one: it
-      // asks for the model there, so only the other errors block Apply.
-      const checked = proposalProblems(source, item.format, result.diagnostics);
-      item.problems = checked.errors;
-      item.setup = checked.setup;
-      item.validated =
-        (result.validationOk && !result.errorCount) ||
-        (!checked.errors.length && checked.setup.length)
-          ? source
-          : null;
+      if (placed) {
+        const checked = proposalProblems(result.diagnostics, placed);
+        item.problems = checked.errors;
+        item.setup = checked.setup;
+        // A check that failed without naming an error proves nothing.
+        item.validated =
+          checked.errors.length || (!result.validationOk && !result.errorCount)
+            ? null
+            : source;
+      } else {
+        item.problems = result.diagnostics
+          .filter((problem) => problem.severity === "error")
+          .map((problem) => problem.message);
+        item.setup = [];
+        item.validated =
+          result.validationOk && !result.errorCount ? source : null;
+      }
       if (!item.validated && !item.problems.length)
         item.problems = ["The proposal did not pass validation."];
     } catch (error) {

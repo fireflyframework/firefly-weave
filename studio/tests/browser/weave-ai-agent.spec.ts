@@ -132,6 +132,9 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
   );
   await expect(review.getByRole("alert")).toHaveCount(0);
   await expect(apply).toBeEnabled();
+  await expect(review.getByRole("status")).toHaveText(
+    "Apart from the model to choose, the proposal passed local validation.",
+  );
   await apply.click();
 
   const tile = page.locator('.tile-node[data-tile="assistant"]');
@@ -142,53 +145,91 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
   expect(JSON.stringify(source)).toMatch(/maxToolCalls\D+4/);
 });
 
-test("a proposed agent with another error isn't applied, and says the error", async ({
-  page,
-}) => {
-  await useNewEditor(page);
-  await connected(page, { capabilities: [...allCapabilities, "lumi.use"] });
-  await page.route("**/lumi/status", (route) =>
-    route.fulfill({
-      json: { configured: true, provider: "openai", model: "m", revision: 1 },
-    }),
-  );
-  const broken = JSON.parse(PROPOSAL);
-  broken.spec.inputSchema = { type: "nothing" };
-  await page.route("**/lumi/ask", (route) =>
-    route.fulfill({
-      json: {
-        answer: "Here it is.",
-        proposals: [
-          {
-            title: "Support agent",
-            kind: "workflow",
-            format: "json",
-            source: JSON.stringify(broken, null, 2),
-          },
-        ],
-        followUps: [],
-      },
-    }),
-  );
-  await routeValidate(page);
-  await newWorkflow(page);
-  await page.getByRole("button", { name: "Ask Weave AI", exact: true }).click();
-  const panel = page.getByRole("dialog", { name: "Ask Weave AI", exact: true });
-  await panel
-    .getByLabel("Message to Weave AI", { exact: true })
-    .fill("Add an agent.");
-  await panel
-    .getByRole("button", { name: "Send message", exact: true })
-    .click();
-  await panel.getByRole("button", { name: /^Support agent/ }).click();
-  await panel
-    .getByRole("button", { name: "Validate proposal", exact: true })
-    .click();
-  await expect(panel.locator(".lumi-review ul.field-error li")).not.toHaveCount(
-    0,
-  );
-  await expect(panel.locator(".lumi-review").getByRole("note")).toHaveCount(0);
-  await expect(
-    panel.getByRole("button", { name: "Apply to local draft", exact: true }),
-  ).toBeDisabled();
-});
+/** Changes to the proposal that a model doesn't explain: each still blocks Apply. */
+const OTHER_ERRORS: [string, (document: any) => void][] = [
+  [
+    "an input schema that isn't one",
+    (d) => (d.spec.inputSchema = { type: "nothing" }),
+  ],
+  [
+    "a tool that may change data with nobody to review it",
+    (d) =>
+      (d.spec.steps[0].tools = [
+        {
+          name: "cancel_order",
+          description: "Cancel an order.",
+          action: "orders-cancel@1.0.0",
+          connection: "orders",
+        },
+      ]),
+  ],
+  [
+    "an empty conversation key",
+    (d) =>
+      (d.spec.steps[0].memory = {
+        scope: "conversation",
+        key: { literal: "" },
+        window: 24,
+        contextTokens: 8192,
+      }),
+  ],
+  ["negative limits", (d) => (d.spec.steps[0].limits = { maxToolCalls: -5 })],
+];
+for (const [what, change] of OTHER_ERRORS)
+  test(`a proposed agent without a model and with ${what} isn't applied, and says the error`, async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, { capabilities: [...allCapabilities, "lumi.use"] });
+    await page.route("**/lumi/status", (route) =>
+      route.fulfill({
+        json: { configured: true, provider: "openai", model: "m", revision: 1 },
+      }),
+    );
+    const broken = JSON.parse(PROPOSAL);
+    change(broken);
+    await page.route("**/lumi/ask", (route) =>
+      route.fulfill({
+        json: {
+          answer: "Here it is.",
+          proposals: [
+            {
+              title: "Support agent",
+              kind: "workflow",
+              format: "json",
+              source: JSON.stringify(broken, null, 2),
+            },
+          ],
+          followUps: [],
+        },
+      }),
+    );
+    await routeValidate(page);
+    await newWorkflow(page);
+    await page
+      .getByRole("button", { name: "Ask Weave AI", exact: true })
+      .click();
+    const panel = page.getByRole("dialog", {
+      name: "Ask Weave AI",
+      exact: true,
+    });
+    await panel
+      .getByLabel("Message to Weave AI", { exact: true })
+      .fill("Add an agent.");
+    await panel
+      .getByRole("button", { name: "Send message", exact: true })
+      .click();
+    await panel.getByRole("button", { name: /^Support agent/ }).click();
+    await panel
+      .getByRole("button", { name: "Validate proposal", exact: true })
+      .click();
+    await expect(
+      panel.locator(".lumi-review ul.field-error li"),
+    ).not.toHaveCount(0);
+    await expect(panel.locator(".lumi-review").getByRole("note")).toHaveCount(
+      0,
+    );
+    await expect(
+      panel.getByRole("button", { name: "Apply to local draft", exact: true }),
+    ).toBeDisabled();
+  });
