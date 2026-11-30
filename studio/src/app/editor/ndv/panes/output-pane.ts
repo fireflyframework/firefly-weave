@@ -49,7 +49,7 @@ import { ScriptEditor } from "./script-editor";
 import { pathRows, type PathRow } from "../../state/run-summary";
 import { branchVariables } from "../../state/last-results";
 import { tableCount } from "./table-view";
-import { fitsOneRow } from "./layout";
+import { contentWidth, fitsOneRow } from "./layout";
 import { PinnedBanner } from "./pinned-banner";
 import { FailureBanner } from "./failure-banner";
 import { ErrorBanner } from "./error-banner";
@@ -1075,9 +1075,7 @@ export class OutputPane {
       )
       .map((item) => item.getBoundingClientRect().width);
     const wraps = !fitsOneRow(
-      head.clientWidth -
-        parseFloat(style.paddingInlineStart) -
-        parseFloat(style.paddingInlineEnd),
+      contentWidth(head.getBoundingClientRect().width, style),
       widths,
       parseFloat(style.columnGap) || 0,
     );

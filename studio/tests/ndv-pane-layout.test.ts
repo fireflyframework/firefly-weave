@@ -25,6 +25,7 @@ import {
   TABLE_LAYOUT_KEY,
   TABLE_PANES,
   clampWidths,
+  contentWidth,
   defaultWidths,
   fitted,
   fitsOneRow,
@@ -323,5 +324,21 @@ describe("fitsOneRow", () => {
 
   it("fits nothing in any row", () => {
     expect(fitsOneRow(0, [], 8)).toBe(true);
+  });
+});
+
+// The room inside a pane header, with the fractions its items have too:
+// whole pixels (clientWidth) can lose up to half a pixel at browser zoom.
+describe("contentWidth", () => {
+  it("keeps the fractions of a box's width, less its padding and border", () => {
+    const style = {
+      paddingInlineStart: "16px",
+      paddingInlineEnd: "16px",
+      borderInlineStartWidth: "0px",
+      borderInlineEndWidth: "1px",
+    };
+    expect(contentWidth(281.25, style)).toBe(248.25);
+    // Views of 200.25, a 4 px gap and a 44 px search fit there exactly.
+    expect(fitsOneRow(contentWidth(281.25, style), [200.25, 44], 4)).toBe(true);
   });
 });

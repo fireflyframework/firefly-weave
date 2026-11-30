@@ -841,6 +841,57 @@ test.describe("an AI agent's Test answer", () => {
       }
     });
 
+    // Items that fit by less than a pixel share the row: the room is
+    // measured with its fractions, as the items are (browser zoom).
+    test("an agent's Output keeps its views and search on one row when they fit by a fraction of a pixel", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const { details } = await opened(page, agent([ASK_LEAD]));
+      const pane = await showOutput(details);
+      const head = pane.locator(".sd-pane-head");
+      // Before: the four views and the search don't fit, so the actions
+      // joined the search on the row under the views.
+      await expect(
+        head.getByRole("group", { name: "Output actions" }),
+      ).toBeVisible();
+      // The views narrow to a quarter-pixel width, and the header's content
+      // is exactly as wide as the views, the gap and the search.
+      const rounded = await head.evaluate((element) => {
+        const style = getComputedStyle(element);
+        const gap = parseFloat(style.columnGap);
+        const search = element
+          .querySelector(".pane-search-toggle")!
+          .getBoundingClientRect().width;
+        const views = 200.25;
+        const css = document.createElement("style");
+        css.textContent = `
+          .step-details .sd-pane-head:has(> .pane-views.compact) {
+            box-sizing: content-box;
+            width: ${views + gap + search}px;
+          }
+          .step-details .pane-views.compact { width: ${views}px; }`;
+        document.head.append(css);
+        const room =
+          element.clientWidth -
+          parseFloat(style.paddingInlineStart) -
+          parseFloat(style.paddingInlineEnd);
+        return room < views + gap + search;
+      });
+      // Whole pixels would have lost the quarter and wrapped them.
+      expect(rounded).toBe(true);
+      await expect(
+        head.getByRole("group", { name: "Output actions" }),
+      ).toHaveCount(0);
+      const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+      expect(
+        Math.abs(
+          (await top(pane.getByRole("button", { name: "Search output" }))) -
+            (await top(pane.getByRole("radiogroup", { name: "Output view" }))),
+        ),
+      ).toBeLessThan(8);
+    });
+
     // A step that isn't an agent keeps its title and three labeled views,
     // which share a tablet's row with the search until the text grows.
     const CHECK = {

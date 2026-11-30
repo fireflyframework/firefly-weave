@@ -315,6 +315,30 @@ export function writeFolds(
   }
 }
 
+/**
+ * The room for a box's content: the width of its border box with its
+ * fractions (getBoundingClientRect), less its inline padding and borders.
+ * Items' widths have fractions too; clientWidth's whole pixels can lose up
+ * to half of one, and wrap items that fit (at browser zoom).
+ */
+export function contentWidth(
+  width: number,
+  style: Pick<
+    CSSStyleDeclaration,
+    | "paddingInlineStart"
+    | "paddingInlineEnd"
+    | "borderInlineStartWidth"
+    | "borderInlineEndWidth"
+  >,
+): number {
+  return [
+    style.paddingInlineStart,
+    style.paddingInlineEnd,
+    style.borderInlineStartWidth,
+    style.borderInlineEndWidth,
+  ].reduce((room, edge) => room - (parseFloat(edge) || 0), width);
+}
+
 /** Whether items of these widths, `gap` apart, share one row of `room` px. */
 export function fitsOneRow(
   room: number,
