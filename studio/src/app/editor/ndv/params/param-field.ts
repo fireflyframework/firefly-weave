@@ -30,18 +30,26 @@ import {
   input,
   signal,
   viewChild,
+  type Type,
+  type WritableSignal,
 } from "@angular/core";
 import {
   durationSeconds,
   splitDuration,
 } from "../../../designer/canvas-summary";
-import { NgTemplateOutlet } from "@angular/common";
+import { NgComponentOutlet, NgTemplateOutlet } from "@angular/common";
 import { canonicalJson } from "../../../forms/core/json";
 import { localDateTime, storedDateTime } from "../../../forms/core/form-model";
 import { Select, type SelectOption } from "../../../forms/ui/select";
 import { Icon } from "../../../icon";
 import { RowMenu, type RowMenuItem } from "../../../row-menu";
-import type { Choice, FieldAction, Json, ParamSpec } from "../registry";
+import {
+  ndvRegistry,
+  type Choice,
+  type FieldAction,
+  type Json,
+  type ParamSpec,
+} from "../registry";
 import type { FieldEntry } from "./form-model";
 import { ListField } from "./list-field";
 import { KeyValueField } from "./key-value-field";
@@ -91,6 +99,7 @@ const UNIT_CODE: Record<string, string> = {
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    NgComponentOutlet,
     NgTemplateOutlet,
     Icon,
     RowMenu,
@@ -161,9 +170,46 @@ export class ParamField {
     );
   }
   isGroup(): boolean {
-    return ["list", "keyValue", "fields", "conditions", "schema"].includes(
-      this.spec().type,
-    );
+    return [
+      "list",
+      "keyValue",
+      "fields",
+      "conditions",
+      "schema",
+      "custom",
+    ].includes(this.spec().type);
+  }
+  /** A kind's own component for a custom field (an agent's tool list), once its chunk loads. */
+  private customLoad: {
+    key: string;
+    type: WritableSignal<Type<unknown> | null>;
+  } | null = null;
+  custom(): Type<unknown> | null {
+    const spec = this.spec();
+    const session = this.session();
+    const kind =
+      spec.type === "custom" && spec.component
+        ? session.controller.step(session.target)?.kind
+        : undefined;
+    if (!kind) return null;
+    const key = `${kind}/${spec.component}`;
+    if (this.customLoad?.key !== key) {
+      const type = signal<Type<unknown> | null>(null);
+      this.customLoad = { key, type };
+      void ndvRegistry
+        .parameters(kind, spec.component)
+        ?.load()
+        .then(
+          (loaded) => type.set(loaded),
+          () =>
+            session.host.notify(
+              "Studio couldn't load this part of step details. Reload Studio to try again.",
+              undefined,
+              "danger",
+            ),
+        );
+    }
+    return this.customLoad.type();
   }
   readonly String = String;
   private readonly formula = viewChild(FormulaField);

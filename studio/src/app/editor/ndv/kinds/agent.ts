@@ -26,6 +26,7 @@ import { newAgentStep } from "../../agents/agent-model";
 import { toolsOf } from "../../agents/agent-slots";
 import {
   registerKind,
+  registerParameters,
   registerSubNodes,
   type FieldSpec,
   type StepKindDescriptor,
@@ -49,8 +50,10 @@ export const agentKind: StepKindDescriptor = {
     { path: ["instructions"], label: "Instructions", templateCapable: true },
     { path: ["prompt"], label: "Prompt", templateCapable: true },
     { path: ["context"], label: "Context" },
+    // Every action tool's fixed fields, so a first fixed value is written
+    // as an expression inside them.
     ...toolsOf(step).flatMap((tool, index): FieldSpec[] =>
-      "fixed" in tool
+      "fixed" in tool || "action" in tool
         ? [{ path: ["tools", index, "fixed"], label: "Fixed fields" }]
         : [],
     ),
@@ -69,4 +72,11 @@ export const agentKind: StepKindDescriptor = {
 export function register(): void {
   registerKind(agentKind);
   registerSubNodes("agent", [...AGENT_SLOTS]);
+  // The tool list and a tool's details load with the agent's step details.
+  registerParameters({
+    kind: "agent",
+    subNode: "tools",
+    load: () =>
+      import("../../agents/tools-field").then((m) => m.AgentToolsField),
+  });
 }

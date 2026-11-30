@@ -132,6 +132,7 @@ import { docsUrl, headerSubtitle } from "./header";
 import { adjacent, breadcrumb, neighbors } from "./navigation";
 import { recipeOf } from "./owned/owned-actions";
 import { FormSession } from "./params/form-session";
+import { samePath } from "./params/paths";
 import { IssuesIndicator } from "./issues-indicator";
 import {
   fieldFor,
@@ -684,7 +685,8 @@ export class StepDetails {
           if (this.lifetime.destroyed) return;
           this.loadedComponent.set({
             key,
-            type,
+            // Opened in place of the form, it is a parameter component.
+            type: type as Type<ParameterComponent>,
             wide: !!registration.wide,
           });
           this.host().refreshView();
@@ -1895,7 +1897,12 @@ export class StepDetails {
    * `open` also opens its choices (a connection's list, the data picker), and
    * `press` presses a button of the field (its document's Open).
    */
-  focusField(field: PlacedSpec, open = false, press = ""): void {
+  focusField(
+    field: PlacedSpec,
+    open = false,
+    press = "",
+    revealed = false,
+  ): void {
     if (this.layout() === "sheet" && this.pane() !== "parameters") {
       this.pane.set("parameters");
       afterNextRender(() => this.focusField(field, open, press), {
@@ -1918,6 +1925,15 @@ export class StepDetails {
       panel?.querySelector<HTMLElement>(
         `[data-param="${id}"][data-param-path="${CSS.escape(JSON.stringify(field.spec.path))}"]`,
       ) ?? panel?.querySelector<HTMLElement>(`[data-param="${id}"]`);
+    if (panel && !host && !revealed) {
+      // A field shown only once its part opens (one tool's details): open
+      // it, then focus the field.
+      this.session().revealed.set(field.spec.path);
+      afterNextRender(() => this.focusField(field, open, press, true), {
+        injector: this.injector,
+      });
+      return;
+    }
     if (!panel || !host)
       return this.applyFocus({ kind: "region", region: "parameters" });
     const controls = [...host.querySelectorAll<HTMLElement>(".param-control")]
@@ -2388,22 +2404,34 @@ export class StepDetails {
     ) {
       // The field of the issue, on its tab: Settings for a Settings field.
       const session = this.session();
+      const placed =
+        focus.kind === "path"
+          ? session
+              .placedSpecs()
+              .filter(
+                ({ spec }) =>
+                  (spec.scope ?? "step") ===
+                  (this.pseudo() ? "workflow" : "step"),
+              )
+          : [];
+      const holder =
+        focus.kind === "path" ? fieldFor(focus.path, placed) : null;
       const reported =
         focus.kind === "path"
-          ? fieldFor(
-              focus.path,
-              session
-                .placedSpecs()
-                .filter(
+          ? // A custom field's part with fields of its own (one tool of an
+            // agent) opens on its first field.
+            ((holder?.spec.type === "custom"
+              ? placed.find(
                   ({ spec }) =>
-                    (spec.scope ?? "step") ===
-                    (this.pseudo() ? "workflow" : "step"),
-                ),
-            )
+                    spec.path.length > focus.path.length &&
+                    samePath(spec.path.slice(0, focus.path.length), focus.path),
+                )
+              : null) ?? holder)
           : focus.kind === "issue"
             ? (session.issues().find((issue) => issue.key === focus.key)
                 ?.field ?? null)
             : null;
+      if (focus.kind === "path") session.revealed.set(focus.path);
       if (focus.kind === "path" && !reported) this.focusOnceLoaded(focus);
       const field = reported ?? firstIssueField(session.issues());
       if (field) {

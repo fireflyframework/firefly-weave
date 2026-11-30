@@ -579,3 +579,85 @@ export function setReview(
   else delete tool["review"];
   return [writeTool(index, tool)];
 }
+
+/** The agent's reviewers, with the platform's defaults written; null removes them. */
+export function setAgentReview(
+  step: Step,
+  review: {
+    assignment: string;
+    expirySeconds?: number;
+    distinctReviewer?: boolean;
+  } | null,
+): FormChange[] {
+  const current = isRecord(step["review"]) ? step["review"] : {};
+  return [
+    {
+      scope: "step",
+      path: ["review"],
+      value: review
+        ? {
+            assignment: review.assignment,
+            expirySeconds:
+              review.expirySeconds ??
+              (current["expirySeconds"] as number | undefined) ??
+              86400,
+            distinctReviewer:
+              review.distinctReviewer ??
+              (current["distinctReviewer"] as boolean | undefined) ??
+              false,
+          }
+        : undefined,
+    },
+  ];
+}
+
+/** What a tool's side effect is, from its published action; null when unknown. */
+export function toolEffect(
+  tool: Record_,
+  actionDocument: (uses: string) => Json | null,
+): SideEffect | null {
+  if (toolTarget(tool) !== "action" || typeof tool["action"] !== "string")
+    return null;
+  const effect = specOf(actionDocument(tool["action"]))?.["sideEffect"];
+  return typeof effect === "string" ? (effect as SideEffect) : null;
+}
+
+/** Who reviews a tool's calls: its own reviewers, else the agent's; null when nobody is chosen. */
+export function reviewerOf(step: Step, tool: Record_): string | null {
+  for (const review of [tool["review"], step["review"]])
+    if (isRecord(review) && typeof review["assignment"] === "string")
+      return review["assignment"];
+  return null;
+}
+
+/** A tool's row in the tool list: what it is, and what it does to data in words. */
+export function toolRow(
+  step: Step,
+  index: number,
+  actionDocument: (uses: string) => Json | null,
+): { kind: ToolTargetKind | null; what: string; effect: string } {
+  const tool = toolAt(step, index);
+  const kind = toolTarget(tool);
+  const named = (uses: unknown) =>
+    typeof uses === "string" ? `${nameOf(uses)} ${versionOf(uses)}` : "";
+  if (kind === "human") {
+    const human = isRecord(tool["human"]) ? tool["human"] : {};
+    const who = human["assignment"];
+    return {
+      kind,
+      what: "Ask a person",
+      effect: typeof who === "string" && who ? `Asks ${who}` : "",
+    };
+  }
+  const what =
+    kind === "action"
+      ? `Action · ${named(tool["action"])}`
+      : kind === "workflow"
+        ? `Workflow · ${named(tool["workflow"])}`
+        : "";
+  const effect = toolEffect(tool, actionDocument);
+  if (!needsReview(tool, effect))
+    return { kind, what, effect: effect === "read_only" ? "Reads data" : "" };
+  const who = reviewerOf(step, tool);
+  return { kind, what, effect: who ? `Reviewed by ${who}` : "" };
+}

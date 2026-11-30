@@ -22,14 +22,45 @@ SPDX-License-Identifier: Apache-2.0
 // (`llmProfiles`), so the options that tune them wait until a model is
 // chosen. An agent has no Retry setting: the platform retries a turn itself.
 import type { Step } from "../../../../model";
-import { AGENT_LIMITS } from "../../../agents/agent-model";
-import type { FormSpec, KindContext, ParamSpec } from "../../registry";
+import { memoryKeyNote } from "../../../agents/agent-memory";
+import {
+  AGENT_LIMITS,
+  AGENT_MEMORY,
+  setMemory,
+  setMemoryWindow,
+  type MemoryChoice,
+} from "../../../agents/agent-model";
+import { toolsOf } from "../../../agents/agent-slots";
+import {
+  needsReview,
+  renameTool,
+  reviewerOf,
+  setAgentReview,
+  setApproval,
+  setReview,
+  toolEffect,
+  toolTarget,
+} from "../../../agents/agent-tools";
+import type {
+  Choice,
+  FormSpec,
+  Json,
+  KindContext,
+  ParamSpec,
+} from "../../registry";
+import { paramsFromSchema } from "../../params/schema-params";
+import {
+  FormWriteError,
+  type FormChange,
+  type ParamValue,
+} from "../../params/value-io";
 import {
   DEFAULT_MAX_TOKENS,
   TEXT_RESULT,
   profileNameOf,
   profileOf,
 } from "../ai-task-model";
+import { isRecord, type Record_ } from "../ai-task-setup";
 import { durationParam } from "./shared";
 
 const settingsPath = (step: Step, ...rest: string[]) => [
@@ -52,6 +83,7 @@ const limit = (
   min: number,
   max: number,
   hint: string,
+  rangeText: string,
 ): ParamSpec => ({
   id,
   path: ["limits", id],
@@ -59,6 +91,7 @@ const limit = (
   label,
   min,
   max,
+  rangeText,
   whole: true,
   default: AGENT_LIMITS[id],
   whenRemoved: "default",
@@ -73,6 +106,7 @@ function limits(): ParamSpec[] {
       1,
       32,
       "The model's turns before its final answer.",
+      "Choose 1 to 32 turns.",
     ),
     limit(
       "maxToolCalls",
@@ -80,6 +114,7 @@ function limits(): ParamSpec[] {
       0,
       64,
       "Calls past this one are refused and the agent goes on.",
+      "Choose 0 to 64 tool calls.",
     ),
     limit(
       "parallelToolCalls",
@@ -87,6 +122,7 @@ function limits(): ParamSpec[] {
       1,
       8,
       "Tool calls one turn may run together.",
+      "Choose 1 to 8 calls at once.",
     ),
     limit(
       "maxTotalTokens",
@@ -94,9 +130,11 @@ function limits(): ParamSpec[] {
       1,
       2_000_000,
       "The agent stops after the turn that passes it.",
+      "Choose 1 to 2,000,000 tokens.",
     ),
     durationParam("timeoutSeconds", ["limits", "timeoutSeconds"], "Timeout", {
       max: 604_800,
+      rangeText: "Choose 1 second to 7 days.",
       default: AGENT_LIMITS.timeoutSeconds,
       whenRemoved: "default",
       hint: "The step stops with an error after this time.",
@@ -122,6 +160,495 @@ function limits(): ParamSpec[] {
       ],
     },
   ];
+}
+
+// ------------------------------------------------------------ tools
+
+const DAY = 86_400;
+const fixedText = (value: ParamValue): string => {
+  if (value.mode !== "fixed" || typeof value.value !== "string")
+    throw new FormWriteError("Type a name.");
+  return value.value;
+};
+const on = (value: ParamValue): boolean =>
+  value.mode === "fixed" && value.value === true;
+const documentSpec = (document: Json | null): Record_ | null =>
+  isRecord(document) && isRecord(document["spec"]) ? document["spec"] : null;
+const reviewOf = (owner: unknown): Record_ | null =>
+  isRecord(owner) && isRecord(owner["review"]) ? owner["review"] : null;
+
+/** Who reviews, Expires after and Require a different reviewer, at `base`, written whole by `write`. */
+function reviewFields(
+  idBase: string,
+  base: (string | number)[],
+  current: Record_ | null,
+  write: (review: {
+    assignment: string;
+    expirySeconds?: number;
+    distinctReviewer?: boolean;
+  }) => FormChange[],
+  hint: string,
+): ParamSpec[] {
+  const assignment =
+    typeof current?.["assignment"] === "string" ? current["assignment"] : "";
+  const keep = () => {
+    if (!assignment) throw new FormWriteError("Choose who reviews first.");
+    return assignment;
+  };
+  return [
+    {
+      id: `${idBase}.assignment`,
+      path: [...base, "assignment"],
+      type: "text",
+      label: "Who reviews",
+      required: true,
+      identifier: true,
+      placeholder: "reviewers",
+      requiredText: "Choose who reviews this tool's calls.",
+      hint,
+      write: (_step, value) =>
+        value.mode === "absent" ? [] : write({ assignment: fixedText(value) }),
+    },
+    durationParam(
+      `${idBase}.expirySeconds`,
+      [...base, "expirySeconds"],
+      "Expires after",
+      {
+        default: DAY,
+        max: 604_800,
+        rangeText: "Choose 1 second to 7 days.",
+        write: (_step, value) =>
+          write({
+            assignment: keep(),
+            expirySeconds:
+              value.mode === "fixed" ? (value.value as number) : DAY,
+          }),
+      },
+    ),
+    {
+      id: `${idBase}.distinctReviewer`,
+      path: [...base, "distinctReviewer"],
+      type: "boolean",
+      label: "Require a different reviewer",
+      default: false,
+      hint: "The person who started the run can't review it.",
+      write: (_step, value) =>
+        write({ assignment: keep(), distinctReviewer: on(value) }),
+    },
+  ];
+}
+
+/** Why a reviewed tool is reviewed, in the words the lock shows (D57). */
+function lockWords(target: string | null, effect: string | null): string {
+  if (target === "workflow")
+    return "Runs a workflow: a person reviews each call.";
+  if (target === "action" && effect)
+    return "Changes data: a person reviews each call.";
+  return "Studio can't tell whether this action changes data, so a person reviews each call.";
+}
+
+/** The review part of a tool's details, for the four cases of D57. */
+function toolReview(
+  step: Step,
+  ctx: KindContext,
+  tool: Record_,
+  index: number,
+): ParamSpec[] {
+  const id = `tools.${index}`;
+  const base = ["tools", index];
+  const target = toolTarget(tool);
+  if (target === "human") return [];
+  const effect = toolEffect(tool, (uses) => ctx.actionContract(uses));
+  const readOnly = target === "action" && effect === "read_only";
+  const specs: ParamSpec[] = [];
+  if (readOnly) {
+    const who = reviewerOf(step, tool);
+    specs.push({
+      id: `${id}.approval`,
+      path: [...base, "approval"],
+      type: "boolean",
+      label: "Ask a person to review each call",
+      default: false,
+      hint:
+        tool["approval"] === "required"
+          ? who
+            ? `Reads data. Each call waits for ${who}.`
+            : "Reads data. Each call waits for a person."
+          : "Reads data, so its calls run without a review unless you ask for one.",
+      write: (step, value) => setApproval(step, index, on(value)),
+    });
+  } else if (tool["approval"] === "auto") {
+    // Set to run without the review the platform requires: the box shows
+    // unchecked with the compiler's error; checking it removes the setting
+    // and the lock takes its place. Nothing turns the review off again.
+    specs.push({
+      id: `${id}.approval`,
+      path: [...base, "approval"],
+      type: "boolean",
+      label: "Ask a person to review each call",
+      default: false,
+      hint: lockWords(target, effect),
+      write: (step, value) => {
+        if (!on(value)) throw new FormWriteError(lockWords(target, effect));
+        return setApproval(step, index, false);
+      },
+    });
+  } else
+    specs.push({
+      id: `${id}.reviewed`,
+      path: [],
+      type: "notice",
+      label: "Reviews",
+      hint: lockWords(target, effect),
+    });
+  if (!needsReview(tool, effect)) return specs;
+  const own = reviewOf(tool);
+  if (own) {
+    const agents = reviewOf(step)?.["assignment"];
+    specs.push(
+      ...reviewFields(
+        `${id}.review`,
+        [...base, "review"],
+        own,
+        (review) => setReview(step, index, { ...ownDefaults(own), ...review }),
+        typeof agents === "string"
+          ? `For this tool only. The agent's other tools use ${agents}.`
+          : "For this tool only.",
+      ),
+    );
+  }
+  return specs;
+}
+const ownDefaults = (own: Record_) => ({
+  ...(typeof own["expirySeconds"] === "number"
+    ? { expirySeconds: own["expirySeconds"] }
+    : {}),
+  ...(typeof own["distinctReviewer"] === "boolean"
+    ? { distinctReviewer: own["distinctReviewer"] }
+    : {}),
+});
+
+/** One tool's details: what the model reads, the connection, fixed fields, the review, and a person's forms. */
+function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
+  const tool = toolsOf(step)[index];
+  const id = `tools.${index}`;
+  const base = ["tools", index];
+  const target = toolTarget(tool);
+  const specs: ParamSpec[] = [
+    {
+      id: `${id}.name`,
+      path: [...base, "name"],
+      type: "text",
+      label: "Name",
+      required: true,
+      maxLength: 64,
+      hint: "The model calls the tool by this name.",
+      write: (step, value) => renameTool(step, index, fixedText(value)),
+    },
+    {
+      id: `${id}.description`,
+      path: [...base, "description"],
+      type: "multiline",
+      label: "Description",
+      required: true,
+      maxLength: 1024,
+      hint: "The model reads this to decide when to call the tool.",
+    },
+  ];
+  if (target === "action" && typeof tool["action"] === "string") {
+    const uses = tool["action"];
+    const spec = documentSpec(ctx.actionContract(uses));
+    const requirement = spec?.["connection"];
+    const connector =
+      isRecord(requirement) && typeof requirement["connector"] === "string"
+        ? requirement["connector"]
+        : null;
+    if (connector || tool["connection"] !== undefined)
+      specs.push({
+        id: `${id}.connection`,
+        path: [...base, "connection"],
+        type: "connection",
+        label: "Connection",
+        required: isRecord(requirement) && requirement["required"] !== false,
+        requiredText: "Choose the connection this tool uses.",
+        connector: () => connector,
+      });
+    const input = spec?.["inputSchema"];
+    if (isRecord(input)) {
+      const fields = paramsFromSchema(input, [...base, "fixed"], {
+        idPrefix: `${id}.fixed.`,
+      });
+      const children = [...fields.fields, ...(fields.options ?? [])].map(
+        // The model sets every field that isn't fixed, so none is required here.
+        (child): ParamSpec => ({ ...child, required: false }),
+      );
+      specs.push({
+        id: `${id}.fixed`,
+        path: [],
+        type: "fields",
+        label: "Fixed fields",
+        hint: "The model can't see or change a fixed field.",
+        expandChildren: true,
+        children: () => children,
+      });
+    }
+  }
+  if (target === "human") {
+    const human = ["tools", index, "human"];
+    specs.push(
+      {
+        id: `${id}.question`,
+        path: [...human, "questionSchema"],
+        type: "schema",
+        label: "What the model asks",
+        hint: "The fields the model fills in when it asks.",
+      },
+      {
+        id: `${id}.answer`,
+        path: [...human, "formSchema"],
+        type: "schema",
+        label: "What the person answers",
+        hint: "The form the person fills in.",
+      },
+      {
+        id: `${id}.assignment`,
+        path: [...human, "assignment"],
+        type: "text",
+        label: "Who answers",
+        required: true,
+        identifier: true,
+        placeholder: "Choose who answers",
+        requiredText: "Choose who answers.",
+        hint: "The task says the AI model wrote the question. The answer needs no review.",
+      },
+    );
+  }
+  specs.push(...toolReview(step, ctx, tool, index));
+  return specs;
+}
+
+function toolsField(): ParamSpec {
+  return {
+    id: "tools",
+    path: ["tools"],
+    type: "custom",
+    component: "tools",
+    label: "Tools",
+    default: [],
+    whenRemoved: "default",
+    // Every tool's details, so each finding finds its field; the tool list
+    // shows one tool's at a time.
+    children: (step, ctx) =>
+      toolsOf(step).flatMap((_, index) => toolDetails(step, ctx, index)),
+  };
+}
+
+// ------------------------------------------------------------ memory
+
+const MEMORY_NOTE =
+  "Weave keeps the prompt and the final answer for this key in this environment until they expire. People who can read runs can read them. The conversation has no owner: anyone who can start this workflow with a key gets its memory. Take the key from an identity the trigger verified.";
+const memoryOf = (step: Step): Record_ =>
+  isRecord(step["memory"]) ? step["memory"] : {};
+
+function memoryScope(ctx: KindContext): Choice[] {
+  return [
+    {
+      value: "step",
+      label: "This step only",
+      description: "The agent forgets when the step ends.",
+    },
+    {
+      value: "run",
+      label: "Share within this run",
+      description:
+        "Agents of this run that use the same name share their messages.",
+    },
+    {
+      value: "conversation",
+      label: "Remember across runs",
+      description: "The agent reads what earlier runs with the same key said.",
+      ...(ctx.features.includes("ai.memory")
+        ? {}
+        : {
+            disabled:
+              "This environment's platform can't remember conversations.",
+          }),
+    },
+  ];
+}
+
+/** The option chosen, keeping what the step has for the option it already uses. */
+function chooseScope(step: Step, scope: string): FormChange[] {
+  const memory = memoryOf(step);
+  const key = memory["key"];
+  const choice: MemoryChoice =
+    scope === "run"
+      ? {
+          scope: "run",
+          name:
+            memory["scope"] === "run" && typeof key === "string"
+              ? key
+              : step.id,
+        }
+      : scope === "conversation"
+        ? {
+            scope: "conversation",
+            key:
+              memory["scope"] === "conversation" && isRecord(key)
+                ? (key as never)
+                : null,
+          }
+        : { scope: "step" };
+  return setMemory(step, choice);
+}
+
+function memoryFields(step: Step): ParamSpec[] {
+  const memory = memoryOf(step);
+  const scope = memory["scope"] ?? "step";
+  const key = isRecord(memory["key"]) ? memory["key"] : null;
+  const window: ParamSpec = {
+    id: "memory.window",
+    path: ["memory", "window"],
+    type: "number",
+    label: "Messages to keep",
+    default: AGENT_MEMORY.window,
+    min: 2,
+    max: 200,
+    whole: true,
+    rangeText: "Choose 2 to 200 messages.",
+    write: (step, value) =>
+      setMemoryWindow(
+        step,
+        value.mode === "fixed" ? (value.value as number) : AGENT_MEMORY.window,
+      ),
+  };
+  if (scope === "run")
+    return [
+      {
+        id: "memory.name",
+        path: ["memory", "key"],
+        type: "text",
+        label: "Name",
+        required: true,
+        identifier: true,
+        hint: "Agents of this run with this name share their messages.",
+        write: (step, value) =>
+          setMemory(step, { scope: "run", name: fixedText(value) }),
+      },
+      window,
+    ];
+  if (scope !== "conversation") return [];
+  return [
+    {
+      id: "memory.key",
+      path: ["memory", "key"],
+      type: "formula",
+      label: "Conversation key",
+      required: true,
+      mapping: "mapped",
+      requiredText:
+        "Choose what identifies the conversation, such as a sender's ID.",
+      write: (step, value) =>
+        setMemory(step, {
+          scope: "conversation",
+          key: value.mode === "mapped" ? value.expression : null,
+        }),
+      note: (step, ctx) => {
+        const note = memoryKeyNote(ctx.workflow, step);
+        return note.blocked
+          ? { kind: "error", text: note.blocked }
+          : note.warning
+            ? { kind: "warning", text: note.warning }
+            : null;
+      },
+    },
+    {
+      id: "memory.note",
+      path: [],
+      type: "notice",
+      label: "Who can read it",
+      hint: MEMORY_NOTE,
+    },
+    durationParam(
+      "memory.ttlSeconds",
+      ["memory", "ttlSeconds"],
+      "Forget after",
+      {
+        default: 30 * DAY,
+        min: 3_600,
+        max: 31_536_000,
+        units: ["hours", "days"],
+        rangeText: "Choose 1 hour to 365 days.",
+        write: (step, value) =>
+          setMemory(step, {
+            scope: "conversation",
+            key: key as never,
+            ttlSeconds: value.mode === "fixed" ? (value.value as number) : null,
+          }),
+      },
+    ),
+    window,
+  ];
+}
+
+function memoryField(): ParamSpec {
+  return {
+    id: "memory",
+    path: [],
+    type: "fields",
+    label: "Memory",
+    expandChildren: true,
+    children: (step, ctx) => [
+      {
+        id: "memory.scope",
+        path: ["memory", "scope"],
+        type: "select",
+        label: "What the agent remembers",
+        labelHidden: true,
+        default: "step",
+        choices: memoryScope(ctx),
+        write: (step, value) =>
+          chooseScope(
+            step,
+            value.mode === "fixed" ? String(value.value) : "step",
+          ),
+      },
+      ...memoryFields(step),
+    ],
+  };
+}
+
+// ------------------------------------------------------------ reviewers
+
+function reviewersField(): ParamSpec {
+  return {
+    id: "review",
+    path: [],
+    type: "fields",
+    label: "Reviewers",
+    description:
+      "The agent's reviewers, for every tool that needs a review. Activation chooses the people.",
+    expandChildren: true,
+    children: (step) =>
+      reviewFields(
+        "review",
+        ["review"],
+        reviewOf(step),
+        (review) => setAgentReview(step, review),
+        "The agent's reviewers, for every tool that needs a review. Activation chooses the people.",
+      ).map((spec) =>
+        spec.id === "review.assignment"
+          ? {
+              ...spec,
+              required: false,
+              write: (step, value) =>
+                value.mode === "absent"
+                  ? setAgentReview(step, null)
+                  : setAgentReview(step, { assignment: fixedText(value) }),
+            }
+          : spec,
+      ),
+  };
 }
 
 export function agentForm(step: Step, _ctx: KindContext): FormSpec {
@@ -159,6 +686,8 @@ export function agentForm(step: Step, _ctx: KindContext): FormSpec {
         templateCapable: true,
         hint: "Sent to the model and kept with the run.",
       },
+      toolsField(),
+      memoryField(),
       {
         id: "output",
         path: settingsPath(step, "outputSchema"),
@@ -191,6 +720,7 @@ export function agentForm(step: Step, _ctx: KindContext): FormSpec {
         expandChildren: true,
         children: limits,
       },
+      reviewersField(),
       {
         id: "maxTokens",
         path: settingsPath(step, "options", "max_tokens"),

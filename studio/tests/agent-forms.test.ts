@@ -43,13 +43,15 @@ describe("an agent's Parameters", () => {
   const byId = (specs: ParamSpec[], id: string) =>
     specs.find((spec) => spec.id === id)!;
 
-  it("shows Model, Instructions, Prompt and Output in the order of work, the model in the agent's own settings", () => {
+  it("shows Model, Instructions, Prompt, Tools, Memory and Output in the order of work, the model in the agent's own settings", () => {
     const { step, ctx } = fresh();
     const form = agentForm(step, ctx);
     expect(form.fields.map((spec) => spec.id)).toEqual([
       "model",
       "instructions",
       "prompt",
+      "tools",
+      "memory",
       "output",
     ]);
     expect(byId(form.fields, "model")).toMatchObject({
@@ -80,12 +82,13 @@ describe("an agent's Parameters", () => {
     };
     expect(output.showWhen!(step, ctx)).toBe(true);
   });
-  it("offers Context, Limits, Answer tokens per turn and Temperature, with the platform's bounds", () => {
+  it("offers Context, Limits, Reviewers, Answer tokens per turn and Temperature, with the platform's bounds", () => {
     const { step, ctx } = fresh();
     const options = agentForm(step, ctx).options!;
     expect(options.map((spec) => spec.id)).toEqual([
       "context",
       "limits",
+      "review",
       "maxTokens",
       "temperature",
     ]);

@@ -24,6 +24,7 @@ import type { Signal, Type } from "@angular/core";
 import type { ReferenceScope, Schema } from "../../forms/core/scope";
 import type { Step, Workflow } from "../../model";
 import type { StepTestRequest } from "../state/execution";
+import type { FormChange, ParamValue } from "./params/value-io";
 
 export const NDV_REGISTRY_VERSION = 2 as const;
 export type Json =
@@ -291,6 +292,25 @@ export interface ParamSpec {
   readOnly?(step: Step, ctx: KindContext): string | null;
   /** type "custom" only: the subNode key of this kind's registerParameters() registration. */
   component?: string;
+  /**
+   * What the field says out of range, in its own words ("Choose 1 to 32
+   * turns."), in place of the generic sentence.
+   */
+  rangeText?: string;
+  /**
+   * The kind's own write: the changes one value makes, as one undo step,
+   * where a value has to keep other settings in step with it (an agent's
+   * memory option and its key, a tool's name checked against the others).
+   * `{mode: "absent"}` is Reset or Remove. Throws FormWriteError to refuse.
+   */
+  write?(step: Step, value: ParamValue, ctx: KindContext): FormChange[];
+  /** A sentence of the kind's own under the field, after the field's own rules: an error blocks, a warning informs. */
+  note?(
+    step: Step,
+    ctx: KindContext,
+  ): { kind: "error" | "warning"; text: string } | null;
+  /** type "connection" only: the connector of a slot that isn't the step's own (an agent tool's action's). */
+  connector?(step: Step, ctx: KindContext): string | null;
 }
 
 export interface StepKindDescriptor {
@@ -332,7 +352,12 @@ export interface ParameterRegistration {
   /** An AI agent slot ID, e.g. "model", "tools". */
   subNode?: string;
   wide?: boolean;
-  load(): Promise<Type<ParameterComponent>>;
+  /**
+   * The component: a ParameterComponent shown in place of the form (the
+   * decision table grid), or, for a field of type "custom", a component
+   * with the inputs `session`, `spec` and `readOnly` drawn in the field.
+   */
+  load(): Promise<Type<ParameterComponent> | Type<unknown>>;
 }
 /** Implemented by the registered Angular component. */
 export interface ParameterComponent {

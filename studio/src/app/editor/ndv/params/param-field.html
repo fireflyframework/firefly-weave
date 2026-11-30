@@ -106,6 +106,7 @@ SPDX-License-Identifier: Apache-2.0
     } @else if (
       isGroup() &&
       spec.type !== "conditions" &&
+      spec.type !== "custom" &&
       spec.path.length &&
       !session().collectionRows(spec)
     ) {
@@ -421,6 +422,16 @@ SPDX-License-Identifier: Apache-2.0
             (change)="jsonText($event)"
             (keydown)="heldKey($event)"
           ></textarea>
+        }
+        @case ("custom") {
+          @if (custom(); as component) {
+            <ng-container
+              *ngComponentOutlet="
+                component;
+                inputs: { session: session(), spec: spec, readOnly: reason }
+              "
+            />
+          }
         }
         @case ("notice") {
           <p class="banner info param-notice" [id]="ids.control">

@@ -1,0 +1,574 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An AI agent's Tools, Memory and Reviewers sections of Parameters: which
+// fields each tool's details show, what each says, and what each choice
+// writes as one undo step.
+import { describe, expect, it } from "vitest";
+import { newAgentStep } from "../src/app/editor/agents/agent-model";
+import { toolRow } from "../src/app/editor/agents/agent-tools";
+import { toolList } from "../src/app/editor/agents/tool-list";
+import { agentForm } from "../src/app/editor/ndv/kinds/forms/agent-forms";
+import { fieldRules } from "../src/app/editor/ndv/params/field-rules";
+import {
+  ABSENT,
+  FormWriteError,
+  type FormChange,
+} from "../src/app/editor/ndv/params/value-io";
+import type {
+  Json,
+  KindContext,
+  ParamSpec,
+} from "../src/app/editor/ndv/registry";
+import { freshWorkflow, type Step, type Workflow } from "../src/app/model";
+
+const action = (sideEffect: string, extra: Record<string, unknown> = {}) => ({
+  kind: "Action",
+  spec: {
+    sideEffect,
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" }, note: { type: "string" } },
+    },
+    connection: { connector: "records", required: true },
+    ...extra,
+  },
+});
+const DOCS: Record<string, Json> = {
+  "records.get@1.0.0": action("read_only"),
+  "records.update@2.0.0": action("non_idempotent"),
+};
+
+function agent(
+  tools: Record<string, unknown>[],
+  extra: Record<string, unknown> = {},
+  features = ["ai.agent", "ai.memory"],
+) {
+  const workflow: Workflow = freshWorkflow();
+  const step = { ...newAgentStep("assistant", workflow), tools, ...extra };
+  workflow.spec.steps.push(step);
+  const ctx: KindContext = {
+    workflow,
+    features,
+    actionContract: (uses) => DOCS[uses] ?? null,
+    tableContract: () => null,
+    workflowContract: () => null,
+  };
+  return { workflow, step: step as Step, ctx };
+}
+const all = (specs: ParamSpec[], step: Step, ctx: KindContext): ParamSpec[] =>
+  specs.flatMap((spec) => [
+    spec,
+    ...all(spec.children?.(step, ctx) ?? [], step, ctx),
+  ]);
+const field = (step: Step, ctx: KindContext, id: string): ParamSpec => {
+  const form = agentForm(step, ctx);
+  const found = all([...form.fields, ...(form.options ?? [])], step, ctx).find(
+    (spec) => spec.id === id,
+  );
+  if (!found) throw new Error(`no field ${id}`);
+  return found;
+};
+const ids = (step: Step, ctx: KindContext, prefix: string) => {
+  const form = agentForm(step, ctx);
+  return all([...form.fields, ...(form.options ?? [])], step, ctx)
+    .filter((spec) => spec.id.startsWith(prefix))
+    .map((spec) => spec.id);
+};
+const fixed = (value: Json) => ({ mode: "fixed" as const, value });
+const valueOf = (changes: FormChange[]) =>
+  changes.length === 1 ? changes[0] : changes;
+
+const READ = {
+  name: "look_up",
+  description: "Reads a record.",
+  action: "records.get@1.0.0",
+  connection: "records",
+};
+const CHANGE = {
+  name: "update",
+  description: "Updates a record.",
+  action: "records.update@2.0.0",
+  connection: "records",
+};
+const FLOW = {
+  name: "notify",
+  description: "Tells the team.",
+  workflow: "notify-team@1.2.0",
+};
+const PERSON = {
+  name: "ask_lead",
+  description: "Asks a lead.",
+  human: {
+    questionSchema: { type: "object", properties: {} },
+    formSchema: { type: "object", properties: {} },
+  },
+};
+
+describe("an agent's Parameters, in the order of work", () => {
+  it("shows Model, Instructions, Prompt, Tools, Memory and Output", () => {
+    const { step, ctx } = agent([]);
+    expect(agentForm(step, ctx).fields.map((spec) => spec.id)).toEqual([
+      "model",
+      "instructions",
+      "prompt",
+      "tools",
+      "memory",
+      "output",
+    ]);
+    expect(field(step, ctx, "tools")).toMatchObject({
+      type: "custom",
+      component: "tools",
+      path: ["tools"],
+    });
+  });
+});
+
+describe("a tool's details", () => {
+  it("show a read-only action's name, description, connection, fixed fields and review box", () => {
+    const { step, ctx } = agent([READ]);
+    expect(ids(step, ctx, "tools.0.")).toEqual([
+      "tools.0.name",
+      "tools.0.description",
+      "tools.0.connection",
+      "tools.0.fixed",
+      "tools.0.fixed.id",
+      "tools.0.fixed.note",
+      "tools.0.approval",
+    ]);
+    expect(field(step, ctx, "tools.0.name").hint).toBe(
+      "The model calls the tool by this name.",
+    );
+    expect(field(step, ctx, "tools.0.description").hint).toBe(
+      "The model reads this to decide when to call the tool.",
+    );
+    // A fixed field is one the model never sets, so none is required.
+    expect(field(step, ctx, "tools.0.fixed.id")).toMatchObject({
+      path: ["tools", 0, "fixed", "id"],
+      required: false,
+      mapping: "both",
+    });
+    expect(field(step, ctx, "tools.0.fixed").hint).toBe(
+      "The model can't see or change a fixed field.",
+    );
+    expect(field(step, ctx, "tools.0.connection").connector!(step, ctx)).toBe(
+      "records",
+    );
+  });
+  it("rename a tool as the platform checks names", () => {
+    const { step, ctx } = agent([READ, CHANGE]);
+    const name = field(step, ctx, "tools.0.name");
+    expect(valueOf(name.write!(step, fixed("find"), ctx))).toEqual({
+      scope: "step",
+      path: ["tools", 0, "name"],
+      value: "find",
+    });
+    expect(() => name.write!(step, fixed("update"), ctx)).toThrow(
+      new FormWriteError("Another tool of this agent has this name."),
+    );
+    expect(() => name.write!(step, fixed("final_result"), ctx)).toThrow(
+      FormWriteError,
+    );
+  });
+  it("ask a person to review a read-only action's calls, and stop asking", () => {
+    const { step, ctx } = agent([READ], {
+      review: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    const box = field(step, ctx, "tools.0.approval");
+    expect(box).toMatchObject({
+      type: "boolean",
+      label: "Ask a person to review each call",
+      hint: "Reads data, so its calls run without a review unless you ask for one.",
+    });
+    const on = box.write!(step, fixed(true), ctx);
+    expect((valueOf(on) as FormChange).value).toMatchObject({
+      approval: "required",
+    });
+    const reviewed = agent([{ ...READ, approval: "required" }], {
+      review: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    expect(field(reviewed.step, reviewed.ctx, "tools.0.approval").hint).toBe(
+      "Reads data. Each call waits for leads.",
+    );
+    const off = field(reviewed.step, reviewed.ctx, "tools.0.approval").write!(
+      reviewed.step,
+      fixed(false),
+      reviewed.ctx,
+    );
+    expect((valueOf(off) as FormChange).value).not.toHaveProperty("approval");
+  });
+  it("say in words that a tool that changes data, a workflow or an unknown action is reviewed, with no switch", () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [CHANGE, "Changes data: a person reviews each call."],
+      [FLOW, "Runs a workflow: a person reviews each call."],
+      [
+        { ...READ, action: "records.unknown@1.0.0" },
+        "Studio can't tell whether this action changes data, so a person reviews each call.",
+      ],
+    ];
+    for (const [tool, words] of cases) {
+      const { step, ctx } = agent([tool]);
+      expect(field(step, ctx, "tools.0.reviewed")).toMatchObject({
+        type: "notice",
+        hint: words,
+      });
+      expect(ids(step, ctx, "tools.0.approval")).toEqual([]);
+    }
+  });
+  it("offer the review box unchecked on a reviewed tool set to run without one, and never again once checked", () => {
+    const { step, ctx } = agent([{ ...CHANGE, approval: "auto" }]);
+    const box = field(step, ctx, "tools.0.approval");
+    expect(box.type).toBe("boolean");
+    const changes = box.write!(step, fixed(true), ctx);
+    const after = {
+      ...step,
+      tools: [(valueOf(changes) as FormChange).value],
+    } as Step;
+    expect(after["tools"]).toEqual([CHANGE]);
+    const again = agent([CHANGE]);
+    expect(ids(again.step, again.ctx, "tools.0.approval")).toEqual([]);
+    expect(() => box.write!(step, fixed(false), ctx)).toThrow(FormWriteError);
+  });
+  it("edit a tool's own reviewers with the platform's defaults", () => {
+    const { step, ctx } = agent([
+      {
+        ...CHANGE,
+        review: {
+          assignment: "leads",
+          expirySeconds: 86400,
+          distinctReviewer: false,
+        },
+      },
+    ]);
+    expect(ids(step, ctx, "tools.0.review.")).toEqual([
+      "tools.0.review.assignment",
+      "tools.0.review.expirySeconds",
+      "tools.0.review.distinctReviewer",
+    ]);
+    const expiry = field(step, ctx, "tools.0.review.expirySeconds");
+    expect(expiry).toMatchObject({
+      label: "Expires after",
+      min: 1,
+      max: 604_800,
+    });
+    expect(
+      fieldRules(expiry, fixed(700_000), { kind: "absent" })[0].message,
+    ).toBe("Choose 1 second to 7 days.");
+    const who = field(step, ctx, "tools.0.review.assignment");
+    expect(
+      (valueOf(who.write!(step, fixed("approvers"), ctx)) as FormChange).value,
+    ).toMatchObject({
+      review: {
+        assignment: "approvers",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    expect(field(step, ctx, "tools.0.review.distinctReviewer").hint).toBe(
+      "The person who started the run can't review it.",
+    );
+  });
+  it("ask a person: what the model asks, what the person answers and who answers", () => {
+    const { step, ctx } = agent([PERSON]);
+    expect(ids(step, ctx, "tools.0.")).toEqual([
+      "tools.0.name",
+      "tools.0.description",
+      "tools.0.question",
+      "tools.0.answer",
+      "tools.0.assignment",
+    ]);
+    expect(field(step, ctx, "tools.0.question")).toMatchObject({
+      type: "schema",
+      label: "What the model asks",
+      path: ["tools", 0, "human", "questionSchema"],
+    });
+    expect(field(step, ctx, "tools.0.answer").label).toBe(
+      "What the person answers",
+    );
+    expect(field(step, ctx, "tools.0.assignment")).toMatchObject({
+      label: "Who answers",
+      required: true,
+      placeholder: "Choose who answers",
+      requiredText: "Choose who answers.",
+      hint: "The task says the AI model wrote the question. The answer needs no review.",
+    });
+  });
+});
+
+describe("a tool's row", () => {
+  it("names what it is and what it does to data", () => {
+    const { step, ctx } = agent(
+      [
+        READ,
+        CHANGE,
+        FLOW,
+        { ...PERSON, human: { ...PERSON.human, assignment: "leads" } },
+      ],
+      {
+        review: {
+          assignment: "leads",
+          expirySeconds: 86400,
+          distinctReviewer: false,
+        },
+      },
+    );
+    expect(
+      [0, 1, 2, 3].map((i) => toolRow(step, i, ctx.actionContract)),
+    ).toEqual([
+      {
+        kind: "action",
+        what: "Action · records.get 1.0.0",
+        effect: "Reads data",
+      },
+      {
+        kind: "action",
+        what: "Action · records.update 2.0.0",
+        effect: "Reviewed by leads",
+      },
+      {
+        kind: "workflow",
+        what: "Workflow · notify-team 1.2.0",
+        effect: "Reviewed by leads",
+      },
+      { kind: "human", what: "Ask a person", effect: "Asks leads" },
+    ]);
+  });
+});
+
+describe("the tool list", () => {
+  it("counts the tools, names the agent's reviewers and shows each tool's first problem on its row", () => {
+    const { step, ctx } = agent([READ, { ...CHANGE, name: "look_up" }], {
+      review: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    const list = toolList(step, ctx);
+    expect(list).toMatchObject({
+      count: "2 of 32",
+      reviewers: "leads",
+      size: null,
+      full: false,
+    });
+    expect(list.rows.map((row) => [row.name, row.effect, row.problem])).toEqual(
+      [
+        ["look_up", "Reads data", null],
+        [
+          "look_up",
+          "Reviewed by leads",
+          "Another tool of this agent has this name.",
+        ],
+      ],
+    );
+  });
+  it("says a reviewed tool needs someone to review it when the agent has nobody", () => {
+    const { step, ctx } = agent([CHANGE]);
+    expect(toolList(step, ctx).rows[0]).toMatchObject({
+      effect: "",
+      problem: "Choose who reviews this tool's calls.",
+    });
+  });
+});
+
+describe("an agent's Memory", () => {
+  it("offers three options, across runs only where the platform remembers conversations", () => {
+    const { step, ctx } = agent([], {}, ["ai.agent"]);
+    const scope = field(step, ctx, "memory.scope");
+    expect(scope.choices).toEqual([
+      {
+        value: "step",
+        label: "This step only",
+        description: "The agent forgets when the step ends.",
+      },
+      {
+        value: "run",
+        label: "Share within this run",
+        description:
+          "Agents of this run that use the same name share their messages.",
+      },
+      {
+        value: "conversation",
+        label: "Remember across runs",
+        description:
+          "The agent reads what earlier runs with the same key said.",
+        disabled: "This environment's platform can't remember conversations.",
+      },
+    ]);
+    const able = agent([]);
+    expect(
+      (
+        field(able.step, able.ctx, "memory.scope").choices as {
+          disabled?: string;
+        }[]
+      )[2].disabled,
+    ).toBeUndefined();
+  });
+  it("writes the memory of a chosen option in the platform's order", () => {
+    const { step, ctx } = agent([]);
+    const scope = field(step, ctx, "memory.scope");
+    expect(valueOf(scope.write!(step, fixed("run"), ctx))).toEqual({
+      scope: "step",
+      path: ["memory"],
+      value: {
+        scope: "run",
+        key: "assistant",
+        window: 24,
+        contextTokens: 8192,
+      },
+    });
+    expect(valueOf(scope.write!(step, fixed("conversation"), ctx))).toEqual({
+      scope: "step",
+      path: ["memory"],
+      value: { scope: "conversation", window: 24, contextTokens: 8192 },
+    });
+  });
+  it("shows the name for a run and the key, time to forget and note across runs", () => {
+    const run = agent([], {
+      memory: { scope: "run", key: "shared", window: 24, contextTokens: 8192 },
+    });
+    expect(ids(run.step, run.ctx, "memory.")).toEqual([
+      "memory.scope",
+      "memory.name",
+      "memory.window",
+    ]);
+    const across = agent([], {
+      memory: {
+        scope: "conversation",
+        key: { ref: "/input/sender" },
+        window: 24,
+        contextTokens: 8192,
+      },
+    });
+    expect(ids(across.step, across.ctx, "memory.")).toEqual([
+      "memory.scope",
+      "memory.key",
+      "memory.note",
+      "memory.ttlSeconds",
+      "memory.window",
+    ]);
+    expect(field(across.step, across.ctx, "memory.key")).toMatchObject({
+      path: ["memory", "key"],
+      mapping: "mapped",
+    });
+    expect(field(across.step, across.ctx, "memory.note").hint).toBe(
+      "Weave keeps the prompt and the final answer for this key in this environment until they expire. People who can read runs can read them. The conversation has no owner: anyone who can start this workflow with a key gets its memory. Take the key from an identity the trigger verified.",
+    );
+  });
+  it("says under the key what the key note says: blocked when empty, a warning when it reads the input", () => {
+    const empty = agent([], {
+      memory: { scope: "conversation", window: 24, contextTokens: 8192 },
+    });
+    expect(
+      field(empty.step, empty.ctx, "memory.key").note!(empty.step, empty.ctx),
+    ).toEqual({
+      kind: "error",
+      text: "Choose what identifies the conversation, such as a sender's ID.",
+    });
+    const input = agent([], {
+      memory: {
+        scope: "conversation",
+        key: { ref: "/input/sender" },
+        window: 24,
+        contextTokens: 8192,
+      },
+    });
+    expect(
+      field(input.step, input.ctx, "memory.key").note!(input.step, input.ctx),
+    ).toMatchObject({
+      kind: "warning",
+    });
+  });
+  it("keeps the key when the time to forget or the messages to keep change, and says the bounds", () => {
+    const key = { ref: "/input/sender" };
+    const { step, ctx } = agent([], {
+      memory: { scope: "conversation", key, window: 24, contextTokens: 8192 },
+    });
+    const ttl = field(step, ctx, "memory.ttlSeconds");
+    expect(valueOf(ttl.write!(step, fixed(7200), ctx))).toEqual({
+      scope: "step",
+      path: ["memory"],
+      value: {
+        scope: "conversation",
+        key,
+        window: 24,
+        ttlSeconds: 7200,
+        contextTokens: 8192,
+      },
+    });
+    expect(fieldRules(ttl, fixed(60), { kind: "absent" })[0].message).toBe(
+      "Choose 1 hour to 365 days.",
+    );
+    const window = field(step, ctx, "memory.window");
+    expect(fieldRules(window, fixed(1), { kind: "absent" })[0].message).toBe(
+      "Choose 2 to 200 messages.",
+    );
+    expect(
+      (valueOf(window.write!(step, fixed(40), ctx)) as FormChange).value,
+    ).toEqual({ scope: "conversation", key, window: 40, contextTokens: 8192 });
+  });
+});
+
+describe("an agent's reviewers", () => {
+  it("is an option that writes who reviews with the platform's defaults", () => {
+    const { step, ctx } = agent([]);
+    const options = agentForm(step, ctx).options!.map((spec) => spec.id);
+    expect(options).toContain("review");
+    const who = field(step, ctx, "review.assignment");
+    expect(valueOf(who.write!(step, fixed("leads"), ctx))).toEqual({
+      scope: "step",
+      path: ["review"],
+      value: {
+        assignment: "leads",
+        expirySeconds: 86400,
+        distinctReviewer: false,
+      },
+    });
+    expect(valueOf(who.write!(step, ABSENT, ctx))).toEqual({
+      scope: "step",
+      path: ["review"],
+      value: undefined,
+    });
+  });
+});
+
+describe("an agent's limits out of range", () => {
+  it("say each limit's own bounds", () => {
+    const { step, ctx } = agent([]);
+    const message = (id: string, value: number) =>
+      fieldRules(field(step, ctx, id), fixed(value), { kind: "absent" })[0]
+        ?.message;
+    expect(message("maxIterations", 33)).toBe("Choose 1 to 32 turns.");
+    expect(message("maxToolCalls", 65)).toBe("Choose 0 to 64 tool calls.");
+    expect(message("parallelToolCalls", 0)).toBe(
+      "Choose 1 to 8 calls at once.",
+    );
+    expect(message("maxTotalTokens", 0)).toBe("Choose 1 to 2,000,000 tokens.");
+    expect(message("timeoutSeconds", 700_000)).toBe(
+      "Choose 1 second to 7 days.",
+    );
+  });
+});

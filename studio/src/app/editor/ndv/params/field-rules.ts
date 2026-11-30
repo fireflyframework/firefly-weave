@@ -105,6 +105,7 @@ export function durationWords(seconds: number): string {
 
 /** What a number takes; a duration says it in the units it offers. */
 function rangeMessage(spec: ParamSpec, low: boolean): string {
+  if (spec.rangeText) return spec.rangeText;
   const { min, max } = spec;
   if (spec.type === "duration" && (spec.units?.length ?? 4) > 1) {
     if (min !== undefined && max !== undefined)
