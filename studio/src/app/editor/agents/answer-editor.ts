@@ -490,8 +490,10 @@ type Field = AnswerPlace["field"];
     .answer-kind {
       align-self: flex-start;
     }
-    /* Each choice reads on one line, also in a phone's narrow segment. */
-    .answer-kind button {
+    /* Each choice reads on one line and takes its own width, also where
+       narrow forms share a segment's width out evenly (params.css). */
+    .param-segments.answer-kind button[role="radio"] {
+      flex: 0 0 auto;
       white-space: nowrap;
     }
     .answer-pair {
