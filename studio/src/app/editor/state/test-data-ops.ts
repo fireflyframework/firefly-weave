@@ -272,6 +272,26 @@ export function pruneEntries(
     : { data, removed };
 }
 
+/**
+ * Where an edit of `entry` stays from: a run's or a test call's source, run
+ * and environment, so an edited value is still that run's data and still
+ * needs run.read there; null for anything else.
+ */
+export function runProvenance(
+  entry: unknown,
+): (Required<Provenance> & { source: "run" | "test-call" }) | null {
+  if (!runDerived(entry)) return null;
+  const { source, runId, runEnvironmentId } = entry as Provenance & {
+    source?: string;
+  };
+  if (
+    (source !== "run" && source !== "test-call") ||
+    runId === undefined ||
+    runEnvironmentId === undefined
+  )
+    return null;
+  return { source, runId, runEnvironmentId };
+}
 /** Data recorded from a run or a test call: it names that run and its environment. */
 export function runDerived(entry: unknown): boolean {
   if (typeof entry !== "object" || entry === null) return false;

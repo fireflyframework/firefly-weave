@@ -141,6 +141,7 @@ import { checkInputsOf } from "../state/test-data-inputs";
 import {
   failureOf,
   pinOf,
+  runProvenance,
   withFailure,
   withInput,
   withPin,
@@ -1161,6 +1162,10 @@ export class StepDetailsController {
     const previous = service.data();
     // A time-out or an expiry is no value: it has no source. An AI turn
     // keeps where it came from (a sample, a real run), else it's typed in.
+    // An edit of a run's answer (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read there.
+    const answers = (previous[section] ?? {}) as Record<string, unknown>;
+    const origin = runProvenance(answers[key] ?? answers[instanceStep(key)]);
     const entry =
       value === null
         ? null
@@ -1168,10 +1173,10 @@ export class StepDetailsController {
             ? value
             : section === "aiTurns"
               ? { source: "manual", ...(value as object) }
-              : { ...(value as object), source: "manual" }) as unknown as
-            | SignalEntry
-            | HumanEntry
-            | AiTurnsEntry);
+              : {
+                  ...(value as object),
+                  ...(origin ?? { source: "manual" }),
+                }) as unknown as SignalEntry | HumanEntry | AiTurnsEntry);
     const pointer = `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
     const outcome = await service.change(
       withScript(previous, section, key, entry, new Date().toISOString()),
@@ -1307,11 +1312,21 @@ export class StepDetailsController {
     const service = this.testData;
     const at = new Date().toISOString();
     const replacing = !!service.data().pins?.[target];
+    // An edit of a run's output (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read in its environment.
+    const pins = service.data().pins ?? {};
+    const kept =
+      source === "manual" ? runProvenance(pins[target] ?? pins[stepId]) : null;
     const outcome = await service.change(
       withPin(
         service.data(),
         target,
-        stampedPin(value, source, now, at, provenance),
+        kept
+          ? stampedPin(value, kept.source, now, at, {
+              runId: kept.runId,
+              runEnvironmentId: kept.runEnvironmentId,
+            })
+          : stampedPin(value, source, now, at, provenance),
         at,
       ),
       [this.pinPointer(target)],
