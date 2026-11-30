@@ -1659,12 +1659,14 @@ export class App implements CanvasHost {
     if (!this.paired || this.sessionLost) return;
     this.loginWatcher.stop();
     const desktop = isDesktopShell();
-    if (desktop && !this.dirty && !this.recentRepair()) {
+    // Test data kept only in this window goes with a reload, as edits do.
+    const unkept = this.dirty || !!this.testData?.sessionOnlyWork();
+    if (desktop && !unkept && !this.recentRepair()) {
       location.reload();
       return;
     }
     this.clearPlatformState();
-    if (desktop && this.dirty) {
+    if (desktop && unkept) {
       this.sessionLost = true;
       this.error = sessionLostMessage;
       this.errorCode = "WV-STUDIO-SESSION";
@@ -2286,6 +2288,9 @@ export class App implements CanvasHost {
   /** Edits not yet kept anywhere: on this computer or on the platform. */
   get unsavedWork() {
     if (this.inspectorProblem) return true;
+    // Test data that lasts this session only: data from a run kept nowhere
+    // else, or changes made since the platform's copy couldn't be read.
+    if (this.testData?.sessionOnlyWork()) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
     if (this.sourcePending) return true;
