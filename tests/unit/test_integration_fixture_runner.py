@@ -345,7 +345,24 @@ def stage(runner, monkeypatch, tmp_path, capsys):
     return run
 
 
-def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(stage):
+def part_holding(runner, tmp_path, name, count):
+    """The part of ``count`` that holds tests/unit/<name>, or None for the whole suite. A file's part depends on its
+    path alone, so a tree of that one file tells."""
+    if count is None:
+        return None
+    probe = tmp_path / "probe"
+    (probe / "tests/unit" / name).parent.mkdir(parents=True)
+    (probe / "tests/unit" / name).touch()
+    (number,) = [index for index, files in enumerate(runner.unit_parts(probe, count), 1) if files]
+    return number, count
+
+
+# The whole suite on one runner, or the part of four that holds the test file, as a CI job runs it.
+WHOLE_OR_PART = pytest.mark.parametrize("count", [None, 4], ids=["whole", "part"])
+
+
+@WHOLE_OR_PART
+def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(runner, stage, tmp_path, count):
     status, printed = stage(
         {
             "test_hang.py": """
@@ -358,8 +375,10 @@ def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(stage):
             """
         },
         timeout=1,
+        part=part_holding(runner, tmp_path, "test_hang.py", count),
     )
     assert status == 1
+    assert ("Running unit-contracts (part " in printed) is (count is not None)
     # Only the first: it ends the run.
     assert "Stage unit-contracts failed.\nFAILED tests/unit/test_hang.py::test_waits_forever[0]\nThread" in printed
     # The coroutine is suspended, so its thread is in the event loop, waiting for input or output.
@@ -471,7 +490,8 @@ def test_a_worker_killed_after_collection_fails_the_stage(stage, workers):
     assert "Stage unit-contracts failed." in printed
 
 
-def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(stage):
+@WHOLE_OR_PART
+def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(runner, stage, tmp_path, count):
     status, printed = stage(
         {
             "test_pass.py": PASSING_TESTS,
@@ -482,9 +502,11 @@ def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(stage):
                 if os.environ.get("PYTEST_XDIST_WORKER") == "gw0":
                     os.kill(os.getpid(), signal.SIGKILL)
             """,
-        }
+        },
+        part=part_holding(runner, tmp_path, "test_pass.py", count),
     )
     assert status == 1
+    assert ("Running unit-contracts (part " in printed) is (count is not None)
     assert "pytest exited 0, but a worker stopped early or no test passed.\nStage unit-contracts failed." in printed
 
 
