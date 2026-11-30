@@ -50,13 +50,23 @@ SPDX-License-Identifier: Apache-2.0
   `WV-COMP-RESOURCE_LIMIT`. Published versions load without the budget of a
   compile. The values that they check have the size limit too, so a large one can
   be refused.
+- A page of drafts and a draft's export share one CPU time,
+  `max_compile_cpu_seconds`, for all the drafts or revisions they read. The
+  drafts of a page after it is spent are listed as unavailable, and so are the
+  older revisions of an export. A page that starts after them, or a read of the
+  draft, reads them with a time of its own.
+- A diagnostic's path has at most 1,024 characters; a longer one names the
+  nearest place above it.
+- Parsing keeps less memory for each node of a document.
+- In Python, `ParsedSource.locations` is a read-only mapping.
 
 ### Runs, incidents, and workers
 
 - Two step tests one person starts at the same time in one environment wait for
   each other, up to 2 s, instead of the second being refused for capacity
-  (`WV-OPERATION-CAPACITY`) while the first compiles. The second is then counted
-  and refused as `WV-STEPTEST-BUSY` when the person's limit is reached.
+  (`WV-OPERATION-CAPACITY`) while the first is written and started. The second
+  is then counted and refused as `WV-STEPTEST-BUSY` when the person's limit is
+  reached.
 - Undoing a transaction with **Continue** whose block can never complete,
   because every way through it reaches a Fail step, now fails the run with
   `WV-TXN-ROLLED-BACK`, as without the setting. Continue has nothing to go on
@@ -78,6 +88,12 @@ SPDX-License-Identifier: Apache-2.0
   trigger, Kafka trigger, or worker release. Another request that changes the
   same project while a check runs waits up to 250 ms, then answers HTTP 429
   `WV-OPERATION-CAPACITY`, and can be sent again.
+- These now run their checks and their JSON work in a worker thread: draft
+  saves, reads, lists and exports; a project's catalog; published definitions;
+  step tests; schedules; human task decisions; incident resolutions; provider
+  and Kafka events; trigger and source changes; connection checks; the native
+  connectors' payload checks; the reads of a run in requests and in recovery;
+  and what a transition writes.
 - Two decisions sent at once on one incident no longer answer HTTP 429
   `WV-OPERATION-CAPACITY` when the first takes more than 250 ms: the later one
   waits up to 2 seconds for it, then answers HTTP 409 `WV-INCIDENT-REVISION`. A
@@ -203,6 +219,8 @@ SPDX-License-Identifier: Apache-2.0
   `runs.transactions` resolution applied by a workflow run's resolve step
   carries `workflow_run_id`, as the incident's resolution does; a resolution by
   a person leaves it out.
+- Webhooks check a route's `max_body_bytes` after the signature and before
+  reading the body.
 
 ### Operations
 
@@ -291,6 +309,8 @@ SPDX-License-Identifier: Apache-2.0
   `LLM_UNREACHABLE`: it is the incident's `origin_code` ("First reported as" in
   Studio) and the turn's `error` in the Agent log. The incident's `code` is
   unchanged.
+- A connection secret whose value has no printable character other than white
+  space counts as missing.
 
 ### Studio, desktop app, and CLI
 
