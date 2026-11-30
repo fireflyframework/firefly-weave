@@ -33,7 +33,6 @@ import {
   contentEdges,
   density,
   expectAligned,
-  intersects,
   showParameters,
   type Box,
 } from "./step-geometry";
@@ -41,6 +40,7 @@ import { focusStop } from "./step-focus";
 import { connected, expectHitTarget, sourceText } from "./support";
 import { PRODUCTION, openConnected } from "./connections-po";
 import { executeButton, executions } from "./execute-po";
+import { OLLAMA_ENDPOINT, OPENAI_ENDPOINT } from "./ai-models-po";
 import { localAuthoring } from "./local-authoring";
 import {
   RUN_ID,
@@ -80,16 +80,39 @@ const ollama = {
   endpoint_origin: "http://ollama:11434",
 };
 
+const servedModels: unknown[] = [
+  {
+    name: "qwen3:4b",
+    approved: true,
+    available: true,
+    tools: "yes",
+    context_tokens: 8192,
+  },
+  {
+    name: "gemma3:270m",
+    approved: false,
+    available: true,
+    tools: "no",
+  },
+];
 /** The platform with one keyless Ollama connection serving two models. */
 async function platform(
   page: Page,
-  requests = { models: 0 },
+  requests = { models: 0, endpoints: 0 },
   connections: unknown[] = [ollama],
+  models: unknown[] = servedModels,
 ) {
   await connected(page);
   await page.route("**/environments/development/bindable-connections?*", (r) =>
     r.fulfill({ json: { items: connections, next_cursor: null } }),
   );
+  // The approved endpoints name the provider: Ollama at Ollama's address.
+  await page.route("**/environments/development/ai/endpoints", (r) => {
+    requests.endpoints++;
+    return r.fulfill({
+      json: { policy: "loaded", endpoints: [OLLAMA_ENDPOINT, OPENAI_ENDPOINT] },
+    });
+  });
   await page.route("**/environments/development/ai/models?*", (r) => {
     requests.models++;
     return r.fulfill({
@@ -97,21 +120,7 @@ async function platform(
         approval: "served",
         discovery: "ok",
         discovered_at: "2026-10-20T10:00:00Z",
-        models: [
-          {
-            name: "qwen3:4b",
-            approved: true,
-            available: true,
-            tools: "yes",
-            context_tokens: 8192,
-          },
-          {
-            name: "gemma3:270m",
-            approved: false,
-            available: true,
-            tools: "no",
-          },
-        ],
+        models,
       },
     });
   });
@@ -125,7 +134,7 @@ for (const size of sizes)
     test("a new AI task asks for a model, then writes its settings connection first", async ({
       page,
     }) => {
-      const requests = { models: 0 };
+      const requests = { models: 0, endpoints: 0 };
       const details = await openStepFixture(
         page,
         yamlFile("support-inbox.yaml", workflow),
@@ -143,6 +152,9 @@ for (const size of sizes)
       await expect(setupList.getByRole("button")).toHaveText([
         "summarize · Choose a model",
       ]);
+      // The editor and the canvas never read the approved endpoints: the
+      // Model field does, when an AI step opens.
+      expect(requests.endpoints).toBe(0);
       await details.open("summarize");
       await expect(details.topFields()).toHaveCount(2);
       expect(
@@ -159,10 +171,23 @@ for (const size of sizes)
       await expect(
         list.getByRole("option", { name: /^gemma3:270m/ }),
       ).toHaveAttribute("aria-disabled", "true");
+      // The list says all a model can do; the field keeps what matters most.
+      await expect(
+        list.getByRole("option", { name: /^qwen3:4b/ }),
+      ).toContainText("Calls tools · 8,192 tokens of context · Local");
       await list.getByRole("option", { name: /^qwen3:4b/ }).click();
-      await expect(model.locator(".param-model-facts")).toHaveText(
-        /Calls tools\s*8,192 tokens of context\s*Local/,
+      await expect(model.getByRole("combobox", { name: "Model" })).toHaveValue(
+        "qwen3:4b",
       );
+      await expect(model.locator(".choice-value-detail")).toHaveText(
+        "on ollama-local · Ollama",
+      );
+      // Calls tools shows with a mouse from 768 px; on touch the list says it.
+      const { touch } = await density(page);
+      const tag = model.locator(".choice-value-tag");
+      if (touch) await expect(tag).toBeHidden();
+      else await expect(tag).toHaveText("Calls tools");
+      await expect(model.locator(".param-model-facts")).toHaveCount(0);
       await details.tab("Settings").click();
       await expect(details.field("timeout")).toBeVisible();
       await details.tab("Parameters").click();
@@ -196,7 +221,14 @@ for (const size of sizes)
         connection: "ai",
         uses: "weave-agentic-generate@1.0.0",
       });
+      // Read once for the account, like the models, though the field was
+      // drawn again after the choice and after step details reopened.
+      await details.open("summarize");
+      await expect(
+        details.field("model").locator(".choice-value-detail"),
+      ).toHaveText("on ollama-local · Ollama");
       expect(requests.models).toBe(1);
+      expect(requests.endpoints).toBe(1);
     });
 
     test("a model two AI connections serve stays chosen, with what it can do", async ({
@@ -212,7 +244,7 @@ for (const size of sizes)
       const details = await openStepFixture(
         page,
         yamlFile("support-inbox.yaml", workflow),
-        (p) => platform(p, { models: 0 }, [ollama, second]),
+        (p) => platform(p, { models: 0, endpoints: 0 }, [ollama, second]),
       );
       await details.open("summarize");
       const model = details.field("model");
@@ -229,7 +261,9 @@ for (const size of sizes)
         "data-value",
         /44444444-4444-4444-8444-444444444444/,
       );
-      await expect(model.locator(".param-model-facts .pill")).toHaveCount(3);
+      await expect(model.locator(".choice-value-detail")).toHaveText(
+        "on ollama-gpu · Ollama",
+      );
       await expect(model.locator(".param-model-notice")).toHaveCount(0);
     });
 
@@ -269,7 +303,7 @@ for (const size of layoutSizes)
   test.describe(`AI task layout at ${size.tag}`, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
-    test("the Model field lines up with Prompt at the form's density", async ({
+    test("the Model field fills the form on one row, with Set up AI beside its label", async ({
       page,
     }) => {
       const details = await openStepFixture(
@@ -294,41 +328,41 @@ for (const size of layoutSizes)
         [(await labelOf(model)).x, (await labelOf(prompt)).x],
         "label left edges",
       );
-      expectAligned(
-        [(await controlOf(model)).x, (await controlOf(prompt)).x],
-        "control left edges",
-      );
+      const promptControl = await controlOf(prompt);
       const select = await box(model.locator(".choice-field"));
       expectAligned([select.height, sizes.control], "Model control height");
-      expectAligned([select.x, (await controlOf(prompt)).x], "Model edge");
+      // One full-width select, edge to edge with Prompt.
+      expectAligned([select.x, promptControl.x], "Model left edge");
+      expectAligned([select.right, promptControl.right], "Model right edge");
       expectInside(select, edges, "Model control");
-      // A choice made in place is as wide as its content.
-      if (size.width >= 600)
-        expect(select.width).toBeLessThan((edges.right - edges.left) * 0.75);
-      // Set up AI sits below the control, on the field's left edge.
+      // Set up AI sits right of the label, above the control, on its right side.
       const setUp = model.getByRole("button", { name: "Set up AI" });
       const action = await box(setUp);
-      expect(action.y).toBeGreaterThanOrEqual(select.bottom - 0.5);
-      // One control height: 36 px with a mouse, 44 px for touch.
-      expectAligned([action.height, sizes.control], "Set up AI height");
+      const label = await box(model.locator(".param-label"));
+      expect(action.bottom).toBeLessThanOrEqual(select.y + 0.5);
+      expect(action.x).toBeGreaterThan(select.x + select.width / 2);
+      expect(action.right).toBeLessThanOrEqual(select.right + 0.5);
+      expectAligned([action.middle, label.middle], "Set up AI and label");
+      // A target at least as tall as the form's, inside a label row that
+      // keeps its own height, as the row's other tools.
+      expect(action.height).toBeGreaterThanOrEqual(sizes.target - 0.5);
       expectAligned(
-        [action.x, (await controlOf(model)).x],
-        "Set up AI left edge",
+        [(await labelOf(model)).height, sizes.labelRow],
+        "Model label row height",
       );
       expectInside(action, edges, "Set up AI");
       await expectHitTarget(setUp);
-      // From the keyboard, the list and Set up AI each show the focus ring.
+      // From the keyboard, Set up AI and the list each show the focus ring.
       const combobox = model.getByRole("combobox", { name: "Model" });
-      await combobox.focus();
-      await page.keyboard.press("Shift+Tab");
-      await page.keyboard.press("Tab");
-      await expect(combobox).toBeFocused();
-      expect((await focusStop(page))?.ring).toBe(true);
-      await page.keyboard.press("Tab");
-      await expect(setUp).toBeFocused();
-      expect((await focusStop(page))?.ring).toBe(true);
+      for (const control of [setUp, combobox]) {
+        await control.focus();
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(control).toBeFocused();
+        expect((await focusStop(page))?.ring).toBe(true);
+      }
       // The list: one row per model under its connection, inside the window.
-      await model.getByRole("combobox", { name: "Model" }).click();
+      await combobox.click();
       const list = page.getByRole("listbox", { name: "Model options" });
       await expect(list.getByRole("option")).toHaveCount(2);
       const listBox = await box(list);
@@ -342,22 +376,8 @@ for (const size of layoutSizes)
       expect(listBox.right).toBeLessThanOrEqual(size.width + 0.5);
       expect(listBox.bottom).toBeLessThanOrEqual(size.height + 0.5);
       const rows = await boxes(list.getByRole("option"));
-      // Every row is as tall as its text plus the same small padding: rows
-      // never grow to a touch height for one line.
       for (const row of rows)
         expect(row.height).toBeGreaterThanOrEqual(sizes.row - 0.5);
-      const paddings = await list.getByRole("option").evaluateAll((options) =>
-        options.map((option) => {
-          const range = document.createRange();
-          range.selectNodeContents(option);
-          return (
-            option.getBoundingClientRect().height -
-            range.getBoundingClientRect().height
-          );
-        }),
-      );
-      expectAligned(paddings, "option row padding");
-      expect(paddings[0]).toBeLessThanOrEqual(16);
       expectAligned(
         [
           (await box(list.locator(".choice-group"))).x,
@@ -367,52 +387,138 @@ for (const size of layoutSizes)
       );
       expect(await clippedText(list, "")).toEqual([]);
       await list.getByRole("option", { name: /^qwen3:4b/ }).click();
-      // What the model can do: tags in a row under the control, then Set up AI.
-      await expect(model.locator(".param-model-facts .pill")).toHaveCount(3);
-      const tags = await boxes(model.locator(".param-model-facts .pill"));
+      // The form draws the field again after the choice: measure that one.
+      await expect(model.locator(".choice-value-text")).toHaveText("qwen3:4b");
+      // One row: the icon, the model, where its data goes, then Calls tools
+      // with a mouse; the field keeps its height.
       const chosen = await box(model.locator(".choice-field"));
-      expectAligned([tags[0].x, chosen.x], "first tag edge");
-      for (const [index, tag] of tags.entries()) {
-        expect(tag.y).toBeGreaterThanOrEqual(chosen.bottom - 0.5);
-        expectInside(tag, edges, `tag ${index + 1}`);
-        for (const other of tags.slice(index + 1))
-          expect(intersects(tag, other)).toBe(false);
+      expectAligned([chosen.height, sizes.control], "one-row height");
+      const parts = [
+        model.locator(".choice-lead"),
+        model.locator(".choice-value-text"),
+        model.locator(".choice-value-detail"),
+        ...(sizes.touch ? [] : [model.locator(".choice-value-tag")]),
+      ];
+      const placed = await Promise.all(parts.map((part) => box(part)));
+      for (const [index, part] of placed.entries()) {
+        expectInside(
+          part,
+          { left: chosen.x, right: chosen.right },
+          `part ${index + 1}`,
+        );
+        if (index)
+          expect(part.x).toBeGreaterThanOrEqual(placed[index - 1].right - 0.5);
       }
-      const firstRow = tags.filter((tag) => tag.y < tags[0].bottom);
       expectAligned(
-        firstRow.map((tag) => tag.middle),
-        "tag centers",
+        [chosen.middle, ...placed.map((part) => part.middle)],
+        "one row's centers",
       );
-      // Pills are one height, with the same small gap above and below them.
-      expectAligned(
-        tags.map((tag) => tag.height),
-        "pill heights",
-      );
-      const after = await box(setUp);
-      const pillsBottom = Math.max(...tags.map((tag) => tag.bottom));
-      expectAligned(
-        [tags[0].y - chosen.bottom, after.y - pillsBottom],
-        "gaps around the pills",
-      );
-      expect(tags[0].y - chosen.bottom).toBeLessThanOrEqual(8);
-      expect(after.y).toBeGreaterThanOrEqual(
-        Math.max(...tags.map((tag) => tag.bottom)) - 0.5,
-      );
-      expectAligned([after.x, action.x], "Set up AI stays on the edge");
+      await expect(model.locator(".param-model-notice")).toHaveCount(0);
       expect(await clippedText(details.dialog)).toEqual([]);
       const panel = details.dialog.locator(".sd-tabpanel:not([hidden])");
       expect(
         await panel.evaluate((e) => e.scrollWidth - e.clientWidth),
       ).toBeLessThanOrEqual(0);
+      if (size.width !== 1440) return;
+      // The row fits again as the window narrows and widens: Calls tools
+      // gives way on a phone and comes back on a desktop.
+      const field = model.locator(".choice-field");
+      await expect(field).toHaveAttribute("data-fit", "one");
+      await page.setViewportSize({ width: 393, height: size.height });
+      await expect(field).toHaveAttribute("data-fit", "no-tag");
+      await expect(model.locator(".choice-value-detail")).toBeVisible();
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await expect(field).toHaveAttribute("data-fit", "one");
+      await expect(model.locator(".choice-value-tag")).toBeVisible();
     });
 
-    test("without an AI connection the note leads to Set up AI", async ({
+    test("a name too long for its connection puts the connection on a second line, never cut", async ({
+      page,
+    }) => {
+      const lab = {
+        ...ollama,
+        connection_id: "55555555-5555-4555-8555-555555555555",
+        revision_id: "66666666-6666-4666-8666-666666666666",
+        name: "lab-server-eu-west-1-inference-pool",
+        label: "lab-server-eu-west-1-inference-pool",
+        endpoint_origin: "http://lab-server:8000",
+      };
+      const details = await openStepFixture(
+        page,
+        yamlFile("support-inbox.yaml", workflow),
+        (p) =>
+          platform(
+            p,
+            { models: 0, endpoints: 0 },
+            [lab],
+            [
+              {
+                name: "llama-3.3-70b-instruct-q4-k-m",
+                approved: true,
+                available: true,
+                tools: "yes",
+              },
+            ],
+          ),
+      );
+      await details.open("summarize");
+      await showParameters(page, details.dialog);
+      const model = details.field("model");
+      await model.getByRole("combobox", { name: "Model" }).click();
+      await page
+        .getByRole("listbox", { name: "Model options" })
+        .getByRole("option", { name: /^llama-3\.3/ })
+        .click();
+      const detail = model.locator(".choice-value-detail");
+      await expect(detail).toHaveText(
+        "on lab-server-eu-west-1-inference-pool · OpenAI compatible",
+      );
+      // Calls tools gave way first, whole; then the connection took a line of its own.
+      await expect(model.locator(".choice-value-tag")).toBeHidden();
+      const field = await box(model.locator(".choice-field"));
+      const text = await box(model.locator(".choice-value-text"));
+      const below = await box(detail);
+      // The connection's line is 12/16 and the field 52 px; where a phone is
+      // too narrow for the connection's whole name, the line wraps and the
+      // field grows by a line rather than cut it.
+      const lines = Math.round(below.height / 16);
+      if (size.width >= 600) expect(lines).toBe(1);
+      expectAligned([field.height, 52 + 16 * (lines - 1)], "two-line height");
+      expect(below.y).toBeGreaterThanOrEqual(text.bottom - 0.5);
+      expectAligned([below.x, text.x], "the two lines' left edges");
+      expect(await detail.evaluate((e) => getComputedStyle(e).fontSize)).toBe(
+        "12px",
+      );
+      expect(await clippedText(details.dialog)).toEqual([]);
+      if (size.width !== 1440) return;
+      // The field fits again when its width changes: at the phone widths the
+      // connection is never cut, and at full width again it shares no line
+      // with the model it doesn't fit beside.
+      for (const width of [570, 393, 1440]) {
+        await page.setViewportSize({ width, height: size.height });
+        await expect
+          .poll(() =>
+            detail.evaluate(
+              (e) =>
+                e.getClientRects().length > 0 && e.scrollWidth <= e.clientWidth,
+            ),
+          )
+          .toBe(true);
+        await expect(model.locator(".choice-field")).toHaveAttribute(
+          "data-fit",
+          "two",
+        );
+        expect(await clippedText(details.dialog), `${width} px`).toEqual([]);
+      }
+    });
+
+    test("without an AI connection the note under the field leads to Set up AI", async ({
       page,
     }) => {
       const details = await openStepFixture(
         page,
         yamlFile("support-inbox.yaml", workflow),
-        (p) => platform(p, { models: 0 }, []),
+        (p) => platform(p, { models: 0, endpoints: 0 }, []),
       );
       await details.open("summarize");
       await showParameters(page, details.dialog);
@@ -421,24 +527,112 @@ for (const size of layoutSizes)
       await expect(note).toHaveText(
         "No AI connection yet. Set up AI to add one.",
       );
+      await expect(model.locator(".choice-value-placeholder")).toHaveText(
+        "Choose a model",
+      );
       const setUp = model.getByRole("button", { name: "Set up AI" });
       await expect(setUp).toBeEnabled();
       const text = await box(note);
-      const action = await box(setUp);
       const select = await box(model.locator(".choice-field"));
       const edges = await contentEdges(
         details.dialog.locator(".sd-tabpanel:not([hidden])"),
       );
-      expect(intersects(text, action)).toBe(false);
+      // The note starts on the field's edge, under it, after its info icon.
+      expect(text.y).toBeGreaterThanOrEqual(select.bottom - 0.5);
       expectAligned([text.x, select.x], "note edge");
-      if (action.y < text.bottom) {
-        // One row: the note, then Set up AI, centered on each other.
-        expect(action.x).toBeGreaterThanOrEqual(text.right - 0.5);
-        expectAligned([text.middle, action.middle], "note and Set up AI");
-      } else expectAligned([action.x, select.x], "Set up AI edge");
+      await expect(note.locator("weave-icon")).toHaveCount(1);
+      expect((await box(setUp)).bottom).toBeLessThanOrEqual(select.y + 0.5);
       expectInside(text, edges, "note");
-      expectInside(action, edges, "Set up AI");
       expect(await clippedText(details.dialog)).toEqual([]);
+    });
+
+    test("offline, the field and Set up AI are off and the note says why", async ({
+      page,
+    }) => {
+      const details = await openStepFixture(
+        page,
+        yamlFile("support-inbox.yaml", workflow),
+      );
+      await details.open("summarize");
+      await showParameters(page, details.dialog);
+      const model = details.field("model");
+      await expect(
+        model.getByRole("combobox", { name: "Model" }),
+      ).toBeDisabled();
+      await expect(
+        model.getByRole("button", { name: "Set up AI" }),
+      ).toBeDisabled();
+      await expect(model.locator(".param-model-notice")).toHaveText(
+        "Connect to a platform to choose a model.",
+      );
+      // The off field still says what it takes, after the model icon.
+      await expect(model.locator(".choice-value-placeholder")).toHaveText(
+        "Choose a model",
+      );
+      await expect(model.locator(".choice-lead")).toBeVisible();
+    });
+
+    test("a choice without a detail keeps its plain field", async ({
+      page,
+    }) => {
+      const details = await openStepFixture(
+        page,
+        yamlFile("support-inbox.yaml", chosen),
+        platform,
+      );
+      await details.open("summarize");
+      await showParameters(page, details.dialog);
+      await details.dialog.getByRole("button", { name: "Add option" }).click();
+      await details.dialog
+        .getByRole("menuitem", { name: /^Reasoning pattern/ })
+        .click();
+      const pattern = details.dialog.getByRole("combobox", {
+        name: "Reasoning pattern",
+      });
+      await expect(pattern).toBeVisible();
+      const field = pattern.locator(
+        "xpath=ancestor::div[contains(@class,'choice-field')][1]",
+      );
+      // No icon, detail or tag: the box is its input and its toggle, as
+      // before the Select could draw them, closed and open.
+      const plain = () =>
+        field.evaluate((element) => {
+          const input = element.querySelector("input")!;
+          const style = getComputedStyle(input);
+          return {
+            classes: [...element.classList],
+            attributes: element
+              .getAttributeNames()
+              .filter((name) => !name.startsWith("_ng")),
+            children: [...element.children].map((child) => child.localName),
+            input: {
+              position: style.position,
+              color: style.color,
+              padding: style.padding,
+              describedBy: input.getAttribute("aria-describedby"),
+            },
+          };
+        });
+      const closed = await plain();
+      expect(closed).toMatchObject({
+        classes: ["choice-field"],
+        attributes: ["class"],
+        children: ["input", "button"],
+        input: { position: "static" },
+      });
+      expect(closed.input.color).not.toBe("rgba(0, 0, 0, 0)");
+      // It describes itself only with what its field gives it.
+      expect(closed.input.describedBy ?? "").not.toMatch(/-detail\b/);
+      expect(await pattern.inputValue()).not.toBe("");
+      expectAligned(
+        [(await box(field)).height, (await density(page)).control],
+        "plain field height",
+      );
+      await pattern.click();
+      await expect(
+        page.getByRole("listbox", { name: "Reasoning pattern options" }),
+      ).toBeVisible();
+      expect(await plain()).toEqual(closed);
     });
   });
 

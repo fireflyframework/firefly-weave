@@ -60,7 +60,7 @@ import { KeyValueField } from "./key-value-field";
 import { FieldsField } from "./fields-field";
 import { ResourceField } from "./resource-field";
 import { ConnectionField } from "./connection-field";
-import { ModelField } from "./model-field";
+import { ModelField, canSetUpAi, setUpAi } from "./model-field";
 import { ConditionsField } from "./conditions-field";
 import { parseCondition } from "../../../designer/conditions";
 import { EditFormulaDialog } from "./edit-formula-dialog";
@@ -749,6 +749,13 @@ export class ParamField {
       }
       this.focusControl(session, spec, mode === "mapped");
     });
+  }
+  /** Set up AI beside the Model field's label: off while Studio isn't connected. */
+  canSetUpAi(): boolean {
+    return canSetUpAi(this.session().host);
+  }
+  setUpAi(): void {
+    if (!this.readOnly()) setUpAi(this.session().host);
   }
   toolsKey(event: KeyboardEvent) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
