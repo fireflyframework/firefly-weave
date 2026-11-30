@@ -80,7 +80,8 @@ def charge_rows() -> str:
         changes public.weave_usage_change[]; keyed boolean; limits jsonb; scope record; measured bigint;
         ceiling bigint; spend record; target uuid;
       BEGIN
-        IF TG_LEVEL<>'STATEMENT' OR TG_TABLE_SCHEMA<>'public'
+        -- Without arguments keys is NULL, as is the expected list of a table that is not a step table.
+        IF TG_LEVEL<>'STATEMENT' OR TG_TABLE_SCHEMA<>'public' OR keys IS NULL
           OR keys IS DISTINCT FROM (CASE relation_name {expected} END) THEN
           RAISE EXCEPTION USING ERRCODE='WQ003',MESSAGE='Statement usage charge unsupported'; END IF;
         -- Allocations and reserve spending need each row's allocation key; without either, no row has one to read.

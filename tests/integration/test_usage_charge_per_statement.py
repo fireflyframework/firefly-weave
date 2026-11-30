@@ -456,13 +456,24 @@ async def test_the_statement_charge_refuses_other_trigger_arguments_and_schemas(
         ),
         (FACTS.replace("INSERT INTO step_facts", "INSERT INTO elsewhere.step_facts"), {}),
     ]
+    # Without arguments TG_ARGV is NULL, and so is the expected key list of a table that is not a step table.
+    bare = [
+        ("CREATE TABLE public.copied_facts (LIKE public.step_facts INCLUDING DEFAULTS)", {}),
+        (
+            "CREATE TRIGGER bare AFTER INSERT ON public.copied_facts REFERENCING NEW TABLE AS new_rows "
+            "FOR EACH STATEMENT EXECUTE FUNCTION weave_usage_charge_rows()",
+            {},
+        ),
+        (FACTS.replace("INSERT INTO step_facts", "INSERT INTO public.copied_facts"), {}),
+    ]
     writes = [
         ("one argument that names both keys", [(joined, {}), (INSTANCE, {})], {"node": "joined", "output": payload(5)}),
         ("step facts in another schema", elsewhere, {"node": "elsewhere", "count": 1}),
+        ("no arguments on another public table", bare, {"node": "bare", "count": 3}),
     ]
     statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,), inventory=False)
 
-    assert [outcome for _, outcome, _ in statement] == [("WQ003", "Statement usage charge unsupported")] * 2
+    assert [outcome for _, outcome, _ in statement] == [("WQ003", "Statement usage charge unsupported")] * 3
 
 
 async def test_charging_1335_step_facts_costs_little_more_than_inserting_them(operations_case):
