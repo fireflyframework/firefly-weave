@@ -21,8 +21,10 @@ SPDX-License-Identifier: Apache-2.0
 // of connection gets a new slot and opens on that tool.
 import { expect, test, type Page } from "@playwright/test";
 import { stringify } from "yaml";
-import { openStoredWorkflow } from "./canvas-po";
+import { openStoredWorkflow, useNewEditor } from "./canvas-po";
+import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
+import { connected, newWorkflow } from "./support";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -252,5 +254,121 @@ test.describe("an AI agent", () => {
     await expect(connection).toContainText(
       "Choose the real connection when you activate",
     );
+  });
+
+  test("a saved tool reads while Studio reads its action, and fails closed when the read fails", async ({
+    page,
+  }) => {
+    const action = (name: string, sideEffect: string) => ({
+      apiVersion: "weave/v1alpha1",
+      kind: "Action",
+      metadata: { name, version: "1.0.0" },
+      spec: {
+        implementation: { uses: "weave-http@2.0.0" },
+        sideEffect,
+        timeoutSeconds: 30,
+        inputSchema: {
+          type: "object",
+          properties: { id: { type: "string" } },
+        },
+        outputSchema: { type: "object" },
+        connection: { connector: "weave-http@2.0.0" },
+      },
+    });
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        {
+          id: "act-update",
+          document: action("records.update", "non_idempotent"),
+        },
+        { id: "act-get", document: action("records.get", "read_only") },
+      ] as never,
+    });
+    // The exports wait until the test answers them.
+    const held = new Map<string, (status: number) => void>();
+    for (const [id, name] of [
+      ["act-update", "records.update"],
+      ["act-get", "records.get"],
+    ])
+      await page.route(`**/actions/${id}/export`, (route) => {
+        held.set(id, (status) =>
+          status === 200
+            ? void route.fulfill({
+                json: {
+                  id,
+                  document: action(
+                    name,
+                    id === "act-get" ? "read_only" : "non_idempotent",
+                  ),
+                },
+              })
+            : void route.fulfill({
+                status,
+                json: { code: "WV-UNAVAILABLE", message: "No answer" },
+              }),
+        );
+      });
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow(
+        "agent-reads",
+        [
+          agent([
+            {
+              name: "update_record",
+              description: "Updates a record.",
+              action: "records.update@1.0.0",
+              connection: "records",
+            },
+            {
+              name: "look_up_record",
+              description: "Reads a record.",
+              action: "records.get@1.0.0",
+              connection: "records",
+            },
+          ]),
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    // Opening step details asks for both actions; their rows say so.
+    await expect.poll(() => held.size).toBe(2);
+    await expect(
+      tools.getByRole("button", { name: /^update_record, / }),
+    ).toContainText("Reading the action…");
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    await expect(tools.getByRole("status")).toHaveText("Reading the action…");
+    await expect(tools).not.toContainText("Studio can't tell");
+    await expect(tools).not.toContainText("Changes data");
+    await expect(tools.getByRole("switch")).toHaveCount(0);
+
+    // The read fails: the review fails closed, with no control to turn it off.
+    held.get("act-update")!(500);
+    await expect(tools).toContainText("Couldn't read this action.");
+    await expect(tools).toContainText("The platform didn't answer.");
+    await expect(tools).toContainText(
+      "Until Studio can read the action, each call needs a review.",
+    );
+    await expect(tools.getByRole("switch")).toHaveCount(0);
+    await expect(tools.getByRole("checkbox")).toHaveCount(0);
+
+    // Try again with an answer: the action shows, focus on its first fixed field.
+    held.clear();
+    const retry = tools.getByRole("button", { name: "Try again", exact: true });
+    await retry.click();
+    await expect(retry).toHaveAttribute("aria-disabled", "true");
+    await expect.poll(() => held.size).toBe(1);
+    held.get("act-update")!(200);
+    await expect(tools).toContainText(
+      "Changes data: a person reviews each call.",
+    );
+    await expect(
+      tools.locator('[role="radio"][aria-checked="true"]').first(),
+    ).toBeFocused();
   });
 });

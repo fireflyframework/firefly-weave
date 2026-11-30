@@ -25,6 +25,7 @@ import type { ReferenceScope, Schema } from "../../forms/core/scope";
 import type { Step, Workflow } from "../../model";
 import type { StepTestRequest } from "../state/execution";
 import type { FormChange, ParamValue } from "./params/value-io";
+import type { ToolRead } from "../agents/agent-tools";
 
 export const NDV_REGISTRY_VERSION = 2 as const;
 export type Json =
@@ -67,6 +68,14 @@ export interface KindContext {
   features: readonly string[];
   /** Published or local Action document. */
   actionContract(uses: string): Json | null;
+  /**
+   * What Studio knows of an agent's tool's action or workflow, starting its
+   * read when none ran; absent, a host reads only what `actionContract` and
+   * `workflowContract` already hold.
+   */
+  toolRead?(kind: "action" | "workflow", uses: string): ToolRead;
+  /** Try again on a read of a tool's action or workflow that failed. */
+  retryToolRead?(kind: "action" | "workflow", uses: string): void;
   /** DecisionTable document. */
   tableContract(uses: string): Json | null;
   /**

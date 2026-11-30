@@ -38,9 +38,74 @@ import type { FormSession } from "../ndv/params/form-session";
 import { ParamField } from "../ndv/params/param-field";
 import type { ParamSpec } from "../ndv/registry";
 import { toolsOf } from "./agent-slots";
-import { needsReview, setReview, toolEffect } from "./agent-tools";
+import {
+  reviewBasis,
+  reviewedOn,
+  setReview,
+  toolReader,
+  toolTarget,
+  type ToolRead,
+} from "./agent-tools";
 import { NO_TOOLS, toolList, type ToolListRow } from "./tool-list";
 import type { FormChange } from "../ndv/params/value-io";
+
+/** What a tool's details say in the place of its target's fields while Studio reads it, or after it couldn't. */
+export interface ReadView {
+  view: "reading" | "failed";
+  /** "Reading the action…", beside Try again while it reads again. */
+  reading: string;
+  lines: string[];
+  /** Try again's description; null when reading again can't help. */
+  again: string | null;
+  retrying: boolean;
+  /** Changes when a read fails again, so the failure is read once more. */
+  attempt: number;
+}
+export function readView(
+  target: "action" | "workflow",
+  uses: string,
+  read: ToolRead,
+  attempt = 0,
+): ReadView | null {
+  const reading =
+    target === "action" ? "Reading the action…" : "Reading the workflow…";
+  if (read.state === "reading")
+    return {
+      view: "reading",
+      reading,
+      lines: [],
+      again: null,
+      retrying: false,
+      attempt,
+    };
+  const what = target === "action" ? "action" : "workflow";
+  const at = uses.lastIndexOf("@");
+  const named = at < 0 ? uses : `${uses.slice(0, at)} ${uses.slice(at + 1)}`;
+  if (read.state === "missing")
+    return {
+      view: "failed",
+      reading,
+      lines: [`${uses} isn't in this project.`],
+      again: null,
+      retrying: false,
+      attempt,
+    };
+  if (read.state !== "failed") return null;
+  const lines =
+    read.cause === "forbidden"
+      ? [`Your account can't read this ${what}.`]
+      : read.cause === "offline"
+        ? [`Connect to a platform to read this ${what}.`]
+        : [`Couldn't read this ${what}.`, "The platform didn't answer."];
+  return {
+    view: "failed",
+    reading,
+    lines,
+    again: read.cause === "unavailable" ? `Read ${named} again` : null,
+    retrying: !!read.retrying,
+    attempt,
+  };
+}
 
 const KIND_ICON: Record<string, string> = {
   action: "action",
@@ -157,12 +222,67 @@ const KIND_ICON: Record<string, string> = {
           [attr.aria-label]="row.name"
           (keydown)="escape($event)"
         >
-          @for (entry of details(open); track session().fieldKey(entry)) {
+          @let parts = details(open);
+          @for (entry of parts.before; track session().fieldKey(entry)) {
             <weave-param-field
               [session]="session()"
               [spec]="entry.spec"
               [entry]="entry"
             />
+          }
+          @if (readOf(open); as read) {
+            @switch (read.view) {
+              @case ("reading") {
+                <p class="agent-tool-read" role="status">{{ read.reading }}</p>
+              }
+              @case ("failed") {
+                <div class="agent-tool-read">
+                  @for (attempt of [read.attempt]; track attempt) {
+                    <p class="agent-tool-read-text" role="alert">
+                      @for (line of read.lines; track $index) {
+                        <span>{{ line }}</span>
+                      }
+                    </p>
+                  }
+                  @if (read.again) {
+                    <div class="agent-tool-read-again">
+                      <button
+                        type="button"
+                        class="link agent-tool-retry"
+                        data-focus-path="tools/retry"
+                        [attr.aria-disabled]="read.retrying || null"
+                        [attr.aria-description]="read.again"
+                        (click)="retry(open)"
+                      >
+                        Try again
+                      </button>
+                      @if (read.retrying) {
+                        <span class="agent-tool-read-note">{{
+                          read.reading
+                        }}</span>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+            }
+          }
+          @for (entry of parts.after; track session().fieldKey(entry)) {
+            @if (entry.spec.type === "notice") {
+              <p
+                class="agent-tool-lock"
+                tabindex="-1"
+                [attr.data-focus-path]="'tools/' + open + '/lock'"
+              >
+                <weave-icon name="lock" [size]="16" />{{ entry.spec.hint }}
+              </p>
+            } @else {
+              <weave-param-field
+                [session]="session()"
+                [spec]="entry.spec"
+                [entry]="entry"
+              />
+            }
           }
           @if (reviewChoice(open); as choice) {
             <button
@@ -303,6 +423,41 @@ const KIND_ICON: Record<string, string> = {
       align-self: flex-start;
       min-height: 24px;
     }
+    .agent-tool-read,
+    .agent-tool-read-text {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin: 0;
+      font-size: 13px;
+    }
+    .agent-tool-read-again {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .agent-tool-retry {
+      min-height: 24px;
+    }
+    .agent-tool-retry[aria-disabled="true"] {
+      opacity: 0.6;
+      cursor: default;
+    }
+    .agent-tool-read-note {
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .agent-tool-lock {
+      display: flex;
+      gap: 6px;
+      align-items: flex-start;
+      margin: 0;
+      font-size: 13px;
+    }
+    .agent-tool-lock weave-icon {
+      flex: none;
+      color: var(--muted);
+    }
     @media (pointer: coarse), (max-width: 767px) {
       .agent-tool-open {
         min-height: 56px;
@@ -312,7 +467,8 @@ const KIND_ICON: Record<string, string> = {
         height: 44px;
       }
       .agent-tools-link,
-      .agent-tool-review-choice {
+      .agent-tool-review-choice,
+      .agent-tool-retry {
         min-height: 44px;
       }
       .agent-tool-back {
@@ -358,12 +514,105 @@ export class AgentToolsField {
       .filter(Boolean)
       .join(", ");
   }
-  /** The open tool's fields, as the form shows them. */
-  details(index: number): FieldEntry[] {
+  /**
+   * The open tool's fields, as the form shows them: those before the place
+   * of what Studio reads of its target, then the review's.
+   */
+  details(index: number): { before: FieldEntry[]; after: FieldEntry[] } {
     const prefix = `tools.${index}.`;
-    return this.session()
+    const entries = this.session()
       .children(this.spec())
       .shown.filter((entry) => entry.spec.id.startsWith(prefix));
+    const review = new RegExp(
+      `^tools\\.${index}\\.(approval|reviewed|review\\.)`,
+    );
+    const at = entries.findIndex((entry) => review.test(entry.spec.id));
+    const split = at < 0 ? entries.length : at;
+    this.followLock(index, entries);
+    return { before: entries.slice(0, split), after: entries.slice(split) };
+  }
+  /** What the open tool's details say of its action or workflow while Studio reads it, or after it couldn't. */
+  readOf(index: number): ReadView | null {
+    const session = this.session();
+    const { step, kind } = session.controller.env(session.target);
+    const tool = toolsOf(step)[index];
+    if (!tool) return null;
+    const target = toolTarget(tool);
+    if (target !== "action" && target !== "workflow") return null;
+    const uses = String(tool[target]);
+    const read = toolReader(kind)(tool);
+    this.followRead(index, read);
+    return readView(target, uses, read, this.attempts);
+  }
+  /** Try again on the open tool's read; focus stays on it while it reads. */
+  retry(index: number): void {
+    const session = this.session();
+    const { step, kind } = session.controller.env(session.target);
+    const tool = toolsOf(step)[index];
+    const target = tool ? toolTarget(tool) : null;
+    if (!tool || (target !== "action" && target !== "workflow")) return;
+    const read = toolReader(kind)(tool);
+    if (read.state === "failed" && read.retrying) return;
+    this.retrying = index;
+    kind.retryToolRead?.(target, String(tool[target]));
+  }
+  private attempts = 0;
+  private retrying: number | null = null;
+  /**
+   * After Try again: once the target arrives, focus goes to the first
+   * control in its place, else Description; when it fails again, focus
+   * stays and the failure is read once more.
+   */
+  private followRead(index: number, read: ToolRead): void {
+    if (this.retrying !== index) return;
+    if (read.state === "failed" && read.retrying) return;
+    this.retrying = null;
+    if (read.state === "failed") {
+      this.attempts++;
+      return;
+    }
+    afterNextRender(
+      () => {
+        if (this.opened() !== index) return;
+        const root = this.element.nativeElement;
+        const first =
+          root.querySelector<HTMLElement>(
+            '.agent-tool-details [role="radio"][aria-checked="true"], .agent-tool-details input[type="radio"]:checked',
+          ) ??
+          root.querySelector<HTMLElement>(
+            `.agent-tool-details [role="switch"], .agent-tool-details input[type="checkbox"]`,
+          );
+        if (first) first.focus();
+        else this.session().focusPath(["tools", index, "description"]);
+      },
+      { injector: this.injector },
+    );
+  }
+  private hadSwitch: { index: number; on: boolean } | null = null;
+  /**
+   * Turning on a switch that a lock or a review line replaces moves focus
+   * to that line, which has no control.
+   */
+  private followLock(index: number, entries: FieldEntry[]): void {
+    const switched = entries.some(
+      (entry) => entry.spec.id === `tools.${index}.approval`,
+    );
+    const locked = entries.some(
+      (entry) => entry.spec.id === `tools.${index}.reviewed`,
+    );
+    const before = this.hadSwitch;
+    this.hadSwitch = { index, on: switched };
+    if (!before || before.index !== index || !before.on || switched || !locked)
+      return;
+    const root = this.element.nativeElement;
+    if (!root.contains(root.ownerDocument.activeElement)) return;
+    afterNextRender(
+      () =>
+        root
+          .querySelector<HTMLElement>(`[data-focus-path="tools/${index}/lock"]`)
+          ?.focus(),
+      { injector: this.injector },
+    );
   }
   /** Who reviews the open tool: its own reviewers or the agent's, one button to switch. */
   reviewChoice(index: number): { label: string; run(): void } | null {
@@ -371,13 +620,8 @@ export class AgentToolsField {
     const { step, kind } = session.controller.env(session.target);
     const tool = toolsOf(step)[index];
     if (!tool) return null;
-    if (
-      !needsReview(
-        tool,
-        toolEffect(tool, (uses) => kind.actionContract(uses)),
-      )
-    )
-      return null;
+    const basis = reviewBasis(tool, toolReader(kind)(tool));
+    if (basis === "reading" || !reviewedOn(tool, basis)) return null;
     const agents = step["review"];
     const agentReviewers =
       agents && typeof agents === "object" && !Array.isArray(agents)
@@ -412,7 +656,8 @@ export class AgentToolsField {
       () => {
         if (this.opened() !== index) return;
         const session = this.session();
-        const entries = this.details(index);
+        const { before, after } = this.details(index);
+        const entries = [...before, ...after];
         const needs = entries.find((entry) =>
           ["error", "warning"].includes(session.line(entry.spec, entry).kind),
         );

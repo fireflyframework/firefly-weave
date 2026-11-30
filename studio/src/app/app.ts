@@ -996,6 +996,10 @@ export class App implements CanvasHost {
     null;
   /** The last check result already shown, so a stale one never returns. */
   private shownResult: unknown = null;
+  /** The findings shown come from Validate against the project's catalog, not the check after each edit. */
+  diagnosticsFromCatalog = false;
+  /** Whether step details show an agent's Reviewers option, still empty; step details set it. */
+  agentReviewersAdded: ((stepId: string) => boolean) | undefined = undefined;
   /** The open simulation: the compiled artifact it runs. */
   simulation: { artifact: Record<string, unknown> } | null = null;
   simulationError: PlainError | null = null;
@@ -3754,6 +3758,7 @@ export class App implements CanvasHost {
   private validationChanged(snapshot: ValidationSnapshot) {
     if (snapshot.result && snapshot.result !== this.shownResult) {
       this.shownResult = snapshot.result;
+      this.diagnosticsFromCatalog = snapshot.mode === "project";
       const source = snapshot.source ?? this.model.source;
       let definition: unknown = this.model.definition;
       if (source !== this.model.source)

@@ -77,6 +77,10 @@ export interface StepDetailsHost {
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly decisionContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly actionVersions: Record<string, unknown>[];
+  /** Whether step details show an agent's Reviewers option, still empty; step details set it for Problems. */
+  agentReviewersAdded?: (stepId: string) => boolean;
+  /** The next page of the project's action list; null after its last page. */
+  readonly actionNextCursor?: string | null;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
   readonly diagnostics: Validation | null;
   readonly diagnosticsDefinition: unknown;

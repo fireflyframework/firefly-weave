@@ -33,15 +33,18 @@ import {
 } from "../../../agents/agent-model";
 import { toolsOf } from "../../../agents/agent-slots";
 import {
-  needsReview,
   renameTool,
+  reviewBasis,
+  reviewedOn,
   reviewerOf,
   setAgentReview,
   setApproval,
   setFixed,
   setReview,
-  toolEffect,
+  toolReader,
   toolTarget,
+  unreviewedWords,
+  type ReviewBasis,
 } from "../../../agents/agent-tools";
 import type {
   Choice,
@@ -256,25 +259,31 @@ function reviewFields(
   ];
 }
 
-/** Why a reviewed tool is reviewed, in the words the lock shows (D57). */
-function lockWords(target: string | null, effect: string | null): string {
-  if (target === "workflow")
-    return "Runs a workflow: a person reviews each call.";
-  if (target === "action" && effect)
-    return "Changes data: a person reviews each call.";
-  return "Studio can't tell whether this action changes data, so a person reviews each call.";
+/**
+ * Why a reviewed tool is reviewed, in the words its lock shows (D57); an
+ * action Studio couldn't read is reviewed as the compiler fails closed, and
+ * says so by the review setting the definition holds.
+ */
+function lockWords(basis: ReviewBasis, tool: Record_): string {
+  switch (basis) {
+    case "workflow":
+      return "Runs a workflow: a person reviews each call.";
+    case "changes":
+      return "Changes data: a person reviews each call.";
+    case "unreadable":
+    case "missing":
+      return tool["approval"] === "required"
+        ? "This tool asks a person to review each call."
+        : "Until Studio can read the action, each call needs a review.";
+    default:
+      return "Studio can't tell whether this action changes data, so a person reviews each call.";
+  }
 }
 
-/** The error of a reviewed tool set to run without a review, by its cause. */
-function unreviewedWords(target: string | null, effect: string | null): string {
-  if (target === "workflow")
-    return "This tool runs a workflow, which may change data, but is set to run without a review.";
-  if (target === "action" && effect)
-    return "This tool changes data but is set to run without a review.";
-  return "Studio can't tell whether this action changes data, but this tool is set to run without a review.";
-}
-
-/** The review part of a tool's details, for the four cases of D57. */
+/**
+ * The review part of a tool's details, by what its review rests on (D57,
+ * D50). Nothing shows while Studio reads the action or workflow.
+ */
 function toolReview(
   step: Step,
   ctx: KindContext,
@@ -283,12 +292,13 @@ function toolReview(
 ): ParamSpec[] {
   const id = `tools.${index}`;
   const base = ["tools", index];
-  const target = toolTarget(tool);
-  if (target === "human") return [];
-  const effect = toolEffect(tool, (uses) => ctx.actionContract(uses));
-  const readOnly = target === "action" && effect === "read_only";
+  const read = toolReader(ctx)(tool);
+  const basis = reviewBasis(tool, read);
+  // While Studio reads, one line stands in the review's place, a workflow's
+  // included.
+  if (basis === "person" || read.state === "reading") return [];
   const specs: ParamSpec[] = [];
-  if (readOnly) {
+  if (basis === "reads") {
     const who = reviewerOf(step, tool);
     specs.push({
       id: `${id}.approval`,
@@ -305,10 +315,10 @@ function toolReview(
       write: (step, value) => setApproval(step, index, on(value)),
     });
   } else if (tool["approval"] === "auto") {
-    // Set to run without the review the platform requires: the box shows
-    // unchecked with its cause's error; checking it removes the setting and
-    // the lock takes its place. Nothing turns the review off again.
-    const error = unreviewedWords(target, effect);
+    // Set to run without the review it needs: the switch shows off with its
+    // cause's error; turning it on writes required, and the lock takes its
+    // place. Nothing turns the review off again.
+    const error = unreviewedWords(basis)!;
     specs.push({
       id: `${id}.approval`,
       path: [...base, "approval"],
@@ -317,8 +327,11 @@ function toolReview(
       default: false,
       note: () => ({ kind: "error", text: error }),
       write: (step, value) => {
-        if (!on(value)) throw new FormWriteError(lockWords(target, effect));
-        return setApproval(step, index, false);
+        if (!on(value))
+          throw new FormWriteError(
+            lockWords(basis, { ...tool, approval: "required" }),
+          );
+        return setApproval(step, index, true);
       },
     });
   } else
@@ -327,9 +340,9 @@ function toolReview(
       path: [],
       type: "notice",
       label: "Reviews",
-      hint: lockWords(target, effect),
+      hint: lockWords(basis, tool),
     });
-  if (!needsReview(tool, effect)) return specs;
+  if (!reviewedOn(tool, basis)) return specs;
   const own = reviewOf(tool);
   if (own) {
     const agents = reviewOf(step)?.["assignment"];
@@ -384,8 +397,10 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
     },
   ];
   if (target === "action" && typeof tool["action"] === "string") {
-    const uses = tool["action"];
-    const spec = documentSpec(ctx.actionContract(uses));
+    // Fixed fields wait for the action: until Studio has read it, the saved
+    // fixed values stay as they are, unseen.
+    const read = toolReader(ctx)(tool);
+    const spec = documentSpec(read.state === "read" ? read.document : null);
     const requirement = spec?.["connection"];
     const connector =
       isRecord(requirement) && typeof requirement["connector"] === "string"

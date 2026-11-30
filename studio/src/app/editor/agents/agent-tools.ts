@@ -26,12 +26,25 @@ import { planSlot, type WorkflowSlot } from "../../integrations/slot-binding";
 import type { Step, Workflow } from "../../model";
 import { isRecord, type Record_ } from "../ndv/kinds/ai-task-setup";
 import { FormWriteError, type FormChange } from "../ndv/params/value-io";
-import type { Expression } from "../ndv/registry";
+import type { Expression, KindContext } from "../ndv/registry";
 import type { SideEffect } from "../state/execution";
 import { MAX_TOOLS } from "./agent-model";
 
 export type ToolTargetKind = "action" | "workflow" | "human";
 export type Approval = "auto" | "required";
+/** Why Studio couldn't read a tool's action or workflow: no answer, no permission, or no platform. */
+export type ReadFailure = "unavailable" | "forbidden" | "offline";
+/**
+ * What Studio knows of a tool's action or workflow: its document (an
+ * Action, or a workflow's call contract), still being read, a read that
+ * failed (`retrying` while Try again reads), or a version the project
+ * doesn't have.
+ */
+export type ToolRead =
+  | { state: "read"; document: Json | null }
+  | { state: "reading" }
+  | { state: "failed"; cause: ReadFailure; retrying?: true }
+  | { state: "missing" };
 
 /** The name a structured final answer is given through; no tool may use it. */
 export const RESERVED_TOOL_NAME = "final_result";
@@ -77,6 +90,72 @@ export function needsReview(
     return explicit === "required";
   const target = toolTarget(tool);
   return !target || defaultApproval(target, sideEffect) === "required";
+}
+
+/** What Studio knows of each tool's action or workflow. */
+export type ToolReader = (tool: Record_) => ToolRead;
+const READ_NOTHING: ToolRead = { state: "read", document: null };
+/**
+ * The reads of `ctx`: its own when the host reads tools, else only the
+ * documents and contracts it already holds, as read.
+ */
+export function toolReader(
+  ctx: Pick<KindContext, "actionContract" | "workflowContract" | "toolRead">,
+): ToolReader {
+  return (tool) => {
+    const target = toolTarget(tool);
+    const uses =
+      target === "action" || target === "workflow" ? tool[target] : null;
+    if (typeof uses !== "string") return READ_NOTHING;
+    return (
+      ctx.toolRead?.(target as "action" | "workflow", uses) ?? {
+        state: "read",
+        document:
+          target === "action"
+            ? ctx.actionContract(uses)
+            : ctx.workflowContract(uses),
+      }
+    );
+  };
+}
+const CHANGING = new Set(["idempotent", "idempotency_key", "non_idempotent"]);
+/**
+ * What a tool's review rests on: a person answers; the action reads data,
+ * changes it, or declares neither; it runs a workflow; or Studio is reading
+ * the action, couldn't read it, or the project doesn't have its version.
+ * Studio fails closed as the compiler does: only a read that says the action
+ * reads data lets it skip a review.
+ */
+export type ReviewBasis =
+  | "person"
+  | "reads"
+  | "changes"
+  | "unknown"
+  | "workflow"
+  | "reading"
+  | "unreadable"
+  | "missing";
+export function reviewBasis(tool: Record_, read: ToolRead): ReviewBasis {
+  const target = toolTarget(tool);
+  if (target === "human") return "person";
+  if (target === "workflow") return "workflow";
+  if (target !== "action") return "unknown";
+  if (read.state === "reading") return "reading";
+  if (read.state === "failed") return "unreadable";
+  if (read.state === "missing") return "missing";
+  const effect = specOf(read.document)?.["sideEffect"];
+  return effect === "read_only"
+    ? "reads"
+    : CHANGING.has(String(effect))
+      ? "changes"
+      : "unknown";
+}
+/** Whether each call of a tool waits for a person, on what its review rests on. */
+export function reviewedOn(tool: Record_, basis: ReviewBasis): boolean {
+  const explicit = tool["approval"];
+  if (explicit === "auto" || explicit === "required")
+    return explicit === "required";
+  return basis !== "person" && basis !== "reads";
 }
 
 // ------------------------------------------------------------ sizes
@@ -533,15 +612,16 @@ export function setFixed(
 
 /**
  * The first problem of an agent's tool, as its row says it, or null: its
- * name, who reviews a call that waits for a person, who answers a person
- * tool, and the connection its action needs. `actionDocument` reads a
- * published action; an action Studio hasn't read is judged as the platform
- * judges an unknown effect (reviewed), and its connection isn't judged.
+ * name, a version the project doesn't have, who reviews a call that waits for
+ * a person, who answers a person tool, and the connection its action needs.
+ * While Studio reads an action, who reviews it waits: the action may only
+ * read data. An action Studio couldn't read is reviewed, as the compiler
+ * fails closed, and its connection isn't judged.
  */
 export function toolProblem(
   step: Step,
   index: number,
-  actionDocument: (uses: string) => Json | null,
+  reader: ToolReader,
 ): string | null {
   const tools = toolsOf(step);
   const tool = tools[index];
@@ -555,16 +635,17 @@ export function toolProblem(
   if (tools.slice(0, index).some((other) => other["name"] === name))
     return "Another tool of this agent has this name.";
   const target = toolTarget(tool);
-  const document =
-    target === "action" && typeof tool["action"] === "string"
-      ? actionDocument(tool["action"])
-      : null;
-  const effect = specOf(document)?.["sideEffect"];
+  const read = reader(tool);
+  const basis = reviewBasis(tool, read);
+  if (basis === "missing")
+    return `${String(tool[target as "action" | "workflow"])} isn't in this project.`;
+  if (tool["approval"] === "auto" && basis !== "reading") {
+    const words = unreviewedWords(basis);
+    if (words) return words;
+  }
   if (
-    needsReview(
-      tool,
-      typeof effect === "string" ? (effect as SideEffect) : null,
-    ) &&
+    basis !== "reading" &&
+    reviewedOn(tool, basis) &&
     !isRecord(tool["review"]) &&
     !isRecord(step["review"])
   )
@@ -572,7 +653,9 @@ export function toolProblem(
   const human = tool["human"];
   if (target === "human" && isRecord(human) && !human["assignment"])
     return "Choose who answers.";
-  const requirement = specOf(document)?.["connection"];
+  const document = read.state === "read" ? read.document : null;
+  const requirement =
+    target === "action" ? specOf(document)?.["connection"] : null;
   if (
     isRecord(requirement) &&
     requirement["required"] !== false &&
@@ -580,6 +663,27 @@ export function toolProblem(
   )
     return "Choose the connection this tool uses.";
   return null;
+}
+
+/**
+ * The error of a tool set to run without a review that it needs, by what
+ * its review rests on; null when it needs none (a person, an action that
+ * reads data) or Studio is still reading the action.
+ */
+export function unreviewedWords(basis: ReviewBasis): string | null {
+  switch (basis) {
+    case "workflow":
+      return "This tool runs a workflow, which may change data, but is set to run without a review.";
+    case "changes":
+      return "This tool changes data but is set to run without a review.";
+    case "unknown":
+      return "Studio can't tell whether this action changes data, but this tool is set to run without a review.";
+    case "unreadable":
+    case "missing":
+      return "Studio couldn't read this action, but this tool is set to run without a review.";
+    default:
+      return null;
+  }
 }
 
 /** "Ask a person to review each call" on a tool that runs without one by default. */
@@ -657,21 +761,6 @@ export function toolEffect(
   return typeof effect === "string" ? (effect as SideEffect) : null;
 }
 
-/**
- * Why a tool set to run without a review must be reviewed, as its lock says
- * it: it runs a workflow, its action changes data, or Studio can't tell.
- */
-export function unreviewedCause(
-  tool: Record_,
-  actionDocument: (uses: string) => Json | null,
-): "workflow" | "changes" | "unknown" {
-  const target = toolTarget(tool);
-  if (target === "workflow") return "workflow";
-  return target === "action" && toolEffect(tool, actionDocument)
-    ? "changes"
-    : "unknown";
-}
-
 /** Who reviews a tool's calls: its own reviewers, else the agent's; null when nobody is chosen. */
 export function reviewerOf(step: Step, tool: Record_): string | null {
   for (const review of [tool["review"], step["review"]])
@@ -680,11 +769,21 @@ export function reviewerOf(step: Step, tool: Record_): string | null {
   return null;
 }
 
+/** What a tool's row says in place of its effect while Studio reads its target, or after the read failed. */
+const READING_WORDS = {
+  action: "Reading the action…",
+  workflow: "Reading the workflow…",
+};
+const UNREAD_WORDS = {
+  action: "Couldn't read the action",
+  workflow: "Couldn't read the workflow",
+};
+
 /** A tool's row in the tool list: what it is, and what it does to data in words. */
 export function toolRow(
   step: Step,
   index: number,
-  actionDocument: (uses: string) => Json | null,
+  reader: ToolReader,
 ): { kind: ToolTargetKind | null; what: string; effect: string } {
   const tool = toolAt(step, index);
   const kind = toolTarget(tool);
@@ -705,9 +804,16 @@ export function toolRow(
       : kind === "workflow"
         ? `Workflow · ${named(tool["workflow"])}`
         : "";
-  const effect = toolEffect(tool, actionDocument);
-  if (!needsReview(tool, effect))
-    return { kind, what, effect: effect === "read_only" ? "Reads data" : "" };
+  const read = reader(tool);
+  if (kind === "action" || kind === "workflow") {
+    if (read.state === "reading")
+      return { kind, what, effect: READING_WORDS[kind] };
+    if (read.state === "failed")
+      return { kind, what, effect: UNREAD_WORDS[kind] };
+  }
+  const basis = reviewBasis(tool, read);
+  if (!reviewedOn(tool, basis))
+    return { kind, what, effect: basis === "reads" ? "Reads data" : "" };
   const who = reviewerOf(step, tool);
   return { kind, what, effect: who ? `Reviewed by ${who}` : "" };
 }

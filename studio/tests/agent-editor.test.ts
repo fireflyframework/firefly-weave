@@ -257,10 +257,11 @@ describe("an AI agent in the editor", () => {
       ],
     });
     const f = open(base, String(base.spec.steps[0].id));
-    // Studio hasn't read records.update@9.0.0, so it can't tell its effect.
+    // Not connected, Studio couldn't read records.update@9.0.0: it fails
+    // closed, never the words of an action that declares no effect.
     expect(f.form.line(f.spec("tools.0.approval"), null)).toEqual({
       kind: "error",
-      text: "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+      text: "Studio couldn't read this action, but this tool is set to run without a review.",
     });
   });
   it("says the conversation key's note under the key", () => {

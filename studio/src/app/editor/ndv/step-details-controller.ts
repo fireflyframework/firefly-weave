@@ -232,6 +232,7 @@ import {
   subNodeRequest,
   type AgentToolPort,
 } from "../agents/tool-panel";
+import { editorToolRead, editorToolReads } from "../agents/tool-reads";
 import {
   callSources,
   workflowRows,
@@ -329,7 +330,12 @@ export type ControllerHost = Pick<
   Partial<
     Pick<
       StepDetailsHost,
-      "openStepDetails" | "catalogState" | "loadActionCatalog" | "openToolPanel"
+      | "openStepDetails"
+      | "catalogState"
+      | "loadActionCatalog"
+      | "openToolPanel"
+      | "actionNextCursor"
+      | "agentReviewersAdded"
     >
   >;
 /** A diagnostic of one step, located in it. */
@@ -1564,7 +1570,12 @@ export class StepDetailsController {
     private readonly host: ControllerHost,
     private readonly now: () => number = () => Date.now(),
     private readonly previews: PreviewHook = NO_PREVIEW,
-  ) {}
+  ) {
+    // Problems words an agent's missing reviewers by whether its Reviewers
+    // option shows here, still empty.
+    host.agentReviewersAdded = (stepId) =>
+      this.added(stepId).has("review") && !this.step(stepId)?.["review"];
+  }
 
   /** The target's language features: the platform's when connected, the Studio host's otherwise. */
   loadFeatures(): Promise<void> {
@@ -1623,6 +1634,11 @@ export class StepDetailsController {
       workflow,
       features: this.features(),
       actionContract: (uses) => this.actionContract(uses),
+      toolRead: editorToolRead(this.host, (uses) => this.actionContract(uses)),
+      retryToolRead: (kind, uses) => {
+        if (kind === "workflow") void this.callSources().lock.refresh();
+        else editorToolReads(this.host).retry(uses);
+      },
       tableContract: (uses) => this.tableContract(uses),
       workflowContract: (uses) => this.callSources().contract(uses),
       undoContract: (uses, kind) => this.undoContract(uses, kind),

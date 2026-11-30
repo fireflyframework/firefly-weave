@@ -25,10 +25,19 @@ import {
   transactionFix,
   type TransactionFix,
 } from "../editor/transactions/fixes";
-import { unreviewedCause } from "../editor/agents/agent-tools";
+import {
+  reviewBasis,
+  toolReader,
+  toolTarget,
+  type ToolRead,
+} from "../editor/agents/agent-tools";
+import {
+  editorToolRead,
+  type ToolReadsEditor,
+} from "../editor/agents/tool-reads";
+import type { CallSourcesHost } from "../editor/calls/call-sources";
 import { eventPlace, eventProblem } from "../editor/triggers/event-diagnostics";
 import { Icon } from "../icon";
-import type { Json } from "../forms/core/json";
 import type { Workflow } from "../model";
 import { describeDiagnostic, type DiagnosticView } from "./diagnostic-copy";
 import {
@@ -226,6 +235,91 @@ export function suggestedChange(
   return value ? { stepId: where.stepId, value } : null;
 }
 
+/** What Problems reads from the editor for an agent's review findings. */
+export type ProblemsEditor = ToolReadsEditor &
+  CallSourcesHost & {
+    /** The findings shown come from Validate against the project's catalog. */
+    readonly diagnosticsFromCatalog: boolean;
+    /** Whether step details show an agent's Reviewers option, empty. */
+    agentReviewersAdded?: (stepId: string) => boolean;
+  };
+/** What Problems knows of an agent's tools, for the compiler's review findings. */
+export interface ReviewOptions {
+  /** What Studio knows of a tool's action or workflow; absent, only what the definition says. */
+  toolRead?: (kind: "action" | "workflow", uses: string) => ToolRead;
+  /** The findings come from Validate against the project's catalog, where the platform read each action. */
+  catalogChecked?: boolean;
+  /** Whether step details show an agent's Reviewers option, empty. */
+  reviewersAdded?: (stepId: string) => boolean;
+}
+const DROP = "drop";
+const REVIEW_CODES = new Set([
+  "WV-COMP-AGENT_REVIEW",
+  "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+]);
+/** The index of the agent's tool a finding is at (`/tools/2/approval`), or undefined. */
+const toolIndex = (location: DiagnosticLocation): number | undefined => {
+  const match = /^\/tools\/(\d+)(?:\/|$)/.exec(location.fieldPath);
+  return match ? Number(match[1]) : undefined;
+};
+/** The `name@version` of the tool's action or workflow a finding is at. */
+function missingUses(
+  step: unknown,
+  location: DiagnosticLocation | null,
+): string {
+  const tools = isRecord(step) ? step["tools"] : undefined;
+  const tool =
+    location && Array.isArray(tools) ? tools[toolIndex(location) ?? -1] : null;
+  const target = isRecord(tool) ? toolTarget(tool) : null;
+  return target === "action" || target === "workflow"
+    ? String(tool![target])
+    : "This tool's version";
+}
+/**
+ * Which cause of a review finding the tool shows, or DROP. The check after
+ * each edit has no catalog, so it fails closed for every action tool: for an
+ * action, a finding waits while Studio reads it and goes when it reads data,
+ * as the platform's compile never raises it then. A workflow's findings and
+ * Validate's against the catalog always show.
+ */
+function reviewCause(
+  diagnostic: DiagnosticInput,
+  step: unknown,
+  location: DiagnosticLocation | null,
+  options: ReviewOptions,
+): string | null {
+  if (!REVIEW_CODES.has(String(diagnostic.code)) || !location) return null;
+  const index = toolIndex(location);
+  const tools = isRecord(step) ? step["tools"] : undefined;
+  const tool =
+    typeof index === "number" && Array.isArray(tools) ? tools[index] : null;
+  if (!isRecord(tool)) return null;
+  const read = toolReader({
+    actionContract: () => null,
+    workflowContract: () => null,
+    ...(options.toolRead ? { toolRead: options.toolRead } : {}),
+  })(tool);
+  const basis = reviewBasis(tool, read);
+  if (options.catalogChecked)
+    return basis === "workflow" || basis === "unknown" ? basis : null;
+  if (
+    toolTarget(tool) === "action" &&
+    (basis === "reads" || basis === "reading")
+  )
+    return DROP;
+  if (basis === "missing") return "missing";
+  if (basis === "unreadable")
+    return read.state === "failed" && read.cause === "unavailable"
+      ? "unreadable"
+      : "unreadable-final";
+  if (
+    diagnostic.code === "WV-COMP-AGENT_REVIEW" &&
+    options.reviewersAdded?.(location.stepId)
+  )
+    return "added";
+  return basis === "workflow" || basis === "unknown" ? basis : null;
+}
+
 /**
  * Diagnostic rows: errors and warnings as rows, notes summarized after them.
  * With step details, a problem of the Platform event trigger reads as the
@@ -235,8 +329,7 @@ export function diagnosticRows(
   diagnostics: readonly DiagnosticInput[],
   definition: unknown,
   stepDetails = false,
-  /** A published action's document, for the effect an unreviewed tool's row names. */
-  actionDocument: (uses: string) => unknown = () => null,
+  options: ReviewOptions = {},
 ): { problems: Row[]; notes: Row[] } {
   const problems: Row[] = [],
     notes: Row[] = [];
@@ -253,24 +346,22 @@ export function diagnosticRows(
       isRecord(step) && typeof step["kind"] === "string"
         ? step["kind"]
         : undefined;
-    // An unreviewed tool's row names its cause, read from the tool.
-    const tool =
-      diagnostic.code === "WV-COMP-AGENT_UNREVIEWED_EFFECT" &&
-      isRecord(step) &&
-      Array.isArray(step["tools"]) &&
-      typeof path === "string"
-        ? step["tools"][Number(/\/tools\/(\d+)\/approval$/.exec(path)?.[1])]
-        : undefined;
-    const view = describeDiagnostic(
+    // An agent's review finding follows what Studio read of the tool's action.
+    const cause = reviewCause(diagnostic, step, location, options);
+    if (cause === DROP) continue;
+    const described = describeDiagnostic(
       diagnostic,
       (key) => fieldName([key], kind),
-      isRecord(tool)
-        ? unreviewedCause(
-            tool,
-            (uses) => (actionDocument(uses) ?? null) as Json | null,
-          )
-        : null,
+      cause,
     );
+    // A version the project doesn't have is named, as the tool's row names it.
+    const view =
+      cause === "missing"
+        ? {
+            ...described,
+            text: `${missingUses(step, location)} isn't in this project.`,
+          }
+        : described;
     const change = suggestedChange(diagnostic.suggestedEdit, definition);
     const fix = transactionFix(
       view.code,
@@ -453,8 +544,8 @@ export class DiagnosticsList {
   readonly = input(false);
   /** Whether step details can open what a problem is of. */
   stepDetails = input(false);
-  /** A published action's document, for what an agent's tool does. */
-  actionDocument = input<(uses: string) => unknown>(() => null);
+  /** The editor, whose reads of agents' tool actions word their review findings. */
+  editor = input<ProblemsEditor | null>(null);
   locate = output<DiagnosticLocation>();
   apply = output<SuggestedChange>();
   /** A transaction finding's fix was chosen. */
@@ -468,9 +559,18 @@ export class DiagnosticsList {
       this.diagnostics(),
       this.definition(),
       this.stepDetails(),
-      this.actionDocument(),
+      this.reviewOptions(),
     ),
   );
+  private reviewOptions(): ReviewOptions {
+    const editor = this.editor();
+    if (!editor) return {};
+    return {
+      toolRead: editorToolRead(editor),
+      catalogChecked: editor.diagnosticsFromCatalog,
+      reviewersAdded: (step) => editor.agentReviewersAdded?.(step) ?? false,
+    };
+  }
   severity(value: keyof typeof severityLabels) {
     return severityLabels[value];
   }

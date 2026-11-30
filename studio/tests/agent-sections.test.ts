@@ -22,7 +22,11 @@ import { execFileSync } from "node:child_process";
 import { delimiter, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
-import { toolRow } from "../src/app/editor/agents/agent-tools";
+import {
+  toolReader,
+  toolRow,
+  type ToolRead,
+} from "../src/app/editor/agents/agent-tools";
 import { toolList } from "../src/app/editor/agents/tool-list";
 import { agentKind } from "../src/app/editor/ndv/kinds/agent";
 import { agentForm } from "../src/app/editor/ndv/kinds/forms/agent-forms";
@@ -371,7 +375,7 @@ describe("a tool's details", () => {
       });
       const changes = box.write!(step, fixed(true), ctx);
       const written = (valueOf(changes) as FormChange).value;
-      expect(written, error).toEqual(tool);
+      expect(written, error).toEqual({ ...tool, approval: "required" });
       const after = agent([written as Record<string, unknown>]);
       // The lock has no control: nothing turns the review off again.
       expect(ids(after.step, after.ctx, "tools.0.approval"), error).toEqual([]);
@@ -447,6 +451,140 @@ describe("a tool's details", () => {
   });
 });
 
+/** `ctx` reading each target as `reads` says; the rest as read. */
+const reading = (
+  ctx: KindContext,
+  reads: Record<string, ToolRead>,
+): KindContext => ({
+  ...ctx,
+  toolRead: (kind, uses) =>
+    reads[uses] ?? {
+      state: "read",
+      document:
+        kind === "action"
+          ? ctx.actionContract(uses)
+          : ctx.workflowContract(uses),
+    },
+});
+const REVIEWERS = {
+  review: {
+    assignment: "leads",
+    expirySeconds: 86400,
+    distinctReviewer: false,
+  },
+};
+
+describe("a saved tool while Studio reads its action or workflow", () => {
+  it("shows no fixed fields, effect, lock or switch, and its row says what Studio reads", () => {
+    const base = agent([READ, CHANGE, FLOW]);
+    const ctx = reading(base.ctx, {
+      "records.get@1.0.0": { state: "reading" },
+      "records.update@2.0.0": { state: "reading" },
+      "notify-team@1.2.0": { state: "reading" },
+    });
+    for (const index of [0, 1, 2])
+      expect(ids(base.step, ctx, `tools.${index}.`)).not.toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/\.(fixed|approval|reviewed)$/),
+        ]),
+      );
+    const list = toolList(base.step, ctx);
+    expect(list.rows.map((row) => [row.effect, row.problem])).toEqual([
+      ["Reading the action…", null],
+      // The action may only read data: who reviews it waits for the read.
+      ["Reading the action…", null],
+      // Every workflow is reviewed, so that problem shows at once.
+      ["Reading the workflow…", "Choose who reviews this tool's calls."],
+    ]);
+  });
+  it("shows the effect and the review once the read arrives", () => {
+    const { step, ctx } = agent([READ, CHANGE]);
+    const read = reading(ctx, {});
+    expect(field(step, read, "tools.0.approval").type).toBe("boolean");
+    expect(field(step, read, "tools.1.reviewed").hint).toBe(
+      "Changes data: a person reviews each call.",
+    );
+  });
+});
+
+describe("a saved tool whose action Studio couldn't read", () => {
+  const failed: ToolRead = { state: "failed", cause: "unavailable" };
+  it("needs a review, said by a line with no control, and keeps its fixed values hidden", () => {
+    const { step, ctx } = agent([
+      { ...CHANGE, fixed: { object: { id: { literal: "x" } } } },
+    ]);
+    const read = reading(ctx, { "records.update@2.0.0": failed });
+    expect(ids(step, read, "tools.0.")).toEqual([
+      "tools.0.name",
+      "tools.0.description",
+      "tools.0.connection",
+      "tools.0.reviewed",
+    ]);
+    expect(field(step, read, "tools.0.reviewed").hint).toBe(
+      "Until Studio can read the action, each call needs a review.",
+    );
+    const asked = agent([{ ...CHANGE, approval: "required" }]);
+    expect(
+      field(
+        asked.step,
+        reading(asked.ctx, { "records.update@2.0.0": failed }),
+        "tools.0.reviewed",
+      ).hint,
+    ).toBe("This tool asks a person to review each call.");
+  });
+  it("set to run without a review, offers the switch off with its own error; on, it writes required and the line takes its place", () => {
+    const { step, ctx } = agent([{ ...READ, approval: "auto" }]);
+    const read = reading(ctx, { "records.get@1.0.0": failed });
+    const box = field(step, read, "tools.0.approval");
+    expect(box.note!(step, read)).toEqual({
+      kind: "error",
+      text: "Studio couldn't read this action, but this tool is set to run without a review.",
+    });
+    const written = (valueOf(box.write!(step, fixed(true), read)) as FormChange)
+      .value as Record<string, unknown>;
+    expect(written["approval"]).toBe("required");
+    const after = agent([written]);
+    const afterRead = reading(after.ctx, { "records.get@1.0.0": failed });
+    expect(ids(after.step, afterRead, "tools.0.approval")).toEqual([]);
+    expect(field(after.step, afterRead, "tools.0.reviewed").hint).toBe(
+      "This tool asks a person to review each call.",
+    );
+  });
+  it("says on its row that Studio couldn't read it, and asks who reviews when nobody does", () => {
+    const { step, ctx } = agent([READ, FLOW]);
+    const read = reading(ctx, {
+      "records.get@1.0.0": failed,
+      "notify-team@1.2.0": { state: "failed", cause: "forbidden" },
+    });
+    expect(
+      toolList(step, read).rows.map((row) => [row.effect, row.problem]),
+    ).toEqual([
+      ["Couldn't read the action", "Choose who reviews this tool's calls."],
+      ["Couldn't read the workflow", "Choose who reviews this tool's calls."],
+    ]);
+    // A workflow keeps its lock: its review never depends on the read.
+    expect(field(step, read, "tools.1.reviewed").hint).toBe(
+      "Runs a workflow: a person reviews each call.",
+    );
+    const reviewed = agent([READ], REVIEWERS);
+    expect(
+      toolList(
+        reviewed.step,
+        reading(reviewed.ctx, { "records.get@1.0.0": failed }),
+      ).rows[0],
+    ).toMatchObject({ effect: "Couldn't read the action", problem: null });
+  });
+  it("says on its row that its version isn't in this project", () => {
+    const { step, ctx } = agent([{ ...READ, action: "records.look-up@1.2.0" }]);
+    const read = reading(ctx, {
+      "records.look-up@1.2.0": { state: "missing" },
+    });
+    expect(toolList(step, read).rows[0].problem).toBe(
+      "records.look-up@1.2.0 isn't in this project.",
+    );
+  });
+});
+
 describe("a tool's row", () => {
   it("names what it is and what it does to data", () => {
     const { step, ctx } = agent(
@@ -464,9 +602,7 @@ describe("a tool's row", () => {
         },
       },
     );
-    expect(
-      [0, 1, 2, 3].map((i) => toolRow(step, i, ctx.actionContract)),
-    ).toEqual([
+    expect([0, 1, 2, 3].map((i) => toolRow(step, i, toolReader(ctx)))).toEqual([
       {
         kind: "action",
         what: "Action · records.get 1.0.0",

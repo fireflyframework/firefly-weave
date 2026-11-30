@@ -28,7 +28,7 @@ import type {
 } from "../ndv/registry";
 import { MAX_TOOLS } from "./agent-model";
 import { toolsOf } from "./agent-slots";
-import { toolProblem } from "./agent-tools";
+import { toolProblem, toolReader } from "./agent-tools";
 
 const plural = (n: number, noun: string) =>
   `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
@@ -52,7 +52,7 @@ function memoryChip(step: Step): SubNodeChip {
 /** Each tool's first problem, in order; null where a tool has none. */
 export function toolProblems(step: Step, ctx: KindContext): (string | null)[] {
   return toolsOf(step).map((_, index) =>
-    toolProblem(step, index, (uses) => ctx.actionContract(uses)),
+    toolProblem(step, index, toolReader(ctx)),
   );
 }
 

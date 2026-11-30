@@ -197,7 +197,7 @@ const compiler: Record<string, Copy> = {
   },
   AGENT_REVIEW: {
     text: "Choose who reviews this tool's calls.",
-    hint: "Set Who reviews in the tool's details, or Reviews above the tool list for all its tools.",
+    hint: "Set Who reviews in the tool's details, or add Reviewers from Add option for all the agent's tools.",
   },
   AI_SECRET_INPUT: {
     text: "This value is marked secret, so it can't reach the model. Choose another field.",
@@ -639,6 +639,14 @@ const REVIEW_ON =
  * target and the effect Studio reads for it. Without a cause, the code's own
  * copy (a tool that changes data) is used.
  */
+const UNREAD_REVIEW =
+  "Studio couldn't read this tool's action, so each call needs a review, and nobody reviews it.";
+const UNREAD_AUTO =
+  "Studio couldn't read this action, but this tool is set to run without a review.";
+const MISSING_TOOL: Copy = {
+  text: "This tool's version isn't in this project.",
+  hint: "Remove the tool and add it again from Add a tool.",
+};
 const byCause: Record<string, Record<string, Copy>> = {
   "WV-COMP-AGENT_UNREVIEWED_EFFECT": {
     workflow: {
@@ -649,6 +657,27 @@ const byCause: Record<string, Record<string, Copy>> = {
       text: "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
       hint: REVIEW_ON,
     },
+    unreadable: {
+      text: UNREAD_AUTO,
+      hint: "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+    },
+    "unreadable-final": { text: UNREAD_AUTO, hint: REVIEW_ON },
+    missing: MISSING_TOOL,
+  },
+  "WV-COMP-AGENT_REVIEW": {
+    added: {
+      text: "Choose who reviews this tool's calls.",
+      hint: "Set Who reviews in the tool's details, or in Reviewers for all the agent's tools.",
+    },
+    unreadable: {
+      text: UNREAD_REVIEW,
+      hint: "Set Who reviews in the tool's details, or choose Try again there.",
+    },
+    "unreadable-final": {
+      text: UNREAD_REVIEW,
+      hint: "Set Who reviews in the tool's details.",
+    },
+    missing: MISSING_TOOL,
   },
 };
 

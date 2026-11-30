@@ -202,7 +202,7 @@ describe("plain-language diagnostic copy", () => {
       ]);
       expect(copy("AGENT_REVIEW", tool)).toEqual([
         "Choose who reviews this tool's calls.",
-        "Set Who reviews in the tool's details, or Reviews above the tool list for all its tools.",
+        "Set Who reviews in the tool's details, or add Reviewers from Add option for all the agent's tools.",
       ]);
     });
     it("says a secret can't be the key or a fixed value, and can't reach the model elsewhere", () => {

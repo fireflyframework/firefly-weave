@@ -1493,7 +1493,7 @@ const SPLIT_MIN_WIDTH = 1024;
               [definition]="h.diagnosticsDefinition"
               [readonly]="h.model.readonly"
               [stepDetails]="h.stepDetailsOn()"
-              [actionDocument]="actionDocument"
+              [editor]="h"
               (locate)="h.openDiagnostic($event)"
               (apply)="h.applySuggestion($event)"
               (fixed)="fix($event)"
@@ -1522,9 +1522,6 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
-  /** A published action's document, for what an agent's tool in Problems does. */
-  readonly actionDocument = (uses: string): unknown =>
-    this.host().catalogContracts.get(uses) ?? null;
   /** What stopped Publish… on the workflow's transactions, or null. */
   readonly unsafe = computed(() => publishSummary(this.host()));
   /** Runs the fix of a transaction's problem, from its row or before publishing. */

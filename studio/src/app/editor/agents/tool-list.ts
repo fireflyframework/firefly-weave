@@ -27,6 +27,7 @@ import { toolsOf } from "./agent-slots";
 import {
   sizeNotes,
   toolProblem,
+  toolReader,
   toolRow,
   toolsSize,
   type ToolTargetKind,
@@ -63,6 +64,7 @@ const specOf = (document: Json | null) =>
 export function toolList(step: Step, ctx: KindContext): ToolList {
   const tools = toolsOf(step);
   const read = (uses: string) => ctx.actionContract(uses);
+  const reader = toolReader(ctx);
   const notes = sizeNotes(
     toolsSize(tools, (tool) =>
       typeof tool["action"] === "string"
@@ -76,8 +78,8 @@ export function toolList(step: Step, ctx: KindContext): ToolList {
     rows: tools.map((tool, index) => ({
       index,
       name: typeof tool["name"] === "string" ? tool["name"] : "",
-      ...toolRow(step, index, read),
-      problem: toolProblem(step, index, read) ?? notes.tools[index],
+      ...toolRow(step, index, reader),
+      problem: toolProblem(step, index, reader) ?? notes.tools[index],
     })),
     reviewers:
       isRecord(review) && typeof review["assignment"] === "string"
