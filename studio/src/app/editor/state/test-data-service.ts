@@ -463,8 +463,8 @@ export class TestDataService {
    */
   refuseRead(status: number): void {
     if (status !== 403) {
+      // Changes made since an earlier failure still last this session only.
       this.readFailure = true;
-      this.changedSinceFailure = false;
       this.version.update((value) => value + 1);
       return;
     }

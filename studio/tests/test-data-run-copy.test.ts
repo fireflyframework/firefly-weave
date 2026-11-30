@@ -302,6 +302,21 @@ describe("a read of the platform's test data that failed", () => {
     expect(service.sessionOnlyWork()).toBe(false);
   });
 
+  it("keeps counting changes made since when Try again fails again", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(503);
+    await service.change(
+      { ...FROM_RUNS, pins: { typed: FROM_RUNS.pins!["typed"] } },
+      [],
+    );
+    service.refuseRead(0);
+    expect(service.readFailed()).toBe(true);
+    expect(service.changedAfterFailedRead()).toBe(true);
+    expect(service.sessionOnlyWork()).toBe(true);
+  });
+
   it("keeps the 403's own notice apart", async () => {
     const { value } = host();
     const service = new TestDataService(value);
