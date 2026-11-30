@@ -76,6 +76,8 @@ test.describe("the agent log of a run", () => {
       "3 turns · 4 tool calls · 2,858 tokens",
     );
     // A run's log has nothing to pin, edit or simulate: no actions row above it.
+    // The row is in the page and hidden, so a renamed row can't pass unseen.
+    await expect(pane.locator(".pane-output-sub")).toHaveCount(1);
     await expect(pane.locator(".pane-output-sub")).toBeHidden();
     await expect(
       pane.getByRole("group", { name: "Output actions" }),
