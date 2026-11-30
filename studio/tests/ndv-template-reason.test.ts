@@ -22,6 +22,7 @@ import "@angular/compiler";
 import { Injector, runInInjectionContext, signal } from "@angular/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
+import { canonicalJson } from "../src/app/forms/core/json";
 import { UPDATE_URL } from "../src/app/editor/ndv/issues";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import { FormSession } from "../src/app/editor/ndv/params/form-session";
@@ -315,7 +316,6 @@ describe("the line under a field that takes text templates", () => {
     ]) {
       const filled = setup(value, textTemplate);
       await filled.platform(["text.concat", "text.join"]);
-      expect(filled.spec.hint).toBeUndefined();
       expect(filled.session.line(filled.spec, null).text).not.toBe(
         "Type the text. Type {{ to insert data from earlier steps.",
       );
@@ -323,11 +323,26 @@ describe("the line under a field that takes text templates", () => {
     const older = setup(op("concat", [{ literal: "" }]), textTemplate);
     await older.platform([]);
     expect(older.spec.hint).toBeUndefined();
-    const plain = setup({ literal: "" }, textTemplate);
+    const plain = setup(op("concat", [{ literal: "" }]), textTemplate);
     await plain.platform(["text.concat"]);
-    expect(plain.spec.hint).toBe(
-      "Type the text. Type {{ to insert data from earlier steps.",
-    );
+    expect(plain.session.line(plain.spec, null)).toEqual({
+      kind: "hint",
+      text: "Type the text. Type {{ to insert data from earlier steps.",
+    });
+  });
+
+  it("keeps the Text field the same field once text is typed, so typing goes on", async () => {
+    const textTemplate = {
+      kind: "transform",
+      id: "text-template",
+      key: "value",
+      field: "value-text",
+    };
+    const empty = setup(op("concat", [{ literal: "" }]), textTemplate);
+    await empty.platform(["text.concat", "text.join"]);
+    const typed = setup(template, textTemplate);
+    await typed.platform(["text.concat", "text.join"]);
+    expect(canonicalJson(typed.spec)).toBe(canonicalJson(empty.spec));
   });
 
   it("is announced once each time it appears while the person types", async () => {

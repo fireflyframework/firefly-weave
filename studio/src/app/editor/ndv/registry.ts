@@ -190,6 +190,11 @@ export interface ParamSpec {
   placeholder?: string;
   /** One short sentence under the field. */
   hint?: string;
+  /**
+   * The hint shows only while the field's text is empty. The spec stays the
+   * same as the text is typed, so the field keeps what is being typed.
+   */
+  hintWhileEmpty?: boolean;
   /** What the field takes, said quietly beside its label ("List"), before any error says it. */
   typeTag?: string;
   /**

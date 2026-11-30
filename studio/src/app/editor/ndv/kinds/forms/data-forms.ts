@@ -28,7 +28,7 @@ import type {
   ParamSpec,
 } from "../../registry";
 import { isRecord, schemaOf, specOf } from "../shared";
-import { isEmptyText, isTextValue, TEXT_FIELD_HINT } from "../text-template";
+import { isTextValue, TEXT_FIELD_HINT } from "../text-template";
 import { wholeMapping } from "./shared";
 
 const literalObject = (value: unknown): boolean =>
@@ -50,10 +50,10 @@ export const transformForm = (step: Step, ctx?: KindContext): FormSpec => ({
           default: "",
           whenRemoved: "default",
           // While the text is empty: how to add data, where the platform
-          // can fill placeholders.
-          ...(isEmptyText(step["value"]) &&
-          ctx?.features.includes("text.concat")
-            ? { hint: TEXT_FIELD_HINT }
+          // can fill placeholders. The line hides it once there is text, so
+          // the field stays the same field while the person types.
+          ...(ctx?.features.includes("text.concat")
+            ? { hint: TEXT_FIELD_HINT, hintWhileEmpty: true }
             : {}),
         }
       : literalObject(step["value"]) || wholeMapping(step["value"])

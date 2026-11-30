@@ -56,6 +56,7 @@ import {
   type PlacedSpec,
   type StepIssue,
 } from "../issues";
+import { isEmptyText } from "../kinds/text-template";
 import { templateReason } from "./template-reason";
 import type {
   PendingEntry,
@@ -218,6 +219,10 @@ const NOTES: PlacedSpec = {
 const NOTE_KEY = "note";
 /** Fixes the field itself offers: Studio shows them only in the issues list. */
 const AT_THE_FIELD = new Set(["focus", "connection", "undo", "clearUndo"]);
+/** No text yet: empty Fixed text, or a template of empty text only. */
+const emptyText = (value: ParamValue): boolean =>
+  value.mode === "absent" ||
+  (value.mode === "fixed" ? value.value === "" : isEmptyText(value.expression));
 const pointer = formatPointer;
 const stepChanges = (patch: StepPatch): FormChange[] =>
   patch.map(({ path, value }) => ({ scope: "step", path, value }));
@@ -1527,7 +1532,7 @@ export class FormSession {
           text: spec.hint ?? SLOT_HINT,
         }
       );
-    return spec.hint
+    return spec.hint && !(spec.hintWhileEmpty && !emptyText(value))
       ? { kind: "hint", text: spec.hint }
       : { kind: "none", text: "" };
   }
