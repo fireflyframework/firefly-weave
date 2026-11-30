@@ -24,7 +24,7 @@ import { parse, stringify } from "yaml";
 import { openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView } from "./support";
+import { connected, newWorkflow, showView, tokenColor } from "./support";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -937,29 +937,81 @@ test.describe("an AI agent", () => {
     await expect(
       tools.locator(":scope > .param > .param-line"),
     ).not.toHaveAttribute("role", "alert");
-    // A problem of the Tools field itself marks its own control only, not
-    // every field of the open tool.
-    await tools
-      .locator(":scope > .param")
-      .evaluate((field) => field.classList.add("has-error"));
-    const name = details.field("tools.1.name").locator("input");
-    const border = await name.evaluate(
-      (input) => getComputedStyle(input).borderTopColor,
-    );
-    const danger = await name.evaluate((input) => {
-      const probe = document.createElement("span");
-      probe.style.color = "var(--danger)";
-      input.parentElement!.append(probe);
-      const color = getComputedStyle(probe).color;
-      probe.remove();
-      return color;
-    });
-    expect(border).not.toBe(danger);
     // Opened, update_record shows its problem once, under its switch.
     await tools.getByRole("button", { name: "Tools", exact: true }).click();
     await tools.getByRole("button", { name: /^update_record, / }).click();
     await expect(tools.getByText(UNREVIEWED, { exact: true })).toHaveCount(1);
     await expect(details.field("tools.0.approval")).toContainText(UNREVIEWED);
+  });
+
+  test("the Tools field's own problem shows on its line and marks none of the open tool's fields", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+        { id: "act-archive", document: actionDocument("records.archive") },
+      ] as never,
+    });
+    // What the compiler says when all of a step's tool parameters are too
+    // big: a problem of the Tools field itself.
+    await page.route("**/studio/local/validate", (route) =>
+      route.fulfill({
+        json: {
+          validationOk: false,
+          errorCount: 1,
+          diagnostics: [
+            {
+              code: "WV-COMP-AGENT_TOOL_SCHEMA",
+              severity: "error",
+              path: "/spec/steps/0/tools",
+              message:
+                "A tool's parameters are at most 16 KiB, and all of a step's at most 64 KiB.",
+            },
+          ],
+          partial: true,
+        },
+      }),
+    );
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow(
+        "agent-tools-line",
+        [
+          {
+            ...agent([
+              UPDATE,
+              {
+                name: "archive_record",
+                description: "Archives a record.",
+                action: "records.archive@1.0.0",
+                connection: "records",
+              },
+            ]),
+            ...LEADS,
+          },
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    const line = tools.locator(":scope > .param > .param-line");
+    await expect(line).toHaveAttribute("role", "alert");
+    await expect(line).toContainText("64 KiB");
+    // With a tool open, the field's line still says it, and none of the
+    // tool's fields reads as in error.
+    await tools.getByRole("button", { name: /^archive_record, / }).click();
+    const name = details.field("tools.1.name").locator("input");
+    await expect(name).toBeVisible();
+    await expect(line).toHaveAttribute("role", "alert");
+    await expect(name).not.toHaveAttribute("aria-invalid", "true");
+    expect(
+      await name.evaluate((input) => getComputedStyle(input).borderTopColor),
+    ).not.toBe(await tokenColor(page, "--danger"));
   });
 
   for (const viewport of [
