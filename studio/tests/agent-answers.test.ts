@@ -998,6 +998,23 @@ describe("the stop of the agent as it was executed", () => {
       expect(stop?.limits, notice.code).toBeUndefined();
     }
   });
+
+  it("says nothing more when only a limit the stop doesn't name changed", () => {
+    const timeoutChanged = {
+      ...AGENT,
+      limits: { maxIterations: 2, timeoutSeconds: 1200 },
+    } as unknown as Step;
+    const stop = agentStopOf(
+      { reason: null, code: "WV-AGENT-ITERATIONS", turns: 2 },
+      timeoutChanged,
+      past,
+      "assistant",
+      TOOLS,
+      FIELDS,
+    );
+    expect(stop).toMatchObject({ action: "Open Limits", limits: true });
+    expect(stop?.note).toBeUndefined();
+  });
 });
 
 describe("an item's own test answer in a loop", () => {
