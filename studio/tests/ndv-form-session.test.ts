@@ -2044,12 +2044,16 @@ describe("a business key", () => {
 });
 
 describe("step details on the Runs tab", () => {
-  /** move-between-systems at `version`: move holds reservations `hold` seconds, note writes `note`. */
+  /**
+   * move-between-systems at `version`: move holds reservations `hold` seconds
+   * and runs note, which writes `note`, then `body`; `more` follows move.
+   */
   const workflow = (
     version: string,
     hold: number,
     note: string,
     more: object[] = [],
+    body: object[] = [],
   ) => ({
     apiVersion: "weave/v1alpha1",
     kind: "Workflow",
@@ -2062,27 +2066,74 @@ describe("step details on the Runs tab", () => {
           id: "move",
           kind: "transaction",
           policy: { holdSeconds: hold },
-          steps: [{ id: "note", kind: "transform", value: { literal: note } }],
+          steps: [
+            { id: "note", kind: "transform", value: { literal: note } },
+            ...body,
+          ],
         },
         ...more,
       ],
       output: { literal: null },
     },
   });
-  /** The draft: 10 minutes, "draft", and a step the run's version doesn't have. */
-  const draft = workflow("1.1.0", 600, "draft", [
-    { id: "added", kind: "transform", value: { literal: "new" } },
-  ]);
-  /** The version the run used: 1 hour, "ran". */
-  const ran = workflow("1.0.0", 3600, "ran");
+  const call = (uses: string) => ({
+    kind: "action",
+    uses,
+    with: { literal: {} },
+  });
+  /** An action that reserves stock, which its transaction confirms or releases. */
+  const reserve = (id: string) => ({
+    id,
+    ...call("source-system.hold-quantity@1.0.0"),
+    confirm: call("source-system.confirm-hold@1.0.0"),
+    cancel: call("source-system.release-hold@1.0.0"),
+  });
+  /**
+   * The draft: 10 minutes, "draft", hold moved out of move, and two steps
+   * the run's version doesn't have: added, and rehold inside move.
+   */
+  const draft = workflow(
+    "1.1.0",
+    600,
+    "draft",
+    [
+      { id: "added", kind: "transform", value: { literal: "new" } },
+      reserve("hold"),
+    ],
+    [reserve("rehold")],
+  );
+  /** The version the run used: 1 hour, "ran", and hold inside move. */
+  const ran = workflow("1.0.0", 3600, "ran", [], [reserve("hold")]);
   /** Step details of `target` on a run of `version`; null when Studio couldn't read it. */
   function onRun(target: string, version: object | null) {
-    const { form, host } = sessionOn(draft, target);
+    const { form, host, controller } = sessionOn(draft, target);
     Object.assign(host, {
       runData: { ...recordedRun(), workflow: () => version },
     });
+    // The target's language lists how a step is undone.
+    controller.features.set(["flow.transaction"]);
+    controller.manifest.set({
+      step_fields: [
+        {
+          name: "undo",
+          feature: "flow.transaction",
+          kinds: ["action", "callWorkflow"],
+          values: ["reserve", "compensate", "irreversible"],
+          paths: {},
+          only_inside: "transaction",
+          studio: "ready",
+        },
+      ],
+    } as never);
     return form;
   }
+  /**
+   * The hold a reserving step keeps unless it sets its own, as its Settings
+   * show it; null when they don't offer one (the step is outside a transaction).
+   */
+  const holdDefault = (form: FormSession) =>
+    form.state("settings").fields.find(({ spec }) => spec.id === "undoHold")
+      ?.spec.default ?? null;
   /** What a field of a form reads, found by its path. */
   const read = (form: FormSession, name: FormName, path: string) => {
     const entry = form
@@ -2112,5 +2163,17 @@ describe("step details on the Runs tab", () => {
     expect(read(onRun("note", null), "parameters", "value")).toMatchObject({
       value: "draft",
     });
+  });
+
+  it("show how a step is undone as the version the run used holds it, with that transaction's hold", () => {
+    // Only the run's version has hold inside move, which holds for an hour.
+    expect(holdDefault(onRun("hold", ran))).toBe(3600);
+  });
+
+  it("show how a step the run's version doesn't have is undone in the draft, or when that version couldn't be read", () => {
+    // rehold is only in the draft, inside move, which holds for 10 minutes.
+    expect(holdDefault(onRun("rehold", ran))).toBe(600);
+    // The draft has hold outside any transaction: nothing to hold.
+    expect(holdDefault(onRun("hold", null))).toBeNull();
   });
 });
