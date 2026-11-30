@@ -1002,14 +1002,73 @@ export function unreadableMessage(list: readonly Unreadable[]): string {
   return `${list.length === 1 ? "1 reference" : `${list.length} references`} can't be read here (${why}).`;
 }
 
-/** What a paste says when an agent's slot took a new name: its connection is chosen again. */
-export function pastedAgentNotes(plan: PastePlan): string[] {
-  const used = new Set<string>();
-  for (const step of plan.steps.flatMap(stepTree))
-    for (const [previous, next] of Object.entries(plan.renamedSlots))
-      if (usesSlot(step, next)) used.add(previous);
-  return [...used].map(
-    (previous) =>
-      `${previous} is another connection here. The pasted agent uses ${plan.renamedSlots[previous]}; choose its connection.`,
-  );
+/** What a paste says when an agent's slot took a new name, and the agent the toast opens. */
+export interface PastedAgentNotice {
+  /** One sentence pair per renamed slot that a pasted agent uses. */
+  notes: string[];
+  /** The first agent named, at its first tool on a renamed slot; `tool` is null when only its model is. */
+  open: { step: string; tool: number | null } | null;
+}
+
+/** "a", "a and b", "a, b and c". */
+const listed = (names: readonly string[]): string =>
+  names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * The paste's notice for agents whose slot took a new name: the slot is
+ * another kind of connection here, so its connection is chosen again.
+ * Agents nested in the pasted steps count too.
+ */
+export function pastedAgentNotice(plan: PastePlan): PastedAgentNotice {
+  const agents = plan.steps.flatMap(stepTree);
+  const notes: string[] = [];
+  let open: PastedAgentNotice["open"] = null;
+  for (const [previous, next] of Object.entries(plan.renamedSlots)) {
+    const using = agents.filter((step) => usesSlot(step, next));
+    if (!using.length) continue;
+    notes.push(
+      `The pasted ${listed(using.map((step) => step.id))} ${using.length === 1 ? "uses" : "use"} a new slot, ${next}, because ${previous} here is another kind of connection. Choose its connection.`,
+    );
+    open ??= { step: using[0].id, tool: null };
+  }
+  if (open) {
+    const renamed = new Set(Object.values(plan.renamedSlots));
+    const first = agents.find((step) => step.id === open!.step)!;
+    const tools = Array.isArray(first["tools"]) ? first["tools"] : [];
+    const index = tools.findIndex(
+      (tool) => isRecord(tool) && renamed.has(String(tool["connection"])),
+    );
+    if (index >= 0) open = { ...open, tool: index };
+  }
+  return { notes, open };
+}
+
+/**
+ * The paste's toast: what was pasted, the steps that got new IDs and the
+ * agents' new slots. Its one action opens the first agent named; undo stays
+ * with ⌘Z / Ctrl+Z and the toolbar, as for every paste.
+ */
+export function pasteToast(plan: PastePlan): {
+  text: string;
+  action: { label: string; step: string; tool: number | null } | null;
+} {
+  const renamed = Object.keys(plan.renamed).length;
+  const notice = pastedAgentNotice(plan);
+  const text = [
+    `Pasted ${plan.ids.length === 1 ? plan.ids[0] : `${plan.ids.length} steps`}.`,
+    ...(renamed
+      ? [
+          `${renamed === 1 ? "1 step got a new ID" : `${renamed} steps got new IDs`}, because theirs were taken.`,
+        ]
+      : []),
+    ...notice.notes,
+  ].join(" ");
+  return {
+    text,
+    action: notice.open
+      ? { label: `Open ${notice.open.step}`, ...notice.open }
+      : null,
+  };
 }

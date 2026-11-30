@@ -4498,7 +4498,7 @@ export class App implements CanvasHost {
     const moved = () => this.model !== model || model.opened !== opened;
     if (!(await this.ensureApplied()) || moved()) return null;
     const [
-      { planPaste, pastedAgentNotes },
+      { planPaste, pasteToast },
       { withOwnedAction },
       { reservedActionNames },
     ] = await Promise.all([
@@ -4604,17 +4604,28 @@ export class App implements CanvasHost {
     if (this.error) return null;
     if (Object.keys(planned.pins).length || Object.keys(planned.errors).length)
       void this.pasteTestData(planned);
-    const renamed = Object.keys(planned.renamed).length;
-    // An agent's slot that took a new name has no connection chosen yet.
-    const agentSlots = pastedAgentNotes(planned)
-      .map((note) => ` ${note}`)
-      .join("");
+    // An agent's slot that took a new name has no connection chosen yet:
+    // the toast's action opens the agent on the tool that needs one.
+    const toast = pasteToast(planned);
+    const open = toast.action;
     this.notify(
-      `Pasted ${planned.ids.length === 1 ? planned.ids[0] : `${planned.ids.length} steps`}.${
-        renamed
-          ? ` ${renamed === 1 ? "1 step got a new ID" : `${renamed} steps got new IDs`}, because theirs were taken.`
-          : ""
-      }${agentSlots}`,
+      toast.text,
+      open
+        ? {
+            label: open.label,
+            run: async () => {
+              const { subNodeRequest } = await import(
+                "./editor/agents/tool-panel"
+              );
+              await this.openStepDetails(
+                open.step,
+                open.tool === null
+                  ? subNodeRequest("model")
+                  : subNodeRequest("tools", open.tool),
+              );
+            },
+          }
+        : undefined,
     );
     return planned;
   }

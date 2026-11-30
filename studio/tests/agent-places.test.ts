@@ -29,7 +29,8 @@ import {
 } from "../src/app/editor/ndv/kinds/ai-task-setup";
 import {
   copySteps,
-  pastedAgentNotes,
+  pastedAgentNotice,
+  pasteToast,
   planPaste,
   readClipboard,
   type ClipboardContent,
@@ -139,9 +140,92 @@ describe("copying and pasting an agent", () => {
       required: true,
     });
     expect(toolSlots(planned)).toEqual(["records-2", null]);
-    expect(pastedAgentNotes(planned)).toEqual([
-      "records is another connection here. The pasted agent uses records-2; choose its connection.",
+    expect(pastedAgentNotice(planned)).toEqual({
+      notes: [
+        "The pasted assistant uses a new slot, records-2, because records here is another kind of connection. Choose its connection.",
+      ],
+      open: { step: "assistant", tool: 0 },
+    });
+  });
+  it("names every pasted agent on a renamed slot, and opens the first at its first tool on it", () => {
+    // Each agent but assistant asks a person first, then looks up on records.
+    const several = (ids: string[]) => {
+      const workflow = source();
+      const [assistant] = workflow.spec.steps;
+      workflow.spec.steps = ids.map((id) => {
+        const agent = structuredClone(assistant);
+        agent.id = id;
+        if (id !== "assistant")
+          agent["tools"] = [
+            { name: "ask", description: "Asks.", human: {} },
+            (assistant["tools"] as object[])[0],
+          ];
+        return agent;
+      });
+      const reading = readClipboard(
+        copySteps(workflow, ids).yaml,
+        new Set(["agent"]),
+      );
+      if (!reading.ok) throw new Error(reading.reason);
+      const target = freshWorkflow();
+      target.spec["connections"] = {
+        records: { connector: "weave-postgresql@1.0.0", required: true },
+      };
+      return pastedAgentNotice(paste(target, reading.content));
+    };
+    expect(several(["assistant", "triage"]).notes).toEqual([
+      "The pasted assistant and triage use a new slot, records-2, because records here is another kind of connection. Choose its connection.",
     ]);
+    const three = several(["triage", "assistant", "intake"]);
+    expect(three.notes).toEqual([
+      "The pasted triage, assistant and intake use a new slot, records-2, because records here is another kind of connection. Choose its connection.",
+    ]);
+    expect(three.open).toEqual({ step: "triage", tool: 1 });
+    expect(several(["assistant", "intake"]).open).toEqual({
+      step: "assistant",
+      tool: 0,
+    });
+  });
+  it("opens the agent on its model when only the model's slot took a new name", () => {
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      ai: { connector: "weave-http@2.0.0", required: true },
+    };
+    const notice = pastedAgentNotice(paste(target));
+    expect(notice.notes).toEqual([
+      "The pasted assistant uses a new slot, ai-2, because ai here is another kind of connection. Choose its connection.",
+    ]);
+    expect(notice.open).toEqual({ step: "assistant", tool: null });
+  });
+  it("puts the notice in the paste's toast, whose one action opens the agent", () => {
+    const target = freshWorkflow();
+    target.spec["connections"] = {
+      records: { connector: "weave-postgresql@1.0.0", required: true },
+    };
+    target.spec.steps.push(newAgentStep("assistant", target));
+    expect(
+      pasteToast(
+        planPaste(
+          target,
+          copied(),
+          { owner: "root", index: 1 },
+          new Set(["assistant"]),
+        ) as PastePlan,
+      ),
+    ).toEqual({
+      text: "Pasted assistant-1. 1 step got a new ID, because theirs were taken. The pasted assistant-1 uses a new slot, records-2, because records here is another kind of connection. Choose its connection.",
+      action: { label: "Open assistant-1", step: "assistant-1", tool: 0 },
+    });
+    expect(pasteToast(paste(freshWorkflow()))).toEqual({
+      text: "Pasted assistant.",
+      action: null,
+    });
+  });
+  it("says nothing when no agent's slot took a new name", () => {
+    expect(pastedAgentNotice(paste(freshWorkflow()))).toEqual({
+      notes: [],
+      open: null,
+    });
   });
   it("names the new slot of an agent pasted inside a loop", () => {
     const looped = source();
@@ -164,8 +248,8 @@ describe("copying and pasting an agent", () => {
     };
     const planned = paste(target, reading.content);
     expect(planned.renamedSlots).toEqual({ records: "records-2" });
-    expect(pastedAgentNotes(planned)).toEqual([
-      "records is another connection here. The pasted agent uses records-2; choose its connection.",
+    expect(pastedAgentNotice(planned).notes).toEqual([
+      "The pasted assistant uses a new slot, records-2, because records here is another kind of connection. Choose its connection.",
     ]);
   });
   it("renames its settings when the draft's settings of that name differ", () => {
