@@ -242,3 +242,71 @@ describe("this computer's copy of a local draft's test data", () => {
     expect(markers(stored())).not.toContain("RUN-TURNS");
   });
 });
+
+describe("entries that last this session only", () => {
+  it("names a platform draft's run entry the platform couldn't check, and only that one", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.syncFrom(null);
+    await service.change(FROM_RUNS, []);
+    expect(service.sessionOnly("/pins/lookup")).toBeNull();
+    expect(service.sessionOnlyWork()).toBe(false);
+    service.markLocalOnly(["/pins/lookup", "/pins/typed", "/input"]);
+    expect(service.sessionOnly("/pins/lookup")).toBe("unchecked");
+    expect(service.sessionOnly("/input")).toBe("unchecked");
+    // Typed by hand: kept on this computer until the platform can check it.
+    expect(service.sessionOnly("/pins/typed")).toBeNull();
+    expect(service.sessionOnly("/pins/ask")).toBeNull();
+    expect(service.sessionOnlyWork()).toBe(true);
+    service.releaseLocalOnly();
+    expect(service.sessionOnlyWork()).toBe(false);
+  });
+
+  it("names a local draft's agent entries from a run, and no other step's", async () => {
+    const { value } = host(["support"]);
+    const service = new TestDataService(value);
+    await service.open(LOCAL);
+    expect(service.sessionOnlyWork()).toBe(false);
+    await service.change(FROM_RUNS, []);
+    expect(service.sessionOnly("/aiTurns/support")).toBe("local");
+    expect(service.sessionOnly("/pins/support")).toBe("local");
+    expect(service.sessionOnly("/pins/support#1.1")).toBe("local");
+    expect(service.sessionOnly("/pins/lookup")).toBeNull();
+    expect(service.sessionOnly("/input")).toBeNull();
+    expect(service.sessionOnlyWork()).toBe(true);
+  });
+});
+
+describe("a read of the platform's test data that failed", () => {
+  it("says so for anything but a 403, and counts changes made since as unsaved", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(503);
+    expect(service.readFailed()).toBe(true);
+    expect(service.platformSaveAllowed()).toBe(false);
+    expect(service.sessionOnlyWork()).toBe(false);
+    await service.change(
+      { ...FROM_RUNS, pins: { typed: FROM_RUNS.pins!["typed"] } },
+      [],
+    );
+    expect(service.sessionOnlyWork()).toBe(true);
+    // Read again, and read: saving starts, and nothing is session-only.
+    service.syncFrom(null);
+    expect(service.readFailed()).toBe(false);
+    expect(service.platformSaveAllowed()).toBe(true);
+    expect(service.sessionOnlyWork()).toBe(false);
+  });
+
+  it("keeps the 403's own notice apart", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.refuseRead(403);
+    expect(service.readFailed()).toBe(false);
+    expect(service.notice()).toBe(
+      "This workflow's test data includes data from runs you can't read, so Studio didn't load it.",
+    );
+  });
+});
