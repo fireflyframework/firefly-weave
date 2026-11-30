@@ -308,22 +308,87 @@ async def test_step_writes_meet_the_same_refusals(operations_case):
     assert all(per_row_calls == 0 for name, per_row_calls, _ in charged if name in refused)
 
 
-async def test_an_update_that_changes_a_step_key_is_refused(operations_case):
-    """The charge pairs a step's row before and after an update by its key, so an update may not change the key."""
+async def test_step_key_changes_charge_the_same_and_scope_moves_are_refused(operations_case):
+    """An update may change a step row's key, as when a step is filed under a loop iteration; it is charged as the row
+    deleted under its old key and inserted under its new one, the same usage as once per row. A row may still never
+    move to another tenant, project or environment, whether or not its key changes in the same update."""
+    case = operations_case
+    params = await ids(case)
+    other = "'00000000-0000-0000-0000-00000000c0de'"
+    # Without the step tables' foreign keys to their run, a row can reach another scope and meet the scope check.
+    unchecked = tuple(
+        f"ALTER TABLE {table} DROP CONSTRAINT {table}_tenant_id_project_id_environment_id_run_id_fkey" for table in KEYS
+    )
+    writes = [
+        ("step facts", FACTS, {"node": "keyed", "count": 3}),
+        ("a step instance", INSTANCE, {"node": "probe", "output": payload(1000)}),
+        (
+            "a step fact's key changes",
+            "UPDATE step_facts SET instance_key='keyed[2][1]' WHERE run_id=:run AND instance_key='keyed[1]'",
+            {},
+        ),
+        (
+            "a step instance's key changes and it grows",
+            "UPDATE step_instances SET node_id='probe[2]',output=output||jsonb_build_object('more',repeat('m',500)) "
+            "WHERE run_id=:run AND node_id='probe'",
+            {},
+        ),
+        (
+            "one step fact's key and every status change",
+            "UPDATE step_facts SET instance_key=CASE WHEN instance_key='keyed[2]' THEN 'k' ELSE instance_key END,"
+            "status='succeeded' WHERE run_id=:run AND node_id='keyed'",
+            {},
+        ),
+        (
+            "step facts move to the second run",
+            "UPDATE step_facts SET run_id=:second WHERE run_id=:run AND node_id='keyed'",
+            {},
+        ),
+        (
+            "a step fact moves to another environment",
+            f"UPDATE step_facts SET environment_id={other} WHERE run_id=:second AND instance_key='k'",
+            {},
+        ),
+        (
+            "a step fact moves to another project under a new key",
+            f"UPDATE step_facts SET project_id={other},instance_key='elsewhere' "
+            "WHERE run_id=:second AND instance_key='k'",
+            {},
+        ),
+        (
+            "a step instance moves to another tenant under a new key",
+            f"UPDATE step_instances SET tenant_id={other},node_id='elsewhere' WHERE run_id=:run AND node_id='probe[2]'",
+            {},
+        ),
+    ]
+    per_row, _ = await replay(case, params, writes, per_row=True, setup=(FENCE, *unchecked))
+    statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE, *unchecked))
+
+    moved = ("WQ002", "Immutable allocation scope required")
+    assert [outcome for _, outcome, _ in per_row] == ["ok"] * 6 + [moved] * 3
+    assert_same(per_row, statement)
+
+
+async def test_a_key_change_releases_the_allocation_kept_under_the_old_key(operations_case):
+    """Allocations are kept by row key. A row whose key changes after its run's control leaves its allocation under
+    the old key, which is released; the counters still equal an inventory of the rows and allocations."""
     case = operations_case
     params = await ids(case)
     writes = [
-        ("a step fact", FACTS, {"node": "keyed", "count": 1}),
-        ("its key changes", "UPDATE step_facts SET instance_key='moved' WHERE run_id=:run AND node_id='keyed'", {}),
-        ("its status changes", "UPDATE step_facts SET status='succeeded' WHERE run_id=:run AND node_id='keyed'", {}),
+        ("control of the second run", "SELECT weave_control_begin('run',:second)", {}),
+        ("step facts spend the reserve", FACTS, {"run_key": "second", "node": "spend", "count": 2}),
+        ("the control context ends", "DELETE FROM operation_control_context WHERE transaction_id=txid_current()", {}),
+        (
+            "an allocated step fact's key changes",
+            "UPDATE step_facts SET instance_key='renamed' WHERE run_id=:second AND instance_key='spend[1]'",
+            {},
+        ),
     ]
     statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,))
 
-    assert [outcome for _, outcome, _ in statement] == [
-        "ok",
-        ("WQ002", "Immutable allocation scope required"),
-        "ok",
-    ]
+    assert [outcome for _, outcome, _ in statement] == ["ok"] * len(writes)
+    held = [sum(kind == "allocation" for kind, *_ in accounts) for _, _, accounts in statement]
+    assert held[2:] == [2, 1]
 
 
 async def test_a_write_without_a_control_context_releases_the_allocations_of_its_rows(operations_case):
@@ -377,12 +442,22 @@ async def test_shrinks_and_deletes_pass_while_the_project_stays_over_its_limit(o
             "DELETE FROM step_facts WHERE run_id=:run AND node_id='loop' AND instance_key<'loop[3'",
             {},
         ),
+        (
+            "a step fact's key changes and it shrinks",
+            "UPDATE step_facts SET instance_key='s' WHERE run_id=:run AND instance_key='loop[40]'",
+            {},
+        ),
         ("the step instance grows", INSTANCE, {"node": "a", "output": payload(30000)}),
+        (
+            "a step fact's key changes and it grows",
+            "UPDATE step_facts SET instance_key='loop[41]-renamed' WHERE run_id=:run AND instance_key='loop[41]'",
+            {},
+        ),
     ]
     per_row, _ = await replay(case, params, writes, per_row=True, setup=(FENCE,))
     statement, _ = await replay(case, params, writes, per_row=False, setup=(FENCE,))
 
-    assert [outcome for _, outcome, _ in per_row] == ["ok"] * 5 + [("WQ001", "Operation allocation limit")]
+    assert [outcome for _, outcome, _ in per_row] == ["ok"] * 6 + [("WQ001", "Operation allocation limit")] * 2
     assert_same(per_row, statement)
 
 

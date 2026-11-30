@@ -15,8 +15,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """The upgrade to a usage charge per statement on real PostgreSQL: no counter, allocation, reservation or row
-changes, the step tables get one statement trigger for each kind of change, and the writes after it keep the counters
-equal to the rows they charge."""
+changes, the step tables get one statement trigger for each kind of change and a row check of their scope, and the
+writes after it, key changes included, keep the counters equal to the rows they charge."""
 
 import importlib.util
 from pathlib import Path
@@ -55,9 +55,16 @@ HEAD = migration().revision
 PRIOR_HEAD = migration().down_revision
 
 
+SCOPE = (
+    "CREATE TRIGGER operation_usage_scope AFTER UPDATE ON public.{table} FOR EACH ROW WHEN "
+    "((((old.tenant_id IS DISTINCT FROM new.tenant_id) OR (old.project_id IS DISTINCT FROM new.project_id)) "
+    "OR (old.environment_id IS DISTINCT FROM new.environment_id))) EXECUTE FUNCTION weave_usage_scope_immutable()"
+)
+
+
 def expected_triggers(table: str, arguments: str) -> list[str]:
-    return [
-        f"CREATE TRIGGER {name} "
+    statements = {
+        name: f"CREATE TRIGGER {name} "
         + STATEMENT.format(event=event, table=table, tables=tables)
         + f"weave_usage_charge_rows({arguments})"
         for name, event, tables in (
@@ -65,7 +72,10 @@ def expected_triggers(table: str, arguments: str) -> list[str]:
             ("operation_usage_delete", "DELETE", "OLD TABLE AS old_rows"),
             ("operation_usage_update", "UPDATE", "OLD TABLE AS old_rows NEW TABLE AS new_rows"),
         )
-    ]
+    }
+    # A row-level check that refuses any update moving a row to another scope, called only for such a row.
+    statements["operation_usage_scope"] = SCOPE.format(table=table)
+    return [statements[name] for name in sorted(statements)]
 
 
 async def seeded(connection) -> dict:
@@ -109,6 +119,8 @@ async def test_upgrading_keeps_the_accounts_and_charges_step_writes_per_statemen
                 "FROM runs CROSS JOIN generate_series(1,30) g",
                 "UPDATE step_facts SET status='succeeded',error_code=NULL WHERE node_id='more'",
                 "UPDATE step_instances SET output=output||jsonb_build_object('more',true) WHERE node_id LIKE 'copy[1%'",
+                "UPDATE step_facts SET instance_key=instance_key||'[1]' WHERE instance_key LIKE 'loop[3%'",
+                "UPDATE step_instances SET node_id=node_id||'[1]' WHERE node_id LIKE 'copy[3%'",
                 "DELETE FROM step_facts WHERE instance_key LIKE 'loop[2%'",
                 "DELETE FROM step_instances WHERE node_id LIKE 'copy[2%'",
             ):
