@@ -414,9 +414,12 @@ def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonO
     own root (a root ``$id``), or schemas too large together, fail there without saying anything about the value: any
     failure but a secret is decided one schema at a time instead.
     """
+    # An agent without tools has no result a call could return: nothing classifies the value.
+    if not target.tools:
+        return UNCLASSIFIED
     readable = [schemas for schemas in target.tools if schemas]
     if not readable:
-        return UNRESOLVED if target.tools else SCHEMA
+        return UNRESOLVED
     union = _union(readable)
     try:
         classify(union, value, bundle)

@@ -225,6 +225,10 @@ def test_a_call_pin_of_an_agent_with_a_tool_that_cant_be_read_is_unresolved():
     assert call_pin({"status": "shipped"}, tools=[LOOKUP, missing]) == UNRESOLVED
 
 
+def test_a_call_pin_of_an_agent_without_tools_is_refused_since_nothing_classifies_it():
+    assert call_pin({"status": "shipped"}, tools=[]) == UNCLASSIFIED
+
+
 def test_a_call_pin_of_a_person_tool_is_checked_against_its_answer_form():
     assert call_pin({"answer": "Yes, refund it."}, tools=[ASK]) is None
     assert call_pin({"answer": "Yes", "pin": "4711"}, tools=[ASK]) == SECRET
