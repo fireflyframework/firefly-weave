@@ -1213,19 +1213,10 @@ export class StepDetails {
     if (this.folded("output")) return drawn;
     // An AI agent's log or Test answer opens Output at 440 where the window
     // has room, Input giving way first; the person's widths come back with
-    // another view.
+    // another view. Only three columns read these widths.
     const needs = this.viewWidth();
-    if (needs)
-      return widened(
-        drawn,
-        needs,
-        this.total,
-        this.profile(),
-        this.folded("input"),
-      );
-    // Outside three columns the Test answer still opens at its width.
-    return this.answering() && w.output && w.output < ANSWER_WIDTH
-      ? { ...drawn, output: ANSWER_WIDTH }
+    return needs
+      ? widened(drawn, needs, this.total, this.profile(), this.folded("input"))
       : drawn;
   }
   /** The width Output's view needs beside Parameters: an agent's log or Test answer, else none. */
