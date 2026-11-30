@@ -45,9 +45,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    # Every stage but the unit and contract tests took at most 4 minutes, setup included, in the recent green runs; a
-    # tag run also installs its dependencies without a cache.
-    timeout-minutes: 15
+    # Every stage but the unit and contract tests took at most 4 minutes, setup included, in the recent green runs. The
+    # timeout is set by check.py's own stage limits instead, so that check.py stops a hung stage and says which one
+    # first: the longest, installed-artifacts, gets 20 minutes, and the job leaves room for the stages and setup before.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

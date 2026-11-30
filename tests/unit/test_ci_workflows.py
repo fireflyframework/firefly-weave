@@ -395,6 +395,21 @@ def test_the_offline_checks_run_every_stage_but_the_unit_tests_on_one_runner():
     assert runs(jobs("ci.yml")["offline-checks"])[-1] == f"{CHECK} --skip-unit-tests"
 
 
+def test_check_py_stops_any_offline_checks_stage_before_github_stops_the_job(monkeypatch, tmp_path):
+    # A stage that runs too long reaches check.py's limit, which names the stage and why it stopped, at least five
+    # minutes before the job's own timeout, which says only that the job was cancelled.
+    runner = check_runner()
+    limits = {}
+
+    def command(argv, *, timeout, log_path, **kwargs):
+        limits[log_path.stem] = timeout
+
+    monkeypatch.setattr(runner, "run_command", command)
+    assert runner.run(ROOT, tmp_path / "checks", release=False, context=None, skip_unit=True) == 0
+    assert "installed-artifacts" in limits and "unit-contracts" not in limits
+    assert jobs("ci.yml")["offline-checks"]["timeout-minutes"] * 60 >= max(limits.values()) + 5 * 60
+
+
 def test_the_unit_and_contract_tests_run_in_parts_that_check_py_stops_before_github_does():
     job = jobs("ci.yml")["unit-tests"]
     assert job["strategy"]["fail-fast"] is False
