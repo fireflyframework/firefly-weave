@@ -94,6 +94,12 @@ describe("the words for test data that lasts this session only", () => {
     expect(sessionEndedWords({ canReload: false, testDataAtStake: true })).toBe(
       "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
     );
+    // Edits alone still need the export: never "Nothing in this window is lost."
+    expect(
+      sessionEndedWords({ canReload: false, testDataAtStake: false }),
+    ).toBe(
+      "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
+    );
     expect(sessionEndedWords({ canReload: true, testDataAtStake: true })).toBe(
       "Your Studio session ended. Export your workflow to keep your test data, then reload and pair again.",
     );
