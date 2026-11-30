@@ -313,6 +313,8 @@ describe("the line under a field that takes text templates", () => {
       { literal: "Hi" },
       template,
       op("concat", [{ literal: "Hi " }, { literal: "" }]),
+      // Empty text before data is still text to show.
+      op("concat", [{ literal: "" }, { ref: "/input/name" }]),
     ]) {
       const filled = setup(value, textTemplate);
       await filled.platform(["text.concat", "text.join"]);
