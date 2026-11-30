@@ -304,7 +304,7 @@ class _TaskOperation:
 
         if live:
             await RuntimeRepository(tx).require_work(run["id"], run["state"])
-            require_available(run)
+            await execute_pure(partial(require_available, run))
         return VerifiedTask(tx, run, task, attempt, checked_at)
 
     async def heartbeat(self, tx: Transaction, lease: LeaseProof) -> TaskLease:

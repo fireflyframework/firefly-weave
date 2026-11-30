@@ -354,7 +354,7 @@ class HumanTaskService:
                     "additionalProperties": False,
                 }
                 try:
-                    await execute_pure(partial(validate, workflow(artifact), schema, output))
+                    await execute_pure(lambda: validate(workflow(artifact), schema, output))
                 except ValueError as error:
                     raise CatalogError(
                         422, "WV-HUMAN-TASK-FORM", "Decision or form violates the task schema"

@@ -641,7 +641,7 @@ async def test_a_decision_is_checked_in_a_worker_thread(
         assert completed.json()["code"] == "WV-HUMAN-TASK-FORM"
 
 
-@pytest.mark.parametrize("name", ["view_of", "import_artifact"])
+@pytest.mark.parametrize("name", ["view_of", "import_artifact", "workflow"])
 async def test_a_decision_reads_its_run_in_a_worker_thread(client, headers, env_url, human_run, monkeypatch, name):
     from firefly_weave.human_tasks import service
 

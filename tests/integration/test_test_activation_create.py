@@ -309,3 +309,14 @@ async def test_a_draft_is_compiled_for_its_test_activation_in_a_worker_thread(dr
         assert (error.status, error.code) == (422, refusal)
         assert await nothing_written(env)
     assert threads == ["weave-pure"]
+
+
+async def test_a_test_activations_workflow_is_read_in_a_worker_thread(drafts, monkeypatch):
+    from firefly_weave.step_tests import test_activations
+
+    env = drafts
+    created, threads, _ = await held(
+        monkeypatch, test_activations, "workflow", lambda: env.create(env.tester, workflow("notify-moves", [NOTIFY]))
+    )
+    assert created.side_effect == "idempotent"
+    assert threads and set(threads) == {"weave-pure"}

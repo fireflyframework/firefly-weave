@@ -247,7 +247,7 @@ class TestActivationService:
                 )
             artifact = compiled.artifact
             executable = artifact.executable
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             resolve = pinned_call_tree(definitions, scope)
             callee_effects: dict[str, SideEffect] = {}
             for reference, identifier in bindings.workflow_activation_ids.items():

@@ -247,3 +247,18 @@ async def test_a_workers_result_is_checked_in_a_worker_thread(
     receipt, threads, _ = await held(monkeypatch, runs, name, complete)
     assert receipt.status == "completed"
     assert threads and set(threads) == {"weave-pure"}
+
+
+async def test_a_workers_lease_is_checked_against_its_run_in_a_worker_thread(
+    queued_task, transaction_factory, task_service, worker_ids, monkeypatch
+):
+    from firefly_weave.runtime import admission
+
+    async def complete() -> object:
+        async with transaction_factory() as tx:
+            lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+            return await task_service.complete(tx, lease.proof, uuid4(), 9)
+
+    receipt, threads, _ = await held(monkeypatch, admission, "require_available", complete)
+    assert receipt.status == "completed"
+    assert threads and set(threads) == {"weave-pure"}
