@@ -557,8 +557,9 @@ export class AgentToolsField {
   iconOf(row: ToolListRow): string {
     return KIND_ICON[row.kind ?? ""] ?? "tools";
   }
+  /** What the row says, in the order it shows it. */
   rowLabel(row: ToolListRow): string {
-    return [row.name, row.what, row.effect, row.problem]
+    return [row.name, row.what, row.problem, row.effect]
       .filter(Boolean)
       .join(", ");
   }

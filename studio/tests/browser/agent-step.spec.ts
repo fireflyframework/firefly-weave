@@ -1327,6 +1327,38 @@ test.describe("an AI agent", () => {
     await expect(live).toHaveText("");
   });
 
+  test("a tool's row is named in the order it shows: name, action line, problem, then status", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        {
+          id: "act-get",
+          document: actionDocument("records.get", "read_only"),
+        },
+        { id: "act-update", document: actionDocument("records.update") },
+      ] as never,
+    });
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow(
+        "agent-row-name",
+        [{ ...agent([LOOK_UP, { ...UPDATE, name: "look_up" }]), ...LEADS }],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const row = details
+      .field("tools")
+      .locator('[data-tool="1"] .agent-tool-open');
+    await expect(row).toHaveAccessibleName(
+      "look_up, Action · records.update 1.0.0, Another tool of this agent has this name., Reviewed by leads",
+    );
+  });
+
   test("after Remove, focus goes to the next tool's row, else to Add a tool", async ({
     page,
   }) => {
