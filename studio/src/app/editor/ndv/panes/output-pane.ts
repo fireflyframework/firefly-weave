@@ -1620,7 +1620,11 @@ export class OutputPane {
   /** A stop's one action: Test answer on its row, or the agent's Limits on Turns. */
   fixStop(stop: ShownStop) {
     if (!stop.limits) return this.openAnswer(stop.at);
-    const { host, target } = this.session();
+    const session = this.session();
+    const { host, target } = session;
+    // With the default limits the Limits option isn't shown: it opens with
+    // its defaults, as Add option › Limits does, before Turns takes focus.
+    session.addOption("limits");
     void host.openStepDetails?.(target, {
       tab: "parameters",
       focus: { kind: "path", path: ["limits", "maxIterations"] },

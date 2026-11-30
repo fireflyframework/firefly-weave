@@ -407,6 +407,53 @@ test.describe("an AI agent's Test answer", () => {
     await expect(stop).toHaveCount(0);
   });
 
+  for (const width of [1440, 360])
+    test(`with the default limits, Open Limits adds Limits and goes to Turns at ${width}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: width > 400 ? 900 : 640 });
+      const ask = {
+        toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
+      };
+      // Six turns call tools, as the default limit allows, and a seventh would.
+      const pins = Object.fromEntries(
+        Array.from({ length: 6 }, (_, n) => [
+          `assistant#${n + 1}.1`,
+          {
+            output: { answer: "yes" },
+            source: "manual",
+            pinnedAt: "2026-11-30T10:00:00Z",
+            configHash: "fnv1a64:0000000000000001",
+            contractHash: "fnv1a64:0000000000000002",
+            upstreamHash: "fnv1a64:0000000000000003",
+          },
+        ]),
+      );
+      const { details } = await opened(page, agent([ASK_LEAD]), {
+        aiTurns: {
+          assistant: {
+            turns: [
+              ...Array.from({ length: 7 }, () => ask),
+              { final: "Done." },
+            ],
+          },
+        },
+        pins,
+      });
+      await expect(
+        details.dialog.getByLabel("Turns", { exact: true }),
+      ).toHaveCount(0);
+      await execute(page, details);
+      const stop = (await showOutput(details)).locator(".pane-agent-stop");
+      await expect(stop).toContainText(
+        "It made 6 turns without a final answer.",
+      );
+      await stop.getByRole("button", { name: "Open Limits" }).click();
+      const turns = details.dialog.getByLabel("Turns", { exact: true });
+      await expect(turns).toBeFocused();
+      await expect(turns).toHaveValue("6");
+    });
+
   // The run fails at the limit; a result kept for a call past it is refused.
   for (const [how, kept, status] of [
     ["fail", 2, 200],
