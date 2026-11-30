@@ -88,9 +88,10 @@ export function selectOptions(
 /**
  * How a chosen value shows with its detail and tag: all on one row; without
  * the tag, which gives way first and whole; or with the detail on a second
- * line, so it is never cut.
+ * line, so it is never cut, and the tag at the end of the first line where
+ * it fits there ("two-tag").
  */
-export type ValueFit = "one" | "no-tag" | "two";
+export type ValueFit = "one" | "no-tag" | "two" | "two-tag";
 /** The layout for these natural widths (0 for a part that isn't shown) in the room there is. */
 export function valueFit(widths: {
   text: number;
@@ -104,7 +105,8 @@ export function valueFit(widths: {
   // Half a pixel for subpixel widths that round on either side.
   if (withDetail + (tag ? gap + tag : 0) <= available + 0.5) return "one";
   if (!detail || withDetail <= available + 0.5) return "no-tag";
-  return "two";
+  // On a line of its own, the detail leaves the value's line room for the tag.
+  return tag && text + gap + tag <= available + 0.5 ? "two-tag" : "two";
 }
 /**
  * A detail in the parts its line may break between ("on ollama-local ·",
@@ -401,7 +403,8 @@ let sequence = 0;
       /* A box with an icon, a detail or a tag: the parts sit in a row of
          their own over the input, which fills the box so a press anywhere
          opens the list. The detail takes a second line rather than being
-         cut; the tag gives way first, whole. */
+         cut; the tag gives way first, whole, and comes back at the end of
+         the value's line when it fits there. */
       .is-rich {
         position: relative;
         gap: var(--space-2);
@@ -498,20 +501,33 @@ let sequence = 0;
       [data-fit="two"] .choice-value .choice-value-tag {
         display: none;
       }
-      [data-fit="two"] .choice-value {
-        flex-direction: column;
-        align-items: flex-start;
-        justify-content: center;
+      /* Two lines: the value, with the tag at the line's end when it fits,
+         then the detail on a line of its own. */
+      [data-fit^="two"] .choice-value {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-content: center;
+        align-items: center;
         gap: 0;
         padding: 8px 0;
       }
-      [data-fit="two"] .choice-value-text {
+      [data-fit^="two"] .choice-value-text {
+        grid-area: 1 / 1;
+        justify-self: start;
         max-width: 100%;
       }
-      [data-fit="two"] .choice-value-detail {
+      [data-fit^="two"] .choice-value-detail {
+        grid-area: 2 / 1 / 3 / 3;
+        justify-self: start;
         max-width: 100%;
         white-space: normal;
         font: var(--type-caption);
+      }
+      /* The 22 px tag keeps the value's 18 px line, so the field stays 52 px. */
+      [data-fit="two-tag"] .choice-value-tag {
+        grid-area: 1 / 2;
+        margin-block: -2px;
+        margin-left: var(--space-2);
       }
       /* Each part stays on one line ("OpenAI compatible") unless it is longer
          than the line, which it then wraps rather than be cut. */
@@ -731,7 +747,8 @@ export class Select {
   detail = input<string | null>(null);
   /**
    * A short fact at the end of the chosen value ("Calls tools"). It gives way
-   * first, whole, and never shows with touch or below 768 px.
+   * first, whole, and comes back at the end of the value's line once the
+   * detail has a line of its own; it never shows with touch or below 768 px.
    */
   tag = input<string | null>(null);
   protected readonly parts = computed(() => detailParts(this.detail()));

@@ -483,11 +483,22 @@ for (const size of layoutSizes)
       await expect(detail).toHaveText(
         "on lab-server-eu-west-1-inference-pool · OpenAI compatible",
       );
-      // Calls tools gave way first, whole; then the connection took a line of its own.
-      await expect(model.locator(".choice-value-tag")).toBeHidden();
       const field = await box(model.locator(".choice-field"));
       const text = await box(model.locator(".choice-value-text"));
       const below = await box(detail);
+      // The connection took a line of its own. From 768 px with a mouse,
+      // Calls tools then fits at the end of the model's line; below that or
+      // with touch the list says it.
+      const tag = model.locator(".choice-value-tag");
+      if (size.width >= 768 && !(await density(page)).touch) {
+        const shown = await box(tag);
+        expectAligned([shown.middle, text.middle], "Calls tools on line 1");
+        expect(shown.x).toBeGreaterThanOrEqual(text.right + 8 - 0.5);
+        expectAligned(
+          [shown.right, (await box(model.locator(".choice-value"))).right],
+          "Calls tools at the row's end",
+        );
+      } else await expect(tag).toBeHidden();
       // The connection's line is 12/16 and the field 52 px; where a phone is
       // too narrow for the connection's whole name, the line wraps and the
       // field grows by a line rather than cut it.
@@ -516,8 +527,9 @@ for (const size of layoutSizes)
           .toBe(true);
         await expect(model.locator(".choice-field")).toHaveAttribute(
           "data-fit",
-          "two",
+          /^two/,
         );
+        await expect(tag).toBeVisible({ visible: width >= 768 });
         expect(await clippedText(details.dialog), `${width} px`).toEqual([]);
       }
     });
