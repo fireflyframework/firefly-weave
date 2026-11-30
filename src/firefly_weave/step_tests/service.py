@@ -272,7 +272,9 @@ class StepTestService:
 
         # A stored answer goes only to someone who may still test steps here, as a run start's replay does.
         self.authorization.require(actor, scope, "step.test", context=context)
-        async with self.uow.open(scope) as tx:
+        # A person's starts here queue for each other before the project's lock: a start that holds the project
+        # longer than that lock's wait (it compiles the draft) is then counted, not answered with a capacity refusal.
+        async with self.uow.open(scope, resource=f"step-test:{actor.id}:{scope.environment_id}") as tx:
             replay = Idempotency(
                 tx,
                 actor.id,

@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 import textwrap
 import tomllib
@@ -314,33 +315,54 @@ def test_failed_stage_without_pytest_summary_names_only_the_stage(runner, monkey
 
 @pytest.fixture
 def stage(runner, monkeypatch, tmp_path, capsys):
-    """Run the unit and contract stage's own pytest command on a small tree; return its status and what it prints."""
+    """Run the unit and contract stage's own pytest command on a small tree; return its status and what it prints.
+
+    ``limit`` is the whole suite's stage limit in seconds, ``part`` (number, count) runs only that part, and
+    ``evidence`` names a new evidence directory for each run of one tree."""
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PYTEST_")}
     run_command = runner.run_command
+    root = tmp_path / "root"
 
-    def run(files, *, addopts="", timeout=60):
-        root = tmp_path / "root"
-        (root / "tests/contracts").mkdir(parents=True)
+    def run(files, *, addopts="", timeout=60, limit=60, part=None, evidence="checks"):
+        (root / "tests/contracts").mkdir(parents=True, exist_ok=True)
         (root / "pytest.ini").write_text("[pytest]\nasyncio_mode = auto\n")
         for name, source in files.items():
-            (root / "tests/unit").mkdir(exist_ok=True)
+            (root / "tests/unit" / name).parent.mkdir(parents=True, exist_ok=True)
             (root / "tests/unit" / name).write_text(textwrap.dedent(source))
 
         def command(argv, **kwargs):
             if kwargs["log_path"].stem == "unit-contracts":
                 # pytest prints whole assertion messages in its summary only when CI is set, as it is on the runners.
                 options = {"cwd": root, "env": {**environment, "CI": "true", "PYTEST_ADDOPTS": addopts}}
-                run_command(argv, **{**kwargs, "timeout": 60}, **options)
+                run_command(argv, **kwargs, **options)
 
         monkeypatch.setattr(runner, "TEST_TIMEOUT_SECONDS", timeout)
+        monkeypatch.setattr(runner, "UNIT_SECONDS", limit)
         monkeypatch.setattr(runner, "run_command", command)
-        status = runner.run(root, tmp_path / "checks", release=False, context=None)
+        status = runner.run(root, tmp_path / evidence, release=False, context=None, unit_part=part)
         return status, capsys.readouterr().out
 
     return run
 
 
-def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(stage):
+def part_holding(runner, tmp_path, name, count):
+    """The part of ``count`` that holds tests/unit/<name>, or None for the whole suite. A file's part depends on its
+    path alone, so a tree of that one file tells."""
+    if count is None:
+        return None
+    probe = tmp_path / "probe"
+    (probe / "tests/unit" / name).parent.mkdir(parents=True)
+    (probe / "tests/unit" / name).touch()
+    (number,) = [index for index, files in enumerate(runner.unit_parts(probe, count), 1) if files]
+    return number, count
+
+
+# The whole suite on one runner, or the part of four that holds the test file, as a CI job runs it.
+WHOLE_OR_PART = pytest.mark.parametrize("count", [None, 4], ids=["whole", "part"])
+
+
+@WHOLE_OR_PART
+def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(runner, stage, tmp_path, count):
     status, printed = stage(
         {
             "test_hang.py": """
@@ -353,8 +375,10 @@ def test_a_test_that_never_ends_stops_the_stage_with_its_name_and_stack(stage):
             """
         },
         timeout=1,
+        part=part_holding(runner, tmp_path, "test_hang.py", count),
     )
     assert status == 1
+    assert ("Running unit-contracts (part " in printed) is (count is not None)
     # Only the first: it ends the run.
     assert "Stage unit-contracts failed.\nFAILED tests/unit/test_hang.py::test_waits_forever[0]\nThread" in printed
     # The coroutine is suspended, so its thread is in the event loop, waiting for input or output.
@@ -466,7 +490,8 @@ def test_a_worker_killed_after_collection_fails_the_stage(stage, workers):
     assert "Stage unit-contracts failed." in printed
 
 
-def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(stage):
+@WHOLE_OR_PART
+def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(runner, stage, tmp_path, count):
     status, printed = stage(
         {
             "test_pass.py": PASSING_TESTS,
@@ -477,9 +502,11 @@ def test_a_worker_killed_between_its_tests_and_its_end_fails_the_stage(stage):
                 if os.environ.get("PYTEST_XDIST_WORKER") == "gw0":
                     os.kill(os.getpid(), signal.SIGKILL)
             """,
-        }
+        },
+        part=part_holding(runner, tmp_path, "test_pass.py", count),
     )
     assert status == 1
+    assert ("Running unit-contracts (part " in printed) is (count is not None)
     assert "pytest exited 0, but a worker stopped early or no test passed.\nStage unit-contracts failed." in printed
 
 
@@ -581,3 +608,148 @@ def test_only_the_unit_and_contract_stage_prints_stacks(runner, monkeypatch, tmp
     printed = capsys.readouterr().out
     assert f"Stage {stage_name} failed." in printed
     assert ("helper.py" in printed) is (stage_name == "unit-contracts")
+
+
+def test_a_stage_that_reaches_its_limit_says_so(stage, tmp_path):
+    status, printed = stage({"test_slow.py": "import time\n\ndef test_slow():\n    time.sleep(60)\n"}, limit=2)
+    assert status == 1
+    assert "Stage unit-contracts failed: it reached its limit of 2 seconds and was stopped.\n" in printed
+    result = json.loads((tmp_path / "checks/checks.json").read_text())["stages"]["unit-contracts"]
+    assert result["status"] == "failed" and result["time_limit"] == 2 and result["seconds"] >= 2
+
+
+def passed_tests(evidence):
+    return re.findall(r"^PASSED (\S+)", (evidence / "unit-contracts.log").read_text(), re.MULTILINE)
+
+
+def test_the_parts_run_every_test_once_and_each_part_only_its_own_files(runner, stage, tmp_path):
+    names = ["test_a.py", "test_b.py", "test_c.py", "nested/test_d.py", "test_e.py"]
+    files = dict.fromkeys(names, "def test_one():\n    pass\n")
+    ran = []
+    for number in (1, 2):
+        status, printed = stage(files, addopts="-rA", part=(number, 2), evidence=f"checks-{number}")
+        assert status == 0, printed
+        assert f"Running unit-contracts (part {number} of 2)" in printed
+        ran.append(passed_tests(tmp_path / f"checks-{number}"))
+    parts = runner.unit_parts(tmp_path / "root", 2)
+    assert [sorted(names) for names in ran] == [[f"{name}::test_one" for name in part] for part in parts]
+    assert all(ran) and sorted(ran[0] + ran[1]) == sorted(f"tests/unit/{name}::test_one" for name in names)
+
+
+def test_a_test_file_the_split_does_not_know_runs_in_every_part(runner, stage, monkeypatch, tmp_path):
+    # pytest also collects *_test.py: a split that missed such a file must run it twice rather than never.
+    monkeypatch.setattr(runner, "UNIT_FILES", ("test_*.py",))
+    files = {"test_a.py": "def test_a():\n    pass\n", "test_b.py": "def test_b():\n    pass\n"}
+    files["c_test.py"] = "def test_c():\n    pass\n"
+    for number in (1, 2):
+        status, printed = stage(files, addopts="-rA", part=(number, 2), evidence=f"checks-{number}")
+        assert status == 0, printed
+        assert "tests/unit/c_test.py::test_c" in passed_tests(tmp_path / f"checks-{number}")
+
+
+@pytest.mark.parametrize("count", [2, 3, 4, 7])
+def test_the_parts_hold_every_unit_and_contract_test_file_exactly_once(runner, count):
+    files = runner.unit_files(ROOT)
+    assert "tests/unit/test_integration_fixture_runner.py" in files and "tests/unit/cli/auth_support.py" not in files
+    parts = runner.unit_parts(ROOT, count)
+    assert all(parts) and sorted(name for part in parts for name in part) == files
+
+
+def test_a_files_part_depends_on_its_path_alone(runner, tmp_path):
+    # Each CI job computes the split on its own runner, and a part's command must run the same tests after a local
+    # edit: files written in another order, edited, added or removed move no other file between parts.
+    names = [f"tests/unit/test_{index}.py" for index in range(12)] + ["tests/contracts/test_contract.py"]
+    for root, order in ((tmp_path / "one", names), (tmp_path / "two", names[::-1])):
+        for name in order:
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text("# test\n")
+    before = runner.unit_parts(tmp_path / "one", 3)
+    assert runner.unit_parts(tmp_path / "two", 3) == before
+    changed = tmp_path / "two"
+    (changed / names[0]).write_text("# test\n" * 10_000)
+    (changed / names[1]).unlink()
+    (changed / "tests/unit/test_new.py").write_text("# test\n")
+    kept = [names[0], *names[2:]]
+    after = runner.unit_parts(changed, 3)
+    assert [[name for name in part if name in kept] for part in after] == [
+        [name for name in part if name in kept] for part in before
+    ]
+
+
+def test_a_files_part_is_the_same_in_every_python_process(runner, tmp_path):
+    # Each CI job computes the split in its own Python process. Python's hash() of a string changes with each
+    # process's hash seed, so a split by it would give each job other parts: some files would run twice, others never.
+    # Worked out by hand: a path's part is the first 8 bytes of its SHA-256 as a big-endian number, modulo 4, plus 1.
+    # tests/unit/test_a.py's are 220e959f16c57815, which ends in 0x15 = 21 and leaves 1: part 2.
+    names = [f"tests/unit/test_{letter}.py" for letter in "abcdefgh"] + ["tests/contracts/test_contract.py"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    assert runner.unit_parts(tmp_path, 4) == [
+        ["tests/unit/test_b.py"],
+        ["tests/unit/test_a.py", "tests/unit/test_f.py", "tests/unit/test_h.py"],
+        ["tests/contracts/test_contract.py", "tests/unit/test_d.py", "tests/unit/test_e.py", "tests/unit/test_g.py"],
+        ["tests/unit/test_c.py"],
+    ]
+
+
+def test_a_part_runs_only_the_unit_and_contract_tests_and_skips_the_other_parts_files(runner, monkeypatch, tmp_path):
+    whole = capture(runner, monkeypatch, tmp_path / "whole")
+    assert runner.run(ROOT, tmp_path / "whole", release=False, context=None) == 0
+    calls = capture(runner, monkeypatch, tmp_path / "part")
+    assert runner.run(ROOT, tmp_path / "part", release=False, context=None, unit_part=(2, 4)) == 0
+    ((name, command, options),) = calls
+    assert name == "unit-contracts" and options["timeout"] == runner.unit_limit(4)
+    parts = runner.unit_parts(ROOT, 4)
+    ignored = [word.removeprefix("--ignore=") for word in command if word.startswith("--ignore=")]
+    assert sorted(ignored) == sorted(parts[0] + parts[2] + parts[3])
+    # Otherwise it is the whole suite's command: same paths, one worker, the same per-test limit.
+    (whole_command,) = [argv for stage_name, argv, _ in whole if stage_name == "unit-contracts"]
+    assert [word for word in command if not word.startswith("--ignore=")] == whole_command
+    result = json.loads((tmp_path / "part/checks.json").read_text())
+    assert result["unit_part"] == "2/4" and list(result["stages"]) == ["unit-contracts"]
+
+
+def test_the_checks_without_unit_tests_run_every_other_offline_stage(runner, monkeypatch, tmp_path):
+    whole = capture(runner, monkeypatch, tmp_path / "whole")
+    assert runner.run(ROOT, tmp_path / "whole", release=False, context=None) == 0
+    calls = capture(runner, monkeypatch, tmp_path / "rest")
+    assert runner.run(ROOT, tmp_path / "rest", release=False, context=None, skip_unit=True) == 0
+    assert [name for name, _, _ in calls] == [name for name, _, _ in whole if name != "unit-contracts"]
+    assert json.loads((tmp_path / "rest/checks.json").read_text())["skip_unit_tests"] is True
+
+
+@pytest.mark.parametrize("count", range(2, 9))
+def test_a_parts_limit_covers_its_share_of_the_suite_and_a_hung_test(runner, count):
+    limit = runner.unit_limit(count)
+    assert limit % 60 == 0
+    assert limit >= runner.UNIT_SECONDS / count + runner.TEST_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--unit-part", "1/4", "--skip-unit-tests"],
+        ["--release", "--unit-part", "1/4"],
+        ["--integration", "--skip-unit-tests"],
+        ["--unit-part", "5/4"],
+        ["--unit-part", "0/4"],
+        ["--unit-part", "2"],
+    ],
+)
+def test_the_command_refuses_a_part_it_cannot_run(arguments):
+    command = [sys.executable, "scripts/check.py", *arguments]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 2 and "usage:" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"release": True, "unit_part": (1, 4)}, {"integration": True, "skip_unit": True}, {"unit_part": (5, 4)}],
+)
+def test_a_part_of_the_offline_checks_is_refused_before_commands_or_evidence(runner, monkeypatch, tmp_path, options):
+    evidence = tmp_path / "checks"
+    calls = capture(runner, monkeypatch, evidence)
+    with pytest.raises(ValueError, match="Select a part"):
+        runner.run(ROOT, evidence, **{"release": False, "context": None, **options})
+    assert not calls and not evidence.exists()
