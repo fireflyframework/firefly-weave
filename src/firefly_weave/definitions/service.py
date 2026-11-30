@@ -780,23 +780,17 @@ class DefinitionService:
                     "project_id=:project AND id=:id ORDER BY revision DESC" + ("" if export else " LIMIT 1"),
                     id=identifier,
                 )
-                from firefly_weave.compiler.admission import admit_authoring
-                from firefly_weave.compiler.schemas import _Failure
+                from firefly_weave.compiler.admission import admit_stored
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
-                unavailable: set[int] = set()
-                try:
-                    for index, row in enumerate(rows):
-                        try:
-                            admit_authoring(row["document"], snapshot, incomplete=True)
-                        except (_Failure, ValueError):
-                            # A newer revision replaced one that can't be read, such as one over the CPU time of a
-                            # draft or one nested deeper than a value may: an export marks that one unavailable, as
-                            # the list of drafts does.
-                            if index == 0:
-                                raise
-                            unavailable.add(row["revision"])
-                except (_Failure, ValueError):
+                # Every revision of an export is read in one worker call, with one total of time for the export.
+                documents = [row["document"] for row in rows]
+                readable = await execute_pure(bind_call(admit_stored, documents, snapshot)) if rows else []
+                # A newer revision replaced one that can't be read, such as one over the CPU time of a draft, one nested
+                # deeper than a value may, or one after the total: an export marks that one unavailable, as the list of
+                # drafts does.
+                unavailable = {row["revision"] for row, ok in zip(rows, readable, strict=True) if not ok}
+                if rows and not readable[0]:
                     raise CatalogError(
                         409,
                         "WV-LEGACY-UNAVAILABLE",
@@ -806,7 +800,7 @@ class DefinitionService:
                             "revision": rows[0]["revision"],
                             "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
                         },
-                    ) from None
+                    )
                 retired = await repository.rows(
                     "SELECT revision FROM draft_retirements WHERE tenant_id=:tenant AND project_id=:project AND id=:id",
                     id=identifier,

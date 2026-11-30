@@ -14,7 +14,7 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""Drafts are checked in a worker thread beside other requests, and a page of drafts shares one total of time."""
+"""Drafts are checked in a worker thread beside other requests, and a page or an export shares one total of time."""
 
 import asyncio
 import threading
@@ -97,6 +97,18 @@ async def test_a_draft_is_saved_beside_another_request(answered, author, headers
     assert (read.status_code, read.json()["document"]) == (200, {"stage": 1})
 
 
+@pytest.mark.parametrize("path", ["", "/export"])
+async def test_a_draft_is_read_beside_another_request(answered, author, headers, project_url, path):
+    url = f"{project_url}/drafts/{uuid4()}"
+    assert (await author[0].put(url, headers=headers, json={"document": {"stage": 1}})).status_code == 201
+    read, meanwhile, threads = await answered(
+        lambda: author[0].get(url + path, headers=headers),
+        lambda: author[0].get(f"{project_url}/drafts/{uuid4()}", headers=headers),
+    )
+    assert (read.status_code, meanwhile.status_code) == (200, 404), (read.text, meanwhile.text)
+    assert set(threads) == {"weave-pure"}
+
+
 async def test_a_page_of_drafts_is_read_beside_another_request(answered, author, headers, project_url):
     for stage in range(2):
         url = f"{project_url}/drafts/{uuid4()}"
@@ -127,3 +139,20 @@ async def test_the_drafts_of_a_page_after_its_total_are_unavailable(
     # A page that starts after it reads that draft with a total of its own.
     later = await author[0].get(f"{project_url}/drafts?cursor={reaching}", headers=headers)
     assert [(item["id"], item.get("document")) for item in later.json()["items"]] == [(str(after), {"stage": 3})]
+
+
+async def test_the_older_revisions_of_an_export_after_its_total_are_unavailable(
+    author, headers, project_url, access_db, short_total
+):
+    identifier = uuid4()
+    url = f"{project_url}/drafts/{identifier}"
+    for revision, document in ((1, {"stage": 1}), (2, costly()), (3, {"stage": 3})):
+        await store_revision(access_db, author[2], identifier, revision, document)
+    exported = await author[0].get(url + "/export", headers=headers)
+    assert exported.status_code == 200, exported.text
+    assert [
+        (revision["revision"], revision.get("unavailable"), revision.get("document"))
+        for revision in exported.json()["revisions"]
+    ] == [(3, None, {"stage": 3}), (2, True, None), (1, True, None)]
+    read = await author[0].get(url, headers=headers)
+    assert (read.status_code, read.json()["document"]) == (200, {"stage": 3})
