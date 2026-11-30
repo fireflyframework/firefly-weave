@@ -415,6 +415,7 @@ type Field = AnswerPlace["field"];
       display: flex;
       flex-direction: column;
       gap: var(--space-3);
+      scroll-padding-block-end: 8px;
     }
     .answer-turn {
       border: 1px solid var(--line);
@@ -998,8 +999,35 @@ export class AgentAnswerEditor {
     const element = id
       ? root.querySelector<HTMLElement>(`[id="${id}"]`)
       : root.querySelector<HTMLElement>(selector ?? "");
-    element?.focus();
-    element?.scrollIntoView?.({ block: "nearest" });
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    // After the field's problem line renders: the field and that line in
+    // view, clear of the footer, which sticks over the sheet on a phone.
+    setTimeout(() => this.reveal(element));
+  }
+  private reveal(element: HTMLElement) {
+    const root = this.element.nativeElement as HTMLElement;
+    const line = element
+      .getAttribute("aria-describedby")
+      ?.split(" ")
+      .map((id) => root.querySelector<HTMLElement>(`[id="${id}"]`))
+      .find((found) => !!found);
+    element.scrollIntoView?.({ block: "nearest" });
+    const last = line ?? element;
+    last.scrollIntoView?.({ block: "nearest" });
+    const foot = root.querySelector<HTMLElement>(".answer-foot");
+    if (!foot) return;
+    const over =
+      last.getBoundingClientRect().bottom +
+      8 -
+      foot.getBoundingClientRect().top;
+    if (over <= 0) return;
+    for (let node = last.parentElement; node; node = node.parentElement)
+      if (
+        node.scrollHeight > node.clientHeight &&
+        /auto|scroll/.test(getComputedStyle(node).overflowY)
+      )
+        return node.scrollBy({ top: over });
   }
   /** A turn's first control (its toggle with `head`). */
   private focusTurn(turn: number, head = false) {

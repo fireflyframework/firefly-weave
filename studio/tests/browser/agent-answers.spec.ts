@@ -391,6 +391,31 @@ test.describe("an AI agent's Test answer", () => {
       ).toBeFocused();
     });
 
+  test("when Save names a problem, its field takes focus and the sentence under it is in view", async ({
+    page,
+  }) => {
+    // On a phone the sheet scrolls and the footer, with Approve reviews over
+    // its buttons, sticks over its end.
+    await page.setViewportSize({ width: 360, height: 640 });
+    const { details } = await opened(page, REVIEWED);
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Add a turn" }).click();
+    await answer.getByRole("button", { name: "Save test answer" }).click();
+    await expect(answer.getByLabel("The person's answer")).toBeFocused();
+    const line = answer.getByText("ask_lead needs a result for this call.");
+    await expect(line).toBeInViewport({ ratio: 1 });
+    const bottom = await line.evaluate(
+      (element) => element.getBoundingClientRect().bottom,
+    );
+    const footer = await answer
+      .locator(".answer-foot")
+      .evaluate((element) => element.getBoundingClientRect().top);
+    expect(bottom).toBeLessThanOrEqual(footer);
+  });
+
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({
     page,
   }) => {
