@@ -53,15 +53,15 @@ const task = {
   },
 };
 
-async function openReview(page: Page) {
+async function openReview(page: Page, shown: Record<string, unknown> = task) {
   await connected(page, {
     capabilities: [...allCapabilities, "human_task.complete"],
   });
   await page.route("**/human-tasks?*", (route) =>
-    route.fulfill({ json: { items: [task], next_cursor: null } }),
+    route.fulfill({ json: { items: [shown], next_cursor: null } }),
   );
   await page.route("**/human-tasks/task-1", (route) =>
-    route.fulfill({ json: task }),
+    route.fulfill({ json: shown }),
   );
   await page.goto("/");
   await page.getByRole("button", { name: "My tasks", exact: true }).click();
@@ -127,7 +127,7 @@ for (const [width, height] of [
     await expect(rows.locator(".review-value")).toHaveText([
       "REF-1029",
       "<b>Approve me</b> \\u202e https://example.org",
-      "Hidden (secret field)",
+      "Hidden by the platform",
       "sender-204",
     ]);
     await expect(rows.nth(1)).not.toContainText("Set by the workflow");
@@ -158,3 +158,23 @@ for (const [width, height] of [
     }
     expect(errors).toEqual([]);
   });
+
+test("a review whose every argument the platform hid says so, and never 'exactly these arguments'", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await openReview(page, {
+    ...task,
+    context: { ...task.context, arguments: "[redacted]", fixed: [] },
+  });
+  await expect(detail).toContainText(
+    "The platform hid this call's arguments, so you can't see what it sends.",
+  );
+  await expect(detail.locator(".review-value")).toHaveText([
+    "Hidden by the platform",
+  ]);
+  await expect(detail).toContainText(
+    "Approving runs update_record with arguments you can't see here.",
+  );
+  await expect(detail).not.toContainText("exactly these arguments");
+});

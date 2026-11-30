@@ -59,7 +59,7 @@ import {
   type Pill,
   type RowContext,
 } from "./records-model";
-import { agentReview } from "./agent-review";
+import { agentReview, approvalLine } from "./agent-review";
 
 type Json = Record<string, unknown>;
 /** The lists this view shows; Runs has its own Operate page. */
@@ -585,6 +585,14 @@ const icons: Record<ShownView, string> = {
         @if (card.lead) {
           <p class="review-lead">{{ card.lead }}</p>
         }
+        @if (card.allHidden) {
+          <p class="notice review-all-hidden">
+            <weave-icon name="warning" [size]="16" /><span
+              >The platform hid this call's arguments, so you can't see what it
+              sends.</span
+            >
+          </p>
+        }
         <section class="review-arguments" aria-labelledby="review-arguments">
           <header>
             <h3 id="review-arguments">
@@ -746,9 +754,7 @@ const icons: Record<ShownView, string> = {
               }
             </div>
             @if (card?.kind === "review") {
-              <p class="hint">
-                Approving runs {{ card?.tool }} with exactly these arguments.
-              </p>
+              <p class="hint">{{ approvalLine(card!) }}</p>
             }
             @if (!h.taskFormValid) {
               <p class="field-error" id="task-form-invalid">
@@ -1071,6 +1077,7 @@ export class RecordsView {
   taskFacts() {
     return contextFacts(this.host().selectedRecord?.["context"]);
   }
+  readonly approvalLine = approvalLine;
   /** The review card of a task an AI model wrote, or null. */
   agentCard() {
     return agentReview(this.host().selectedRecord);

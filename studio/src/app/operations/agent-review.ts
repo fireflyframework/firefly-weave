@@ -38,7 +38,7 @@ export interface ReviewArgument {
   value: string;
   /** The workflow set it, not the model. */
   fixed: boolean;
-  /** A secret field the platform left out. */
+  /** A value the platform left out: a secret field, or text that looks like a secret. */
   hidden: boolean;
 }
 export interface AgentReviewCard {
@@ -50,6 +50,8 @@ export interface AgentReviewCard {
   /** The tool's description, then "The call waits for you."; "" for a question. */
   lead: string;
   arguments: ReviewArgument[];
+  /** The platform hid the whole input: nothing of what the call sends shows here. */
+  allHidden: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -111,7 +113,7 @@ function argument(name: string, value: unknown, fixed: boolean) {
   return {
     name: shownText(name),
     value: hidden
-      ? "Hidden (secret field)"
+      ? "Hidden by the platform"
       : typeof value === "string"
         ? shownText(value)
         : escapeCharacters(JSON.stringify(value) ?? ""),
@@ -146,6 +148,7 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       tool: shownText(tool),
       lead: "",
       arguments: argumentsOf(context["question"], []),
+      allHidden: context["question"] === REDACTED,
     };
   const description =
     typeof context["description"] === "string" ? context["description"] : "";
@@ -158,5 +161,13 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       context["arguments"],
       Array.isArray(context["fixed"]) ? context["fixed"] : [],
     ),
+    allHidden: context["arguments"] === REDACTED,
   };
+}
+
+/** What approving runs: never "exactly these arguments" when none of them show. */
+export function approvalLine(card: AgentReviewCard): string {
+  return card.allHidden
+    ? `Approving runs ${card.tool} with arguments you can't see here.`
+    : `Approving runs ${card.tool} with exactly these arguments.`;
 }

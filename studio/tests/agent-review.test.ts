@@ -18,7 +18,11 @@ SPDX-License-Identifier: Apache-2.0
 // The review card of an AI agent's call in My tasks: what the call does to
 // data first, in words, then the tool and the arguments the model wrote.
 import { describe, expect, it } from "vitest";
-import { agentReview, effectWords } from "../src/app/operations/agent-review";
+import {
+  agentReview,
+  approvalLine,
+  effectWords,
+} from "../src/app/operations/agent-review";
 import { rowSecondary } from "../src/app/operations/records-model";
 
 /** A task of an agent's call: its key names the agent, turn and call, then `.review` for a review. */
@@ -111,16 +115,40 @@ describe("the review card", () => {
     )!.arguments;
     expect(items.value).toBe('[1,{"a":true}]');
   });
-  it("hides a secret field's value and says why", () => {
-    const [token] = reviewOf(
+  it("says the platform hid a value, never that it was a secret field", () => {
+    // The platform hides a field its schema marks secret and also text that
+    // only looks like a secret, with the same mark.
+    const card = reviewOf(
       review({ arguments: { token: "[redacted]" }, fixed: ["token"] }),
-    )!.arguments;
-    expect(token).toEqual({
-      name: "token",
-      value: "Hidden (secret field)",
-      fixed: true,
-      hidden: true,
-    });
+    )!;
+    expect(card.arguments).toEqual([
+      {
+        name: "token",
+        value: "Hidden by the platform",
+        fixed: true,
+        hidden: true,
+      },
+    ]);
+    expect(card.allHidden).toBe(false);
+    expect(approvalLine(card)).toBe(
+      "Approving runs update_record with exactly these arguments.",
+    );
+  });
+  it("says when the platform hid every argument, and what approving then runs", () => {
+    // The platform hides the whole input when it can't follow the schema field by field.
+    const card = reviewOf(review({ arguments: "[redacted]", fixed: [] }))!;
+    expect(card.arguments).toEqual([
+      {
+        name: "Arguments",
+        value: "Hidden by the platform",
+        fixed: false,
+        hidden: true,
+      },
+    ]);
+    expect(card.allHidden).toBe(true);
+    expect(approvalLine(card)).toBe(
+      "Approving runs update_record with arguments you can't see here.",
+    );
   });
   it("never shows the input's digest or the other internal values", () => {
     const text = JSON.stringify(reviewOf(review()));
