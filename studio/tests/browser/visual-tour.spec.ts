@@ -6587,6 +6587,7 @@ spec:
     await setTestInput(page, details, {
       Name: "Ada",
       Email: "ada@example.test",
+      Tags: ["gold", "vip"],
     });
     await details.openWithKeyboard("text-template");
     await showParameters(page, details.dialog);
@@ -6598,11 +6599,11 @@ spec:
     );
     await expect(
       field.getByRole("region", { name: "Result of Text" }),
-    ).toContainText("Hello Ada ada@example.test");
+    ).toContainText("Hello Ada ada@example.test gold, vip");
     await shot("303-text-template-editing", { tabs: 0 });
     await page.keyboard.press("Tab");
-    await expect(field.locator(".param-line").first()).toContainText(
-      "= Hello Ada ada@example.test",
+    await expect(field.locator(".param-line").first()).toHaveText(
+      "= Hello Ada ada@example.test gold, vip",
     );
     await shot("304-text-template-joined", { tabs: 0 });
   },
