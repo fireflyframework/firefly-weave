@@ -310,6 +310,16 @@ export function providerName(
     : cardInfo(card).title;
 }
 /**
+ * Where a connection's models run, as the field and the heads of its list
+ * name it: the connection, then its provider ("ollama-local · Ollama"); the
+ * connection alone when Studio couldn't tell the provider.
+ */
+function servedBy({ connection, providerName }: ConnectionModels): string {
+  return providerName
+    ? `${connection.name} · ${providerName}`
+    : connection.name;
+}
+/**
  * The chosen model as the field shows it beside its name: the connection and
  * provider the data goes to, and "Calls tools" when the model does.
  */
@@ -325,9 +335,8 @@ export function modelSummary(
     : undefined;
   const model = group?.models?.find(({ name }) => name === parsed?.model);
   if (!group || !model) return null;
-  const { connection, providerName } = group;
   return {
-    detail: `on ${connection.name}${providerName ? ` · ${providerName}` : ""}`,
+    detail: `on ${servedBy(group)}`,
     tag: model.tools === "yes" ? "Calls tools" : null,
   };
 }
@@ -376,8 +385,9 @@ export function modelOptions(
   usedBy: ModelFor = { kind: "llm" },
 ): SelectOption[] {
   const agent = usedBy.kind === "agent";
-  return groups.flatMap(({ connection, models, error }) => {
-    const group = connection.label;
+  return groups.flatMap((served) => {
+    const { connection, models, error } = served;
+    const group = servedBy(served);
     const unusable = !connection.provider
       ? "This AI connection doesn't name its provider. Edit it in Settings › AI models."
       : !models

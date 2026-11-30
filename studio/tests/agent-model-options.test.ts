@@ -61,13 +61,13 @@ describe("the models an agent may run", () => {
         value: modelValue("r-ollama", "qwen3:4b"),
         label: "qwen3:4b",
         description: "Calls tools · 8,192 tokens of context",
-        group: "Ollama · ollama-local",
+        group: "ollama-local",
       },
       {
         value: modelValue("r-ollama", "gemma3:270m"),
         label: "gemma3:270m",
         description: "Cannot call tools",
-        group: "Ollama · ollama-local",
+        group: "ollama-local",
         disabled: true,
       },
       {
@@ -75,7 +75,7 @@ describe("the models an agent may run", () => {
         label: "phi4-mini",
         description: "",
         note: "Weave can't tell whether this model calls tools. Try it with Execute in development.",
-        group: "Ollama · ollama-local",
+        group: "ollama-local",
       },
     ]);
   });

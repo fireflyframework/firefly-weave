@@ -167,7 +167,10 @@ for (const size of sizes)
       const model = details.field("model");
       await model.getByRole("combobox", { name: "Model" }).click();
       const list = page.getByRole("listbox", { name: "Model options" });
-      await expect(list.getByText("Ollama · ollama-local")).toBeVisible();
+      // Headed by the connection and its provider, as the field names them.
+      await expect(list.locator(".choice-group")).toHaveText(
+        "ollama-local · Ollama",
+      );
       await expect(
         list.getByRole("option", { name: /^gemma3:270m/ }),
       ).toHaveAttribute("aria-disabled", "true");
