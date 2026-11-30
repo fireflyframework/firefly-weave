@@ -1,0 +1,56 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// What Studio says about test data that lasts this session only.
+import { describe, expect, it } from "vitest";
+import {
+  keptUntilClosed,
+  sessionOnlyNotice,
+} from "../src/app/editor/state/session-only";
+
+describe("the words for test data that lasts this session only", () => {
+  it("names the entry and why, for a platform draft and for a draft on this computer", () => {
+    expect(sessionOnlyNotice("output", "unchecked")).toEqual([
+      "This output stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
+    expect(sessionOnlyNotice("input", "local")).toEqual([
+      "This input stays only until you close or reload Studio.",
+      "Data from a run isn't kept on this computer.",
+    ]);
+    expect(sessionOnlyNotice("turns", "unchecked")).toEqual([
+      "These turns stay only until you close or reload Studio.",
+      "The platform couldn't check them, and data from a run isn't kept on this computer.",
+    ]);
+    expect(sessionOnlyNotice("turns", "local")).toEqual([
+      "These turns stay only until you close or reload Studio.",
+      "Data from a run isn't kept on this computer.",
+    ]);
+  });
+
+  it("counts the kept turns, one in the singular", () => {
+    expect(keptUntilClosed(2)).toBe(
+      "Kept the answer and 2 turns until you close or reload Studio.",
+    );
+    expect(keptUntilClosed(1)).toBe(
+      "Kept the answer and 1 turn until you close or reload Studio.",
+    );
+    expect(keptUntilClosed(0)).toBe(
+      "Kept the answer until you close or reload Studio.",
+    );
+  });
+});
