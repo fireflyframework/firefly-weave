@@ -45,6 +45,21 @@ export function keptUntilClosed(turns: number): string {
   return `Kept the answer and ${turns} ${turns === 1 ? "turn" : "turns"} ${UNTIL}.`;
 }
 
+/** What a reload loses, one sentence per cause, and how to keep it. */
+export function reloadLoses(lost: { runs: boolean; changes: boolean }): string {
+  const runs = "the test data from runs in this window";
+  const changes =
+    "your changes to test data since Studio couldn't read the platform's copy";
+  // The export's main answer leaves run data out: name the one that keeps it.
+  const keepRuns =
+    "export your workflow and choose Save anyway when the export asks about data recorded from runs";
+  if (!lost.runs)
+    return `Reloading loses ${changes}. To keep them, cancel and export your workflow first.`;
+  return lost.changes
+    ? `Reloading loses ${runs} and ${changes}. To keep them, cancel, ${keepRuns}.`
+    : `Reloading loses ${runs}. To keep it, cancel, ${keepRuns}.`;
+}
+
 /** Where the Test event says how its input is kept, after a failed read of the platform's copy. */
 export const TEST_INPUT_AFTER_FAILED_READ = `Test input stays only ${UNTIL}, because Studio couldn't read the platform's copy.`;
 

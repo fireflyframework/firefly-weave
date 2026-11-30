@@ -338,7 +338,7 @@ test("the desktop app offers to reload and pair again, saying what is lost", asy
   await banner.getByRole("button", { name: "Reload and pair again" }).click();
   const ask = page.getByRole("dialog", { name: "Reload and pair again?" });
   await expect(ask).toContainText(
-    "Test data from runs and changes made since the failed read are lost.",
+    "Reloading loses your changes to test data since Studio couldn't read the platform's copy. To keep them, cancel and export your workflow first.",
   );
   // Cancel keeps the window as it is.
   await ask.getByRole("button", { name: "Cancel" }).click();
@@ -411,4 +411,52 @@ test("after a failed read the Test event says the test input lasts this session 
     "Test input stays only until you close or reload Studio, because Studio couldn't read the platform's copy.",
   );
   await expect(kept.locator('weave-icon[name="warning"]')).toHaveCount(1);
+});
+
+test("the reload dialog names a run's data and how to keep it, also after an export", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.documents.set("test-data", {
+    revision: 1,
+    document: testData(
+      {},
+      { pins: { "check-customer": { ...PIN, source: "run", ...RUN } } },
+    ),
+  });
+  // The platform can't check the run's pin, and the session ends on the
+  // save without it.
+  unclassified(state, ["/pins/check-customer"]);
+  state.refuse.push({
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  });
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  const banner = page.locator(".error-banner");
+  const reload = banner.getByRole("button", { name: "Reload and pair again" });
+  await expect(reload).toBeVisible({ timeout: 10_000 });
+  const ask = page.getByRole("dialog", { name: "Reload and pair again?" });
+  const runsOnly =
+    "Reloading loses the test data from runs in this window. To keep it, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.";
+  await reload.click();
+  await expect(ask).toContainText(runsOnly);
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  // The export with Save anyway keeps the run's data in a file.
+  const names: string[] = [];
+  page.on("download", (download) => names.push(download.suggestedFilename()));
+  await command(page, "Save to file");
+  await page
+    .getByRole("dialog", { name: "Save data recorded from runs?" })
+    .getByRole("button", { name: "Save anyway" })
+    .click();
+  await expect.poll(() => names).toContain("order-intake.testdata.json");
+  // The window still holds it only in memory: the dialog still says so.
+  await reload.click();
+  await expect(ask).toContainText(runsOnly);
 });

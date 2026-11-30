@@ -259,6 +259,7 @@ describe("entries that last this session only", () => {
     expect(service.sessionOnly("/pins/typed")).toBeNull();
     expect(service.sessionOnly("/pins/ask")).toBeNull();
     expect(service.sessionOnlyWork()).toBe(true);
+    expect(service.sessionOnlyRunData()).toBe(true);
     service.releaseLocalOnly();
     expect(service.sessionOnlyWork()).toBe(false);
   });
@@ -294,6 +295,8 @@ describe("a read of the platform's test data that failed", () => {
     );
     expect(service.sessionOnlyWork()).toBe(true);
     expect(service.changedAfterFailedRead()).toBe(true);
+    // Changes only: no run data lasts this session only.
+    expect(service.sessionOnlyRunData()).toBe(false);
     // Read again, and read: saving starts, and nothing is session-only.
     service.syncFrom(null);
     expect(service.readFailed()).toBe(false);

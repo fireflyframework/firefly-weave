@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import {
   keptUntilClosed,
   readFailedNotice,
+  reloadLoses,
   sessionOnlyNotice,
 } from "../src/app/editor/state/session-only";
 
@@ -69,5 +70,17 @@ describe("the words for test data that lasts this session only", () => {
       "Studio couldn't read this draft's test data from the platform.",
       "Your changes to test data stay only until you close or reload Studio, and Try again replaces them with the platform's copy.",
     ]);
+  });
+
+  it("says what a reload loses, one sentence per cause, and how to keep it", () => {
+    expect(reloadLoses({ runs: true, changes: false })).toBe(
+      "Reloading loses the test data from runs in this window. To keep it, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.",
+    );
+    expect(reloadLoses({ runs: false, changes: true })).toBe(
+      "Reloading loses your changes to test data since Studio couldn't read the platform's copy. To keep them, cancel and export your workflow first.",
+    );
+    expect(reloadLoses({ runs: true, changes: true })).toBe(
+      "Reloading loses the test data from runs in this window and your changes to test data since Studio couldn't read the platform's copy. To keep them, cancel, export your workflow and choose Save anyway when the export asks about data recorded from runs.",
+    );
   });
 });

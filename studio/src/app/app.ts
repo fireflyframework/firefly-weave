@@ -59,6 +59,7 @@ import {
   studioStorage,
 } from "./editor/state/studio-storage";
 import { Autosave } from "./editor/state/autosave";
+import { reloadLoses } from "./editor/state/session-only";
 import {
   readStudioDocument,
   saveStudioDocument,
@@ -1693,11 +1694,15 @@ export class App implements CanvasHost {
   /** Set once the person chose to reload: the reload guard doesn't ask again. */
   private reloadChosen = false;
   async reloadToPair() {
+    const service = this.testData;
     const reload = await this.dialogs.confirm({
       title: "Reload and pair again?",
-      message:
-        "Test data from runs and changes made since the failed read are lost.",
+      message: reloadLoses({
+        runs: !!service?.sessionOnlyRunData(),
+        changes: !!service?.changedAfterFailedRead(),
+      }),
       confirmLabel: "Reload and pair again",
+      cancelLabel: "Cancel",
       danger: true,
     });
     if (!reload || !this.canReloadToPair) return;

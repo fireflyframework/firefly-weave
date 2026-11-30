@@ -503,8 +503,11 @@ export class TestDataService {
    * couldn't be read.
    */
   sessionOnlyWork(): boolean {
+    return this.changedAfterFailedRead() || this.sessionOnlyRunData();
+  }
+  /** Whether an entry from a run lasts this session only. */
+  sessionOnlyRunData(): boolean {
     this.version();
-    if (this.readFailure && this.changedSinceFailure) return true;
     return entriesOf(this.current).some(
       ({ path }) => this.sessionOnly(path) !== null,
     );
