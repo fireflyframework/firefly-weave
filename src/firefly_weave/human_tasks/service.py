@@ -18,6 +18,7 @@
 
 import builtins
 import json
+from functools import partial
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -48,6 +49,7 @@ from firefly_weave.contracts.human_tasks import (
 from firefly_weave.contracts.instance_keys import instance_view
 from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.agents import parse_agent_key
@@ -352,7 +354,7 @@ class HumanTaskService:
                     "additionalProperties": False,
                 }
                 try:
-                    validate(workflow(artifact), schema, output)
+                    await execute_pure(partial(validate, workflow(artifact), schema, output))
                 except ValueError as error:
                     raise CatalogError(
                         422, "WV-HUMAN-TASK-FORM", "Decision or form violates the task schema"

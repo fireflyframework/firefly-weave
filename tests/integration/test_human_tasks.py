@@ -19,6 +19,7 @@
 import asyncio
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.models import Grant
@@ -617,3 +618,24 @@ async def test_task_restricted_grant_lists_and_decides_only_selected_task(
         json={"name": "broader-reviewers", "member_ids": [str(principal.id)]},
     )
     assert group.status_code == 403, group.text
+
+
+@pytest.mark.parametrize(("decision", "status"), [("reject", 200), ("maybe", 422)])
+async def test_a_decision_is_checked_in_a_worker_thread(
+    client, headers, env_url, human_run, monkeypatch, decision, status
+):
+    from firefly_weave.human_tasks import service
+
+    run, task = human_run
+    assert (await mutate(client, headers, env_url, task, "claim", {"expected_revision": 1}, "claim")).status_code == 200
+    payload = {"expected_revision": 2, "decision": decision, "data": {"note": "No"}}
+    completed, threads, meanwhile = await held(
+        monkeypatch,
+        service,
+        "validate",
+        lambda: mutate(client, headers, env_url, task, "complete", payload, "complete"),
+        lambda: client.get(f"{env_url}/runs/{run}", headers=headers),
+    )
+    assert (completed.status_code, meanwhile.status_code, threads) == (status, 200, ["weave-pure"]), completed.text
+    if status == 422:
+        assert completed.json()["code"] == "WV-HUMAN-TASK-FORM"
