@@ -2329,6 +2329,9 @@ weave-formula-field > button.formula-expand {
 .formula-result-message[data-tone="danger"] {
   color: var(--danger-ink);
 }
+.formula-result-message[data-tone="warning"] {
+  color: var(--warning-ink);
+}
 .formula-result-more {
   justify-self: start;
 }

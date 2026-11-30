@@ -28,7 +28,8 @@ import type { ParamValue } from "./value-io";
 /** What the line under a Fixed field says once its text holds `{{` on a platform without text templates. */
 export const TEXT_TEMPLATES_REASON =
   "Text templates need a platform that supports them (text.concat). Runs use this text as typed, braces included.";
-const TEMPLATE_CODE = "WV-FORMULA-TEMPLATE";
+/** The grammar's code for a formula that needs text templates or joined lists the platform lacks. */
+export const TEMPLATE_CODE = "WV-FORMULA-TEMPLATE";
 
 /**
  * The reason for a template-capable field, or null when there is none or

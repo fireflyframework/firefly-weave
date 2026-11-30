@@ -63,6 +63,7 @@ import { UNAVAILABLE, referencesOf } from "../../formula/preview";
 import type { PreviewResult } from "../registry";
 import type { ParamValue } from "./value-io";
 import { FormulaResult } from "./formula-result";
+import { TEMPLATE_CODE } from "./template-reason";
 import { isMappedText } from "../pending-entries";
 import type { ParamSpec } from "../registry";
 import type { FormSession } from "./form-session";
@@ -619,6 +620,18 @@ export class FormulaField implements OnInit {
   resultPreview(): PreviewResult | null {
     const read = readFieldText(this.shownText(), this.fieldText());
     if (read.kind === "error" && this.inDialog())
+      return {
+        ok: false,
+        error: { code: read.error.code, message: read.error.message },
+      };
+    // A saved formula the platform can't run (a template or a joined list on
+    // an older platform): the same reason as the line under the field, never
+    // a value.
+    if (
+      read.kind === "error" &&
+      read.error.code === TEMPLATE_CODE &&
+      !this.heldText()
+    )
       return {
         ok: false,
         error: { code: read.error.code, message: read.error.message },

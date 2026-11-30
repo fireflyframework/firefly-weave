@@ -19,11 +19,13 @@ SPDX-License-Identifier: Apache-2.0
 // `{{` stays text and why a saved template shows no result, with a link to
 // update the platform. It says so only when it matters.
 import "@angular/compiler";
+import { Injector, runInInjectionContext, signal } from "@angular/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import { UPDATE_URL } from "../src/app/editor/ndv/issues";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import { FormulaField } from "../src/app/editor/ndv/params/formula-field";
 import { codeParts } from "../src/app/editor/ndv/params/param-field";
 import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
 import type { StepDetailsHost } from "../src/app/editor/ndv/step-details-host";
@@ -124,6 +126,14 @@ function setup(
       await controller.loadFeatures();
     },
   };
+}
+/** The field's formula editor, as step details draw it, outside a view. */
+function formulaField(f: ReturnType<typeof setup>) {
+  const injector = Injector.create({ providers: [] });
+  const made = runInInjectionContext(injector, () => new FormulaField());
+  made.session = signal(f.session) as never;
+  made.spec = signal(f.spec) as never;
+  return { made, injector };
 }
 const reasonFor = async (value: unknown, features: string[]) => {
   const f = setup(value);
@@ -263,5 +273,49 @@ describe("the line under a field that takes text templates", () => {
       text: BRACES_REASON,
       fixLabel: "Update the platform",
     });
+  });
+});
+
+describe("the Result panel while a saved template is edited", () => {
+  it("says on an older platform why there is no result, as the line does, never a value", async () => {
+    const older = setup(literalTemplate);
+    await older.platform([]);
+    const concat = formulaField(older);
+    expect(concat.made.resultPreview()).toEqual({
+      ok: false,
+      error: { code: "WV-FORMULA-TEMPLATE", message: CONCAT_REASON },
+    });
+    concat.injector.destroy();
+    const joined = setup(
+      op("join", [{ ref: "/input/tags" }, { literal: ", " }]),
+    );
+    await joined.platform(["text.concat"]);
+    const join = formulaField(joined);
+    expect(join.made.resultPreview()).toEqual({
+      ok: false,
+      error: { code: "WV-FORMULA-TEMPLATE", message: JOIN_REASON },
+    });
+    join.injector.destroy();
+    const current = setup(literalTemplate);
+    await current.platform(["text.concat", "text.join"]);
+    const shown = formulaField(current);
+    expect(shown.made.resultPreview()).toMatchObject({
+      ok: true,
+      value: "Hello Ada",
+    });
+    shown.injector.destroy();
+  });
+
+  it("leaves the reason to the Not applied line once the person types, so it shows once", async () => {
+    const older = setup(literalTemplate);
+    await older.platform([]);
+    const { made, injector } = formulaField(older);
+    expect(made.resultPreview()?.error?.message).toBe(CONCAT_REASON);
+    made.typed('concat("Hi ", "Ada")');
+    expect(made.heldText()?.message).toBe(CONCAT_REASON);
+    expect(made.resultPreview()?.error?.message).toBe(
+      "No result until the formula applies.",
+    );
+    injector.destroy();
   });
 });
