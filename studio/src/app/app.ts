@@ -403,6 +403,14 @@ const busyLabels: Record<string, string> = {
   validate: "Validating…",
   simulate: "Simulating…",
 };
+/** One account on one platform and project, the way test data is kept for it. */
+const accountOf = (scope: AccountScope): string =>
+  JSON.stringify([
+    scope.profileName,
+    scope.tenantId,
+    scope.projectId,
+    scope.subject,
+  ]);
 /** The runs Home shows from each of its lists. */
 const HOME_RUNS = 5;
 /** The narrowest window that shows the editor's navigation in full. */
@@ -8031,6 +8039,8 @@ export class App implements CanvasHost {
   }
   /** The place and opening the test data was last opened for. */
   private testDataKey = "";
+  /** The account whose test data opened last in this window; null before any. */
+  private testDataAccount: string | null = null;
   /**
    * Opens the test data of the workflow and account shown now: next to a
    * local draft, under the account for a platform draft (then the platform's
@@ -8067,15 +8077,30 @@ export class App implements CanvasHost {
       : account
         ? { kind: "connected", scope: account, draftId: this.draftId }
         : { kind: "memory" };
-    const key = JSON.stringify([place, this.model.opened]);
+    // Test data in memory belongs to the account it fell back from (expired,
+    // unlinked or signed out), or to nobody before any account was known.
+    const owner =
+      place.kind !== "memory"
+        ? null
+        : scope?.subject
+          ? accountOf(scope)
+          : this.testDataAccount;
+    const memoryKey = (of: string | null) =>
+      JSON.stringify([{ kind: "memory", owner: of }, this.model.opened]);
+    const key =
+      place.kind === "memory"
+        ? memoryKey(owner)
+        : JSON.stringify([place, this.model.opened]);
     if (key === this.testDataKey) return false;
     // The same workflow, opened in memory until the account was known: what
-    // was set meanwhile is carried into the account's copy.
+    // was set meanwhile is carried into the account's copy, and only into
+    // the copy of the account it was set under, when it was set under one.
     const carry =
       place.kind !== "memory" &&
-      this.testDataKey ===
-        JSON.stringify([{ kind: "memory" }, this.model.opened]);
+      (this.testDataKey === memoryKey(null) ||
+        (!!account && this.testDataKey === memoryKey(accountOf(account))));
     this.testDataKey = key;
+    if (account) this.testDataAccount = accountOf(account);
     // Until it opens, step details show none of what was open.
     const ticket = ++this.testDataTicket;
     this.testDataBefore.set(this.testData?.generation() ?? null);

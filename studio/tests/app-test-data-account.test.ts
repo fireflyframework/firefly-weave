@@ -69,7 +69,8 @@ async function fixture(principal = "ann") {
   api.session.profile = { ...PROFILE };
   // The platform keeps no test data for the draft, and checks every entry.
   api.request = (async (path: string) => {
-    if (path.endsWith("/testdata/check")) return { entries: [] };
+    if (path.endsWith("/testdata/check"))
+      return { entries: [{ path: "/input", ok: true }] };
     throw Object.assign(new Error("Not found"), { status: 404 });
   }) as StudioApi["request"];
   const service = new TestDataService({
@@ -112,6 +113,7 @@ async function fixture(principal = "ann") {
     execution: null,
     executionPlace: null,
     testDataKey: "",
+    testDataAccount: null,
     testDataOpening: Promise.resolve(),
     testDataBefore: signal(null),
     testDataTicket: 0,
@@ -140,7 +142,8 @@ async function fixture(principal = "ann") {
     aiSetupGeneration: 0,
     contractCache: new Map(),
     cdr: { markForCheck() {} },
-    dialogs: { confirm: async () => true },
+    // Asked whether to keep what was set meanwhile, the person keeps it.
+    dialogs: { confirm: async () => true, choose: async () => "confirm" },
     connection: {
       logout: async () => ({ session: { ...api.session } }),
     },
@@ -172,6 +175,24 @@ async function fixture(principal = "ann") {
 /** Waits for the test data the shell is opening. */
 const opened = (app: App) =>
   (app as unknown as { testDataOpening: Promise<unknown> }).testDataOpening;
+/** Sets the test input in the test data open now; null once it is kept. */
+async function enter(service: TestDataService, value: unknown) {
+  const outcome = await service.change(
+    withInput(service.data(), value as never, "manual", AT),
+    ["/input"],
+  );
+  return outcome.ok ? null : outcome.message;
+}
+/** Ann's sign-in expired with the workflow open: what she sets now is kept in memory. */
+async function expiredWithEntry(principal: "ann" = "ann") {
+  const made = await fixture(principal);
+  made.app.openTestData();
+  await opened(made.app);
+  made.app.wizardAccountProblem("expired");
+  await opened(made.app);
+  expect(await enter(made.service, { name: "typed while expired" })).toBeNull();
+  return made;
+}
 
 describe("the open workflow's test data follows the account", () => {
   it("signing out, then in again as the same account, brings its test data back", async () => {
@@ -240,5 +261,66 @@ describe("the open workflow's test data follows the account", () => {
     expect(details.testEvent()).toBeUndefined();
     await opened(app);
     expect(details.testEvent()).toEqual({ name: "Bo" });
+  });
+});
+
+describe("what was set while no account could own it", () => {
+  it("set while ann's sign-in expired, it stays out of bob's copy", async () => {
+    const { app, service, keep } = await expiredWithEntry();
+    await keep("bob", { name: "Bo" });
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("bob"),
+    } as never);
+    await opened(app);
+    expect(service.data().input?.value).toEqual({ name: "Bo" });
+  });
+  it("set while ann's sign-in expired, it stays out of another workspace's copy", async () => {
+    const { app, service } = await expiredWithEntry();
+    // Ann signs in again in the wizard and picks another project.
+    Object.assign(app, { view: "connect" });
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("ann"),
+    } as never);
+    app.wizardWorkspace({
+      session: {
+        ...app.api.session,
+        profile: {
+          ...PROFILE,
+          projectId: "11111111-1111-4222-8333-444455556666",
+        },
+      },
+      identity: person("ann"),
+    } as never);
+    await app.navigate("designer");
+    await opened(app);
+    expect(service.data().input).toBeUndefined();
+  });
+  it("set while ann's sign-in expired, it goes into her copy when she signs in again", async () => {
+    const { app, service } = await expiredWithEntry();
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("ann"),
+    } as never);
+    await opened(app);
+    expect(service.data().input?.value).toEqual({
+      name: "typed while expired",
+    });
+  });
+  it("set after ann signed out, it stays out of bob's copy", async () => {
+    const { app, service, keep } = await fixture("ann");
+    await keep("bob", { name: "Bo" });
+    app.openTestData();
+    await opened(app);
+    await app.signOutPlatform(PROFILE.name);
+    await opened(app);
+    expect(await enter(service, { name: "typed while signed out" })).toBeNull();
+    app.wizardVerified({
+      session: { ...app.api.session },
+      identity: person("bob"),
+    } as never);
+    await opened(app);
+    expect(service.data().input?.value).toEqual({ name: "Bo" });
   });
 });
