@@ -594,6 +594,8 @@ function details(
   results: LastResults | null = null,
   secret = false,
   loop = false,
+  /** The step is an AI agent's: its data from a run stays off a local draft's copy. */
+  agent = false,
 ) {
   const model = new StructuredCanvasAdapter();
   const { workflow, step } = prompted();
@@ -645,6 +647,7 @@ function details(
       definitions: [],
       schemaOf: () => ({}) as never,
     }),
+    isAgent: () => agent,
   });
   const notices: string[] = [];
   /** Each toast's action (Undo), by the toast's text. */
@@ -846,6 +849,24 @@ describe("an AI task's kept answer inside a loop", () => {
     expect(testData.data().aiTurns).toBeUndefined();
     // Today's words name the step, whose answer it was.
     expect(notices).toContain("Removed the kept answer for summarize.");
+  });
+});
+
+describe("an answer kept for this session only", () => {
+  it("says it lasts until Studio closes or reloads, with Undo", async () => {
+    const { controller, testData, notices, actions } = details(
+      realAnswer(),
+      false,
+      false,
+      true,
+    );
+    await testData.open({ kind: "local", draftId: "d-1" });
+    expect(await controller.pinReal("summarize")).toBeNull();
+    const kept = "Kept the answer until you close or reload Studio.";
+    expect(notices).toEqual([kept]);
+    expect(actions.get(kept)?.label).toBe("Undo");
+    actions.get(kept)!.run();
+    expect(testData.data().aiTurns).toBeUndefined();
   });
 });
 

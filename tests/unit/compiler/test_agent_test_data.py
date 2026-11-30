@@ -225,6 +225,10 @@ def test_a_call_pin_of_an_agent_with_a_tool_that_cant_be_read_is_unresolved():
     assert call_pin({"status": "shipped"}, tools=[LOOKUP, missing]) == UNRESOLVED
 
 
+def test_a_call_pin_of_an_agent_without_tools_is_refused_since_nothing_classifies_it():
+    assert call_pin({"status": "shipped"}, tools=[]) == UNCLASSIFIED
+
+
 def test_a_call_pin_of_a_person_tool_is_checked_against_its_answer_form():
     assert call_pin({"answer": "Yes, refund it."}, tools=[ASK]) is None
     assert call_pin({"answer": "Yes", "pin": "4711"}, tools=[ASK]) == SECRET
@@ -241,32 +245,36 @@ CALL_CORPUS = [
     {"pin": 4711},
     "plain text",
     None,
+    # Too deep to classify, with nothing secret in it.
+    {"status": "ok", "pad": json.loads("[" * 40 + "]" * 40)},
 ]
 
 
-def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret():
+def simulated(document, snapshot, **request):
     from firefly_weave.studio.local_contracts import SimulationRequest
     from firefly_weave.studio.simulation import classify_test_data
 
+    body = {"source": json.dumps(document), "format": "json", "catalog": "none", "now": "2026-11-30T09:00:00Z"}
+    secret, unclassified = classify_test_data(
+        document, SimulationRequest.model_validate_json(json.dumps({**body, **request})), snapshot
+    )
+    return bool(secret), bool(unclassified)
+
+
+def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret():
     document = workflow(agent(tools=[LOOKUP, REFUND, ASK]), profile=PROFILE)
     snapshot = catalog(TOKEN_ACTION)
 
     def verdicts(value):
-        body = {
-            "source": json.dumps(document),
-            "format": "json",
-            "catalog": "none",
-            "now": "2026-11-30T09:00:00Z",
-            "mocks": {"node:support#1.1": value},
-        }
-        simulated, _ = classify_test_data(document, SimulationRequest.model_validate_json(json.dumps(body)), snapshot)
+        refused = simulated(document, snapshot, mocks={"node:support#1.1": value})
         saved = dict(check_test_data(document, data(pins={"support#1.1": {**PIN, "output": value}}), snapshot))
-        return simulated == ["/mocks/node:support#1.1"], saved["/pins/support#1.1"] == SECRET
+        code = saved["/pins/support#1.1"]
+        return refused, (code == SECRET, code in (UNCLASSIFIED, UNRESOLVED))
 
     found = [verdicts(value) for value in CALL_CORPUS]
 
-    assert [simulated for simulated, _ in found] == [saved for _, saved in found]
-    assert sum(saved for _, saved in found) == 4
+    assert [refused for refused, _ in found] == [saved for _, saved in found]
+    assert [secret for _, (secret, _) in found].count(True) == 4
 
 
 # Saved turns are closed: what no schema classifies (a turn's text, an argument the tool doesn't have) is refused, and
@@ -319,9 +327,16 @@ def test_a_secret_wins_over_what_no_schema_classifies():
     assert saved_turns({"final": {"answer": "Shipped."}, "text": "x"}, memory=seed) == SECRET
 
 
-def test_a_seed_that_breaks_its_messages_shape_is_out_of_date():
-    assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "user", "content": {"q": 1}}]) == SCHEMA
+def test_an_agents_answer_that_breaks_the_result_fields_is_out_of_date():
     assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": "Hi"}]) == SCHEMA
+
+
+def test_a_persons_message_or_tool_calls_that_no_schema_reads_are_refused():
+    # A person's message is text, and a turn's calls are a list: anything else holds values no schema classifies.
+    assert (
+        saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "user", "content": {"q": 1}}]) == UNCLASSIFIED
+    )
+    assert saved_turns({"toolCalls": {"note": "planted-canary"}}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
 
 
 def test_a_call_pin_follows_the_local_references_of_each_tools_output():
@@ -342,3 +357,143 @@ def test_a_call_pin_follows_the_local_references_of_each_tools_output():
     assert pinned({"status": "shipped"}) is None
     assert pinned({"status": 7}) == SCHEMA
     assert pinned({"token": "planted-canary"}) == SECRET
+
+
+def output_tool(name, output_schema):
+    action = order_action(f"orders-{name}", "get")
+    action["spec"]["outputSchema"] = output_schema
+    return action, {**LOOKUP, "name": f"lookup_{name}", "action": f"orders-{name}@1.0.0"}
+
+
+def test_a_call_pin_is_checked_by_a_tool_whose_output_names_itself():
+    # A root $id is allowed in an output schema; inside one combined schema it would no longer be at a root.
+    action, tool = output_tool("named", {"$id": "OrderResult", **TOKEN_ACTION["spec"]["outputSchema"]})
+    document = workflow(agent(tools=[tool, REFUND]), profile=PROFILE)
+
+    def pinned(value):
+        found = check_test_data(
+            document, data(pins={"support#1.1": {**PIN, "output": value}}), catalog(action, TOKEN_ACTION)
+        )
+        return dict(found)["/pins/support#1.1"]
+
+    assert pinned({"status": "shipped"}) is None
+    assert pinned({"status": "ok", "token": "tok-live-9"}) == SECRET
+    assert pinned({"status": 7}) == SCHEMA
+
+
+def test_a_call_pin_is_checked_by_tools_that_are_large_only_together():
+    # Each output is under the schema size limit; all of them together are over it.
+    wide = {"type": "object", "properties": {f"f{index}": {"type": "string"} for index in range(2600)}}
+    first, one = output_tool("wide-a", wide)
+    second, two = output_tool("wide-b", wide)
+    document = workflow(agent(tools=[one, two, REFUND]), profile=PROFILE)
+
+    def pinned(value):
+        found = check_test_data(
+            document, data(pins={"support#1.1": {**PIN, "output": value}}), catalog(first, second, TOKEN_ACTION)
+        )
+        return dict(found)["/pins/support#1.1"]
+
+    assert pinned({"f1": "x"}) is None
+    assert pinned({"status": "ok", "token": "tok-live-9"}) == SECRET
+
+
+# A tool's input or the result fields may name a bundle schema; what they don't have stays unclassified there too.
+ORDER_SCHEMA = {
+    "$defs": {"Meta": {"type": "object", "properties": {"note": {"type": "string"}}, "additionalProperties": False}},
+    "type": "object",
+    "properties": {"id": {"type": "string"}, "meta": {"$ref": "#/$defs/Meta"}},
+    "required": ["id"],
+    "additionalProperties": False,
+}
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+BUNDLE = {"order.schema.json": ORDER_SCHEMA, "answer.schema.json": ANSWER_SCHEMA}
+
+
+def named_turns(*turns, memory=None):
+    action = order_action("orders-named", "get", input_schema={"$ref": "order.schema.json"})
+    tool = {"name": "lookup_order", "description": "Look up.", "action": "orders-named@1.0.0", "connection": "orders"}
+    document = workflow(agent(tools=[tool]), profile={**PROFILE, "outputSchema": {"$ref": "answer.schema.json"}})
+    entry = {"turns": list(turns), **({"memory": memory} if memory is not None else {})}
+    found = check_test_data(document, data(aiTurns={"support": entry}), catalog(action, schema_bundle=BUNDLE))
+    return dict(found)["/aiTurns/support"]
+
+
+def test_saved_turns_behind_named_references_are_kept_when_every_part_is_declared():
+    call = {"name": "lookup_order", "arguments": {"id": "A-17", "meta": {"note": "rush"}}}
+    seed = [{"role": "assistant", "content": {"answer": "It shipped."}}]
+
+    assert named_turns({"toolCalls": [call]}, {"final": {"answer": "Shipped."}}, memory=seed) is None
+
+
+def test_an_argument_the_tool_doesnt_have_behind_a_named_reference_is_refused():
+    planted = {"name": "lookup_order", "arguments": {"id": "A-17", "apiKey": "planted-canary"}}
+    nested = {"name": "lookup_order", "arguments": {"id": "A-17", "meta": {"note": "x", "apiKey": "planted-canary"}}}
+
+    assert named_turns({"toolCalls": [planted]}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+    assert named_turns({"toolCalls": [nested]}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+    # A reference that names nothing classifies nothing.
+    missing = order_action("orders-missing", "get", input_schema={"$ref": "gone.schema.json"})
+    tool = {"name": "lookup_order", "description": "Look up.", "action": "orders-missing@1.0.0", "connection": "orders"}
+    entry = {"turns": [{"toolCalls": [planted]}]}
+    document = workflow(agent(tools=[tool]), profile=PROFILE)
+    found = dict(check_test_data(document, data(aiTurns={"support": entry}), catalog(missing, schema_bundle=BUNDLE)))
+    assert found["/aiTurns/support"] == UNCLASSIFIED
+
+
+def test_a_final_or_remembered_answer_the_named_result_fields_dont_have_is_refused():
+    extra = {"answer": "Shipped.", "apiKey": "planted-canary"}
+
+    assert named_turns({"final": extra}) == UNCLASSIFIED
+    assert (
+        named_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": extra}]) == UNCLASSIFIED
+    )
+
+
+TURNS_CORPUS = [
+    {"turns": [{"toolCalls": [LOOKUP_CALL]}, {"final": {"answer": "Shipped."}}], "memory": CLEAN_SEED},
+    # A remembered answer with a field the result fields mark secret.
+    {
+        "turns": [{"final": {"answer": "Shipped."}}],
+        "memory": [{"role": "assistant", "content": {"answer": "Here", "code": "4711"}}],
+    },
+    # A turn's text, which no schema classifies.
+    {"turns": [{"final": {"answer": "Shipped."}, "text": "planted-canary"}]},
+    # An argument the tool doesn't have.
+    {"turns": [{"toolCalls": [{"name": "lookup_order", "arguments": {"id": "A-17", "apiKey": "planted-canary"}}]}]},
+]
+
+
+def test_a_simulation_and_a_save_refuse_the_same_saved_turns():
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    snapshot = catalog()
+
+    def verdicts(entry):
+        refused = simulated(document, snapshot, scripts={"aiTurns": {"support": entry}})
+        code = dict(check_test_data(document, data(aiTurns={"support": entry}), snapshot))["/aiTurns/support"]
+        return refused, (code == SECRET, code in (UNCLASSIFIED, UNRESOLVED))
+
+    found = [verdicts(entry) for entry in TURNS_CORPUS]
+
+    assert [refused for refused, _ in found] == [saved for _, saved in found]
+    assert [saved for _, saved in found] == [(False, False), (True, False), (False, True), (False, True)]
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    [{"$ref": "missing.schema.json"}, {"type": "string", "pattern": "(?<=x)y"}],
+    ids=["unresolvable-reference", "unsupported-pattern"],
+)
+def test_a_call_result_is_refused_when_a_tool_that_marks_it_secret_cant_be_read(unreadable):
+    from firefly_weave.compiler.test_data import call_verdict
+
+    # The value fits the first tool; the second marks its token secret, but its schema can't be read as a whole.
+    fits = {"type": "object", "properties": {"status": {"type": "string"}, "token": {"type": "string"}}}
+    marks = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}, "other": unreadable}}
+
+    assert call_verdict([[fits], [marks]], {"status": "ok", "token": "tok-live-7"}, {}) == UNCLASSIFIED

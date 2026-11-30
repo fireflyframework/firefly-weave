@@ -1,0 +1,52 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// What Studio says about test data that lasts this session only: data from
+// a run the platform couldn't check yet, an agent's data from a run on a
+// draft kept on this computer, and changes made after the platform's copy
+// couldn't be read. Closing or reloading Studio loses them.
+import type { SessionOnlyReason } from "./test-data-service";
+
+const UNTIL = "until you close or reload Studio";
+
+/** The notice's two lines, for one output, one input, or an agent's turns. */
+export function sessionOnlyNotice(
+  what: "output" | "input" | "turns",
+  reason: SessionOnlyReason,
+): [string, string] {
+  const first =
+    what === "turns"
+      ? `These turns stay only ${UNTIL}.`
+      : `This ${what} stays only ${UNTIL}.`;
+  const second =
+    reason === "local"
+      ? "Data from a run isn't kept on this computer."
+      : `The platform couldn't check ${what === "turns" ? "them" : "it"}, and data from a run isn't kept on this computer.`;
+  return [first, second];
+}
+
+/** The toast after an agent's answer and its turns are kept for this session only. */
+export function keptUntilClosed(turns: number): string {
+  if (!turns) return `Kept the answer ${UNTIL}.`;
+  return `Kept the answer and ${turns} ${turns === 1 ? "turn" : "turns"} ${UNTIL}.`;
+}
+
+/** Reading the platform's test data failed (not a 403). */
+export const READ_FAILED: [string, string] = [
+  "Studio couldn't read this draft's test data from the platform.",
+  `Changes to test data stay only ${UNTIL}.`,
+];

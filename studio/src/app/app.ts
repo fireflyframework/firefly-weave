@@ -1659,12 +1659,14 @@ export class App implements CanvasHost {
     if (!this.paired || this.sessionLost) return;
     this.loginWatcher.stop();
     const desktop = isDesktopShell();
-    if (desktop && !this.dirty && !this.recentRepair()) {
+    // Test data kept only in this window goes with a reload, as edits do.
+    const unkept = this.dirty || !!this.testData?.sessionOnlyWork();
+    if (desktop && !unkept && !this.recentRepair()) {
       location.reload();
       return;
     }
     this.clearPlatformState();
-    if (desktop && this.dirty) {
+    if (desktop && unkept) {
       this.sessionLost = true;
       this.error = sessionLostMessage;
       this.errorCode = "WV-STUDIO-SESSION";
@@ -2286,6 +2288,9 @@ export class App implements CanvasHost {
   /** Edits not yet kept anywhere: on this computer or on the platform. */
   get unsavedWork() {
     if (this.inspectorProblem) return true;
+    // Test data that lasts this session only: data from a run kept nowhere
+    // else, or changes made since the platform's copy couldn't be read.
+    if (this.testData?.sessionOnlyWork()) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
     if (this.sourcePending) return true;
@@ -7605,6 +7610,11 @@ export class App implements CanvasHost {
           changed: () => {
             if (this.profile) this.autosave.touch();
           },
+          isAgent: (stepId) =>
+            (tools.findStep(
+              this.model.definition.spec.steps ?? [],
+              (item) => item.id === stepId,
+            )?.kind as string) === "agent",
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,
@@ -8217,14 +8227,32 @@ export class App implements CanvasHost {
   ) {
     await service.open({ kind: "connected", scope, draftId }, { carry });
     if (draftId !== this.draftId) return;
+    await this.readPlatformTestData(service, draftId);
+  }
+  /** Try again, after reading the platform's test data failed. */
+  async retryTestDataRead() {
+    const service = this.testData;
+    const place = service?.place();
+    if (!service?.readFailed() || place?.kind !== "connected") return;
+    await this.readPlatformTestData(service, place.draftId);
+    this.cdr.markForCheck();
+  }
+  /**
+   * Reads the platform's copy of a draft's test data into `service`. A 403
+   * (data from runs this account can't read) and any other failure, an
+   * unanswered request included, are said, and nothing is saved over it.
+   */
+  private async readPlatformTestData(
+    service: TestDataService,
+    draftId: string,
+  ) {
     let document: StudioDocument | null;
     try {
       document = await readStudioDocument(this.api, draftId, "test-data");
     } catch (e) {
-      // Test data with data from runs this account can't read: say so, and
-      // save nothing over it.
-      if (e instanceof ApiError && draftId === this.draftId)
-        service.refuseRead(e.status);
+      if (draftId === this.draftId)
+        service.refuseRead(e instanceof ApiError ? e.status : 0);
+      this.cdr.markForCheck();
       return;
     }
     if (draftId !== this.draftId) return;

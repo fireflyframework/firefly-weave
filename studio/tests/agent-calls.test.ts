@@ -193,17 +193,24 @@ describe("editing saved turns", () => {
     schemaVersion: 1,
     kind: "weave.studio/testData",
     updatedAt: "2026-11-30T10:00:00Z",
-    aiTurns: { support: twoTurns, "triage[1]": { turns: [] } },
+    aiTurns: {
+      support: twoTurns,
+      "support[2]": { turns: [{ toolCalls: [call("lookup_order", "D")] }] },
+      "triage[1]": { turns: [] },
+    },
     pins: {
       "support#1.1": pin("a"),
       "support#1.2": pin("b"),
       "support#2.1": pin("c"),
-      // Another agent's, and another activation's: never touched.
-      "support[1]#1.1": pin("other item"),
+      // An item without turns of its own runs the step's: its calls move with them.
+      "support[1]#1.2": pin("item b"),
+      // An item with turns of its own, and another agent's: never touched.
+      "support[2]#1.1": pin("own item"),
       "triage[1]#1.1": pin("other agent"),
     },
     humans: {
       "support#1.2.review": { decision: "approve", data: {} },
+      "support[1]#1.1.review": { decision: "approve", data: {} },
       "support#2.1": { decision: "approve", data: {} },
     },
   };
@@ -223,11 +230,13 @@ describe("editing saved turns", () => {
       "support#1.1": pin("c"),
       "support#2.1": pin("a"),
       "support#2.2": pin("b"),
-      "support[1]#1.1": pin("other item"),
+      "support[1]#2.2": pin("item b"),
+      "support[2]#1.1": pin("own item"),
       "triage[1]#1.1": pin("other agent"),
     });
     expect(after.humans).toEqual({
       "support#2.2.review": { decision: "approve", data: {} },
+      "support[1]#2.1.review": { decision: "approve", data: {} },
       "support#2.1": { decision: "approve", data: {} },
     });
     expect(after.updatedAt).toBe(NOW);
@@ -248,10 +257,14 @@ describe("editing saved turns", () => {
       "support#1.1",
       "support#2.1",
       "support[1]#1.1",
+      "support[2]#1.1",
       "triage[1]#1.1",
     ]);
     expect(after.pins!["support#1.1"]).toEqual(pin("b"));
+    expect(after.pins!["support[1]#1.1"]).toEqual(pin("item b"));
+    expect(after.pins!["support[2]#1.1"]).toEqual(pin("own item"));
     expect(after.humans!["support#1.1.review"]).toBeDefined();
+    expect(after.humans!["support[1]#1.1.review"]).toBeUndefined();
   });
 
   it("removes a turn whose last call goes, and every pin of a removed turn", () => {

@@ -27,11 +27,13 @@ import { safeSample } from "./panes/sample";
 import { errorData } from "./panes/views";
 import {
   canonicalJson,
+  formatPointer,
   getAt,
   isJsonObject,
   parsePointer,
   type JsonObject,
 } from "../../forms/core/json";
+import { keptUntilClosed } from "../state/session-only";
 import { referenceScope, type ScopeOptions } from "../../forms/core/scope";
 import { locateDiagnostic } from "../../designer/diagnostic-location";
 import {
@@ -940,7 +942,10 @@ export class StepDetailsController {
     key: string,
     value: Json,
     provenance: TurnProvenance,
-  ): Promise<{ ok: false; message: string } | { ok: true; replaced: boolean }> {
+  ): Promise<
+    | { ok: false; message: string }
+    | { ok: true; replaced: boolean; sessionOnly: boolean }
+  > {
     const locked = this.readOnlyReason(key);
     if (locked) return { ok: false, message: locked };
     const step = this.step(instanceStep(key));
@@ -957,12 +962,17 @@ export class StepDetailsController {
     const replaced = Object.hasOwn(previous.aiTurns ?? {}, key);
     const kept = await this.setScript(key, made.entry as unknown as Json);
     if (!kept.ok) return kept;
-    if (replaced)
+    // Kept nowhere but in memory: the toast says until when, with Undo.
+    const sessionOnly =
+      this.testData.sessionOnly(formatPointer(["aiTurns", key])) !== null;
+    if (sessionOnly)
+      this.offerUndo(keptUntilClosed(made.entry.turns.length - 1), previous);
+    else if (replaced)
       this.offerUndo(
         `Replaced the kept answer for ${answerSubject(key)}.`,
         previous,
       );
-    return { ok: true, replaced };
+    return { ok: true, replaced, sessionOnly };
   }
   /**
    * Pin output on a real result: kept as test data that came from a run, with
@@ -988,8 +998,8 @@ export class StepDetailsController {
         runEnvironmentId: real.environmentId,
       });
       if (!kept.ok) return kept.message;
-      // A replaced answer's toast offers Undo instead.
-      if (!kept.replaced)
+      // A replaced or session-only answer's toast offers Undo instead.
+      if (!kept.replaced && !kept.sessionOnly)
         this.host.notify(
           `Kept this answer as test data for ${answerSubject(key)}. Execute step replays it.`,
         );

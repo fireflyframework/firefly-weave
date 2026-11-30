@@ -35,6 +35,8 @@ import { declaredSample } from "../../triggers/event-trigger";
 import { isPlatformEventInput, sampleId } from "../../triggers/platform-event";
 import type { Json } from "../registry";
 import { sampleFromSchema } from "./sample";
+import { sessionOnlyNotice } from "../../state/session-only";
+import { SessionOnlyNotice } from "./session-only-notice";
 
 interface SampleForm {
   session: FormSession;
@@ -49,13 +51,16 @@ interface SampleForm {
   selector: "weave-test-event-pane",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [Icon, TaskForm],
+  imports: [Icon, TaskForm, SessionOnlyNotice],
   template: `<header class="sd-pane-head">
       <h3 class="sd-pane-title">Test event</h3>
     </header>
     <div class="pane-sub">
       <span class="pane-count">{{ kept() }}</span>
     </div>
+    @if (sessionOnlyLines(); as lines) {
+      <weave-session-only-notice [lines]="lines" />
+    }
     <div class="sd-pane-body">
       <div class="pane-content">
         <button type="button" class="pane-generate" (click)="generate()">
@@ -92,6 +97,11 @@ export class TestEventPane {
     return this.session().controller.testData.place().kind === "memory"
       ? "Test input is kept until you close this workflow."
       : "Test input is saved with this workflow.";
+  }
+  /** The notice when the test input came from a run and lasts this session only. */
+  sessionOnlyLines(): readonly [string, string] | null {
+    const reason = this.session().controller.testData.sessionOnly("/input");
+    return reason ? sessionOnlyNotice("input", reason) : null;
   }
   /** What Studio replaced in the test event, and why; "" when it replaced nothing, or a later change was refused. */
   replaced(): string {

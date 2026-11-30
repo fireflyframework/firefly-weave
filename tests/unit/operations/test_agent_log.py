@@ -443,6 +443,29 @@ def test_shown_names_never_cut_an_escape_and_escape_backslashes():
     assert shown_name("x" * 250 + "\x01") == "x" * 250 + "\\u0001"
 
 
+def test_shown_names_escape_characters_that_draw_nothing():
+    # Variation selectors, Hangul and halfwidth fillers, the grapheme joiner, a Khmer vowel, a Mongolian selector
+    # and the Braille blank draw nothing, so text could hide between them: each is written as its escape.
+    hidden = {
+        "️": "\\ufe0f",
+        "\U000e0100": "\\u{e0100}",
+        "ㅤ": "\\u3164",
+        "ᅟ": "\\u115f",
+        "ﾠ": "\\uffa0",
+        "͏": "\\u034f",
+        "឴": "\\u17b4",
+        "᠋": "\\u180b",
+        "⠀": "\\u2800",
+    }
+    for character, escaped in hidden.items():
+        assert shown_name(f"a{character}b") == f"a{escaped}b"
+    # Format characters are still left out, and characters that show stay as they are.
+    for character in ("​", "‮", "\U000e0041"):
+        assert shown_name(f"a{character}b") == "ab"
+    for character in ("̶", " ", "　"):
+        assert shown_name(f"a{character}b") == f"a{character}b"
+
+
 def test_a_forced_final_turn_is_marked_and_stops_the_agent_as_forced():
     flow = answering(workflow(agent(tools=[LOOKUP], limits={"maxIterations": 1})))
     run = Recorded(flow)
