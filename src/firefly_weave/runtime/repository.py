@@ -39,12 +39,22 @@ from firefly_weave.runtime.models import (
     Deadline,
     HumanTaskIntent,
     RuntimeEvent,
+    StepChange,
     TaskIntent,
     TerminalControl,
     Transition,
 )
 
 RUN_FETCH_BYTES = 128 * 1024 * 1024
+# Step changes a statement writes, by the length of their JSON text; one larger change is written alone.
+STEP_STATEMENT_BYTES = 8 * 1024 * 1024
+# Writes the step changes of one ``step_statements`` array, in their order. Each change's output is the JSON it holds,
+# null included, as when every change had its own statement.
+STEP_INSTANCES = (
+    "INSERT INTO step_instances SELECT :tenant,:project,:environment,:run,c->>'node_id',c->>'status',c->'output' "
+    "FROM jsonb_array_elements(cast(:changes AS jsonb)) WITH ORDINALITY AS s(c,n) ORDER BY n "
+    "ON CONFLICT(run_id,node_id) DO UPDATE SET status=excluded.status,output=excluded.output"
+)
 
 SCOPE = "tenant_id=:tenant AND project_id=:project AND environment_id=:environment"
 # A run's retry source and, for a child run, the call that started it.
@@ -72,6 +82,36 @@ def loop_activity(result: Transition) -> tuple[int, int, int]:
     if ended:
         cancelled = sum(b.index is not None and b.status == "cancelled" for b in result.state.branches.values())
     return collected, cancelled, yields
+
+
+def step_statements(steps: Sequence[StepChange]) -> list[str]:
+    """A transition's step changes as the JSON arrays of the statements that write them, in order.
+
+    The usage charge of ``step_instances`` runs once per statement, so a loop's thousands of changes are written in as
+    few statements as a statement allows: one statement may not change a step twice, so a step's second change goes in
+    the next one, and every change is still written and charged, in the order it was made. A statement holds at most
+    ``STEP_STATEMENT_BYTES`` of changes.
+    """
+    rounds: list[list[str]] = []
+    seen: dict[str, int] = {}
+    for change in steps:
+        index = seen.get(change.node_id, 0)
+        seen[change.node_id] = index + 1
+        if index == len(rounds):
+            rounds.append([])
+        rounds[index].append(json.dumps({"node_id": change.node_id, "status": change.status, "output": change.output}))
+    statements = []
+    for changes in rounds:
+        batch: list[str] = []
+        size = 2
+        for item in changes:
+            if batch and size + 1 + len(item) > STEP_STATEMENT_BYTES:
+                statements.append("[" + ",".join(batch) + "]")
+                batch, size = [], 2
+            size += len(item) + (1 if batch else 0)
+            batch.append(item)
+        statements.append("[" + ",".join(batch) + "]")
+    return statements
 
 
 # Iteration frames a stored run state is still running; read before terminal control replaces that state.
@@ -299,16 +339,8 @@ class RuntimeRepository:
             run=view.id,
         )
         incidents = await self.project_incidents(view, at=event.timestamp)
-        for change in result.steps:
-            await self.execute(
-                "INSERT INTO step_instances "
-                "VALUES(:tenant,:project,:environment,:run,:node,:status,cast(:output AS jsonb)) "
-                "ON CONFLICT(run_id,node_id) DO UPDATE SET status=excluded.status,output=excluded.output",
-                run=view.id,
-                node=change.node_id,
-                status=change.status,
-                output=json.dumps(change.output),
-            )
+        for changes in step_statements(result.steps):
+            await self.execute(STEP_INSTANCES, run=view.id, changes=changes)
         for command in result.commands:
             if isinstance(command, TaskIntent):
                 assert isinstance(view, RunView)
