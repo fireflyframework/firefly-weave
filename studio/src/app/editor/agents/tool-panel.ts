@@ -193,18 +193,30 @@ export function toolShown(state: PanelState, panel: ToolPanel): Shown {
 
 // ------------------------------------------------------------ the registry's hooks
 
-/** Where each of an agent's slots is in its Parameters: the paths its forms bind. */
+/**
+ * Where each of an agent's slots is in its Parameters: the path its section
+ * binds, or, for a field kept in the agent's AI settings (the model, the
+ * output), that field's ID.
+ */
 export const SUB_NODE_PATHS: Readonly<Record<string, readonly string[]>> = {
-  model: ["profile"],
   memory: ["memory"],
   tools: ["tools"],
-  output: ["outputSchema"],
+};
+const SUB_NODE_FIELDS: Readonly<Record<string, string>> = {
+  model: "model",
+  output: "output",
 };
 /** openSubNode: step details on the slot's section, or on one tool. */
 export function subNodeRequest(
   slot: string,
   index?: number,
 ): { tab: "parameters"; focus: FocusTarget } {
+  const field = SUB_NODE_FIELDS[slot];
+  if (field)
+    return {
+      tab: "parameters",
+      focus: { kind: "field", id: field, tab: "parameters" },
+    };
   const base = [...(SUB_NODE_PATHS[slot] ?? [slot])];
   return {
     tab: "parameters",

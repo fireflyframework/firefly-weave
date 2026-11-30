@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, expect, it } from "vitest";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
+import { agentForm } from "../src/app/editor/ndv/kinds/forms/agent-forms";
 import { notCallable } from "../src/app/editor/calls/callable-catalog";
 import type { ToolCatalog } from "../src/app/editor/agents/agent-tools";
 import {
@@ -213,17 +214,34 @@ describe("the tool panel", () => {
 
 describe("opening a slot of an agent", () => {
   it.each([
-    ["model", undefined, ["profile"]],
     ["memory", undefined, ["memory"]],
     ["tools", undefined, ["tools"]],
     ["tools", 2, ["tools", 2]],
-    ["output", undefined, ["outputSchema"]],
   ] as const)("%s %s opens Parameters on %j", (slot, index, path) => {
     expect(subNodeRequest(slot, index)).toEqual({
       tab: "parameters",
       focus: { kind: "path", path },
     });
   });
+  it.each(["model", "output"] as const)(
+    "%s opens Parameters on the agent's field of that ID, which lives in its AI settings",
+    (slot) => {
+      expect(subNodeRequest(slot)).toEqual({
+        tab: "parameters",
+        focus: { kind: "field", id: slot, tab: "parameters" },
+      });
+      const workflow = freshWorkflow();
+      const step = newAgentStep("assistant", workflow);
+      const ids = agentForm(step, {
+        workflow,
+        features: [],
+        actionContract: () => null,
+        tableContract: () => null,
+        workflowContract: () => null,
+      }).fields.map((field) => field.id);
+      expect(ids).toContain(slot);
+    },
+  );
 });
 
 describe("adding a tool from the panel", () => {
