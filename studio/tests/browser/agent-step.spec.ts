@@ -467,6 +467,16 @@ test.describe("an AI agent", () => {
     await expect(tools).toContainText(
       "Until Studio can read the action, each call needs a review.",
     );
+    // Line 1 starts with the warning icon in the text color; the cause under
+    // it is muted.
+    const said = tools.locator(".agent-tool-read-text > span");
+    await expect(
+      said.first().locator('weave-icon[name="warning"]'),
+    ).toHaveCount(1);
+    const colors = await said.evaluateAll((lines) =>
+      lines.map((line) => getComputedStyle(line).color),
+    );
+    expect(colors[1]).not.toBe(colors[0]);
     // No control turns the review off: Require a different reviewer is the
     // only switch, under Who reviews.
     await expect(

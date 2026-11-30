@@ -188,7 +188,15 @@ const KIND_ICON: Record<string, string> = {
                   @for (attempt of [read.attempt]; track attempt) {
                     <p class="agent-tool-read-text" role="alert" tabindex="-1">
                       @for (line of read.lines; track $index) {
-                        <span>{{ line }}</span>
+                        @if ($first) {
+                          <span class="agent-tool-read-lead"
+                            ><weave-icon name="warning" [size]="16" />{{
+                              line
+                            }}</span
+                          >
+                        } @else {
+                          <span class="agent-tool-read-cause">{{ line }}</span>
+                        }
                       }
                     </p>
                   }
@@ -379,6 +387,20 @@ const KIND_ICON: Record<string, string> = {
       gap: 4px;
       margin: 0;
       font-size: 13px;
+    }
+    /* Line 1 says what happened, in the text color: Try again is the only
+       thing to do, so no red. The cause under it is muted. */
+    .agent-tool-read-lead {
+      display: flex;
+      gap: 6px;
+      align-items: flex-start;
+    }
+    .agent-tool-read-lead weave-icon {
+      flex: none;
+    }
+    .agent-tool-read-cause {
+      color: var(--muted);
+      padding-left: 22px;
     }
     .agent-tool-read-again {
       display: flex;
