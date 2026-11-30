@@ -46,66 +46,14 @@ import {
   toolTarget,
   type ToolRead,
 } from "./agent-tools";
-import { NO_TOOLS, toolList, type ToolListRow } from "./tool-list";
+import {
+  NO_TOOLS,
+  readView,
+  toolList,
+  type ReadView,
+  type ToolListRow,
+} from "./tool-list";
 import type { FormChange } from "../ndv/params/value-io";
-
-/** What a tool's details say in the place of its target's fields while Studio reads it, or after it couldn't. */
-export interface ReadView {
-  view: "reading" | "failed";
-  /** "Reading the action…", beside Try again while it reads again. */
-  reading: string;
-  lines: string[];
-  /** Try again's description; null when reading again can't help. */
-  again: string | null;
-  retrying: boolean;
-  /** Changes when a read fails again, so the failure is read once more. */
-  attempt: number;
-}
-export function readView(
-  target: "action" | "workflow",
-  uses: string,
-  read: ToolRead,
-  attempt = 0,
-): ReadView | null {
-  const reading =
-    target === "action" ? "Reading the action…" : "Reading the workflow…";
-  if (read.state === "reading")
-    return {
-      view: "reading",
-      reading,
-      lines: [],
-      again: null,
-      retrying: false,
-      attempt,
-    };
-  const what = target === "action" ? "action" : "workflow";
-  const at = uses.lastIndexOf("@");
-  const named = at < 0 ? uses : `${uses.slice(0, at)} ${uses.slice(at + 1)}`;
-  if (read.state === "missing")
-    return {
-      view: "failed",
-      reading,
-      lines: [`${uses} isn't in this project.`],
-      again: null,
-      retrying: false,
-      attempt,
-    };
-  if (read.state !== "failed") return null;
-  const lines =
-    read.cause === "forbidden"
-      ? [`Your account can't read this ${what}.`]
-      : read.cause === "offline"
-        ? [`Connect to a platform to read this ${what}.`]
-        : [`Couldn't read this ${what}.`, "The platform didn't answer."];
-  return {
-    view: "failed",
-    reading,
-    lines,
-    again: read.cause === "unavailable" ? `Read ${named} again` : null,
-    retrying: !!read.retrying,
-    attempt,
-  };
-}
 
 const KIND_ICON: Record<string, string> = {
   action: "action",
