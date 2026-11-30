@@ -23,6 +23,7 @@ import json
 import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
@@ -42,6 +43,7 @@ from firefly_weave.contracts.connectors import (
 )
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonObject, JsonValue
+from firefly_weave.operations.execution import execute_pure
 
 # The request_hash of a step's row that its cancel or undo wrote before the step arrived; a request fingerprint is
 # 64 hexadecimal characters, so it never equals this.
@@ -268,10 +270,14 @@ class PostgresConnector:
                 or not isinstance(parameters, dict)
                 or set(parameters) != set(plan.parameters)
                 or len(encode_result(input)) > min(1048576, invocation.max_request_bytes)
-                or validate_payload(invocation.input_schema, input, invocation.schema_bundle)
-                or any(
-                    validate_payload(schema, parameters[name], invocation.schema_bundle)
-                    for name, schema in config.parameters.items()
+                or await execute_pure(
+                    lambda: bool(
+                        validate_payload(invocation.input_schema, input, invocation.schema_bundle)
+                        or any(
+                            validate_payload(schema, parameters[name], invocation.schema_bundle)
+                            for name, schema in config.parameters.items()
+                        )
+                    )
                 )
             ):
                 raise ConnectorFailure("SQL_INPUT", "not_started")
@@ -380,9 +386,10 @@ class PostgresConnector:
                             context.operation_key,
                             encode_result(result).decode(),
                         )
-                if len(encode_result(result)) > min(
-                    config.max_bytes, invocation.max_response_bytes
-                ) or validate_payload(invocation.output_schema, result, invocation.schema_bundle):
+                checked = partial(validate_payload, invocation.output_schema, result, invocation.schema_bundle)
+                if len(encode_result(result)) > min(config.max_bytes, invocation.max_response_bytes) or bool(
+                    await execute_pure(checked)
+                ):
                     raise ConnectorFailure("SQL_OUTPUT", "failed")
                 await _authorize(context)
                 state = "committing"

@@ -20,6 +20,7 @@ import json
 import re
 import time
 from datetime import UTC, datetime
+from functools import partial
 from importlib.metadata import version
 from typing import cast
 
@@ -46,6 +47,7 @@ from firefly_weave.contracts.whatsapp import (
     event_schemas,
     validate_connection,
 )
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.providers.whatsapp import WhatsAppVerifier
 
 
@@ -92,9 +94,8 @@ class WhatsAppConnector:
                 body.update(to=recipient, type="template", template=wire)
             else:
                 raise ValueError("Unsupported action")
-            if recipient not in profile.recipient_allowlist or validate_payload(
-                invocation.input_schema, input, invocation.schema_bundle
-            ):
+            checked = partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)
+            if recipient not in profile.recipient_allowlist or bool(await execute_pure(checked)):
                 raise ValueError("Invalid input")
             encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
             url = f"{ORIGIN}/{profile.graph_version}/{profile.phone_number_id}/messages"
@@ -155,7 +156,8 @@ class WhatsAppConnector:
                     ):
                         raise ValueError("Invalid acceptance")
                     output: JsonObject = {"message_id": messages[0]["id"], "acceptance": "accepted"}
-                    if validate_payload(invocation.output_schema, output, invocation.schema_bundle):
+                    checked = partial(validate_payload, invocation.output_schema, output, invocation.schema_bundle)
+                    if await execute_pure(checked):
                         raise ValueError("Invalid output")
                     return output
                 except Exception:

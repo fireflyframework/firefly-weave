@@ -19,6 +19,7 @@ import asyncio
 import base64
 import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
@@ -51,6 +52,7 @@ from firefly_weave.contracts.http_profiles import (
     validate_profile_connection,
 )
 from firefly_weave.contracts.values import JsonObject, JsonValue
+from firefly_weave.operations.execution import execute_pure
 
 if TYPE_CHECKING:
     from pyfly.context import ApplicationContext
@@ -162,7 +164,7 @@ class HttpProfileConnector:
                 "write": "non_idempotent",
             }.get(invocation.action):
                 raise failure("CONFIG")
-            if validate_payload(invocation.input_schema, input, invocation.schema_bundle):
+            if await execute_pure(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
                 raise failure("INPUT")
             url, headers, body = _request(input, operation, connection.base_url, connection.auth.header)
             timeout = (context.attempt_deadline - datetime.now(UTC)).total_seconds()
@@ -217,7 +219,8 @@ class HttpProfileConnector:
                     result = {"status": response.status_code, "body": parsed.value["body"]}
                 if _sensitive(result, secrets, token):
                     raise failure("SENSITIVE")
-                if validate_payload(invocation.output_schema, result, invocation.schema_bundle):
+                checked = partial(validate_payload, invocation.output_schema, result, invocation.schema_bundle)
+                if await execute_pure(checked):
                     raise failure("OUTPUT")
                 if datetime.now(UTC) >= context.attempt_deadline:
                     raise failure("TIMEOUT")
