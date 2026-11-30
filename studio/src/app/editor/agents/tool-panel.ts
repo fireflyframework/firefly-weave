@@ -391,3 +391,83 @@ export function agentToolPort(parts: ToolPortParts): AgentToolPort {
       : {}),
   };
 }
+
+/** What the editor that hosts step details gives an agent's tool panel. */
+export type ToolPortEditor = Omit<
+  ToolPortHost,
+  "catalogState" | "loadActionCatalog"
+> & {
+  readonly model: unknown;
+  readonly catalogState?: ToolPortHost["catalogState"];
+  loadActionCatalog?(append?: boolean, force?: boolean): Promise<void>;
+  openStepDetails?(
+    target: string,
+    request: ReturnType<typeof subNodeRequest>,
+  ): Promise<boolean>;
+};
+/** The agent step details has open: its ID, the step as it is now, the workflows it may call and one undo step. */
+export interface ToolPortAgent {
+  id: string;
+  step(): Step | null;
+  /** The call step's list of workflows for a caller; `disabled` says why one may not be called. */
+  callable(
+    caller: string,
+  ): Promise<readonly { uses: string; title: string; disabled?: string }[]>;
+  commit(changes: FormChange[]): boolean;
+}
+
+/**
+ * Step details' port for one agent of one opened workflow: nothing reads,
+ * writes or opens once another workflow or another opening of it is shown.
+ */
+export function stepDetailsToolPort(
+  editor: ToolPortEditor,
+  model: { readonly opened: number; readonly definition: Workflow },
+  opened: number,
+  agent: ToolPortAgent,
+): AgentToolPort {
+  const here = () => editor.model === model && model.opened === opened;
+  return agentToolPort({
+    host: {
+      get profile() {
+        return editor.profile;
+      },
+      get catalogState() {
+        return editor.catalogState ?? "idle";
+      },
+      get actionVersions() {
+        return editor.actionVersions;
+      },
+      get catalogContracts() {
+        return editor.catalogContracts;
+      },
+      can: (capability) => editor.can(capability),
+      loadActionCatalog: async (append, force) =>
+        editor.loadActionCatalog?.(append, force),
+      notify: (text) => editor.notify(text),
+      refreshView: () => editor.refreshView(),
+      ...(editor.openToolPanel
+        ? {
+            openToolPanel: (
+              request: ToolPanelRequest,
+              anchor: HTMLElement | null,
+            ) => here() && editor.openToolPanel!(request, anchor),
+          }
+        : {}),
+    },
+    step: () => (here() ? agent.step() : null),
+    workflow: () => model.definition,
+    workflows: async () =>
+      (await agent.callable(model.definition.metadata.name)).map(
+        ({ uses, title, disabled }) => ({
+          uses,
+          title,
+          ...(disabled ? { disabled } : {}),
+        }),
+      ),
+    commit: (changes) => here() && agent.commit(changes),
+    openDetails: (request) => {
+      if (here()) void editor.openStepDetails?.(agent.id, request);
+    },
+  });
+}

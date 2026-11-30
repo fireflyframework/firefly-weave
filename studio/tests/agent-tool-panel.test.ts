@@ -21,6 +21,7 @@ import type { ToolCatalog } from "../src/app/editor/agents/agent-tools";
 import {
   agentToolPort,
   openToolPanel,
+  stepDetailsToolPort,
   subNodeRequest,
   toolPanel,
   toolShown,
@@ -385,5 +386,58 @@ describe("the port step details gives the tool panel", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(port.source().status).toBe("ready");
+  });
+});
+
+describe("step details' port for an open agent", () => {
+  function opened() {
+    const workflow = freshWorkflow();
+    workflow.metadata.name = "answer-requests";
+    workflow.spec.steps.push(newAgentStep("assistant", workflow));
+    const model = { opened: 1, definition: workflow };
+    const seen = {
+      callers: [] as string[],
+      commits: 0,
+      details: [] as unknown[],
+    };
+    const editor = {
+      model: model as unknown,
+      profile: { id: "p" },
+      catalogState: "ready" as const,
+      actionVersions: [],
+      catalogContracts: new Map<string, Record<string, unknown>>(),
+      can: () => true,
+      notify: () => undefined,
+      refreshView: () => undefined,
+      openStepDetails: async (...args: unknown[]) => !!seen.details.push(args),
+    };
+    const port = stepDetailsToolPort(editor, model, 1, {
+      id: "assistant",
+      step: () => workflow.spec.steps[0],
+      callable: async (caller) => {
+        seen.callers.push(caller);
+        return [];
+      },
+      commit: () => !!++seen.commits,
+    });
+    return { editor, model, port, seen };
+  }
+  it("asks for the workflows this one may call, and writes and opens the agent while it is open", async () => {
+    const { port, seen } = opened();
+    port.retry();
+    await Promise.resolve();
+    expect(seen.callers).toEqual(["answer-requests"]);
+    expect(port.step()?.id).toBe("assistant");
+    expect(port.commit([])).toBe(true);
+    port.openDetails(subNodeRequest("tools", 0));
+    expect(seen.details).toEqual([["assistant", subNodeRequest("tools", 0)]]);
+  });
+  it("reads, writes and opens nothing once another opening of the workflow is shown", () => {
+    const { editor, port, seen } = opened();
+    editor.model = { opened: 2, definition: freshWorkflow() };
+    expect(port.step()).toBeNull();
+    expect(port.commit([])).toBe(false);
+    port.openDetails(subNodeRequest("tools", 0));
+    expect(seen).toMatchObject({ commits: 0, details: [] });
   });
 });

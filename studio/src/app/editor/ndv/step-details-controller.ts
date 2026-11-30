@@ -227,8 +227,8 @@ import {
 } from "../decision-grid/publish-table";
 import type { TableSpec } from "../decision-grid/rules-model";
 import {
-  agentToolPort,
   openToolPanel,
+  stepDetailsToolPort,
   subNodeRequest,
   type AgentToolPort,
 } from "../agents/tool-panel";
@@ -1950,59 +1950,21 @@ export class StepDetailsController {
   private readonly startingTables = new Set<string>();
   /** Idempotency keys of table publishes whose answer never came, by `uses`. */
   private readonly publishKeys = new Map<string, string>();
-  /** The step's decision table as step details read and keep it. */
-  /** What an agent's tool panel needs from step details: its catalog, one undo step, and the tool opened. */
+  /** What an agent's tool panel needs from step details: the agent, the workflows it may call, one undo step. */
   private agentToolPort(
     target: string,
     model: StructuredCanvasAdapter,
     opened: number,
   ): AgentToolPort {
-    const host = this.host;
-    const here = () => host.model === model && model.opened === opened;
-    return agentToolPort({
-      host: {
-        get profile() {
-          return host.profile;
-        },
-        get catalogState() {
-          return host.catalogState ?? "idle";
-        },
-        get actionVersions() {
-          return host.actionVersions;
-        },
-        get catalogContracts() {
-          return host.catalogContracts;
-        },
-        can: (capability) => host.can(capability),
-        loadActionCatalog: async (append, force) =>
-          host.loadActionCatalog?.(append, force),
-        notify: (text) => host.notify(text),
-        refreshView: () => host.refreshView(),
-        ...(host.openToolPanel
-          ? {
-              openToolPanel: (request, anchor) =>
-                here() && host.openToolPanel!(request, anchor),
-            }
-          : {}),
-      },
-      step: () => (here() ? this.step(target) : null),
-      workflow: () => model.definition,
-      workflows: async () =>
-        (
-          await this.ndvContext(target).catalog.workflows({
-            callableBy: model.definition.metadata.name,
-          })
-        ).map(({ uses, title, disabled }) => ({
-          uses,
-          title,
-          ...(disabled ? { disabled } : {}),
-        })),
-      commit: (changes) => here() && this.commit(target, changes, "tools").ok,
-      openDetails: (request) => {
-        if (here()) void host.openStepDetails?.(target, request);
-      },
+    return stepDetailsToolPort(this.host, model, opened, {
+      id: target,
+      step: () => this.step(target),
+      callable: (caller) =>
+        this.ndvContext(target).catalog.workflows({ callableBy: caller }),
+      commit: (changes) => this.commit(target, changes, "tools").ok,
     });
   }
+  /** The step's decision table as step details read and keep it. */
   private stepTables(
     target: string,
     model: ControllerHost["model"],
