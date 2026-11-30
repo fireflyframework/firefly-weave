@@ -39,6 +39,7 @@ import type { Choice, ParamSpec } from "../src/app/editor/ndv/registry";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import type { FieldEntry } from "../src/app/editor/ndv/params/form-model";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
 import { openRequest } from "../src/app/editor/ndv/step-details-service";
@@ -1880,9 +1881,12 @@ describe("formula scope in loop bodies", () => {
   });
 });
 
-describe("a transaction's business key", () => {
-  /** move maps its business key and its result from the test input's moveId. */
-  function transactionSession() {
+describe("a business key", () => {
+  /**
+   * move maps its business key and its result from the test input's moveId;
+   * notify, a call after it, maps its business key from the same value.
+   */
+  function transactionSession(target = "move") {
     const model = new StructuredCanvasAdapter();
     model.replace({
       apiVersion: "weave/v1alpha1",
@@ -1901,6 +1905,14 @@ describe("a transaction's business key", () => {
             businessKey: { ref: "/input/moveId" },
             steps: [{ id: "note", kind: "transform", value: { literal: {} } }],
             output: { ref: "/input/moveId" },
+          },
+          {
+            id: "notify",
+            kind: "callWorkflow",
+            uses: "notify-customer@1.0.0",
+            mode: "wait",
+            with: { literal: {} },
+            businessKey: { ref: "/input/moveId" },
           },
         ],
         output: { literal: null },
@@ -1928,7 +1940,7 @@ describe("a transaction's business key", () => {
       () => Date.now(),
       formulaPreviews(() => controller.previewData()),
     );
-    const form = new FormSession(host, controller, openRequest("move"), {
+    const form = new FormSession(host, controller, openRequest(target), {
       confirm: async () => true,
       announce: () => undefined,
     });
@@ -1942,6 +1954,7 @@ describe("a transaction's business key", () => {
     const key = form
       .state("settings")
       .fields.find((entry) => entry.spec.id === "businessKey")!;
+    expectKeyWithheld(form, key);
     // The test input reaches the preview: Result, and the Result panel, show it.
     expect(form.previewOf(result.spec, form.read(result.spec))).toEqual({
       ok: true,
@@ -1951,13 +1964,20 @@ describe("a transaction's business key", () => {
       kind: "preview",
       text: "= m-0193",
     });
-    // The business key shows its mapping only: no preview, no "=" line.
+  }
+  /** The business key shows its mapping only: no preview, no "=" line. */
+  function expectKeyWithheld(form: FormSession, key: FieldEntry) {
     expect(form.read(key.spec)).toMatchObject({ mode: "mapped" });
     expect(form.previewOf(key.spec, form.read(key.spec))).toBeNull();
     const line = form.line(key.spec, key);
     expect(line.kind).not.toBe("preview");
     expect(JSON.stringify(line)).not.toContain("m-0193");
   }
+  /** A call's business key, an option of its form, set here. */
+  const callKey = (form: FormSession) =>
+    form
+      .state("parameters")
+      .fields.find((entry) => entry.spec.id === "businessKey")!;
 
   it("never shows what it resolves to with test data, while Result does", async () => {
     const { form, controller } = transactionSession();
@@ -1965,28 +1985,48 @@ describe("a transaction's business key", () => {
     expectWithheld(form);
   });
 
+  /** Step details on the Runs tab read the run's own input. */
+  const recordedRun = () =>
+    ({
+      runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
+      environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+      version: () => 0,
+      input: () => ({ moveId: "m-0193" }),
+      read: () => undefined,
+      refused: () => undefined,
+      output: () => ({ kind: "missing" }),
+      state: () => "finished",
+      iterations: () => [],
+      failure: () => null,
+      handled: () => null,
+      childRun: () => null,
+      label: () => "run 1c0d7f8a",
+      definitionVersion: () => "1.0.0",
+      transaction: () => null,
+    }) satisfies Partial<RunDataPort>;
+
   it("never shows what it resolved to in a recorded run, while Result does", () => {
     const { form, host } = transactionSession();
-    // Step details on the Runs tab read the run's own input.
-    Object.assign(host, {
-      runData: {
-        runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
-        environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-        version: () => 0,
-        input: () => ({ moveId: "m-0193" }),
-        read: () => undefined,
-        refused: () => undefined,
-        output: () => ({ kind: "missing" }),
-        state: () => "finished",
-        iterations: () => [],
-        failure: () => null,
-        handled: () => null,
-        childRun: () => null,
-        label: () => "run 1c0d7f8a",
-        definitionVersion: () => "1.0.0",
-        transaction: () => null,
-      } satisfies Partial<RunDataPort>,
-    });
+    Object.assign(host, { runData: recordedRun() });
     expectWithheld(form);
+  });
+
+  it("of a call never shows what it resolves to with test data", async () => {
+    const { form, controller } = transactionSession("notify");
+    await controller.setTestEvent({ moveId: "m-0193" });
+    // The same test input reaches move's Result.
+    const move = transactionSession("move");
+    await move.controller.setTestEvent({ moveId: "m-0193" });
+    expectWithheld(move.form);
+    expectKeyWithheld(form, callKey(form));
+  });
+
+  it("of a call never shows what it resolved to in a recorded run", () => {
+    const { form, host } = transactionSession("notify");
+    Object.assign(host, { runData: recordedRun() });
+    const move = transactionSession("move");
+    Object.assign(move.host, { runData: recordedRun() });
+    expectWithheld(move.form);
+    expectKeyWithheld(form, callKey(form));
   });
 });
