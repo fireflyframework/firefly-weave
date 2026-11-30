@@ -109,9 +109,35 @@ test.describe("the agent log of a run", () => {
     ]);
     expect(errors).toEqual([]);
     // What the log read stays in memory: no browser storage holds any of it.
-    const kept = await page.evaluate(() =>
-      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
-    );
+    const kept = await page.evaluate(async () => {
+      const found: string[] = [];
+      for (const store of [localStorage, sessionStorage])
+        for (let i = 0; i < store.length; i++) {
+          const key = store.key(i)!;
+          found.push(key, store.getItem(key) ?? "");
+        }
+      for (const info of await indexedDB.databases()) {
+        if (!info.name) continue;
+        const db = await new Promise<IDBDatabase>((resolve, reject) => {
+          const open = indexedDB.open(info.name!);
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+        for (const name of db.objectStoreNames) {
+          const all = await new Promise<unknown[]>((resolve) => {
+            const read = db
+              .transaction(name, "readonly")
+              .objectStore(name)
+              .getAll();
+            read.onsuccess = () => resolve(read.result);
+            read.onerror = () => resolve([]);
+          });
+          found.push(JSON.stringify(all));
+        }
+        db.close();
+      }
+      return found.join("\n");
+    });
     for (const canary of [
       "a lead asked for a confirmation",
       "Ask the sender to confirm first.",
