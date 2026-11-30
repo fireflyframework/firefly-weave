@@ -201,8 +201,10 @@ export function sharingNote(workflow: Workflow, step: Step): string {
     ruleOf(step),
   ).filter((id) => id !== step.id).length;
   if (!others) return "";
-  const noun = (step.kind as string) === "agent" ? "AI agent" : "AI step";
-  const steps = others === 1 ? `1 other ${noun}` : `${others} other ${noun}s`;
+  const agent = (step.kind as string) === "agent";
+  const noun = agent ? "AI agent" : "AI step";
+  const nouns = agent ? "AI agents" : "AI steps";
+  const steps = others === 1 ? `1 other ${noun}` : `${others} other ${nouns}`;
   return profileNameOf(step) === DEFAULT_PROFILE
     ? `Uses the default settings, like ${steps}. Choosing a model gives this step its own.`
     : `Shared with ${steps}. A new model changes theirs too.`;
