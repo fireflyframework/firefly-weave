@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -69,19 +70,17 @@ def unit_files(root: Path) -> list[str]:
 
 
 def unit_parts(root: Path, count: int) -> list[list[str]]:
-    """Split the test files into parts of about the same size, the same way on every checkout of a commit.
+    """Split the test files into parts by a hash of each file's path, the same way on every machine.
 
-    Each file goes whole, largest first, to the part with the fewest bytes so far: its tests keep their order and its
-    module's setup runs in one part only.
+    A file goes whole to one part, so its tests keep their order and its module's setup runs once. Its part depends on
+    its path alone: editing, adding or removing another file moves no file, so a part's command runs the same tests
+    after a local edit. A split by file size balanced the parts' times no better, since a file's size says little about
+    how long its tests take, and an edit to one file moved two thirds of the others.
     """
-    sizes = {name: (root / name).stat().st_size for name in unit_files(root)}
     parts: list[list[str]] = [[] for _ in range(count)]
-    totals = [0] * count
-    for name in sorted(sizes, key=lambda name: (-sizes[name], name)):
-        smallest = totals.index(min(totals))
-        parts[smallest].append(name)
-        totals[smallest] += sizes[name]
-    return [sorted(part) for part in parts]
+    for name in unit_files(root):
+        parts[int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big") % count].append(name)
+    return parts
 
 
 def unit_limit(count: int) -> int:

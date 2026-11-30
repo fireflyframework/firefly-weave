@@ -51,9 +51,10 @@ limit is stopped, and the run prints
 CI runs the same stages on five runners. `python scripts/check.py --skip-unit-tests`
 runs every stage but the unit and contract tests, and
 `python scripts/check.py --unit-part N/4` runs part N of those tests, on one
-pytest worker, with a limit of 45 minutes. The parts split the test files by size,
-so on the same commit a part's command runs the same tests on your machine as in
-CI. The check named `offline` passes only when all five jobs passed.
+pytest worker, with a limit of 45 minutes. A test file's part depends only on its
+path, so a part's command runs the same files on your machine as in CI, even after
+you edit or add other tests. The check named `offline` passes only when all five
+jobs passed.
 
 A unit or contract test that takes more than 10 minutes counts as hung and ends
 the run. The gate names it as `FAILED` and prints where each of its threads

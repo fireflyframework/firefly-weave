@@ -601,9 +601,8 @@ def passed_tests(evidence):
 
 
 def test_the_parts_run_every_test_once_and_each_part_only_its_own_files(runner, stage, tmp_path):
-    # Files of different sizes, one in a directory of its own, so the split has something to balance.
-    names = {"test_a.py": 40, "test_b.py": 30, "test_c.py": 20, "nested/test_d.py": 10, "test_e.py": 5}
-    files = {name: "def test_one():\n    pass\n" + "# filler\n" * size for name, size in names.items()}
+    names = ["test_a.py", "test_b.py", "test_c.py", "nested/test_d.py", "test_e.py"]
+    files = dict.fromkeys(names, "def test_one():\n    pass\n")
     ran = []
     for number in (1, 2):
         status, printed = stage(files, addopts="-rA", part=(number, 2), evidence=f"checks-{number}")
@@ -632,20 +631,27 @@ def test_the_parts_hold_every_unit_and_contract_test_file_exactly_once(runner, c
     assert "tests/unit/test_integration_fixture_runner.py" in files and "tests/unit/cli/auth_support.py" not in files
     parts = runner.unit_parts(ROOT, count)
     assert all(parts) and sorted(name for part in parts for name in part) == files
-    # About the same size: no part is larger than an even share plus the largest file.
-    sizes = [sum((ROOT / name).stat().st_size for name in part) for part in parts]
-    assert max(sizes) <= sum(sizes) / count + max((ROOT / name).stat().st_size for name in files)
 
 
-def test_every_checkout_splits_the_same_files_the_same_way(runner, tmp_path):
-    # Each CI job computes the split on its own runner: files written in another order, or of equal size, must not
-    # move between parts.
+def test_a_files_part_depends_on_its_path_alone(runner, tmp_path):
+    # Each CI job computes the split on its own runner, and a part's command must run the same tests after a local
+    # edit: files written in another order, edited, added or removed move no other file between parts.
     names = [f"tests/unit/test_{index}.py" for index in range(12)] + ["tests/contracts/test_contract.py"]
     for root, order in ((tmp_path / "one", names), (tmp_path / "two", names[::-1])):
         for name in order:
             (root / name).parent.mkdir(parents=True, exist_ok=True)
-            (root / name).write_text("#" * (100 * (len(name) % 3)))
-    assert runner.unit_parts(tmp_path / "one", 3) == runner.unit_parts(tmp_path / "two", 3)
+            (root / name).write_text("# test\n")
+    before = runner.unit_parts(tmp_path / "one", 3)
+    assert runner.unit_parts(tmp_path / "two", 3) == before
+    changed = tmp_path / "two"
+    (changed / names[0]).write_text("# test\n" * 10_000)
+    (changed / names[1]).unlink()
+    (changed / "tests/unit/test_new.py").write_text("# test\n")
+    kept = [names[0], *names[2:]]
+    after = runner.unit_parts(changed, 3)
+    assert [[name for name in part if name in kept] for part in after] == [
+        [name for name in part if name in kept] for part in before
+    ]
 
 
 def test_a_part_runs_only_the_unit_and_contract_tests_and_skips_the_other_parts_files(runner, monkeypatch, tmp_path):
