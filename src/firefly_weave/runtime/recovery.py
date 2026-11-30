@@ -18,6 +18,7 @@
 
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import uuid4
 
@@ -28,15 +29,17 @@ from firefly_weave.access.authorization import AccessDenied
 from firefly_weave.access.models import Principal
 from firefly_weave.access.scheduler import _SchedulerScope
 from firefly_weave.access.service import AccessService
-from firefly_weave.compiler.api import import_artifact
+from firefly_weave.compiler.api import CompiledArtifact, import_artifact
+from firefly_weave.compiler.ir import WorkflowIR
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.ai import TRANSIENT_MODEL_CODES, model_code
 from firefly_weave.contracts.operations import TaskTiming
-from firefly_weave.contracts.runtime import RecoveryReport
+from firefly_weave.contracts.runtime import RecoveryReport, RunView
 from firefly_weave.contracts.step_errors import StepOutcome
 from firefly_weave.contracts.transactions import split_phase
 from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import task_fact_update
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.calls import CallService
@@ -185,23 +188,21 @@ class RecoveryService:
             row, task = locked
             if await self.runtime.observe_unavailable(tx, row):
                 continue
-            view = view_of(row)
+            view, artifact, ir = await execute_pure(partial(_read, row))
             # Settlement work also expires while its run is held by another incident.
             if task["status"] != "ready" or (
                 view.state.status != "waiting" and not (view.state.status == "suspended" and task["settlement"])
             ):
                 continue
-            artifact = import_artifact(row["artifact"])
             expired: dict[str, Any] = {"node_id": task["node_id"], "code": "WV-TASK-DEADLINE"}
             kind = "incident_opened"
-            inside = bool(view.state.transactions) and in_transaction(shapes(workflow(artifact)), task["node_id"])
-            if inside or error_policy(workflow(artifact), task["node_id"]) != "stop":
+            inside = bool(view.state.transactions) and in_transaction(shapes(ir), task["node_id"])
+            if inside or error_policy(ir, task["node_id"]) != "stop":
                 # The deadline passed before any worker claimed the latest attempt: it failed for good, and only
                 # earlier attempts may have applied, so the outcome is theirs (a lost lease counts as unknown). A
                 # transaction already knows what they did; a step that handles its failures takes this one unless
                 # that outcome is unknown on a step that changes data and is never retried.
                 leases, outcome = await attempt_history(repository, identifier, row["id"], task["node_id"])
-                ir = workflow(artifact)
                 if (
                     inside
                     or final_failure(
@@ -258,7 +259,7 @@ class RecoveryService:
                 or task["payload"]["node_id"] != task["node_id"]
             ):
                 raise AccessDenied()
-            view = view_of(row)
+            view, artifact, ir = await execute_pure(partial(_read, row))
             # Another run-wide incident must never be cleared by task recovery.
             node_incident = view.state.incidents.get(f"{task['node_id']}:{attempt['generation']}")
             if (
@@ -290,9 +291,8 @@ class RecoveryService:
                 )
                 failure = events[0]["data"] if events else {}
                 transient = bool(events and events[0]["data"]["output"]["code"] in TRANSIENT_FAILURE_CODES)
-            artifact = import_artifact(row["artifact"])
             # Only a run that entered a transaction has steps whose failures belong to one.
-            facts = shapes(workflow(artifact)) if view.state.transactions else None
+            facts = shapes(ir) if view.state.transactions else None
             transactional = in_transaction(facts, task["node_id"])
             # A step still in flight when its transaction went back is never tried again: it settles now. Any other
             # step, the one that can't be undone included, keeps its action's retries.
@@ -326,7 +326,7 @@ class RecoveryService:
                 "next_attempt_at": next_attempt.isoformat() if allowed and next_attempt is not None else None,
             }
             model_failure = model_code(failure.get("output"))
-            if not allowed and model_failure is not None and runs_model(workflow(artifact), task["node_id"]):
+            if not allowed and model_failure is not None and runs_model(ir, task["node_id"]):
                 # The incident keeps its code, which says what Operate can do, and names why the model couldn't run.
                 data["origin_code"] = model_failure
             if transactional:
@@ -346,7 +346,7 @@ class RecoveryService:
                         "attempts": attempt["generation"],
                         "effect": effect,
                     }
-            elif not allowed and (setting := error_policy(workflow(artifact), task["node_id"])) != "stop":
+            elif not allowed and (setting := error_policy(ir, task["node_id"])) != "stop":
                 # A step that handles its failures takes this one, unless its effect may have happened and it is
                 # never retried: then the run stops as it does today, until someone checks the effect.
                 leases, outcome = await attempt_history(repository, identifier, row["id"], task["node_id"])
@@ -403,3 +403,10 @@ class RecoveryService:
             elapsed=deadlines.elapsed,
             handled_failures=failures,
         )
+
+
+def _read(row: dict[str, Any]) -> tuple[RunView, CompiledArtifact, WorkflowIR]:
+    """A stored run's view, artifact and workflow, read together in a worker thread."""
+    view = view_of(row)
+    artifact = import_artifact(row["artifact"])
+    return view, artifact, workflow(artifact)

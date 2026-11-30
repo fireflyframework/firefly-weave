@@ -17,6 +17,7 @@
 """Fresh-process recovery, persisted waits, deadlines, and uncertain effects."""
 
 import pytest
+from held_checks import held
 from test_waits import EVENT
 from test_waits import author as author
 from test_waits import waiting_run as waiting_run
@@ -472,3 +473,52 @@ async def test_project_fence_serializes_claim_and_preserves_recovered_backoff(
             pending.cancel()
         with suppress(asyncio.CancelledError):
             await pending
+
+
+@pytest.mark.parametrize("name", ["view_of", "import_artifact", "admission"])
+@pytest.mark.parametrize("lost", ["expired", "failed"])
+async def test_recovery_reads_a_lost_tasks_run_in_a_worker_thread(
+    services,
+    access_db,
+    worker_setup,
+    queued_task,
+    transaction_factory,
+    task_service,
+    worker_ids,
+    monkeypatch,
+    lost,
+    name,
+):
+    from uuid import uuid4
+
+    from sqlalchemy import text
+
+    from firefly_weave.access.audit import AuditContext
+    from firefly_weave.contracts.workers import TaskError
+    from firefly_weave.runtime import admission, recovery
+
+    if lost == "expired":
+        async with access_db[1].begin() as session:
+            await session.execute(
+                text(
+                    "UPDATE task_intents SET payload=jsonb_set(payload,'{deadline}',"
+                    "to_jsonb((clock_timestamp()-interval '1 second')::text))"
+                )
+            )
+    else:
+        async with transaction_factory() as tx:
+            lease = (await task_service.claim(tx, worker_ids[0], 1))[0]
+            await task_service.fail(
+                tx, lease.proof, TaskError(completion_id=uuid4(), code="TRANSIENT", outcome="failed")
+            )
+    scanner = services(access_db[0]).resolve(recovery.RecoveryService)
+    # The run's admission imports its artifact through the admission module, the rest through recovery's.
+    module, name = (admission, "import_artifact") if name == "admission" else (recovery, name)
+    report, threads, _ = await held(
+        monkeypatch,
+        module,
+        name,
+        lambda: scanner.scan(worker_setup[4], 100, actor=worker_setup[3], context=AuditContext()),
+    )
+    assert (report.incidents, report.resumed) == ((1, 0) if lost == "expired" else (0, 1))
+    assert threads and set(threads) == {"weave-pure"}

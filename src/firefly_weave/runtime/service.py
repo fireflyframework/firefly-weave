@@ -438,7 +438,7 @@ class RuntimeService:
         """
         from firefly_weave.runtime.admission import admission
 
-        decision = admission(row)
+        decision = await execute_pure(partial(admission, row))
         if decision == "unavailable":
             await RuntimeRepository(tx, self.definitions.outbox).observe_policy_block(row)
         return decision != "available"

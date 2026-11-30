@@ -1395,3 +1395,31 @@ async def test_a_calls_reconciled_result_is_checked_in_a_worker_thread(platform,
             threads=threads,
         )
     assert (shape.value.status, shape.value.code, threads) == (422, "WV-RUNTIME-OUTPUT", ["weave-pure"])
+
+
+async def test_a_rejected_call_reads_its_caller_in_a_worker_thread(platform, monkeypatch):
+    from firefly_weave.runtime import service as runs
+
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await platform.definitions.retire_activation(
+        platform.actor, platform.scope, leaf.id, str(uuid4()), 1, context=AuditContext()
+    )
+    _, threads, _ = await held(monkeypatch, runs, "view_of", lambda: scan(platform, 1))
+    assert threads and set(threads) == {"weave-pure"}
+    assert (await state(platform, run.id))["incident"] == "WV-CALL-START"
+
+
+async def test_a_delivered_call_reads_its_callers_workflow_in_a_worker_thread(platform, monkeypatch):
+    from firefly_weave.runtime import kernel
+
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await scan(platform, 1)
+    _, threads, _ = await held(monkeypatch, kernel, "workflow", lambda: scan(platform))
+    assert threads and set(threads) == {"weave-pure"}
+    assert (await state(platform, run.id))["status"] == "succeeded"
