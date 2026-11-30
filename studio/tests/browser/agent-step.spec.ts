@@ -478,4 +478,34 @@ test.describe("an AI agent", () => {
     await page.keyboard.press("ControlOrMeta+z");
     await expect(who.locator("input")).toHaveValue("leads");
   });
+
+  test("after Remove, focus goes to the next tool's row, else to Add a tool", async ({
+    page,
+  }) => {
+    await openStoredWorkflow(page, {
+      id: "agent-tool-remove",
+      source: workflow(
+        "agent-tool-remove",
+        [agent([LOOK_UP, { ...LOOK_UP, name: "look_again" }])],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    });
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await tools
+      .getByRole("button", { name: "Remove look_up", exact: true })
+      .click();
+    // The next tool is now first.
+    await expect(tools.locator('[data-focus-path="tools/0"]')).toBeFocused();
+    await expect(tools.locator('[data-focus-path="tools/0"]')).toContainText(
+      "look_again",
+    );
+    await tools
+      .getByRole("button", { name: "Remove look_again", exact: true })
+      .click();
+    await expect(
+      tools.getByRole("button", { name: "Add a tool", exact: true }),
+    ).toBeFocused();
+  });
 });

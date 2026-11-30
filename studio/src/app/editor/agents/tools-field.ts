@@ -722,6 +722,18 @@ export class AgentToolsField {
     ) {
       this.opened.set(null);
       session.revealed.set(null);
+      // Focus goes to the tool now in its place, else to Add a tool.
+      afterNextRender(
+        () =>
+          this.element.nativeElement
+            .querySelector<HTMLElement>(
+              index < kept.length
+                ? `[data-focus-path="tools/${index}"]`
+                : '[data-focus-path="tools/add"]',
+            )
+            ?.focus(),
+        { injector: this.injector },
+      );
       session.host.notify(`Removed ${String(tool["name"])}.`, {
         label: "Undo",
         run: () => session.host.undo(),
