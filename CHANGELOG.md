@@ -50,6 +50,10 @@ SPDX-License-Identifier: Apache-2.0
   statement, and the same loop's writes take under 0.5 s. The usage charged and
   the refusals stay the same, except that a write whose rows both grow and
   shrink is checked against the usage limit with its net total.
+- Two step tests one person starts at the same time in one environment wait for
+  each other, up to 2 s, instead of the second being refused for capacity
+  (`WV-OPERATION-CAPACITY`) while the first compiles. The second is then counted
+  and refused as `WV-STEPTEST-BUSY` when the person's limit is reached.
 - Undoing a transaction with **Continue** whose block can never complete,
   because every way through it reaches a Fail step, now fails the run with
   `WV-TXN-ROLLED-BACK`, as without the setting. Continue has nothing to go on
@@ -570,6 +574,12 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Development and testing
 
+- CI runs the unit and contract tests in four parts, each on its own runner
+  with one pytest worker, and the other offline checks on a fifth; the
+  `offline` check passes only when all five pass. `scripts/check.py
+  --unit-part N/4` runs one part and `--skip-unit-tests` the rest, and a stage
+  that runs past its time limit now says so: "Stage <name> failed: it reached
+  its limit of <time> and was stopped."
 - A unit or contract test that hangs ends the local gate and CI after 10 minutes,
   named as `FAILED`, with the files, lines, and functions where its threads wait,
   instead of holding the stage for an hour without a name. The stage also fails

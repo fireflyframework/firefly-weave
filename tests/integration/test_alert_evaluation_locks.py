@@ -112,9 +112,11 @@ async def test_a_firing_on_a_busy_project_waits_for_the_next_cycle(evaluator):  
 
 async def test_a_hundred_rules_are_written_well_within_the_write_budget(evaluator, monkeypatch):  # noqa: F811
     case = evaluator
-    # The first visit installs the default rule; 99 more make the most an environment may hold.
+    # The first visit installs the default rules; enough more make the most an environment may hold.
     await at(case, 0)
-    for index in range(RULE_LIMIT - 1):
+    (installed,) = await rows(case, "SELECT count(*) AS n FROM alert_rules WHERE environment_id=:environment")
+    assert 0 < installed["n"] < RULE_LIMIT
+    for index in range(RULE_LIMIT - installed["n"]):
         await create(case, draft(name=f"Incidents above {index}", threshold=index))
     run = await case.start("alert-hundred-rules")
     await add_incident(case, run.id, "first")
