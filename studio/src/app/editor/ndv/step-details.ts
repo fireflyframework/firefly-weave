@@ -494,8 +494,13 @@ export class StepDetails {
   }
   readonly renaming = signal<string | null>(null);
   renameText = "";
-  private readonly renames: { from: string; to: string }[] = [];
-  /** The step the last request opened, to tell another step from a rename. */
+  /** Renames made here, for an Undo or Redo of one to follow its step. */
+  private renames: { from: string; to: string }[] = [];
+  /**
+   * The step the last request opened, under the name it has now: a rename
+   * and its Undo set the new name before they open it, so only another
+   * step's request differs.
+   */
   private openedStep: string | null = null;
   private lastInside: HTMLElement | null = null;
   private lastRegion: Region | null = null;
@@ -715,10 +720,12 @@ export class StepDetails {
           this.controller().answering.set(null);
         this.chosenTab.set(request.tab);
         // Another step's panes open at their tops on a phone; a rename and
-        // its Undo keep the step, and where its panes were left.
-        if (!this.sameStep(this.openedStep, request.target))
-          this.paneOffsets.forget();
-        this.openedStep = request.target;
+        // its Undo keep the step, and where its panes were left. The open
+        // request is read from the service: a run that the opening count
+        // starts can come before this dialog's input has the new request.
+        const target = (this.details.request() ?? request).target;
+        if (this.openedStep !== target) this.paneOffsets.forget();
+        this.openedStep = target;
         this.startsRead.set(null);
         this.renaming.set(null);
         // Opening a step shows its form; the grid opens from Edit table.
@@ -1216,8 +1223,12 @@ export class StepDetails {
     const selected = this.host().model.selected;
     // The target is gone (returned above when it isn't), so the same step
     // here is the one a rename or its Undo named.
-    if (this.sameStep(target, selected) && this.controller().step(selected)) {
+    if (
+      this.renamedBetween(target, selected) &&
+      this.controller().step(selected)
+    ) {
       this.controller().renamePending(target, selected);
+      this.openedStep = selected;
       this.details.open({
         ...this.request(),
         target: selected,
@@ -1227,13 +1238,10 @@ export class StepDetails {
     }
     this.details.close();
   }
-  /** The same step, or one step under the names a rename here gave it. */
-  private sameStep(a: string | null, b: string | null): boolean {
-    return (
-      a === b ||
-      this.renames.some(
-        ({ from, to }) => (from === a && to === b) || (to === a && from === b),
-      )
+  /** Whether a rename here gave one step both names, either way round. */
+  private renamedBetween(a: string, b: string): boolean {
+    return this.renames.some(
+      ({ from, to }) => (from === a && to === b) || (to === a && from === b),
     );
   }
 
@@ -2510,7 +2518,12 @@ export class StepDetails {
     });
     const renamed = result as RenameResult | null;
     if (!renamed || renamed.id === old) return this.focusName();
-    this.renames.push({ from: old, to: renamed.id });
+    // A rename that takes the name an earlier one gave up: that name is
+    // another step's now, so the earlier pair no longer names one step.
+    this.renames = [
+      ...this.renames.filter(({ from }) => from !== renamed.id),
+      { from: old, to: renamed.id },
+    ];
     this.controller().renamePending(old, renamed.id);
     const revision = host.model.revision;
     const count = renamed.references;
@@ -2522,6 +2535,7 @@ export class StepDetails {
           void host.undoIfUnchanged(() => host.model.revision === revision),
       },
     );
+    this.openedStep = renamed.id;
     this.details.open({
       ...this.request(),
       target: renamed.id,

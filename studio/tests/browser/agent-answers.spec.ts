@@ -840,6 +840,60 @@ test.describe("an AI agent's Test answer", () => {
       await tap("Output");
       await expect.poll(offset).toBe(240);
     });
+
+    test("a step renamed to the name the first step gave up keeps its Output offset to itself", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 360, height: 640 });
+      const first = agent([ASK_LEAD]);
+      const source = parse(workflow(first));
+      source.spec.steps.push({ ...first, id: "reviewer" });
+      const { details } = await opened(page, first, null, stringify(source));
+      const sheet = details.dialog.locator(".sd-panes");
+      const offset = () => sheet.evaluate((element) => element.scrollTop);
+      // A finger taps the tab where it is, so nothing scrolls the pane left.
+      const tap = async (name: string) => {
+        const tab = details.dialog
+          .getByRole("tablist", { name: "Step details panes" })
+          .getByRole("tab", { name, exact: true });
+        const box = (await tab.boundingBox())!;
+        await page.touchscreen.tap(
+          box.x + box.width / 2,
+          box.y + box.height / 2,
+        );
+        await expect(tab).toHaveAttribute("aria-selected", "true");
+      };
+      const rename = async (from: string, to: string) => {
+        await tap("Parameters");
+        await details.dialog
+          .getByRole("button", { name: `Rename ${from}` })
+          .click();
+        await details.dialog
+          .getByRole("textbox", { name: "Step name" })
+          .fill(to);
+        await page.keyboard.press("Enter");
+        await expect(details.dialogFor(to)).toBeVisible();
+      };
+      const go = async (name: "Previous step" | "Next step", to: string) => {
+        await details.dialog.getByRole("button", { name, exact: true }).click();
+        await expect(details.dialogFor(to)).toBeVisible();
+      };
+      await rename("assistant", "helper");
+      await go("Next step", "reviewer");
+      await tap("Output");
+      await sheet.evaluate((element) => element.scrollTo(0, 240));
+      await expect.poll(offset).toBe(240);
+      // The second step takes the name the first one gave up.
+      await rename("reviewer", "assistant");
+      await tap("Output");
+      await expect.poll(offset).toBe(240);
+      await tap("Parameters");
+      // Back on the first step, its Output opens at its top. The offset is
+      // set in the render that selects the tab, so one read is enough.
+      await go("Previous step", "helper");
+      await tap("Output");
+      expect(await offset()).toBe(0);
+    });
   });
 
   // A touch tablet's data pane can't fit an agent's four views and the
