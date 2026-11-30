@@ -1022,7 +1022,12 @@ export class StepDetailsController {
     const reason = this.testData.sessionOnly(formatPointer(["aiTurns", held]));
     if (!reason) return null;
     const agent = (this.step(instanceStep(key))?.kind as string) === "agent";
-    return sessionOnlyNotice(agent ? "turns" : "answer", reason);
+    if (agent) return sessionOnlyNotice("turns", reason);
+    // A plain AI task's one answer: "This answer" only while it is the output shown.
+    return sessionOnlyNotice(
+      this.keptAnswer(target) ? "answer" : "kept answer",
+      reason,
+    );
   }
   /** Removes the saved turn that holds the answer shown, with an Undo toast; true once removed. */
   async forgetAnswer(target: string): Promise<boolean> {

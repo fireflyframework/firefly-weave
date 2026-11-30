@@ -23,15 +23,20 @@ import type { SessionOnlyReason } from "./test-data-service";
 
 const UNTIL = "until you close or reload Studio";
 
-/** The notice's two lines, for one output, one input, a plain AI task's answer, or an agent's turns. */
+/**
+ * The notice's two lines, for one output, one input, a plain AI task's
+ * answer (shown, or kept but not the output shown), or an agent's turns.
+ */
 export function sessionOnlyNotice(
-  what: "output" | "input" | "answer" | "turns",
+  what: "output" | "input" | "answer" | "kept answer" | "turns",
   reason: SessionOnlyReason,
 ): [string, string] {
   const first =
     what === "turns"
       ? `These turns stay only ${UNTIL}.`
-      : `This ${what} stays only ${UNTIL}.`;
+      : what === "kept answer"
+        ? `The kept answer stays only ${UNTIL}.`
+        : `This ${what} stays only ${UNTIL}.`;
   const second =
     reason === "local"
       ? "Data from a run isn't kept on this computer."

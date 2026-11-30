@@ -893,6 +893,42 @@ describe("a plain AI task's answer the platform couldn't check", () => {
     ]);
   });
 
+  it("says the kept answer when the output shown isn't that answer", async () => {
+    // The pane shows another run's answer than the one kept.
+    const { controller, testData } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    await testData.change(
+      {
+        ...testData.data(),
+        aiTurns: {
+          summarize: {
+            turns: [{ final: "An earlier answer." }],
+            source: "test-call",
+            runId: "1b2c3d4e-1111-4222-8333-444455556666",
+            runEnvironmentId: ENVIRONMENT,
+          },
+        },
+      },
+      [],
+    );
+    testData.markLocalOnly(["/aiTurns/summarize"]);
+    expect(controller.keptAnswer("summarize")).toBe(false);
+    expect(controller.answerNotice("summarize")).toEqual([
+      "The kept answer stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
+  });
+
   it("shows no notice on a draft on this computer, which keeps the answer", async () => {
     const { controller, testData } = details(realAnswer());
     await testData.open({ kind: "local", draftId: "d-1" });
