@@ -101,6 +101,16 @@ test.describe("the agent log of a run", () => {
       ),
     ]);
     expect(errors).toEqual([]);
+    // What the log read stays in memory: no browser storage holds any of it.
+    const kept = await page.evaluate(() =>
+      JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+    );
+    for (const canary of [
+      "a lead asked for a confirmation",
+      "Ask the sender to confirm first.",
+      "REF-1029 needs a look",
+    ])
+      expect(kept).not.toContain(canary);
   });
 
   test("says it is loading, then that the run has no turns", async ({
