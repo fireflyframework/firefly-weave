@@ -23,6 +23,7 @@ from contextlib import AsyncExitStack
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -700,3 +701,27 @@ async def test_ignored_only_schema_cannot_dispatch_but_can_record_lifecycle(inbo
     assert (await deliver(inbox, forbidden)).status_code == 422
     assert (await deliver(inbox, message("invalid-message", value="string"))).status_code == 422
     assert len(await rows(inbox, access_db)) == 1
+
+
+async def test_a_batchs_events_are_checked_in_a_worker_thread(inbox, access_db, monkeypatch):
+    from firefly_weave.providers import service
+
+    response, threads, _ = await held(monkeypatch, service, "validate_payload", lambda: deliver(inbox, message()))
+    assert response.status_code == 200, response.text
+    assert threads and set(threads) == {"weave-pure"}
+    assert len(await rows(inbox, access_db)) == 1
+
+
+async def test_a_sources_mapping_is_checked_in_a_worker_thread(inbox, monkeypatch):
+    from firefly_weave.providers import service
+
+    fields = inbox["source"].model_dump(include=set(ProviderSourceRequest.model_fields))
+    request = ProviderSourceRequest.model_validate({**fields, "name": "inbox-2"})
+    created, threads, _ = await held(
+        monkeypatch,
+        service,
+        "check_compatibility",
+        lambda: inbox["service"].create(inbox["actor"], inbox["scope"], request, context=AuditContext()),
+    )
+    assert created.name == "inbox-2"
+    assert threads and set(threads) == {"weave-pure"}

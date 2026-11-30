@@ -19,6 +19,7 @@
 from types import SimpleNamespace
 
 import pytest
+from held_checks import held
 from providers.test_inbox import deliver, inbox, message, rows  # noqa: F401 (inbox is a fixture)
 from sqlalchemy import text
 from test_webhook_retarget import activate_version, person, publish_version, refused
@@ -220,3 +221,13 @@ async def test_a_mover_without_connection_management_is_refused_before_the_sourc
     # A stale revision would answer 409; the missing capability is refused first.
     with pytest.raises(AccessDenied):
         await retarget(env, env.second.id, 5, actor=lacking)
+
+
+async def test_a_retargets_mapping_is_checked_in_a_worker_thread(events, monkeypatch):
+    from firefly_weave.triggers import retarget as rules
+
+    moved, threads, _ = await held(
+        monkeypatch, rules, "check_compatibility", lambda: retarget(events, events.second.id, 1)
+    )
+    assert moved.revision == 2
+    assert threads and set(threads) == {"weave-pure"}

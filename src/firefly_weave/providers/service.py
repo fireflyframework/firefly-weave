@@ -24,6 +24,7 @@ import inspect
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -57,6 +58,7 @@ from firefly_weave.contracts.providers import (
 )
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.redaction import project
 from firefly_weave.persistence.paging import page_ids
 from firefly_weave.persistence.uow import Transaction
@@ -183,11 +185,18 @@ class ProviderIngressService:
             dispatch_kinds = provider_dispatch_kinds(schemas, selected.metadata.model.dispatch_event_kinds)
             if not dispatch_kinds:
                 raise invalid()
-            for kind in dispatch_kinds:
-                schema = schemas[kind]
-                inferred = infer_expression(request.mapping.model_dump(), {"payload": schema})
-                if check_compatibility(inferred.schema, target, bundle=bundle) == "incompatible":
-                    raise invalid()
+            mapping = request.mapping.model_dump()
+
+            def fits() -> bool:
+                """Whether what the mapping makes of every dispatched event can fit the target's input."""
+                for kind in dispatch_kinds:
+                    inferred = infer_expression(mapping, {"payload": schemas[kind]})
+                    if check_compatibility(inferred.schema, target, bundle=bundle) == "incompatible":
+                        return False
+                return True
+
+            if not await execute_pure(fits):
+                raise invalid()
             revision = await ConnectionRepository(tx).revision(request.connection_revision_id)
             package = self.registry.provider_package(
                 request.package,
@@ -306,7 +315,8 @@ class ProviderIngressService:
             schemas = self.schemas(request)
             target, bundle = await self.target(tx, actor, request)
             kinds = provider_dispatch_kinds(schemas, selected.metadata.model.dispatch_event_kinds)
-            mapping_rule(request.mapping.model_dump(), [schemas[kind] for kind in kinds], target, bundle)
+            event_schemas = [schemas[kind] for kind in kinds]
+            await execute_pure(partial(mapping_rule, request.mapping.model_dump(), event_schemas, target, bundle))
             # A source has one live binding: the old one goes before the mover's is written.
             await self.bindings.revoke_in(tx, actor, current.binding_id, context=context)
             binding = await self.bindings.create(
@@ -420,39 +430,45 @@ class ProviderIngressService:
                 if rows:
                     prior[event.kind, event.event_id] = rows[0]["fingerprint"]
             new = classify(events, prior)
-            mapped: dict[tuple[str, str], JsonValue] = {}
-            batch_bytes = 0
             from firefly_weave.runtime.capacity import RuntimeCapacityError, logical_size
 
-            for event in new:
-                try:
-                    batch_bytes += logical_size(event, 8 * 1024 * 1024 - batch_bytes)
-                except RuntimeCapacityError:
-                    raise CatalogError(413, "WV-PROVIDER-BATCH", "Provider batch allocation exceeded") from None
-                schema = schemas.get(event.kind)
-                if (
-                    schema is None
-                    or validate_payload(schema, event.payload, {})
-                    or not project(event.payload, schema, {}).available
-                ):
-                    raise invalid()
-                if event.account_id is not None and source.policy.get("account_id") != event.account_id:
-                    raise denied()
-                if event.disposition == "dispatch":
-                    if event.kind not in dispatch_kinds:
-                        raise invalid()
+            def admitted() -> dict[tuple[str, str], JsonValue]:
+                """Check each new event of the batch and map those it dispatches; what each maps to, by its key."""
+                mapped: dict[tuple[str, str], JsonValue] = {}
+                batch_bytes = 0
+                for event in new:
                     try:
-                        value = evaluate(source.mapping.model_dump(), event.model_dump(mode="json"))
-                        measure_value(value)
-                    except ValueError:
-                        raise invalid() from None
-                    if validate_payload(target, value, bundle) or not project(value, target, bundle).available:
-                        raise invalid()
-                    try:
-                        batch_bytes += logical_size(value, 8 * 1024 * 1024 - batch_bytes)
+                        batch_bytes += logical_size(event, 8 * 1024 * 1024 - batch_bytes)
                     except RuntimeCapacityError:
                         raise CatalogError(413, "WV-PROVIDER-BATCH", "Provider batch allocation exceeded") from None
-                    mapped[event.kind, event.event_id] = value
+                    schema = schemas.get(event.kind)
+                    if (
+                        schema is None
+                        or validate_payload(schema, event.payload, {})
+                        or not project(event.payload, schema, {}).available
+                    ):
+                        raise invalid()
+                    if event.account_id is not None and source.policy.get("account_id") != event.account_id:
+                        raise denied()
+                    if event.disposition == "dispatch":
+                        if event.kind not in dispatch_kinds:
+                            raise invalid()
+                        try:
+                            value = evaluate(source.mapping.model_dump(), event.model_dump(mode="json"))
+                            measure_value(value)
+                        except ValueError:
+                            raise invalid() from None
+                        if validate_payload(target, value, bundle) or not project(value, target, bundle).available:
+                            raise invalid()
+                        try:
+                            batch_bytes += logical_size(value, 8 * 1024 * 1024 - batch_bytes)
+                        except RuntimeCapacityError:
+                            raise CatalogError(413, "WV-PROVIDER-BATCH", "Provider batch allocation exceeded") from None
+                        mapped[event.kind, event.event_id] = value
+                return mapped
+
+            # The events of a batch are checked together in one worker call, after the source's lock and its reads.
+            mapped = await execute_pure(admitted)
             if new and isinstance(verifier, ProviderAdmissionHook):
                 await verifier.persist(tx, source, new)
             for event in new:
