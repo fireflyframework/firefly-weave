@@ -8079,6 +8079,15 @@ export class App implements CanvasHost {
       .catch(() => undefined);
     return true;
   }
+  /**
+   * The account's test data leaves memory, and nothing waiting is written
+   * back under its key. The next opening reads it again, also when the same
+   * account signs in again.
+   */
+  private forgetTestData() {
+    this.testData?.forget();
+    this.testDataKey = "";
+  }
   /** Every step's fingerprints now, memoized on the workflow, its canvas and the test input. */
   private printsMemo: {
     revision: number;
@@ -10457,8 +10466,7 @@ export class App implements CanvasHost {
       // Signing out ends a pending sign-in on the host too.
       this.loginWatcher.stop();
       this.platformGeneration++;
-      // The account's test data leaves memory, and nothing waiting is written back under its key.
-      this.testData?.forget();
+      this.forgetTestData();
       this.execution?.forget();
       this.executionPlace = null;
       this.clearPlatformState();
@@ -10495,7 +10503,7 @@ export class App implements CanvasHost {
     try {
       const result = await this.connection.remove(name, true);
       if (active) {
-        this.testData?.forget();
+        this.forgetTestData();
         this.execution?.forget();
         this.executionPlace = null;
       }
