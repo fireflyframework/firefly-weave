@@ -151,9 +151,13 @@ jobs:
           npm test
           npm run build
       - name: Freeze target-native host and verify installed closure
+        env:
+          TARGET: ${{ matrix.target }}
+          SUFFIX: ${{ runner.os == 'Windows' && '.exe' || '' }}
+          PYTHON_VERSION: ${{ steps.product.outputs.python_version }}
         run: |
-          uv run --no-sync python desktop/scripts/build_sidecar.py --target ${{ matrix.target }}
-          uv run --no-sync python desktop/scripts/smoke_sidecar.py desktop/src-tauri/binaries/weave-studio-host-${{ matrix.target }}${{ runner.os == 'Windows' && '.exe' || '' }} --expected-version ${{ steps.product.outputs.python_version }}
+          uv run --no-sync python desktop/scripts/build_sidecar.py --target "$TARGET"
+          uv run --no-sync python desktop/scripts/smoke_sidecar.py "desktop/src-tauri/binaries/weave-studio-host-$TARGET$SUFFIX" --expected-version "$PYTHON_VERSION"
       - name: Native policy tests
         run: |
           uv run --no-sync python -m pytest tests/unit/test_macos_seal.py -q
@@ -187,10 +191,13 @@ jobs:
           done
       - name: Verify macOS nested and outer bundle seals
         if: runner.os == 'macOS'
+        env:
+          TARGET: ${{ matrix.target }}
+          PYTHON_VERSION: ${{ steps.product.outputs.python_version }}
         run: |
-          uv run --no-sync python desktop/scripts/verify_macos_bundle.py "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Firefly Weave Studio.app"
-          uv run --no-sync python desktop/scripts/smoke_sidecar.py "desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/Firefly Weave Studio.app/Contents/MacOS/weave-studio-host" --expected-version ${{ steps.product.outputs.python_version }}
-          for dmg in desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg; do
+          uv run --no-sync python desktop/scripts/verify_macos_bundle.py "desktop/src-tauri/target/$TARGET/release/bundle/macos/Firefly Weave Studio.app"
+          uv run --no-sync python desktop/scripts/smoke_sidecar.py "desktop/src-tauri/target/$TARGET/release/bundle/macos/Firefly Weave Studio.app/Contents/MacOS/weave-studio-host" --expected-version "$PYTHON_VERSION"
+          for dmg in "desktop/src-tauri/target/$TARGET/release/bundle/dmg/"*.dmg; do
             uv run --no-sync python desktop/scripts/verify_macos_bundle.py "$dmg"
           done
       - name: Collect exact installer assets and provenance
@@ -228,7 +235,7 @@ jobs:
           (output / f"weave-studio-{target}-host.json").write_text(json.dumps(host, indent=2) + "\n")
           PYASSETS
           uv run --no-sync python desktop/scripts/hash_installers.py desktop/work/release-assets
-          mv desktop/work/release-assets/SHA256SUMS desktop/work/release-assets/weave-studio-${{ matrix.target }}-SHA256SUMS
+          mv desktop/work/release-assets/SHA256SUMS "desktop/work/release-assets/weave-studio-$BUILD_TARGET-SHA256SUMS"
       - name: Retain offline frozen startup diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
