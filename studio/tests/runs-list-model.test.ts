@@ -25,6 +25,7 @@ import {
   runRow,
   runsTabMode,
   runsTabQuery,
+  runTime,
   type RunsTabFilters,
 } from "../src/app/editor/runs-tab/runs-list-model";
 import {
@@ -275,6 +276,31 @@ describe("a run as a list row", () => {
       transaction: null,
       unavailable: true,
     });
+  });
+});
+
+describe("a run's time in its header", () => {
+  const running = summary(fixtureIds.running);
+
+  it("says how long a running run has run, counting up", () => {
+    expect(runTime(running, now)).toBe("running for 30 min");
+    expect(runTime(running, new Date("2026-10-07T12:00:30Z"))).toBe(
+      "running for 30 min 30 s",
+    );
+  });
+
+  it("says how long a run has been on hold, counting up", () => {
+    const held = { ...running, status: "suspended" as const };
+    expect(runTime(held, now)).toBe("on hold for 30 min");
+    expect(runTime(held, new Date("2026-10-07T12:00:30Z"))).toBe(
+      "on hold for 30 min 30 s",
+    );
+  });
+
+  it("says how long an ended run took, and nothing when the platform doesn't say", () => {
+    const failed = summary(fixtureIds.failed);
+    expect(runTime(failed, now)).toBe("took 1 min 5 s");
+    expect(runTime({ ...failed, duration_ms: null }, now)).toBe("");
   });
 });
 

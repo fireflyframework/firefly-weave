@@ -36,6 +36,39 @@ import { readsText } from "./group";
 
 let sequence = 0;
 
+/**
+ * The dialog's rows: one a read, the same read of one step once ("notify
+ * reads hold › holdId"), each step with its own icon.
+ */
+export function groupRows(
+  workflow: Workflow,
+  reads: readonly ReferenceSite[],
+): { icon: string; name: string; readIcon: string; read: string }[] {
+  const steps = new Map(
+    [...sequencesOf(workflow).values()].flat().map((step) => [step.id, step]),
+  );
+  const icon = (id: string) => {
+    const step = steps.get(id);
+    return (step && ndvRegistry.stepIcon(step)) ?? "workflows";
+  };
+  const rows = new Map<
+    string,
+    { icon: string; name: string; readIcon: string; read: string }
+  >();
+  for (const { holder, ref } of reads) {
+    const [, , step, part, ...fields] = ref
+      .split("/")
+      .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
+    rows.set(`${holder} ${ref}`, {
+      icon: holder ? icon(holder) : "output",
+      name: holder || "Workflow result",
+      readIcon: icon(step),
+      read: [step, ...(part === "output" ? [] : [part]), ...fields].join(" › "),
+    });
+  }
+  return [...rows.values()];
+}
+
 @Component({
   selector: "weave-group-dialog",
   standalone: true,
@@ -183,33 +216,7 @@ export class GroupDialog {
   chose = false;
   readonly text = computed(() => readsText(this.reads()));
   /** One row a read, the same read of one step once: "notify reads hold › holdId". */
-  readonly rows = computed(() => {
-    const kinds = new Map(
-      [...sequencesOf(this.workflow()).values()]
-        .flat()
-        .map((step) => [step.id, step.kind as string]),
-    );
-    const icon = (id: string) =>
-      ndvRegistry.kind(kinds.get(id) ?? "")?.icon ?? "workflows";
-    const rows = new Map<
-      string,
-      { icon: string; name: string; readIcon: string; read: string }
-    >();
-    for (const { holder, ref } of this.reads()) {
-      const [, , step, part, ...fields] = ref
-        .split("/")
-        .map((segment) => segment.replace(/~1/g, "/").replace(/~0/g, "~"));
-      rows.set(`${holder} ${ref}`, {
-        icon: holder ? icon(holder) : "output",
-        name: holder || "Workflow result",
-        readIcon: icon(step),
-        read: [step, ...(part === "output" ? [] : [part]), ...fields].join(
-          " › ",
-        ),
-      });
-    }
-    return [...rows.values()];
-  });
+  readonly rows = computed(() => groupRows(this.workflow(), this.reads()));
 
   constructor() {
     afterNextRender(() => this.dialog().nativeElement.showModal());

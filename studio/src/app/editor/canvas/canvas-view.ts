@@ -1118,7 +1118,7 @@ export class CanvasView implements OnInit, DoCheck {
     return {
       ...common,
       step: true,
-      icon: descriptor?.icon ?? "action",
+      icon: ndvRegistry.stepIcon(tile.step) ?? "action",
       title: tile.id,
       subtitle: summary || kindLabel,
       output: detached

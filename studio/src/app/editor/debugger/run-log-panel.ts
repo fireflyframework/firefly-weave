@@ -1287,7 +1287,7 @@ export class RunLogPanel {
   }
   iconOf(stepId: string): string {
     const step = this.steps().find(({ id }) => id === stepId);
-    return ndvRegistry.kind(step?.kind ?? "")?.icon ?? "action";
+    return (step && ndvRegistry.stepIcon(step)) ?? "action";
   }
   /** A row for one item of a loop (`send[2]`) opens its step on that item. */
   openItem(key: string): void {

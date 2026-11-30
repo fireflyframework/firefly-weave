@@ -520,13 +520,14 @@ export class InputPane implements OnInit {
   }
   sources() {
     const scope = this.scope();
+    const { controller, target } = this.session();
+    const stepOf = (id: string) => controller.step(id);
     const sources = !scope.found
       ? []
       : "loops" in scope
-        ? loopSources(scope.entries, scope.steps)
-        : inputSources(scope);
+        ? loopSources(scope.entries, scope.steps, stepOf)
+        : inputSources(scope, stepOf);
     // In run mode the first source is what the step received in that run.
-    const { controller, target } = this.session();
     return controller.run() && !target.startsWith("$") && !this.compact()
       ? [
           {

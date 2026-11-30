@@ -174,7 +174,8 @@ def test_workflow_never_exposes_credentials_to_pull_requests_or_ordinary_builds(
     assert job["environment"] == "macos-release-signing"
     secret_steps = [step for step in job["steps"] if "secrets." in str(step)]
     assert len(secret_steps) == 1
-    assert secret_steps[0]["run"].endswith("notarize_macos.py --target ${{ matrix.target }}")
+    assert secret_steps[0]["run"].endswith('notarize_macos.py --target "$TARGET"')
+    assert secret_steps[0]["env"]["TARGET"] == "${{ matrix.target }}"
     assert "secrets." not in (ROOT / ".github/workflows/desktop.yml").read_text()
     cleanup = next(step for step in job["steps"] if "--cleanup" in step.get("run", ""))
     assert cleanup["if"] == "always()"

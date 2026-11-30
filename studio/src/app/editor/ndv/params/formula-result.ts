@@ -37,6 +37,7 @@ import {
   valueTypeLabel,
 } from "../../formula/preview";
 import type { PreviewResult } from "../registry";
+import { TEMPLATE_CODE } from "./template-reason";
 
 @Component({
   selector: "weave-formula-result",
@@ -80,7 +81,17 @@ import type { PreviewResult } from "../registry";
         }
       } @else {
         <p class="formula-result-message" [attr.data-tone]="tone()">
-          {{ result.error?.message }}
+          @if (tone() === "warning") {
+            @for (part of messageParts(); track $index) {
+              @if ($odd) {
+                <code>{{ part }}</code>
+              } @else {
+                {{ part }}
+              }
+            }
+          } @else {
+            {{ result.error?.message }}
+          }
         </p>
       }
     }
@@ -112,8 +123,14 @@ export class FormulaResult {
     const result = this.preview();
     return result?.ok ? valueTypeLabel(result.value ?? null) : "";
   });
+  /** The message cut at its backticks: odd parts are function names. */
+  readonly messageParts = computed(() =>
+    (this.preview()?.error?.message ?? "").split("`"),
+  );
+  /** A platform that can't run the formula is a warning, as on the line under the field; function names show in code. */
   readonly tone = computed(() => {
     const code = this.preview()?.error?.code;
+    if (code === TEMPLATE_CODE) return "warning";
     return code === WAITING || code === UNAVAILABLE || code === SECRET
       ? "neutral"
       : "danger";

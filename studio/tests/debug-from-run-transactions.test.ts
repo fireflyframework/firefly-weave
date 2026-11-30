@@ -330,7 +330,7 @@ describe("Debug in editor on a run whose transaction was undone", () => {
     });
   });
 
-  it("leaves out an undo that got stuck, saying how to simulate it", () => {
+  it("leaves out an undo that got stuck, saying how to simulate it as the list says it", () => {
     const stuck = view(
       "in_doubt",
       [
@@ -346,8 +346,7 @@ describe("Debug in editor on a run whose transaction was undone", () => {
     expect(leftOut).toContainEqual({
       key: "add#undo",
       reason: "undo",
-      detail:
-        "Studio can't copy an undo's failure from a run. Use Simulate a failure… › Its undo.",
+      detail: "use Simulate a failure… › Its undo",
     });
     expect(leftOutText(leftOut, [])).toBe(
       "Left out 1 value: add#undo (use Simulate a failure… › Its undo).",
@@ -368,8 +367,7 @@ describe("Debug in editor on a run whose transaction was undone", () => {
     expect(release).toContainEqual({
       key: "hold#cancel",
       reason: "undo",
-      detail:
-        "Studio can't copy a release's failure from a run. Use Simulate a failure… › Its release.",
+      detail: "use Simulate a failure… › Its release",
     });
     expect(leftOutText(release, [])).toContain(
       "hold#cancel (use Simulate a failure… › Its release)",
@@ -387,8 +385,7 @@ describe("Debug in editor on a run whose transaction was undone", () => {
     expect(confirm).toContainEqual({
       key: "hold#confirm",
       reason: "undo",
-      detail:
-        "Studio can't copy a confirm's failure from a run. Use Simulate a failure… › Its confirm.",
+      detail: "use Simulate a failure… › Its confirm",
     });
     expect(leftOutText(confirm, [])).toBe(
       "Left out 1 value: hold#confirm (use Simulate a failure… › Its confirm).",

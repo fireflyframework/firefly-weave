@@ -18,16 +18,23 @@ SPDX-License-Identifier: Apache-2.0
 // A workflow's runs in its Runs tab: the query that reads them, one row per
 // run, how a refresh of the first page merges with the runs loaded below
 // it, and what an empty list says. Pure: the caller passes the time.
-import { absoluteTime, relativeTime, shortId } from "../../format";
+import {
+  absoluteTime,
+  durationText,
+  relativeTime,
+  shortId,
+} from "../../format";
 import {
   isUnavailableRun,
   type RunOrigin,
   type RunStatus,
+  type RunSummary,
   type RunSummaryItem,
   type RunSummaryQuery,
 } from "../../operate/run-contracts";
 import {
   handledText,
+  isTerminalRun,
   liveDuration,
   originLabel,
   runOutcome,
@@ -278,6 +285,23 @@ export function emptyText(
         detail: "Runs appear here once it's activated and started.",
         clear: false,
       };
+}
+
+/**
+ * A run's time in its header: "took 41 s" once it ended ("" when the
+ * platform doesn't say), else how long it has run, counting up from its
+ * start: "on hold for 12 min 1 s" while it waits for someone, else
+ * "running for 12 min 1 s".
+ */
+export function runTime(run: RunSummary, now: Date): string {
+  if (isTerminalRun(run))
+    return run.duration_ms !== null
+      ? `took ${durationText(run.duration_ms)}`
+      : "";
+  const time = liveDuration(run, now);
+  return run.status === "suspended"
+    ? `on hold for ${time}`
+    : `running for ${time}`;
 }
 
 /**

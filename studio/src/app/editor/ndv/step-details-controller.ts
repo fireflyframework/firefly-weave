@@ -51,7 +51,6 @@ import { actionSideEffect } from "./kinds/forms/action-forms";
 import { specOf } from "./kinds/shared";
 import { settledPolicy } from "./kinds/forms/transaction-forms";
 import type { LanguageManifest } from "../language-manifest";
-import { enclosingTransaction } from "../transactions/group";
 import { phaseKey, splitPhase, type Phase } from "../transactions/phase-keys";
 import { phaseOperation, transactionHolding } from "../transactions/phases";
 import {
@@ -1444,8 +1443,8 @@ export class StepDetailsController {
   /** The kinds the target's language manifest lets choose On error; null when it lists none. */
   readonly onErrorKinds = signal<readonly string[] | null>(null);
   /** What On error rules read: the kind context and the manifest's On error kinds. */
-  onErrorContext(): OnErrorContext {
-    return { ...this.kindContext(), onErrorKinds: this.onErrorKinds() };
+  onErrorContext(workflow?: Workflow): OnErrorContext {
+    return { ...this.kindContext(workflow), onErrorKinds: this.onErrorKinds() };
   }
   /** The settings several kinds share, as the target's manifest lists them. */
   readonly manifest = signal<Pick<LanguageManifest, "step_fields"> | null>(
@@ -1453,17 +1452,14 @@ export class StepDetailsController {
   );
   /** What decides how a step is undone: its transaction, and what it changes. */
   undoContext(target: string): UndoFieldsContext {
-    const { model } = this.host;
-    const node = model.nodes().find((found) => found.step.id === target);
-    const kind = this.kindContext();
+    const step = this.step(target);
+    const workflow = this.holder(target);
+    const kind = this.kindContext(workflow);
     return {
       ...kind,
       manifest: this.manifest(),
-      inTransaction: node
-        ? enclosingTransaction(model.definition, node.owner)
-        : null,
-      sideEffect:
-        node?.step.kind === "action" ? actionSideEffect(node.step, kind) : "",
+      inTransaction: step ? transactionHolding(workflow, target) : null,
+      sideEffect: step?.kind === "action" ? actionSideEffect(step, kind) : "",
       undoNote: this.viewingRuns()
         ? null
         : undoNote(this.callSources().lock.current()),
@@ -1690,12 +1686,30 @@ export class StepDetailsController {
         null,
     };
   }
+  /**
+   * The step at `target`. On the Runs tab, as the version the run used
+   * defines it, so its details show the values the run had; the draft's for a
+   * step that version doesn't have, or when Studio couldn't read it.
+   */
   step(target: string): Step | null {
     if (pseudo(target)) return null;
     return (
+      this.ran(target)?.step ??
       this.host.model.nodes().find((node) => node.step.id === target)?.step ??
       null
     );
+  }
+  /** On the Runs tab, the step at `target` in the version the run used; null when that version isn't read or lacks it. */
+  private ran(target: string): { step: Step; workflow: Workflow } | null {
+    const workflow = this.run()?.workflow() ?? null;
+    const step = workflow
+      ? findStep(workflow.spec.steps, (found) => found.id === target)
+      : null;
+    return step && workflow ? { step, workflow } : null;
+  }
+  /** The workflow whose step `step(target)` reads: the run's version or the draft. */
+  private holder(target: string): Workflow {
+    return this.ran(target)?.workflow ?? this.host.model.definition;
   }
   descriptor(target: string): StepKindDescriptor | null {
     const step = this.step(target);
@@ -1746,7 +1760,7 @@ export class StepDetailsController {
     return stepSubject(
       descriptor,
       step,
-      this.kindContext(),
+      this.kindContext(this.holder(target)),
       this.actionOf(step),
     );
   }
@@ -1771,11 +1785,25 @@ export class StepDetailsController {
       return "A simulation is running. Stop it to edit.";
     return null;
   }
+  /**
+   * The note above step details while they show a run: why nothing changes,
+   * and, for a step that version doesn't have or a version Studio couldn't
+   * read, that the values are the draft's.
+   */
+  runNote(target: string): string | null {
+    const reason = this.readOnlyReason(target);
+    const run = this.run();
+    if (!reason || !run || this.ran(target) || !this.step(target))
+      return reason;
+    return run.workflow()
+      ? `${reason} This run's version didn't have this step, so these are the draft's values.`
+      : `${reason} Studio couldn't read this run's version, so these are the draft's values.`;
+  }
   env(target: string): FormEnv {
     return formEnv(
       this.subject(target),
       this.step(target) ?? WORKFLOW_STAND_IN,
-      this.kindContext(),
+      this.kindContext(this.holder(target)),
       this.readOnlyReason(target),
       this.added(target),
     );
@@ -1788,7 +1816,11 @@ export class StepDetailsController {
     if (target === "$workflow") return workflowSettingsForm();
     const step = this.step(target);
     return (
-      (step && this.descriptor(target)?.form?.(step, this.kindContext())) || {
+      (step &&
+        this.descriptor(target)?.form?.(
+          step,
+          this.kindContext(this.holder(target)),
+        )) || {
         fields: [],
       }
     );
@@ -1796,14 +1828,17 @@ export class StepDetailsController {
   settings(target: string): FormSpec {
     const step = this.step(target);
     const own = (step &&
-      this.descriptor(target)?.settings?.(step, this.kindContext())) || {
+      this.descriptor(target)?.settings?.(
+        step,
+        this.kindContext(this.holder(target)),
+      )) || {
       fields: [],
     };
     // How it's undone, then On error with its result, after the kind's own.
     const shared = step
       ? [
           ...undoFields(step, this.undoContext(target)),
-          ...onErrorFields(step, this.onErrorContext()),
+          ...onErrorFields(step, this.onErrorContext(this.holder(target))),
         ]
       : [];
     return shared.length ? { ...own, fields: [...own.fields, ...shared] } : own;

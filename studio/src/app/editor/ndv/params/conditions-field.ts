@@ -124,7 +124,7 @@ export class ConditionsField {
     return parseCondition(this.when()) !== null;
   }
   references() {
-    return this.session().scope(this.spec());
+    return this.session().pickerScope(this.spec());
   }
   changed(value: unknown) {
     this.session().write(

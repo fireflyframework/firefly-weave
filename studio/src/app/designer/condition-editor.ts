@@ -984,7 +984,10 @@ export class ConditionEditor implements OnChanges, AfterViewChecked, OnDestroy {
     const option = this.references.find((reference) => reference.ref === ref);
     if (!option) return null;
     return {
-      icon: option.source === "step" ? (option.stepKind ?? "action") : "source",
+      icon:
+        option.source === "step"
+          ? (option.stepIcon ?? option.stepKind ?? "action")
+          : "source",
       parts: option.breadcrumb
         .replace(/^Workflow input(?= ›|$)/, "Input")
         .split(" › "),

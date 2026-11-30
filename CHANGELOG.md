@@ -62,6 +62,14 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Runs, incidents, and workers
 
+- A loop of a few thousand items that runs after a wait now finishes in the
+  recovery cycle that resumes it. Writing a transition's steps charged usage
+  once for each step, and each step fact also refreshed its run's reservation,
+  so a 2,000-item loop spent 7 to 15 s in PostgreSQL, past the 5 s a recovery
+  scan may take. A transition's steps are now written and charged once per
+  statement, and the same loop's writes take under 0.5 s. The usage charged and
+  the refusals stay the same, except that a write whose rows both grow and
+  shrink is checked against the usage limit with its net total.
 - Two step tests one person starts at the same time in one environment wait for
   each other, up to 2 s, instead of the second being refused for capacity
   (`WV-OPERATION-CAPACITY`) while the first is written and started. The second
@@ -314,6 +322,34 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Studio, desktop app, and CLI
 
+- Studio shows a Text template step as "Text template" with a text cursor icon
+  on its tile, in the step details header, the run log, the data pickers, the
+  Input pane and the transaction group dialog. An empty Text field says how to
+  add data from earlier steps.
+- The output of a text template or a joined list shows as Text, not Yes/No, in
+  the data picker and in formula checks.
+- On a platform without text templates, a field that takes templates says why
+  `{{` stays as typed and why a saved template shows no result, with an Update
+  the platform link.
+- On the Runs tab, step details show a step's fields and Settings as the version
+  the run used set them, including a transaction's hold and undo settings. For a
+  step that version doesn't have, or a run whose version Studio can't read, they
+  show the draft's values, and the note above them says so.
+- A run's header caption wraps between its parts instead of cutting them. A
+  failed run's step and code, when it started, and how long it took stay whole
+  on a desktop and a phone.
+- A run on hold says how long it has been on hold ("on hold for 12 min 1 s")
+  instead of "running for".
+- A toast over the canvas, such as "Loaded the test data", sits 16 px above the
+  zoom and Fit view tools instead of covering them.
+- On a canvas under 768 px, a recorded run whose transaction ends the workflow
+  opens without empty room after it, and a tall workflow that fits across opens
+  centered.
+- A call step's business key, like a transaction's, never shows what it resolves
+  to with test data or in a recorded run.
+- Studio lets a refusal stand, instead of sending the request again, when its
+  `Retry-After` asks for more than 5 seconds or can't be read (an HTTP date, an
+  empty value, or a negative number), as the SDK does.
 - Studio builds transactions. **Add a step › Flow › Transaction** draws a frame
   where the platform lists `flow.transaction`, and **Group in a transaction**
   turns steps next to each other into one in one undo step, after listing the
@@ -627,8 +663,8 @@ SPDX-License-Identifier: Apache-2.0
   the files and the new commits, and trivy over the lockfiles (development
   dependencies included), Dockerfiles and Kubernetes manifests, both pinned to
   checksummed releases. A high or critical finding fails it; the reviewed false
-  positives are listed in `.github/gitleaks.toml`, each anchored to its exact
-  block.
+  positives are listed in `.gitleaks.toml` at the repository root, each anchored
+  to its exact block, so local scans and pre-commit hooks read them too.
 - Every third-party action is pinned by commit, each job gets only the token
   permissions it needs, and the release gate runs in its own workflow, started by
   hand.
@@ -637,6 +673,11 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Versions and schema
 
+- `0050_usage_charge_per_statement` charges the usage of `step_instances` and
+  `step_facts` once per statement instead of once per row. No row or counter
+  changes. Replacing the two tables' triggers locks them against reads and
+  writes until the upgrade commits; on a copy with 1,000,000 step facts and
+  200,000 step instances it took 0.15 to 0.32 s.
 - `0047_event_trigger_purge` adds indexes on
   `event_trigger_payloads(source_run_id)` and `event_trigger_starts(event_id)`
   and removes, once, the trigger rows left by runs purged before it; like

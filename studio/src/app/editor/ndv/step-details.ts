@@ -830,9 +830,7 @@ export class StepDetails {
     if (choice) return TRIGGER_ICONS[choice.kind];
     if (id === "$end") return "check";
     const step = this.controller().step(id);
-    return step
-      ? (ndvRegistry.kind(step.kind)?.icon ?? step.kind)
-      : "workflows";
+    return step ? (ndvRegistry.stepIcon(step) ?? step.kind) : "workflows";
   }
   kindIcon(): string {
     return this.iconOf(this.target());

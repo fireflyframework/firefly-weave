@@ -266,6 +266,33 @@ for (const size of sizes)
 test.describe("step details in run mode", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("fields show what the version the run used set, not the draft's", async ({
+    page,
+  }) => {
+    const { runs } = await openRunsTab(page);
+    const details = await choose(page, runs, RUN_IDS.older);
+    await details.open("send");
+    // 1.2.0 sent the customer "nobody"; the draft maps it from fetch.
+    const customer = details.field("input.customer");
+    await expect(customer.locator("input")).toHaveValue("nobody");
+    await expect(customer).not.toContainText("fetch");
+    await expect(details.dialog.locator(".sd-run-note > span")).toHaveText(
+      "You're looking at run 2d1e8a9b. Go back to editing to change this step.",
+    );
+  });
+
+  test("a step the run's version didn't have says its values are the draft's", async ({
+    page,
+  }) => {
+    const { runs } = await openRunsTab(page);
+    const details = await choose(page, runs, RUN_IDS.older);
+    // 1.2.0 had no check: the draft added it.
+    await details.open("check");
+    await expect(details.dialog.locator(".sd-run-note > span")).toHaveText(
+      "You're looking at run 2d1e8a9b. Go back to editing to change this step. This run's version didn't have this step, so these are the draft's values.",
+    );
+  });
+
   test("the draft's pin stays out of run mode, and nothing there changes test data", async ({
     page,
   }) => {

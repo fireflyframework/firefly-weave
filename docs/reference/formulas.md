@@ -89,6 +89,12 @@ braces in the text. A template without `{{ … }}` is plain text, so the field
 shows Fixed again. Inside a formula, the same template is written between
 backticks: `` `Hello {{ input.name }}` ``.
 
+On a platform without `text.concat`, `{{` typed in a text field stays in the
+text, braces included, and the line under the field says so. A template saved
+earlier shows as its `concat` formula, and a saved `join` on a platform
+without `text.join` as its `join` formula. The line under the field and
+**Result** name the feature the platform lacks instead of showing a result.
+
 ## Type, check and preview
 
 - Type `=` in an empty Fixed field, or `{{` in a text field, to start a
