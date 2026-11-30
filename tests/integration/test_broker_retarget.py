@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 from test_webhook_retarget import ORDER, activate_version, person, publish_version, refused
 
@@ -307,3 +308,11 @@ async def test_a_mover_without_connection_management_is_refused_before_the_route
     # A stale revision would answer 409; the missing capability is refused first.
     with pytest.raises(AccessDenied):
         await retarget(env, env.second.id, 5, actor=lacking)
+
+
+async def test_a_records_value_is_checked_in_a_worker_thread(kafka, monkeypatch):
+    from firefly_weave.triggers import kafka as broker
+
+    receipt, threads, _ = await held(monkeypatch, broker, "validate_payload", lambda: kafka.consumer.consume(record()))
+    assert receipt.status == "accepted"
+    assert threads and set(threads) == {"weave-pure"}
