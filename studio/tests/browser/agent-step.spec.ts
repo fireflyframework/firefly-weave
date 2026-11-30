@@ -572,9 +572,12 @@ test.describe("an AI agent", () => {
     await retry.focus();
     await retry.press("Enter");
     const said = tools.locator(".agent-tool-read-text");
-    await expect(said).toHaveText(
+    // The second line says how to fix it, set to auto too: reading again
+    // gets the same answer.
+    await expect(said.locator("> span")).toHaveText([
       "records.update@1.0.0 isn't in this project.",
-    );
+      "Remove the tool and add it again from Add a tool.",
+    ]);
     await expect(retry).toHaveCount(0);
     await expect(said).toBeFocused();
     // The review fails closed in words that claim no failed read.

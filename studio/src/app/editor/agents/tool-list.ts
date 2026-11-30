@@ -129,7 +129,10 @@ export function readView(
       reading,
       lines:
         read.state === "missing"
-          ? [`${uses} isn't in this project.`]
+          ? [
+              `${uses} isn't in this project.`,
+              "Remove the tool and add it again from Add a tool.",
+            ]
           : [
               `Studio couldn't find ${uses} in this project.`,
               "Validate checks it against the whole project.",

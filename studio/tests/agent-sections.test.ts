@@ -664,6 +664,15 @@ describe("what an open tool says in its target's place after a read", () => {
       "Read records.far 1.0.0 again",
     ]);
   });
+  it("says a version the project doesn't have and how to replace the tool, with no Try again", () => {
+    expect(lines({ state: "missing" })).toEqual([
+      [
+        "records.far@1.0.0 isn't in this project.",
+        "Remove the tool and add it again from Add a tool.",
+      ],
+      null,
+    ]);
+  });
   it("says Studio couldn't find a version past the list it reads, with no Try again", () => {
     expect(lines({ state: "unfound" })).toEqual([
       [
