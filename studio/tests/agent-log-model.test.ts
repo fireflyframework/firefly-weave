@@ -524,15 +524,23 @@ describe("text a model, a tool or a person wrote", () => {
   });
 
   it("never shows an escape the same as text that spells one", () => {
-    // A real U+202E, the six characters \u202e, and a tag character past U+FFFF.
+    // A real U+202E, the six characters ‮, and a tag character past U+FFFF.
     const log = platformLog(
       agentLog({
         turns: [
           turn({
             calls: [
               call({
-                name: "x\u202ey \\u202e \u{e0041}",
-                output: { available: true, value: "a\\b\u202e", omissions: [] },
+                status: "rejected",
+                output: null,
+                review: {
+                  decision: "reject",
+                  comment: "x‮y \\u202e \u{e0041}",
+                },
+              }),
+              call({
+                instance_key: "assistant#1.2",
+                output: { available: true, value: "a\\b‮", omissions: [] },
               }),
             ],
           }),
@@ -540,10 +548,21 @@ describe("text a model, a tool or a person wrote", () => {
       }),
       { source: RUN },
     );
-    const [named] = log.turns[0].calls;
-    expect(named.name).toBe("x\\u202ey \\\\u202e \\u{e0041}");
+    const [rejected, valued] = log.turns[0].calls;
+    expect(rejected.notes[0].text).toBe("x\\u202ey \\\\u202e \\u{e0041}");
     // JSON already writes a backslash as two, so a value isn't doubled again.
-    expect(shown(named.result)?.line).toBe('"a\\\\b\\u202e"');
+    expect(shown(valued.result)?.line).toBe('"a\\\\b\\u202e"');
+  });
+
+  it("shows a tool name as the platform escaped it, unlike a value the model typed the same way", () => {
+    // The platform's shown_name sends a real BEL as the text \u0007 and a
+    // backslash as two; the model typed the six characters \u0007 in a value.
+    const named = one({
+      name: "a\\u0007b \\\\ ㅤ",
+      output: { available: true, value: "a\\u0007b", omissions: [] },
+    });
+    expect(named.name).toBe("a\\u0007b \\\\ \\u3164");
+    expect(shown(named.result)?.line).toBe('"a\\\\u0007b"');
   });
 
   it("starts a 1 MB value shortened: one line, then its first 16 KiB, and says its size for Show all", () => {

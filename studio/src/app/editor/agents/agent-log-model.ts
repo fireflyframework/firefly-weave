@@ -319,11 +319,12 @@ function platformCall(call: AgentCall): LogCall {
   const took = between(call.started_at, call.ended_at);
   return {
     id: call.instance_key,
-    // The platform's shown_name escapes the model's tool name before it is
-    // sent. Once it escapes as Studio does, apply escapeCharacters only here:
-    // shownText would double its backslashes, and a real U+3164 would then
-    // read as \\u3164, which this log keeps for text the model typed.
-    name: shownText(call.name),
+    // The platform's shown_name already escapes the model's tool name: a
+    // backslash as two, a control character as \u0007. Only the characters
+    // it leaves (invisible ones) are escaped here; shownText would double its
+    // backslashes, and a real BEL would read as text the model typed.
+    // Simulated names come from raw test data and keep shownText.
+    name: escapeCharacters(call.name),
     icon,
     reference:
       !icon && call.target?.reference ? shownText(call.target.reference) : null,
