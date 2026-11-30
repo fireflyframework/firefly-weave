@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 import {
   ChangeDetectionStrategy,
   Component,
+  ElementRef,
   Injector,
   afterNextRender,
   effect,
@@ -124,7 +125,7 @@ const KIND_ICON: Record<string, string> = {
     } @else {
       @let row = list.rows[open];
       @if (row) {
-        <div class="agent-tool-back">
+        <div class="agent-tool-back" (keydown)="escape($event)">
           <button
             type="button"
             class="link agent-tool-back-button"
@@ -154,6 +155,7 @@ const KIND_ICON: Record<string, string> = {
           class="agent-tool-details"
           role="group"
           [attr.aria-label]="row.name"
+          (keydown)="escape($event)"
         >
           @for (entry of details(open); track session().fieldKey(entry)) {
             <weave-param-field
@@ -325,6 +327,7 @@ export class AgentToolsField {
   readOnly = input<string | null>(null);
 
   private readonly injector = inject(Injector);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   readonly empty = NO_TOOLS;
   /** The tool whose details show; null shows the list. */
   readonly opened = signal<number | null>(null);
@@ -399,12 +402,52 @@ export class AgentToolsField {
         ),
     };
   }
+  /**
+   * Opens a tool's details on its first field that needs something, else on
+   * Description, so the keyboard keeps its place when the list goes.
+   */
   openTool(index: number): void {
     this.opened.set(index);
+    afterNextRender(
+      () => {
+        if (this.opened() !== index) return;
+        const session = this.session();
+        const entries = this.details(index);
+        const needs = entries.find((entry) =>
+          ["error", "warning"].includes(session.line(entry.spec, entry).kind),
+        );
+        const target =
+          needs ??
+          entries.find(
+            (entry) => entry.spec.id === `tools.${index}.description`,
+          );
+        if (target) session.focusPath(target.spec.path);
+      },
+      { injector: this.injector },
+    );
   }
+  /** Back to the list, with focus on the tool's row. */
   closeTool(): void {
+    const index = this.opened();
     this.opened.set(null);
     this.session().revealed.set(null);
+    if (index !== null) this.focusRow(index);
+  }
+  /** Esc in a tool's details goes back to the list, unless a field used it (a list it closed). */
+  escape(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    event.preventDefault();
+    event.stopPropagation();
+    this.closeTool();
+  }
+  private focusRow(index: number): void {
+    afterNextRender(
+      () =>
+        this.element.nativeElement
+          .querySelector<HTMLElement>(`[data-focus-path="tools/${index}"]`)
+          ?.focus(),
+      { injector: this.injector },
+    );
   }
   addTool(): void {
     const session = this.session();

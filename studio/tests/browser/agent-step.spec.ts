@@ -146,6 +146,40 @@ test.describe("an AI agent", () => {
     ).toBeVisible();
   });
 
+  test("from the keyboard a tool opens on the field that needs something, and Back or Esc returns to its row", async ({
+    page,
+  }) => {
+    const unnamed = { ...LOOK_UP, name: "" };
+    await openStoredWorkflow(page, {
+      id: "agent-tool-focus",
+      source: workflow("agent-tool-focus", [agent([LOOK_UP, unnamed])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    const row = (index: number) =>
+      tools.locator(`[data-focus-path="tools/${index}"]`);
+    // A complete tool opens on its Description.
+    await row(0).focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      details.field("tools.0.description").locator("textarea"),
+    ).toBeFocused();
+    // Esc goes back to the list, on the tool's row, and step details stay.
+    await page.keyboard.press("Escape");
+    await expect(row(0)).toBeFocused();
+    await expect(details.dialogFor("assistant")).toBeVisible();
+    // A tool without a name opens on Name; Back returns to its row.
+    await row(1).focus();
+    await page.keyboard.press("Enter");
+    await expect(details.field("tools.1.name").locator("input")).toBeFocused();
+    await tools.getByRole("button", { name: "Tools", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(row(1)).toBeFocused();
+  });
+
   test("pasted where its tool's slot is another kind of connection, it gets a new slot and opens on that tool", async ({
     page,
   }) => {
