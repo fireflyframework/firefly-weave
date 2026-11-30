@@ -159,6 +159,13 @@ const LEFT_OUT: Readonly<Record<OmissionReason, string>> = {
   classification_unavailable: "not classified",
   uncertain_derived: "not classified",
 };
+/**
+ * `table`'s own entry for `key`, never an object's built-in name such as
+ * "constructor": a newer platform may answer words this Studio doesn't know.
+ */
+function own<T>(table: Readonly<Record<string, T>>, key: string): T | null {
+  return Object.hasOwn(table, key) ? table[key] : null;
+}
 function projected(
   value: SafeProjection | null,
   prose = false,
@@ -168,7 +175,7 @@ function projected(
     const reason = value.omissions[0]?.reason ?? "classification_unavailable";
     return {
       kind: "left-out",
-      words: `The platform left this out (${LEFT_OUT[reason]}).`,
+      words: `The platform left this out (${own(LEFT_OUT, reason) ?? "not classified"}).`,
     };
   }
   return shownValue(value.value, prose);
@@ -231,7 +238,7 @@ function notes(call: AgentCall): LogNote[] {
   switch (call.status) {
     case "refused":
       return code
-        ? [{ label: "Reason", text: REFUSALS[code] ?? shownText(code) }]
+        ? [{ label: "Reason", text: own(REFUSALS, code) ?? shownText(code) }]
         : [];
     case "expired":
       return [{ label: "Reason", text: "Nobody reviewed it in time." }];
@@ -248,10 +255,16 @@ function notes(call: AgentCall): LogNote[] {
   }
 }
 
+/** A status this Studio doesn't know shows as its own word, neutral. */
+const unknownStatus = (status: string) => ({
+  word: shownText(status),
+  tone: null,
+  icon: "info",
+});
 function platformCall(call: AgentCall): LogCall {
-  const status = STATUS[call.status];
+  const status = own(STATUS, call.status) ?? unknownStatus(call.status);
   const kind = call.target?.kind ?? null;
-  const known = kind !== null && kind in ICONS;
+  const icon = kind === null ? null : own(ICONS, kind);
   const succeeded = call.status === "succeeded";
   const word = !succeeded
     ? status.word
@@ -264,11 +277,9 @@ function platformCall(call: AgentCall): LogCall {
   return {
     id: call.instance_key,
     name: shownText(call.name),
-    icon: known ? ICONS[kind] : null,
+    icon,
     reference:
-      !known && call.target?.reference
-        ? shownText(call.target.reference)
-        : null,
+      !icon && call.target?.reference ? shownText(call.target.reference) : null,
     word,
     tone: status.tone,
     statusIcon: status.icon,
@@ -481,7 +492,7 @@ export function simulatedLog(input: {
       return {
         id: `${input.key}#${n}.${at + 1}`,
         name: shownText(name),
-        icon: tool && tool.kind in ICONS ? ICONS[tool.kind] : null,
+        icon: tool ? own(ICONS, tool.kind) : null,
         reference: null,
         word: approved ? "Approved in test data" : "Test data",
         tone: approved ? "success" : null,

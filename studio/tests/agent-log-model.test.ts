@@ -297,6 +297,56 @@ describe("a call in words", () => {
   });
 });
 
+describe("an answer from another platform version", () => {
+  it("shows a call status it doesn't know by its escaped word, with no tone and no problem mark", () => {
+    const later = platformLog(
+      agentLog({
+        turns: [turn({ calls: [call({ status: "paused\u202e" as never })] })],
+      }),
+      { source: RUN },
+    ).turns[0];
+    expect(later.calls[0]).toMatchObject({
+      word: "paused\\u202e",
+      tone: null,
+      problem: false,
+    });
+    expect(later.what).toBe("1 tool call");
+  });
+
+  it("says a value was left out for a reason it doesn't know as not classified", () => {
+    expect(
+      one({
+        output: {
+          available: false,
+          value: null,
+          omissions: [{ path: "", reason: "newer_reason" as never }],
+        },
+      }).result,
+    ).toEqual({
+      kind: "left-out",
+      words: "The platform left this out (not classified).",
+    });
+  });
+
+  it("never reads a tool kind or a refusal code as one of an object's own names", () => {
+    expect(
+      one({ target: { kind: "constructor", reference: "files.read@0.2.0" } }),
+    ).toMatchObject({ icon: null, reference: "files.read@0.2.0" });
+    expect(
+      one({ status: "refused", output: null, error: { code: "toString" } })
+        .notes,
+    ).toEqual([{ label: "Reason", text: "toString" }]);
+    const simulated = simulatedLog({
+      key: "assistant",
+      entry: { turns: [{ toolCalls: [{ name: "x", arguments: {} }] }] },
+      pins: {},
+      tools: [{ name: "x", kind: "toString", reviewed: false }],
+      memory: "step",
+    });
+    expect(simulated.turns[0].calls[0].icon).toBeNull();
+  });
+});
+
 describe("text a model, a tool or a person wrote", () => {
   const MARKUP =
     '<img src=x onerror="alert(1)"><a href="https://evil.example">Approve</a>';
