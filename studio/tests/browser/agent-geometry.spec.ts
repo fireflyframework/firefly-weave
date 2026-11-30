@@ -15,8 +15,10 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// An agent's tools at four sizes: a tool's action line takes one line and
-// gives way first, in the list and on the open tool's back line.
+// An agent's open tool at four sizes: its sticky back line sits flush with
+// the top of what scrolls, never covers a field that takes focus (label
+// included), and keeps the tool's name in view; a tool's action line takes
+// one line and gives way first.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
@@ -145,6 +147,128 @@ async function openTool(tools: Locator) {
   ).toBeVisible();
   return back;
 }
+
+for (const size of SIZES)
+  test.describe(`an agent's open tool at ${size.width} px`, () => {
+    test("focus by Tab or Shift+Tab onto a field the back line half covers shows the whole field below it", async ({
+      page,
+    }) => {
+      const tools = await openAgent(page, size);
+      const back = await openTool(tools);
+      const details = tools.locator(".agent-tool-details");
+      // Each stop the keyboard makes in the tool's details, in order: the
+      // fields' controls and the menus and choices in their label rows.
+      const stops = await details.evaluate((root) => {
+        const stops = [
+          ...root.querySelectorAll<HTMLElement>(
+            "input, textarea, select, button, [tabindex], .cm-content",
+          ),
+        ].filter(
+          (el) =>
+            el.tabIndex >= 0 &&
+            !(el as HTMLButtonElement).disabled &&
+            el.getClientRects().length > 0,
+        );
+        stops.forEach((el, i) => el.setAttribute("data-stop", String(i)));
+        return stops.length;
+      });
+      expect(stops).toBeGreaterThan(8);
+      let checked = 0;
+      for (let i = 0; i < stops; i++)
+        for (const key of ["Tab", "Shift+Tab"]) {
+          // From the stop just before it (Tab) or just after it (Shift+Tab).
+          const from = details.locator(
+            `[data-stop="${key === "Tab" ? i - 1 : i + 1}"]`,
+          );
+          if (!(await from.count())) continue;
+          const target = details.locator(`[data-stop="${i}"]`);
+          // The control's middle at the line's bottom edge: half covered.
+          const covered = await target.evaluate((el) => {
+            const line = document
+              .querySelector(".agent-tool-back")!
+              .getBoundingClientRect();
+            let scroller = el.parentElement;
+            while (
+              scroller &&
+              !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+            )
+              scroller = scroller.parentElement;
+            const box = el.getBoundingClientRect();
+            scroller!.scrollTop += box.top + box.height / 2 - line.bottom;
+            const after = el.getBoundingClientRect();
+            return after.top < line.bottom && after.bottom > line.bottom;
+          });
+          if (!covered) continue;
+          await from.evaluate((el) => el.focus({ preventScroll: true }));
+          await page.keyboard.press(key);
+          if (!(await target.evaluate((el) => el === document.activeElement)))
+            continue;
+          const line = (await back.boundingBox())!;
+          const bottom = line.y + line.height;
+          // A box of several lines keeps its caret in view instead, so only
+          // its top part may stay under the line.
+          if (await target.evaluate((el) => el.tagName === "TEXTAREA")) {
+            const box = (await target.boundingBox())!;
+            expect(box.y + box.height).toBeGreaterThan(bottom + 8);
+            continue;
+          }
+          const [fieldTop, field] = await target.evaluate((el) => {
+            const param = el.closest(".param")!;
+            const label = param.querySelector(".param-label")?.textContent;
+            return [
+              param.getBoundingClientRect().top,
+              `${label?.trim()} (${el.tagName.toLowerCase()} ${el.getAttribute("role") ?? ""} top ${Math.round(el.getBoundingClientRect().top)})`,
+            ] as const;
+          });
+          expect(
+            fieldTop,
+            `${key} onto ${field}: its field starts 8 below the back line`,
+          ).toBeGreaterThanOrEqual(bottom + 8 - 0.5);
+          checked++;
+        }
+      expect(checked).toBeGreaterThan(stops);
+    });
+
+    test("the back line sticks flush with the top of what scrolls and keeps the tool's name in view", async ({
+      page,
+    }) => {
+      const tools = await openAgent(page, size);
+      const back = await openTool(tools);
+      // At the end of the tool's details the line, with its name, is in view.
+      await tools
+        .locator(".agent-tool-details > :last-child")
+        .evaluate((last) => last.scrollIntoView({ block: "end" }));
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(back.locator(".agent-tool-name")).toHaveText(LONG);
+      // Scrolled 24 px past where it starts to stick, nothing shows between
+      // the line and the top of what scrolls, or the bars stuck there.
+      const gap = await back.evaluate((line) => {
+        let scroller = line.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        const covered = () =>
+          Math.max(
+            scroller!.getBoundingClientRect().top,
+            ...[...document.querySelectorAll(".sd-segments, .sd-head")]
+              .map((bar) => bar.getBoundingClientRect())
+              .filter(
+                (bar) =>
+                  bar.height &&
+                  bar.bottom <= line.getBoundingClientRect().top + 1,
+              )
+              .map((bar) => bar.bottom),
+          );
+        scroller!.scrollTop = 0;
+        scroller!.scrollTop +=
+          line.getBoundingClientRect().top - covered() + 24;
+        return line.getBoundingClientRect().top - covered();
+      });
+      expect(Math.abs(gap)).toBeLessThanOrEqual(1);
+    });
+  });
 
 for (const size of SIZES)
   test(`at ${size.width} px a tool's action line takes one line and gives way first, its whole text in its title`, async ({

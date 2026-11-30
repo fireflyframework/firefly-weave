@@ -219,6 +219,13 @@ SPDX-License-Identifier: Apache-2.0
   border-color: var(--focus);
   box-shadow: 0 0 0 1px var(--focus);
 }
+/* A control that scrolls into view, by focus or a jump to it, brings its
+   field's label row with it: the row and the gap under it, so the field
+   never shows a box without its name under a sticky bar. */
+.param-control
+  :is(input, select, textarea, button, [role="textbox"], [tabindex="0"]) {
+  scroll-margin-top: calc(var(--sd-label-row) + var(--sd-field-inner));
+}
 .param-input::placeholder {
   color: var(--subtle);
 }
