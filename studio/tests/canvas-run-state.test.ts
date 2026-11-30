@@ -289,6 +289,24 @@ describe("how the Runs tab frames a run", () => {
       expect(narrow.x * 0.6 + framed.pan.x).toBeCloseTo(30);
     });
 
+    it("leaves no room empty after a workflow that ends in a transaction", () => {
+      // Centered, the frame would leave the workflow's end at 300 px, 60 px short of the edge.
+      const last = { x: 1200, y: 0, width: 400, height: 160 };
+      const step = { x: 1300, y: 40, width: 120, height: 100 };
+      const framed = frameRun(long, step, phone, last);
+      // The workflow, and the transaction with it, end 16 px inside the canvas.
+      expect((long.x + long.width) * 0.6 + framed.pan.x).toBeCloseTo(344);
+      expect(long.x * 0.6 + framed.pan.x).toBeLessThan(0);
+    });
+
+    it("centers a tall workflow that fits across, its start in view", () => {
+      // 560 wide: 336 px at 60%, so 12 px on each side of a 360 px phone.
+      const tall = { x: 0, y: 0, width: 560, height: 3000 };
+      const frame = { x: 200, y: 0, width: 300, height: 400 };
+      const step = { x: 250, y: 100, width: 120, height: 100 };
+      expect(frameRun(tall, step, phone, frame).pan.x).toBeCloseTo(12);
+    });
+
     it("frames a wide canvas as before", () => {
       const wide = { width: 900, height: 700 };
       expect(frameRun(long, submit, wide, move)).toEqual(
