@@ -1694,7 +1694,10 @@ export class App implements CanvasHost {
       this.sessionLost && this.desktopShell && !this.dirty && !this.unsavedEdits
     );
   }
-  /** The error banner's words: the ended session's own when Reload and pair again shows. */
+  /**
+   * The error banner's words: the ended session's own when Reload and pair again shows
+   * and test data lasts this session only; otherwise the plain ended-session sentence.
+   */
   get shownError() {
     return this.error === sessionLostMessage &&
       this.canReloadToPair &&
