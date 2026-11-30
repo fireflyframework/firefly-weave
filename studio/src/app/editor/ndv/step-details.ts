@@ -1164,9 +1164,17 @@ export class StepDetails {
   maxOf(side: keyof PaneWidths): number {
     return largest(this.effective(), side, this.total, this.profile());
   }
-  /** A side's new width, with the other side as drawn (its rail when folded). */
-  private withSide(side: keyof PaneWidths, next: PaneWidths): PaneWidths {
-    return { ...this.widths(), [side]: next[side] };
+  /**
+   * The widths a resize keeps: both open sides as the resize drew them (it
+   * starts from the widths on screen, which a view may have widened), a
+   * folded side its own width.
+   */
+  private kept(next: PaneWidths): PaneWidths {
+    const kept = this.widths();
+    return {
+      input: this.folded("input") ? kept.input : next.input,
+      output: this.folded("output") ? kept.output : next.output,
+    };
   }
   private setWidths(next: PaneWidths) {
     this.widths.set(next);
@@ -1202,10 +1210,7 @@ export class StepDetails {
       output: this.folded("output") ? RAIL : drag.start.output,
     };
     this.widths.set(
-      this.withSide(
-        drag.side,
-        resized(start, drag.side, delta, this.total, this.profile()),
-      ),
+      this.kept(resized(start, drag.side, delta, this.total, this.profile())),
     );
   }
   dragEnd(event?: PointerEvent) {
@@ -1234,7 +1239,7 @@ export class StepDetails {
       next = toEdge(now, side, "max", this.total, profile);
     if (!next) return;
     event.preventDefault();
-    this.setWidths(this.withSide(side, next));
+    this.setWidths(this.kept(next));
   }
   resetWidths() {
     this.setWidths(this.profile().defaults(this.total));

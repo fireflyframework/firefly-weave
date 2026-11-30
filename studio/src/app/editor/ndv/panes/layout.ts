@@ -173,18 +173,19 @@ export function widened(
   profile: PaneProfile = FORM_PANES,
   inputFolded = false,
 ): PaneWidths {
-  if (drawn.output >= output) return drawn;
+  // Fitted every time: widths a resize left wide still fit the window.
+  const wanted = Math.max(drawn.output, output);
   if (inputFolded)
     return {
       ...drawn,
       output: Math.round(
         Math.max(
-          drawn.output,
-          Math.min(output, total - profile.minMain - drawn.input),
+          MIN_SIDE,
+          Math.min(wanted, total - profile.minMain - drawn.input),
         ),
       ),
     };
-  return fitted({ ...drawn, output }, "output", total, profile);
+  return fitted({ ...drawn, output: wanted }, "output", total, profile);
 }
 /** What a profile's key holds: proportions, and in table view the folded panes. */
 function readStored(

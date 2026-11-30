@@ -657,6 +657,57 @@ test.describe("the agent log's geometry", () => {
       expect(Math.round(output.width)).toBeGreaterThanOrEqual(400);
     });
 
+  // Every view that opens Output wider (the agent's log; its Test answer
+  // joins this list) keeps each pane inside the window through any resize,
+  // while it shows and after another view.
+  for (const view of ["Agent log"])
+    test(`at 1100 px resizing either pane while ${view} shows keeps every pane inside the window`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 1100, height: 800 });
+      const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+      await expect(log.locator(".al-turns")).toBeVisible();
+      const dialog = page.getByRole("dialog", { name: /^Step details: / });
+      const inside = async (when: string) => {
+        for (const region of ["input", "parameters", "output"]) {
+          const box = (await dialog
+            .locator(`[data-region="${region}"]`)
+            .boundingBox())!;
+          expect(
+            Math.round(box.x + box.width),
+            `${region}'s right edge ${when}`,
+          ).toBeLessThanOrEqual(1100);
+        }
+      };
+      for (const side of ["Output", "Input"])
+        for (const action of ["drag", "End", "ArrowLeft"]) {
+          const separator = dialog.getByRole("separator", {
+            name: `Resize ${side}`,
+          });
+          if (action === "drag") {
+            const box = (await separator.boundingBox())!;
+            await page.mouse.move(
+              box.x + box.width / 2,
+              box.y + box.height / 2,
+            );
+            await page.mouse.down();
+            await page.mouse.move(
+              box.x + box.width / 2 - 3,
+              box.y + box.height / 2,
+            );
+            await page.mouse.up();
+          } else {
+            await separator.focus();
+            await page.keyboard.press(action);
+          }
+          const when = `after ${action} on ${side}`;
+          await inside(`${when}, ${view} shown`);
+          await pane.getByRole("radio", { name: "Schema" }).click();
+          await inside(`${when}, then Schema`);
+          await pane.getByRole("radio", { name: view }).click();
+        }
+    });
+
   test("at 360 px the log's totals stick below the pane tabs as the sheet scrolls", async ({
     page,
   }) => {

@@ -268,10 +268,21 @@ describe("a view that needs a wider Output", () => {
       input: 240,
       output: 292,
     });
-    expect(widened({ input: 260, output: 480 }, 440, total)).toEqual({
-      input: 260,
-      output: 480,
+    // 240 + 444 + Parameters' 368 fill the 1,052 px exactly.
+    expect(widened({ input: 240, output: 444 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
     });
+  });
+
+  it("fits widths that already hold a wide Output, as a resize can leave them", () => {
+    expect(widened({ input: 295, output: 440 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    expect(
+      widened({ input: RAIL, output: 900 }, 440, total, undefined, true),
+    ).toEqual({ input: RAIL, output: 636 });
   });
 
   it("keeps a folded Input at its rail", () => {
