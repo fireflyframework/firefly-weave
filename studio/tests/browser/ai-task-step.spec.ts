@@ -299,7 +299,10 @@ const lab = {
   endpoint_origin: "http://lab-server:8000",
 };
 /** The AI task with the lab server's model, whose long name leaves its connection no room beside it, chosen. */
-async function withLongNames(page: Page) {
+async function withLongNames(
+  page: Page,
+  name = "llama-3.3-70b-instruct-q4-k-m",
+) {
   const details = await openStepFixture(
     page,
     yamlFile("support-inbox.yaml", workflow),
@@ -310,7 +313,7 @@ async function withLongNames(page: Page) {
         [lab],
         [
           {
-            name: "llama-3.3-70b-instruct-q4-k-m",
+            name,
             approved: true,
             available: true,
             tools: "yes",
@@ -324,7 +327,7 @@ async function withLongNames(page: Page) {
   await model.getByRole("combobox", { name: "Model" }).click();
   await page
     .getByRole("listbox", { name: "Model options" })
-    .getByRole("option", { name: /^llama-3\.3/ })
+    .getByRole("option", { name })
     .click();
   return { details, model };
 }
@@ -783,6 +786,39 @@ test.describe("the Model field's row", () => {
     // Not a second time as text after the field.
     expect(await model.locator(".choice-field").ariaSnapshot()).not.toContain(
       "ollama-local",
+    );
+  });
+
+  test("the whole value shows on hover only when the model's name is cut", async ({
+    page,
+  }) => {
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", chosen),
+      platform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const field = details.field("model").locator(".choice-field");
+    await expect(field).toHaveAttribute("data-fit", "one");
+    await expect(field).not.toHaveAttribute("title");
+  });
+
+  test("a model's name too long for the field shows whole on hover", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 393, height: 852 });
+    const name =
+      "llama-3.3-70b-instruct-q4-k-m-imatrix-eu-west-1-preview-build";
+    const { model } = await withLongNames(page, name);
+    const text = model.locator(".choice-value-text");
+    await expect(text).toHaveText(name);
+    expect(await text.evaluate((e) => e.scrollWidth > e.clientWidth)).toBe(
+      true,
+    );
+    await expect(model.locator(".choice-field")).toHaveAttribute(
+      "title",
+      `${name} on lab-server-eu-west-1-inference-pool · OpenAI compatible Calls tools`,
     );
   });
 });

@@ -137,7 +137,7 @@ let sequence = 0;
       [class.is-rich]="rich()"
       [class.is-searching]="rich() && open() && searchable()"
       [attr.data-fit]="rich() ? fit() : null"
-      [attr.title]="rich() ? (wholeText() ?? null) : null"
+      [attr.title]="rich() && cut() ? wholeText() : null"
     >
       @if (leadIcon(); as lead) {
         <weave-icon class="choice-lead" [name]="lead" [size]="16" />
@@ -738,6 +738,8 @@ export class Select {
   /** The box draws its parts over the input: an icon, a detail or a tag. */
   rich = computed(() => !!(this.leadIcon() || this.detail() || this.tag()));
   fit = signal<ValueFit>("one");
+  /** The chosen value's text is wider than its row, so it shows shortened. */
+  cut = signal(false);
   choose = output<string>();
   id = `choice-${++sequence}`;
   open = signal(false);
@@ -771,7 +773,7 @@ export class Select {
   spoken(): string {
     return [this.detail(), this.tag()].filter(Boolean).join(", ");
   }
-  /** The whole value on hover, when a part of it is shortened. */
+  /** The whole value, on hover while its text is cut. */
   wholeText(): string | null {
     const chosen = this.selected();
     return chosen
@@ -788,7 +790,10 @@ export class Select {
       .filter(Boolean)
       .join(" ");
   }
-  /** Chooses one row, one row without the tag, or the detail on a second line. */
+  /**
+   * Chooses one row, one row without the tag, or the detail on a second line,
+   * and finds whether the text is cut.
+   */
   private measure() {
     const row = this.host.querySelector<HTMLElement>(".choice-value");
     const measured = this.host.querySelector<HTMLElement>(
@@ -800,6 +805,8 @@ export class Select {
         ? part.getBoundingClientRect().width
         : 0,
     );
+    // Only the text can be cut: the tag gives way whole, the detail wraps.
+    this.cut.set(text > row.clientWidth + 0.5);
     this.fit.set(
       valueFit({
         text,
