@@ -676,6 +676,23 @@ def test_a_files_part_depends_on_its_path_alone(runner, tmp_path):
     ]
 
 
+def test_a_files_part_is_the_same_in_every_python_process(runner, tmp_path):
+    # Each CI job computes the split in its own Python process. Python's hash() of a string changes with each
+    # process's hash seed, so a split by it would give each job other parts: some files would run twice, others never.
+    # Worked out by hand: a path's part is the first 8 bytes of its SHA-256 as a big-endian number, modulo 4, plus 1.
+    # tests/unit/test_a.py's are 220e959f16c57815, which ends in 0x15 = 21 and leaves 1: part 2.
+    names = [f"tests/unit/test_{letter}.py" for letter in "abcdefgh"] + ["tests/contracts/test_contract.py"]
+    for name in names:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    assert runner.unit_parts(tmp_path, 4) == [
+        ["tests/unit/test_b.py"],
+        ["tests/unit/test_a.py", "tests/unit/test_f.py", "tests/unit/test_h.py"],
+        ["tests/contracts/test_contract.py", "tests/unit/test_d.py", "tests/unit/test_e.py", "tests/unit/test_g.py"],
+        ["tests/unit/test_c.py"],
+    ]
+
+
 def test_a_part_runs_only_the_unit_and_contract_tests_and_skips_the_other_parts_files(runner, monkeypatch, tmp_path):
     whole = capture(runner, monkeypatch, tmp_path / "whole")
     assert runner.run(ROOT, tmp_path / "whole", release=False, context=None) == 0
