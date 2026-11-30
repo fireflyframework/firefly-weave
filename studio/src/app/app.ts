@@ -403,6 +403,14 @@ const busyLabels: Record<string, string> = {
   validate: "Validating…",
   simulate: "Simulating…",
 };
+/** One account on one platform and project, the way test data is kept for it. */
+const accountOf = (scope: AccountScope): string =>
+  JSON.stringify([
+    scope.profileName,
+    scope.tenantId,
+    scope.projectId,
+    scope.subject,
+  ]);
 /** The runs Home shows from each of its lists. */
 const HOME_RUNS = 5;
 /** The narrowest window that shows the editor's navigation in full. */
@@ -2080,6 +2088,8 @@ export class App implements CanvasHost {
       this.runRefused = "";
     }
     this.view = view;
+    // An account change made away from the designer: its test data opens now.
+    this.testDataForAccount();
     await this.router.navigateByUrl(
       view === "designer"
         ? `/workflows/${this.draftId}/designer`
@@ -8029,6 +8039,8 @@ export class App implements CanvasHost {
   }
   /** The place and opening the test data was last opened for. */
   private testDataKey = "";
+  /** The account whose test data opened last in this window; null before any. */
+  private testDataAccount: string | null = null;
   /**
    * Opens the test data of the workflow and account shown now: next to a
    * local draft, under the account for a platform draft (then the platform's
@@ -8037,24 +8049,61 @@ export class App implements CanvasHost {
    */
   /** The test data opening now; a file's test data waits for it. */
   private testDataOpening: Promise<unknown> = Promise.resolve();
+  /** The opening of the test data on show while another opens; null when none does. */
+  private readonly testDataBefore = signal<number | null>(null);
+  private testDataTicket = 0;
+  /**
+   * True while the test data of another workflow or account opens: what
+   * shows still belongs to the one before, so step details show none of it.
+   */
+  openingTestData(): boolean {
+    const before = this.testDataBefore();
+    return before !== null && this.testData?.generation() === before;
+  }
   openTestData(): boolean {
     // Null until the service loads; undefined only in a shell made without test data.
     if (this.testData === undefined || !this.model) return false;
     const scope = this.profile ? this.accountScope() : null;
+    // A sign-in that expired or lost its link owns no test data until it
+    // signs in again.
+    const account =
+      scope?.subject &&
+      this.identityFailure !== "expired" &&
+      this.identityFailure !== "not-linked"
+        ? scope
+        : null;
     const place: TestDataPlace = !this.profile
       ? { kind: "local", draftId: this.draftId }
-      : scope?.subject
-        ? { kind: "connected", scope, draftId: this.draftId }
+      : account
+        ? { kind: "connected", scope: account, draftId: this.draftId }
         : { kind: "memory" };
-    const key = JSON.stringify([place, this.model.opened]);
+    // Test data in memory belongs to the account it fell back from (expired,
+    // unlinked or signed out), or to nobody before any account was known.
+    const owner =
+      place.kind !== "memory"
+        ? null
+        : scope?.subject
+          ? accountOf(scope)
+          : this.testDataAccount;
+    const memoryKey = (of: string | null) =>
+      JSON.stringify([{ kind: "memory", owner: of }, this.model.opened]);
+    const key =
+      place.kind === "memory"
+        ? memoryKey(owner)
+        : JSON.stringify([place, this.model.opened]);
     if (key === this.testDataKey) return false;
     // The same workflow, opened in memory until the account was known: what
-    // was set meanwhile is carried into the account's copy.
+    // was set meanwhile is carried into the account's copy, and only into
+    // the copy of the account it was set under, when it was set under one.
     const carry =
       place.kind !== "memory" &&
-      this.testDataKey ===
-        JSON.stringify([{ kind: "memory" }, this.model.opened]);
+      (this.testDataKey === memoryKey(null) ||
+        (!!account && this.testDataKey === memoryKey(accountOf(account))));
     this.testDataKey = key;
+    if (account) this.testDataAccount = accountOf(account);
+    // Until it opens, step details show none of what was open.
+    const ticket = ++this.testDataTicket;
+    this.testDataBefore.set(this.testData?.generation() ?? null);
     // The last results, the run log and the playback belong to what was open:
     // nothing of it shows or is sent until this workflow's own are read.
     this.execution?.forget();
@@ -8076,8 +8125,33 @@ export class App implements CanvasHost {
     )
       .then(() => this.carryTestData())
       .then(() => this.openExecution())
-      .catch(() => undefined);
+      .catch(() => {
+        // An opening that failed hides nothing any more.
+        if (ticket === this.testDataTicket) this.testDataBefore.set(null);
+      });
     return true;
+  }
+  /**
+   * The account's test data leaves memory, and nothing waiting is written
+   * back under its key. The next opening reads it again, also when the same
+   * account signs in again.
+   */
+  private forgetTestData() {
+    this.testData?.forget();
+    this.testDataKey = "";
+  }
+  /**
+   * The account changed while a workflow is open (it signed out, expired or
+   * lost its link, another platform, workspace or working locally): its test
+   * data opens again for the account now, in memory while none is signed in,
+   * so another account's never shows. Away from the designer it opens on the
+   * way back. A Studio session that ended keeps what shows: the desktop app
+   * keeps test data that lasts this session only for export, and the browser
+   * keeps it for pairing again.
+   */
+  private testDataForAccount() {
+    if (this.sessionLost || !this.paired || this.view !== "designer") return;
+    this.openTestData();
   }
   /** Every step's fingerprints now, memoized on the workflow, its canvas and the test input. */
   private printsMemo: {
@@ -9781,12 +9855,12 @@ export class App implements CanvasHost {
       this.draftAfterIdentity();
     } catch (error) {
       const plain = describeError(error);
-      if (
-        sampleScope === this.stepDataScope &&
-        (plain.status === 401 || plain.code === "WV-AUTH-NOT-LINKED")
-      )
+      const invalid =
+        plain.status === 401 || plain.code === "WV-AUTH-NOT-LINKED";
+      if (sampleScope === this.stepDataScope && invalid)
         this.stepDataGeneration++;
       this.identity = null;
+      if (invalid) this.testDataForAccount();
     } finally {
       this.refreshRunTaskAfterIdentity();
       this.cdr.markForCheck();
@@ -9957,10 +10031,12 @@ export class App implements CanvasHost {
         if (sampleScope === this.stepDataScope) this.stepDataGeneration++;
         this.identityFailure = "not-linked";
         this.platformNotice = { kind: "not-linked", name };
+        this.testDataForAccount();
       } else if (plain.status === 401) {
         if (sampleScope === this.stepDataScope) this.stepDataGeneration++;
         this.identityFailure = "expired";
         this.platformNotice = { kind: "expired", name };
+        this.testDataForAccount();
       } else {
         // Without a recorded reason the Runs tab would wait for good and the
         // banner would say nothing: an unexpected error reads as offline.
@@ -10217,6 +10293,7 @@ export class App implements CanvasHost {
       this.clearPlatformState();
       this.detachPlatformDraft();
       this.platformNotice = null;
+      this.testDataForAccount();
     }
     this.reportSignOut(result, previous);
     this.cdr.markForCheck();
@@ -10346,6 +10423,7 @@ export class App implements CanvasHost {
     this.detachPlatformDraft();
     this.identity = change.identity;
     this.catalogAfterIdentity();
+    this.testDataForAccount();
     this.platformNotice = null;
     void this.refreshConnectionStatus();
     this.cdr.markForCheck();
@@ -10361,6 +10439,7 @@ export class App implements CanvasHost {
     this.clearPlatformState();
     this.identityFailure = kind;
     this.platformNotice = { kind, name };
+    this.testDataForAccount();
     void this.refreshConnectionStatus();
     this.cdr.markForCheck();
   }
@@ -10457,11 +10536,11 @@ export class App implements CanvasHost {
       // Signing out ends a pending sign-in on the host too.
       this.loginWatcher.stop();
       this.platformGeneration++;
-      // The account's test data leaves memory, and nothing waiting is written back under its key.
-      this.testData?.forget();
+      this.forgetTestData();
       this.execution?.forget();
       this.executionPlace = null;
       this.clearPlatformState();
+      this.testDataForAccount();
       this.platformNotice = null;
       this.reportSignOut(result, name);
       this.notify(`Signed out of ${name}.`);
@@ -10495,7 +10574,7 @@ export class App implements CanvasHost {
     try {
       const result = await this.connection.remove(name, true);
       if (active) {
-        this.testData?.forget();
+        this.forgetTestData();
         this.execution?.forget();
         this.executionPlace = null;
       }
@@ -11436,6 +11515,7 @@ export class App implements CanvasHost {
       // Back to the workflow that is open, or to another kept one.
       if (designer[1] === this.draftId) {
         this.view = "designer";
+        this.testDataForAccount();
         this.loadInspector();
         this.loadWorkflowSettings();
         this.scheduleFit();

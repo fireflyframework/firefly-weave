@@ -22,7 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 // says so with an Undo toast. Registered parameter components get the
 // registry's NdvContext from here.
 import { connectionsPort } from "../connections/connections-port";
-import { signal, untracked } from "@angular/core";
+import { signal } from "@angular/core";
 import { safeSample } from "./panes/sample";
 import { errorData } from "./panes/views";
 import {
@@ -326,7 +326,7 @@ export type ControllerHost = Pick<
   | "refreshView"
   | "testData"
   | "testDataPrints"
-  | "openTestData"
+  | "openingTestData"
   | "pinFromElsewhere"
   | "execution"
   | "runAccount"
@@ -495,8 +495,12 @@ export class StepDetailsController {
     account: string | undefined;
     api: ControllerHost["api"];
   } | null = null;
-  /** An opening of the test data that belonged to the previous workflow or account: shown as nothing. */
-  private hidden: number | null = null;
+  /**
+   * Notes the workflow and account the test data on show belongs to. Templates
+   * call this through every read, so it opens nothing: the shell opens the
+   * test data when a workflow opens and when its account changes, and opening
+   * writes state that a template must not write while it draws.
+   */
   private syncTestEvent(): void {
     const { model, profile, api } = this.host;
     if (
@@ -515,25 +519,13 @@ export class StepDetailsController {
       account: this.host.stepDataScope,
       api,
     };
-    if (first) {
-      this.host.openTestData?.();
-      return;
-    }
-    // Another workflow, platform or account: what is open belongs to the
-    // previous one until the right test data opens.
-    if (!this.host.testData) {
-      this.ownTestData = this.memoryTestData();
-      return;
-    }
-    const generation = this.host.testData.generation();
-    if (this.host.openTestData?.() !== false)
-      untracked(() => (this.hidden = generation));
+    // Another workflow, platform or account without the shell's test data:
+    // this controller's own, kept for the previous one, starts again empty.
+    if (!first && !this.host.testData) this.ownTestData = this.memoryTestData();
   }
-  /** True while the test data on show belongs to an earlier workflow or account. */
+  /** True while the shell opens another workflow's or account's test data: what shows belongs to the one before. */
   private stale(): boolean {
-    if (this.hidden === null) return false;
-    if (this.testData.generation() !== this.hidden) this.hidden = null;
-    return this.hidden !== null;
+    return this.host.openingTestData?.() ?? false;
   }
   testEvent(): Json | undefined {
     // A run's own input, in run mode: never the draft's test data.

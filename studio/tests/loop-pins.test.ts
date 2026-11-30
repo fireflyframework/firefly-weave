@@ -124,7 +124,6 @@ function setup() {
     refreshView: () => undefined,
     can: () => true,
     testData,
-    openTestData: () => false,
   };
   const controller = new StepDetailsController(host, () => 1000);
   return { model, host, controller, testData };
