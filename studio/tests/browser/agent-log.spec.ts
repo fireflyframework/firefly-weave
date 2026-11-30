@@ -90,7 +90,7 @@ test.describe("the agent log of a run", () => {
       "Conversation version 3",
     );
     await expect(turnButton(log, 2)).toHaveAccessibleName(
-      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in, 88 tokens out, 2.2 s",
+      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in, 88 tokens out, 2.2 seconds",
     );
     await expect(turnButton(log, 2)).not.toHaveAttribute("aria-label");
     await expect(turnButton(log, 1)).toContainText("512 in · 48 out · 1.9 s");
@@ -235,7 +235,7 @@ test.describe("the agent log of a run", () => {
     await again.focus();
     await page.keyboard.press("Enter");
     // It stays where it was, focused, while the log is read again.
-    await expect(log.getByRole("status")).toHaveText("Reading the agent log…");
+    await expect(log.getByRole("status")).toHaveText("Loading the agent log…");
     await expect(again).toBeFocused();
     await expect(again).toHaveAttribute("aria-disabled", "true");
     held = null;
@@ -605,6 +605,9 @@ test.describe("the agent log of a run", () => {
     const items = log.getByRole("group", { name: "Activations" });
     await items.getByRole("button", { name: "Next item" }).click();
     await expect(log).toContainText("Studio can't show this activation.");
+    await expect(log).toContainText(
+      "The platform sent a record this version of Studio doesn't read.",
+    );
     await items.getByRole("button", { name: "Previous item" }).click();
     await expect(log.locator(".al-final-text")).toHaveText("Answer 0");
     await pane.getByRole("radio", { name: "Table" }).click();
@@ -659,6 +662,34 @@ test.describe("the agent log of a run", () => {
         )
         .toBe(1);
     });
+
+  test("says how many calls a turn didn't run past its 16", async ({
+    page,
+  }) => {
+    const { log } = await openRunLog(
+      page,
+      json(
+        logPage([
+          agentLog({
+            turns: [
+              turn({ calls: [call()], dropped_tool_calls: 4 }),
+              turn({
+                turn: 2,
+                calls: [call({ instance_key: "assistant#2.1" })],
+                dropped_tool_calls: 1,
+              }),
+            ],
+          }),
+        ]),
+      ),
+    );
+    await expect(log.locator('[data-turn="1"]')).toContainText(
+      "The model asked for 4 more calls. A turn runs at most 16 calls, so they didn't run.",
+    );
+    await expect(log.locator('[data-turn="2"]')).toContainText(
+      "The model asked for 1 more call. A turn runs at most 16 calls, so it didn't run.",
+    );
+  });
 
   test("pages through an agent's activations twenty at a time", async ({
     page,
@@ -715,6 +746,16 @@ test.describe("the agent log of a run", () => {
     more = json(logPage([activation(20)]));
     await button.click();
     await expect(items).toContainText("Item 1 of 21");
+  });
+});
+
+test.describe("the agent log of a simulation without saved turns", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("says the test answer has no turns", async ({ page }) => {
+    const log = await openSimulatedLog(page, { turns: false });
+    await expect(log).toContainText("The test answer has no turns.");
+    await expect(log).not.toContainText("This run has no turns.");
   });
 });
 

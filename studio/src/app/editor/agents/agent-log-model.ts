@@ -235,6 +235,22 @@ export function duration(ms: number): string {
     ? `${minutes} min`
     : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
+/** A duration as a screen reader says it: "1.9 seconds", "1 minute", "1 h 5 min" as "1 hour 5 minutes". */
+function spokenDuration(shown: string): string {
+  const units: Record<string, [string, string]> = {
+    ms: ["millisecond", "milliseconds"],
+    s: ["second", "seconds"],
+    min: ["minute", "minutes"],
+    h: ["hour", "hours"],
+  };
+  return shown.replace(
+    /([\d.]+) (ms|s|min|h)\b/g,
+    (_, amount: string, unit: string) => {
+      const [one, many] = units[unit];
+      return `${amount} ${amount === "1" ? one : many}`;
+    },
+  );
+}
 function between(start: string | null, end: string | null): number | null {
   if (!start || !end) return null;
   const ms = Date.parse(end) - Date.parse(start);
@@ -401,7 +417,7 @@ function platformTurn(turn: AgentTurn, last: boolean, live: boolean): LogTurn {
     ...tokens(turn.output_tokens, "out"),
     ...(took === null
       ? []
-      : [{ shown: duration(took), spoken: duration(took) }]),
+      : [{ shown: duration(took), spoken: spokenDuration(duration(took)) }]),
   ];
   const meta = metaParts.map((part) => part.shown).join(" · ");
   return {

@@ -128,7 +128,7 @@ describe("a turn in words", () => {
     expect(first.meta).toBe("512 in · 48 out · 1.9 s");
     expect(second.what).toBe("2 tool calls · 1 rejected · 1 expired");
     expect(second.name).toBe(
-      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in, 88 tokens out, 2.2 s",
+      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in, 88 tokens out, 2.2 seconds",
     );
     expect(last.what).toBe("Final answer · forced last turn");
     expect(shown(last.final)?.text).toBe(

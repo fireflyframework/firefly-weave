@@ -201,17 +201,29 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
                   }}
                 </button>
                 @if (retrying()) {
-                  <span role="status">Reading the agent log…</span>
+                  <span role="status">Loading the agent log…</span>
                 }
               </span>
             </div>
           </div>
         }
         @case ("empty") {
-          <div class="al-empty"><b>This run has no turns.</b></div>
+          <div class="al-empty">
+            <b>{{
+              simulated()
+                ? "The test answer has no turns."
+                : "This run has no turns."
+            }}</b>
+          </div>
         }
         @case ("unfit") {
-          <div class="al-empty"><b>Studio can't show this activation.</b></div>
+          <div class="al-empty">
+            <b>Studio can't show this activation.</b>
+            <span
+              >The platform sent a record this version of Studio doesn't
+              read.</span
+            >
+          </div>
         }
       }
       @if (log && s === "log") {
@@ -371,9 +383,13 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
                   }
                   @if (turn.dropped) {
                     <p class="al-dropped">
-                      The model asked for {{ turn.dropped }} more
-                      {{ turn.dropped === 1 ? "call" : "calls" }}; a turn runs
-                      at most 16.
+                      {{
+                        turn.dropped === 1
+                          ? "The model asked for 1 more call. A turn runs at most 16 calls, so it didn't run."
+                          : "The model asked for " +
+                            turn.dropped +
+                            " more calls. A turn runs at most 16 calls, so they didn't run."
+                      }}
                     </p>
                   }
                   @if (turn.final; as final) {
@@ -898,6 +914,7 @@ export class AgentLogPanel {
     const read = this.read();
     return read.kind === "failed" ? shownText(read.message) : "";
   });
+  readonly simulated = computed(() => this.feed().kind === "simulated");
   readonly environment = computed(() => {
     const feed = this.feed();
     return feed.kind === "platform" ? shownText(feed.environment) : "";

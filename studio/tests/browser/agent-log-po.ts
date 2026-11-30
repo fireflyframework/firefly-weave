@@ -193,56 +193,64 @@ export const callRow = (log: Locator, key: string) =>
  * two calls, two remembered messages, Approve reviews on) and the first
  * call's result; step details open on the agent, Output on Agent log.
  */
-export async function openSimulatedLog(page: Page): Promise<Locator> {
+export async function openSimulatedLog(
+  page: Page,
+  options: { turns?: boolean } = {},
+): Promise<Locator> {
   const id = "agent-log-simulated";
-  await page.addInitScript((draft) => {
-    localStorage.setItem(
-      `local:weave.localDraft.${draft}.testData`,
-      JSON.stringify({
-        schemaVersion: 1,
-        kind: "weave.studio/testData",
-        updatedAt: "2026-10-13T09:00:00.000Z",
-        aiTurns: {
-          assistant: {
-            turns: [
-              {
-                toolCalls: [
-                  {
-                    name: "look_up_record",
-                    arguments: { record_id: "REF-1029" },
-                  },
-                ],
-              },
-              {
-                toolCalls: [
-                  {
-                    name: "update_record",
-                    arguments: { record_id: "REF-1029", status: "closed" },
-                  },
-                ],
-              },
-              { final: "REF-1029 is closed. <b>I told the team.</b>" },
-            ],
-            memory: [
-              { role: "user", content: "What is REF-1029?" },
-              { role: "assistant", content: "An open request." },
-            ],
-            autoApprove: true,
+  const turns = options.turns ?? true;
+  await page.addInitScript(
+    ({ draft, turns }) => {
+      if (!turns) return;
+      localStorage.setItem(
+        `local:weave.localDraft.${draft}.testData`,
+        JSON.stringify({
+          schemaVersion: 1,
+          kind: "weave.studio/testData",
+          updatedAt: "2026-10-13T09:00:00.000Z",
+          aiTurns: {
+            assistant: {
+              turns: [
+                {
+                  toolCalls: [
+                    {
+                      name: "look_up_record",
+                      arguments: { record_id: "REF-1029" },
+                    },
+                  ],
+                },
+                {
+                  toolCalls: [
+                    {
+                      name: "update_record",
+                      arguments: { record_id: "REF-1029", status: "closed" },
+                    },
+                  ],
+                },
+                { final: "REF-1029 is closed. <b>I told the team.</b>" },
+              ],
+              memory: [
+                { role: "user", content: "What is REF-1029?" },
+                { role: "assistant", content: "An open request." },
+              ],
+              autoApprove: true,
+            },
           },
-        },
-        pins: {
-          "assistant#1.1": {
-            output: { status: "open", owner: "team-a" },
-            source: "manual",
-            pinnedAt: "2026-10-13T09:00:00.000Z",
-            configHash: "fnv1a64:0000000000000000",
-            contractHash: "fnv1a64:0000000000000000",
-            upstreamHash: "fnv1a64:0000000000000000",
+          pins: {
+            "assistant#1.1": {
+              output: { status: "open", owner: "team-a" },
+              source: "manual",
+              pinnedAt: "2026-10-13T09:00:00.000Z",
+              configHash: "fnv1a64:0000000000000000",
+              contractHash: "fnv1a64:0000000000000000",
+              upstreamHash: "fnv1a64:0000000000000000",
+            },
           },
-        },
-      }),
-    );
-  }, id);
+        }),
+      );
+    },
+    { draft: id, turns },
+  );
   await openStoredWorkflow(page, { id, source: JSON.stringify(WORKFLOW) });
   const details = new StepDetailsPage(page);
   await details.open("assistant");
