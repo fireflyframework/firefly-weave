@@ -27,6 +27,7 @@ import { routeTestDataCheck } from "./support";
 import {
   PIN,
   definition,
+  draftId,
   edit,
   fresh,
   project,
@@ -253,11 +254,19 @@ test("after the desktop session ends, export still writes the test data and asks
       : route.fallback(),
   );
   await edit(page);
+  // Save now, rather than when the draft's own timer saves it.
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      new URL(response.url()).pathname.endsWith(`/drafts/${draftId}`),
+  );
+  await page.keyboard.press("ControlOrMeta+s");
+  await saved;
   await expect(
     page.getByText(
       "Your Studio session ended. Export your workflow to keep your edits and test data, then quit and reopen Firefly Weave Studio.",
     ),
-  ).toBeVisible({ timeout: 10_000 });
+  ).toBeVisible();
   const files = new Map<string, string>();
   page.on("download", async (download) => {
     const path = await download.path();
@@ -348,9 +357,15 @@ test("the desktop app offers to reload and pair again, saying what is lost", asy
   await banner.getByRole("button", { name: "Reload and pair again" }).click();
   // The platform answers again after the reload: it pairs once, no more.
   state.refuseRead = undefined;
+  const read = page.waitForResponse(
+    (response) =>
+      response.request().method() === "GET" &&
+      new URL(response.url()).pathname.endsWith("/studio/test-data"),
+  );
   await ask.getByRole("button", { name: "Reload and pair again" }).click();
-  // One question only: the reload guard doesn't ask again.
-  await expect.poll(() => loads).toBe(1);
+  // One question only: the reload guard doesn't ask again. The reloaded
+  // window reads its test data, and stays.
+  await read;
   await expect(page.locator(".test-data-unread")).toHaveCount(0);
   expect(loads).toBe(1);
 });
@@ -465,3 +480,4 @@ test("the reload dialog names a run's data and how to keep it, also after an exp
   await reload.click();
   await expect(ask).toContainText(runsOnly);
 });
+
