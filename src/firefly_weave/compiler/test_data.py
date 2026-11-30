@@ -359,7 +359,7 @@ def _unclassified_turns(target: AgentTurns, entry: JsonValue, bundle: dict[str, 
         if "toolCalls" in turn:
             if set(turn) != {"toolCalls"} or not isinstance(turn["toolCalls"], list):
                 return True
-            for call in cast(list[JsonValue], turn["toolCalls"]):
+            for call in turn["toolCalls"]:
                 if not isinstance(call, dict) or not set(call) <= {"name", "arguments"}:
                     return True
                 name = call.get("name")
