@@ -482,3 +482,18 @@ def test_a_simulation_and_a_save_refuse_the_same_saved_turns():
 
     assert [refused for refused, _ in found] == [saved for _, saved in found]
     assert [saved for _, saved in found] == [(False, False), (True, False), (False, True), (False, True)]
+
+
+@pytest.mark.parametrize(
+    "unreadable",
+    [{"$ref": "missing.schema.json"}, {"type": "string", "pattern": "(?<=x)y"}],
+    ids=["unresolvable-reference", "unsupported-pattern"],
+)
+def test_a_call_result_is_refused_when_a_tool_that_marks_it_secret_cant_be_read(unreadable):
+    from firefly_weave.compiler.test_data import call_verdict
+
+    # The value fits the first tool; the second marks its token secret, but its schema can't be read as a whole.
+    fits = {"type": "object", "properties": {"status": {"type": "string"}, "token": {"type": "string"}}}
+    marks = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}, "other": unreadable}}
+
+    assert call_verdict([[fits], [marks]], {"status": "ok", "token": "tok-live-7"}, {}) == UNCLASSIFIED

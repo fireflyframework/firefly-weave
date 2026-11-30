@@ -435,8 +435,9 @@ def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonO
 
 
 def _call_verdict_each(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
-    """``_call_verdict`` one schema at a time: a value that fits one tool is kept even when another tool's schema
-    can't classify it."""
+    """``_call_verdict`` one schema at a time, so a schema that only fails beside others (a root ``$id``, a joint size)
+    decides nothing. A schema that fails on its own may mark the value secret where nobody can see it: the value is
+    refused as unclassified, even when it fits another tool."""
     unclassified = False
     for schema in (schema for schemas in target.tools for schema in schemas):
         try:
@@ -449,9 +450,11 @@ def _call_verdict_each(target: ToolResults, value: JsonValue, bundle: dict[str, 
             unclassified = True
     if any(not schemas for schemas in target.tools):
         return UNRESOLVED
+    if unclassified:
+        return UNCLASSIFIED
     if any(all(not validate_payload(schema, value, bundle) for schema in schemas) for schemas in target.tools):
         return None
-    return UNCLASSIFIED if unclassified else SCHEMA
+    return SCHEMA
 
 
 def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
