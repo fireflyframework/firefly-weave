@@ -79,9 +79,15 @@ async def test_a_start_waits_for_the_same_persons_start_in_progress_and_counts_i
     first = asyncio.create_task(step_tests.start(step_tests.tester, key="held"))
     await held.wait()
     second = asyncio.create_task(step_tests.start(step_tests.tester, key="next"))
-    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND wait_event='advisory'"
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE wait_event_type='Lock' AND wait_event='advisory' AND datname = current_database()"
+    )
+    # Until the second start waits on a lock in this test's database, for at most 10 s.
+    deadline = asyncio.get_running_loop().time() + 10
     while not await step_tests.scalar(waiting):
         assert not second.done(), second
+        assert asyncio.get_running_loop().time() < deadline, "the second start never waited on a lock"
         await asyncio.sleep(0.01)
     # Three times the project lock's wait: a start that only met there has been refused for capacity by now.
     await asyncio.wait({second}, timeout=0.75)
