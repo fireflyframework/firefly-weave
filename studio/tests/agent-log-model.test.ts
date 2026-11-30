@@ -91,6 +91,33 @@ describe("the agent log's totals and memory line", () => {
         conversation: { ...conversation, expired: false, test: true },
       }).text,
     ).toBe("A test starts with an empty conversation.");
+    expect(
+      words({
+        scope: "conversation",
+        loaded: 0,
+        conversation: { ...conversation, expired: false },
+      }).text,
+    ).toBe("Loaded no messages from earlier runs.");
+  });
+
+  it("leaves zero parts out of the totals", () => {
+    const answered = platformLog(
+      agentLog({
+        turns: [
+          turn({ final: { available: true, value: "Done.", omissions: [] } }),
+        ],
+      }),
+      { source: RUN },
+    );
+    expect(answered.totals).toBe("1 turn · 560 tokens");
+    const simulated = simulatedLog({
+      key: "assistant",
+      entry: { turns: [{ final: "Done." }] },
+      pins: {},
+      tools: [],
+      memory: "step",
+    });
+    expect(simulated.totals).toBe("1 turn");
   });
 });
 
@@ -317,7 +344,7 @@ describe("an answer from another platform version", () => {
     expect(later.what).toBe("1 tool call");
   });
 
-  it("says a value was left out for a reason it doesn't know as not classified", () => {
+  it("says a value was left out for a reason it doesn't know as no reason given", () => {
     expect(
       one({
         output: {
@@ -328,7 +355,7 @@ describe("an answer from another platform version", () => {
       }).result,
     ).toEqual({
       kind: "left-out",
-      words: "The platform left this out (not classified).",
+      words: "The platform left this out (no reason given).",
     });
   });
 

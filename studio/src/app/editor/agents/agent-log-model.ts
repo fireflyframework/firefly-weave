@@ -37,6 +37,14 @@ import type {
 } from "./agent-log-api";
 import { agentRunLine } from "./agent-run-line";
 
+/** The tile's line without its zero parts: "1 turn · 560 tokens". */
+function totalsLine(output: Parameters<typeof agentRunLine>[0]): string {
+  return (agentRunLine(output) ?? "")
+    .split(" · ")
+    .filter((part) => !/^0 /.test(part))
+    .join(" · ");
+}
+
 export type LogSource =
   | { kind: "simulated" }
   /** A step test in an environment. */
@@ -191,8 +199,8 @@ const LEFT_OUT: Readonly<Record<OmissionReason, string>> = {
   classified_secret: "secret field",
   confidential_text: "secret field",
   resource_limit: "too large",
-  classification_unavailable: "not classified",
-  uncertain_derived: "not classified",
+  classification_unavailable: "no reason given",
+  uncertain_derived: "no reason given",
 };
 /**
  * `table`'s own entry for `key`, never an object's built-in name such as
@@ -210,7 +218,7 @@ function projected(
     const reason = value.omissions[0]?.reason ?? "classification_unavailable";
     return {
       kind: "left-out",
-      words: `The platform left this out (${own(LEFT_OUT, reason) ?? "not classified"}).`,
+      words: `The platform left this out (${own(LEFT_OUT, reason) ?? "no reason given"}).`,
     };
   }
   return shownValue(value.value, prose);
@@ -441,7 +449,7 @@ function memoryLine(
   return {
     text: memory.loaded
       ? `Loaded ${plural(memory.loaded, "message")} from earlier runs`
-      : "No messages from earlier runs yet.",
+      : "Loaded no messages from earlier runs.",
     title: conversation ? `Conversation version ${conversation.version}` : null,
   };
 }
@@ -476,15 +484,14 @@ export function platformLog(
   );
   return {
     pill: pill(context.source),
-    totals:
-      agentRunLine({
-        turns: log.totals.turns,
-        usage: {
-          toolCalls: log.totals.tool_calls,
-          inputTokens: log.totals.input_tokens,
-          outputTokens: log.totals.output_tokens,
-        },
-      }) ?? "",
+    totals: totalsLine({
+      turns: log.totals.turns,
+      usage: {
+        toolCalls: log.totals.tool_calls,
+        inputTokens: log.totals.input_tokens,
+        outputTokens: log.totals.output_tokens,
+      },
+    }),
     memory: memoryLine(log.memory, context.memoryName),
     turns,
     opened: opened(turns),
@@ -564,8 +571,7 @@ export function simulatedLog(input: {
   const remembered = input.entry.memory?.length ?? 0;
   return {
     pill: "Simulated",
-    totals:
-      agentRunLine({ turns: turns.length, usage: { toolCalls: calls } }) ?? "",
+    totals: totalsLine({ turns: turns.length, usage: { toolCalls: calls } }),
     memory: {
       text: remembered
         ? `${plural(remembered, "remembered message")} from test data`
