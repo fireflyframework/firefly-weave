@@ -139,19 +139,38 @@ const SPLIT_MIN_WIDTH = 1024;
         flex: none;
         color: var(--warning-ink);
       }
-      /* Two lines and Try again: the icon on the first line, the button at the end. */
+      /* Two lines and Try again: the icon on the first line, the button at
+         the end; in a narrow editor column, the button on a row of its own
+         under the text. The column's width changes with the inspector, so
+         the notice measures itself. */
       .test-data-unread {
+        container: unread / inline-size;
+        flex-wrap: wrap;
         align-items: flex-start;
+        column-gap: var(--space-3);
+        row-gap: var(--space-2);
       }
       .test-data-unread weave-icon {
         margin-top: 2px;
       }
       .test-data-unread p {
-        flex: 1;
+        flex: 1 1 0;
+        min-width: 0;
+        max-inline-size: 75ch;
         margin: 0;
       }
       .test-data-unread button {
         flex: none;
+      }
+      @container unread (max-width: 767px) {
+        /* The text takes the row; the button starts under it, at its width. */
+        .test-data-unread p {
+          flex-basis: calc(100% - 16px - var(--space-3));
+        }
+        .test-data-unread button {
+          width: auto;
+          margin-left: calc(16px + var(--space-3));
+        }
       }
       /* The Runs tab: the list and the run edge to edge, nothing to edit
          beside them. */

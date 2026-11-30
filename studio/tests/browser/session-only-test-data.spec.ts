@@ -481,3 +481,52 @@ test("the reload dialog names a run's data and how to keep it, also after an exp
   await expect(ask).toContainText(runsOnly);
 });
 
+for (const width of [1440, 360])
+  test(`the failed-read notice keeps its text readable at ${width} px`, async ({
+    page,
+  }) => {
+    const state = fresh();
+    state.refuseRead = {
+      status: 503,
+      json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+    };
+    await openDraft(page, state);
+    await page.setViewportSize({ width, height: 800 });
+    const notice = page.locator(".test-data-unread");
+    const place = async () => {
+      const text = (await notice.locator("p").boundingBox())!;
+      const button = (await notice
+        .getByRole("button", { name: "Try again" })
+        .boundingBox())!;
+      return { text, button };
+    };
+    if (width < 768) {
+      // Try again gets its own row, lined up with the text (once the
+      // notice has laid out at the new width).
+      await expect
+        .poll(async () => {
+          const { text, button } = await place();
+          return (
+            button.y >= text.y + text.height - 1 &&
+            Math.abs(button.x - text.x) <= 1
+          );
+        })
+        .toBe(true);
+    } else {
+      const { text, button } = await place();
+      // Beside the text, which stays at a readable line length.
+      expect(button!.y).toBeLessThan(text!.y + text!.height);
+      // At most 75 characters of the text's own font a line ("0" is 1ch).
+      const fits = await notice.locator("p").evaluate((p) => {
+        const ruler = document.createElement("span");
+        ruler.style.cssText = "position:absolute;white-space:nowrap";
+        ruler.textContent = "0".repeat(75);
+        p.append(ruler);
+        const limit = ruler.getBoundingClientRect().width;
+        ruler.remove();
+        return p.getBoundingClientRect().width <= limit + 1;
+      });
+      expect(fits).toBe(true);
+    }
+  });
+
