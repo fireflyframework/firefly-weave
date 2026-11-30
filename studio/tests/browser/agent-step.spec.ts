@@ -152,6 +152,21 @@ const LEADS = {
     distinctReviewer: false,
   },
 };
+const ASK_REVIEW = "Ask a person to review each call";
+const NOBODY = "Choose who reviews this tool's calls.";
+/** No switch, check box or button in `scope` could set `approval: auto` again. */
+async function noWayToAuto(scope: ReturnType<Page["locator"]>) {
+  await expect(scope.getByRole("switch", { name: ASK_REVIEW })).toHaveCount(0);
+  await expect(scope.getByRole("checkbox", { name: ASK_REVIEW })).toHaveCount(
+    0,
+  );
+  await expect(
+    scope.getByRole("button", { name: /without a review|approval|auto/i }),
+  ).toHaveCount(0);
+  await expect(
+    scope.getByRole("switch", { name: /without a review|approval|auto/i }),
+  ).toHaveCount(0);
+}
 const toast = (page: Page, text: string) =>
   page.locator(".toast").filter({ hasText: text });
 const chip = (page: Page, slot: string) =>
@@ -522,6 +537,260 @@ test.describe("an AI agent", () => {
     await expect(tools).toContainText(
       "This tool uses a version the project doesn't have, but it is set to run without a review.",
     );
+  });
+
+  test("four pasted tools set to run without the review they need each say why, and turning the switch on locks the review", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+        { id: "act-vague", document: actionDocument("records.vague", null) },
+        { id: "act-archive", document: actionDocument("records.archive") },
+        {
+          id: "act-get",
+          document: actionDocument("records.get", "read_only"),
+        },
+      ] as never,
+    });
+    await page.route("**/actions/act-archive/export", (route) =>
+      route.fulfill({
+        status: 500,
+        json: { code: "WV-UNAVAILABLE", message: "No answer" },
+      }),
+    );
+    await failClosedChecks(page);
+    await newWorkflow(page);
+    const tool = (name: string, target: Record<string, string>) => ({
+      name,
+      description: `${name} for the model.`,
+      ...target,
+      ...(target["action"] ? { connection: "records" } : {}),
+      approval: "auto",
+    });
+    await applySource(
+      page,
+      workflow(
+        "agent-auto",
+        [
+          {
+            ...agent([
+              tool("update_record", { action: "records.update@1.0.0" }),
+              tool("notify_team", { workflow: "notify-team@1.2.0" }),
+              tool("vague_record", { action: "records.vague@1.0.0" }),
+              tool("archive_record", { action: "records.archive@1.0.0" }),
+              tool("look_up_record", { action: "records.get@1.0.0" }),
+            ]),
+            ...LEADS,
+          },
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    const causes: [string, string, string][] = [
+      [
+        "update_record",
+        "This tool changes data but is set to run without a review.",
+        "Changes data: a person reviews each call.",
+      ],
+      [
+        "notify_team",
+        "This tool runs a workflow, which may change data, but is set to run without a review.",
+        "Runs a workflow: a person reviews each call.",
+      ],
+      [
+        "vague_record",
+        "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+        "Studio can't tell whether this action changes data, so a person reviews each call.",
+      ],
+      [
+        "archive_record",
+        "Studio couldn't read this action, but this tool is set to run without a review.",
+        "This tool asks a person to review each call.",
+      ],
+    ];
+    for (const [name, error] of causes)
+      await expect(problems(page)).toContainText(error);
+    for (const [index, [name, error, lock]] of causes.entries()) {
+      await tools
+        .getByRole("button", { name: new RegExp(`^${name}, `) })
+        .click();
+      const toggle = tools.getByRole("switch", { name: ASK_REVIEW });
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      // The switch's only sentence is its cause's error.
+      const field = details.field(`tools.${index}.approval`);
+      await expect(field).toContainText(error);
+      await expect(field).not.toContainText(NOBODY);
+      await expect(tools.getByText(error, { exact: true })).toHaveCount(1);
+      await toggle.click();
+      const line = tools.locator(".agent-tool-lock");
+      await expect(line).toHaveText(lock);
+      await expect(line).toBeFocused();
+      await expect(line.locator("weave-icon")).toHaveCount(1);
+      // The review can't be turned off again from the details.
+      await noWayToAuto(tools);
+      await expect(problems(page)).not.toContainText(error);
+      await tools.getByRole("button", { name: "Tools", exact: true }).click();
+    }
+    // A read-only action set to run without a review needs none: no error,
+    // and no row in Problems, though the after-edit check reports it.
+    await tools.getByRole("button", { name: /^look_up_record, / }).click();
+    await expect(tools.getByRole("switch", { name: ASK_REVIEW })).toHaveCount(
+      1,
+    );
+    await expect(details.field("tools.4.approval")).not.toContainText(
+      "set to run without a review",
+    );
+    await expect(
+      details.field("tools.4.approval").getByRole("alert"),
+    ).toHaveCount(0);
+    await expect(problems(page)).not.toContainText(
+      "set to run without a review",
+    );
+    await tools.getByRole("button", { name: "Tools", exact: true }).click();
+    // The Tools header and the Reviewers option offer no control that sets
+    // approval: auto again.
+    await noWayToAuto(tools);
+    await tools
+      .getByRole("button", { name: "Reviews: leads", exact: true })
+      .click();
+    await noWayToAuto(details.field("review.assignment"));
+    await noWayToAuto(details.dialogFor("assistant"));
+    // Undo brings the last pasted approval back, error included.
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(problems(page)).toContainText(causes[3][1]);
+  });
+
+  test("a 403 on a tool's action says the account can't read it, with no Try again, and the review stays", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+      ] as never,
+    });
+    await page.route("**/actions/act-update/export", (route) =>
+      route.fulfill({
+        status: 403,
+        json: { code: "WV-FORBIDDEN", message: "Not allowed" },
+      }),
+    );
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow("agent-forbidden", [agent([UPDATE])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    await expect(tools.locator(".agent-tool-read-text")).toHaveText(
+      "Your account can't read this action.",
+    );
+    await expect(
+      tools.getByRole("button", { name: "Try again", exact: true }),
+    ).toHaveCount(0);
+    await expect(tools.locator(".agent-tool-lock")).toHaveText(
+      "Until Studio can read the action, each call needs a review.",
+    );
+    await noWayToAuto(tools);
+  });
+
+  test("with the agent's Reviewers removed, Problems follows what Studio read of each action", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [
+        { id: "act-update", document: actionDocument("records.update") },
+        {
+          id: "act-get",
+          document: actionDocument("records.get", "read_only"),
+        },
+      ] as never,
+    });
+    const held = new Map<string, (status: number) => void>();
+    for (const [id, name, effect] of [
+      ["act-update", "records.update", "non_idempotent"],
+      ["act-get", "records.get", "read_only"],
+    ])
+      await page.route(`**/actions/${id}/export`, (route) => {
+        held.set(id, (status) =>
+          status === 200
+            ? void route.fulfill({
+                json: { id, document: actionDocument(name, effect) },
+              })
+            : void route.fulfill({
+                status,
+                json: { code: "WV-UNAVAILABLE", message: "No answer" },
+              }),
+        );
+      });
+    await failClosedChecks(page);
+    await newWorkflow(page);
+    await applySource(
+      page,
+      workflow(
+        "agent-problems",
+        [
+          agent([
+            UPDATE,
+            {
+              name: "look_up_record",
+              description: "Reads a record.",
+              action: "records.get@1.0.0",
+              connection: "records",
+            },
+            {
+              name: "notify_team",
+              description: "Tells the team.",
+              workflow: "notify-team@1.2.0",
+            },
+          ]),
+        ],
+        { records: { connector: "weave-http@2.0.0", required: true } },
+      ),
+    );
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await expect.poll(() => held.size).toBe(2);
+    // While Studio reads, only the workflow's review shows: every workflow
+    // is reviewed.
+    const rows = problems(page).getByText(NOBODY, { exact: true });
+    await expect(rows).toHaveCount(1);
+    await expect(
+      tools.getByRole("button", { name: /^notify_team, / }),
+    ).toContainText(NOBODY);
+    await expect(problems(page)).not.toContainText("Studio couldn't read");
+    held.get("act-get")!(200);
+    held.get("act-update")!(500);
+    const UNREAD =
+      "Studio couldn't read this tool's action, so each call needs a review, and nobody reviews it.";
+    await expect(problems(page).getByText(UNREAD, { exact: true })).toHaveCount(
+      1,
+    );
+    const update = tools.getByRole("button", { name: /^update_record, / });
+    await expect(update).toContainText("Couldn't read the action");
+    await expect(update).toContainText(NOBODY);
+    // The read-only action has no row, though the after-edit check reports it.
+    await expect(rows).toHaveCount(1);
+    await expect(problems(page)).not.toContainText("Studio can't tell");
+    // Try again with an answer: the row asks who reviews.
+    held.clear();
+    await update.click();
+    await tools.getByRole("button", { name: "Try again", exact: true }).click();
+    await expect.poll(() => held.size).toBe(1);
+    held.get("act-update")!(200);
+    await expect(problems(page)).not.toContainText(UNREAD);
+    await expect(rows).toHaveCount(2);
   });
 
   test("another tool's problem shows on its row and its own field, never in the open tool or the Tools field's line", async ({
