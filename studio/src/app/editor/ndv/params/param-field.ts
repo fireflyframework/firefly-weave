@@ -26,6 +26,7 @@ import {
   Component,
   DestroyRef,
   ElementRef,
+  Injector,
   ViewContainerRef,
   effect,
   inject,
@@ -34,6 +35,7 @@ import {
   untracked,
   viewChild,
   type ComponentRef,
+  type OnInit,
   type Type,
   type WritableSignal,
 } from "@angular/core";
@@ -136,7 +138,7 @@ const UNIT_CODE: Record<string, string> = {
       "!readOnly() && session().requiredEmpty(spec()) ? '' : null",
   },
 })
-export class ParamField {
+export class ParamField implements OnInit {
   session = input.required<FormSession>();
   spec = input.required<ParamSpec>();
   entry = input.required<FieldEntry>();
@@ -232,21 +234,33 @@ export class ParamField {
     read: ViewContainerRef,
   });
   private customRef: ComponentRef<unknown> | null = null;
-  private readonly customShown = effect(() => {
-    const host = this.customHost();
-    const type = host ? this.custom() : null;
-    untracked(() => {
-      if (!host || !type) {
-        this.customRef = null;
-        return;
-      }
-      if (this.customRef?.componentType !== type) {
-        host.clear();
-        this.customRef = host.createComponent(type);
-      }
-      this.customInputs();
-    });
-  });
+  private readonly injector = inject(Injector);
+  /**
+   * The custom field is drawn once Angular renders this field, so its effect
+   * starts here rather than in the constructor: an effect needs change
+   * detection's scheduler when it is created, and a ParamField built outside
+   * a rendered view (as the unit tests build one) has none.
+   */
+  ngOnInit(): void {
+    effect(
+      () => {
+        const host = this.customHost();
+        const type = host ? this.custom() : null;
+        untracked(() => {
+          if (!host || !type) {
+            this.customRef = null;
+            return;
+          }
+          if (this.customRef?.componentType !== type) {
+            host.clear();
+            this.customRef = host.createComponent(type);
+          }
+          this.customInputs();
+        });
+      },
+      { injector: this.injector },
+    );
+  }
   /** Its inputs on every check, as NgComponentOutlet does; an unchanged value changes nothing. */
   ngDoCheck(): void {
     this.customInputs();
