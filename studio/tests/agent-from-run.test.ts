@@ -26,16 +26,9 @@ import {
   withoutAgentTurns,
 } from "../src/app/editor/agents/agent-from-run";
 import { callPrints } from "../src/app/editor/agents/agent-calls";
-import {
-  mergedTestData,
-  testDataFromRun,
-  type RunSource,
-} from "../src/app/editor/runs-tab/debug-from-run";
-import type { RunRecord } from "../src/app/editor/runs-tab/run-record";
 import { emptyTestData } from "../src/app/editor/state/test-data-ops";
 import type { StudioTestData } from "../src/app/editor/state/test-data";
 import type { Step, Workflow } from "../src/app/model";
-import type { StepFact } from "../src/app/operate/run-contracts";
 import { agentLog, call, turn } from "./agent-log-fixture";
 
 const RUN = "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12";
@@ -283,112 +276,5 @@ describe("what the host's check finds shaped like a key or a token", () => {
     ).toBe(
       "look_up_record, turn 2 · Left out: this result holds text that looks like a key or a token.",
     );
-  });
-});
-
-describe("Debug in editor of a run with an agent", () => {
-  const record: RunRecord = {
-    id: RUN,
-    versionId: "9e8f5b0c-cfee-4af4-8dea-d2ae9fb06b9a",
-    status: "succeeded",
-    input: { message: "Is REF-1029 open?" },
-    completed: {},
-    active: [],
-    waiting: [],
-    incidents: [],
-  };
-  const output = {
-    result: ANSWER,
-    usage: { requests: 2, inputTokens: 300, outputTokens: 40, toolCalls: 1 },
-    turns: 2,
-    stopReason: "final",
-    provider: "ollama",
-    model: "qwen3:4b",
-  };
-  const fact = {
-    node_id: "assistant",
-    instance_key: "",
-    iteration: [],
-    kind: "agent",
-    status: "succeeded",
-    scheduled_at: null,
-    started_at: null,
-    ended_at: null,
-    duration_ms: null,
-    queue_wait_ms: null,
-    attempts: 1,
-    worker_id: "w-7",
-    error_code: null,
-    child_run_id: null,
-    log_entries: 0,
-    output,
-  } as unknown as StepFact;
-  const source = (agents?: ReturnType<typeof copy>): RunSource => ({
-    runId: RUN,
-    environmentId: ENV,
-    status: "succeeded",
-    record,
-    facts: [fact],
-    definition: draft,
-    failedStep: null,
-    ...(agents ? { agents } : {}),
-  });
-  const prints = new Map([
-    [
-      "assistant",
-      {
-        config: "fnv1a64:0000000000000001",
-        contract: "fnv1a64:0000000000000002",
-        upstream: "fnv1a64:0000000000000003",
-        execution: "fnv1a64:0000000000000004",
-      } as const,
-    ],
-  ]);
-
-  it("copies the output pin, the turns and the results, each with a pointer for the host's check", () => {
-    const agents = copy({
-      turns: [turn({ calls: [lookUp("assistant#1.1")] }), answered()],
-    });
-    const built = testDataFromRun(source(agents), draft, prints, NOW);
-    if ("refused" in built) throw new Error(built.refused);
-    expect(built.data.pins?.["assistant"]?.output).toEqual(output);
-    expect(built.data.pins?.["assistant#1.1"]?.output).toEqual({
-      status: "open",
-    });
-    expect(built.data.aiTurns?.["assistant"]?.turns).toHaveLength(2);
-    expect(built.pointers).toEqual([
-      "/input",
-      "/pins/assistant",
-      "/pins/assistant#1.1",
-      "/aiTurns/assistant",
-    ]);
-  });
-
-  it("Merge replaces the turns and the calls' pins of an agent the run reached", () => {
-    const agents = copy({ turns: [answered()] });
-    const built = testDataFromRun(source(agents), draft, prints, NOW);
-    if ("refused" in built) throw new Error(built.refused);
-    const old: StudioTestData = {
-      ...emptyTestData(NOW),
-      aiTurns: {
-        assistant: {
-          turns: [{ toolCalls: [] }, { final: "old" }],
-          source: "manual",
-        },
-      },
-      pins: {
-        "assistant#1.1": {
-          output: { status: "old" },
-          source: "manual",
-          pinnedAt: NOW,
-          configHash: "fnv1a64:0000000000000001",
-          contractHash: "fnv1a64:0000000000000002",
-          upstreamHash: "fnv1a64:0000000000000003",
-        },
-      },
-    };
-    const merged = mergedTestData(old, built, NOW);
-    expect(merged.aiTurns).toEqual(built.data.aiTurns);
-    expect(Object.keys(merged.pins ?? {})).toEqual(["assistant"]);
   });
 });

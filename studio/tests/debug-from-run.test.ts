@@ -457,3 +457,93 @@ describe("the fingerprints of the run's version", () => {
     );
   });
 });
+
+describe("Debug in editor of a run with an agent", () => {
+  const assistant = step("assistant", "agent", {
+    profile: "assistant",
+    tools: [{ name: "look_up_record", action: "records.look-up@1.2.0" }],
+  });
+  const withAgent = workflow("1.3.0", [assistant]);
+  const output = { result: "Open.", turns: 2 };
+  const fromRun = { source: "run", runId: RUN, runEnvironmentId: ENV } as const;
+  const callPin = {
+    output: { status: "open" },
+    pinnedAt: NOW,
+    configHash: print(1),
+    contractHash: print(2),
+    upstreamHash: print(3),
+    ...fromRun,
+  };
+  /** What the agent's log gave: one turn of one call with its result, and the answer. */
+  const agents = {
+    aiTurns: {
+      assistant: {
+        turns: [
+          { toolCalls: [{ name: "look_up_record", arguments: { id: "R-1" } }] },
+          { final: "Open." },
+        ],
+        ...fromRun,
+      },
+    },
+    pins: { "assistant#1.1": callPin },
+    notes: [],
+    calls: { "assistant#1.1": { tool: "look_up_record", turn: 1 } },
+    turns: { assistant: [1, 2] },
+  };
+  const source = (status: StepFact["status"] = "succeeded"): RunSource => ({
+    runId: RUN,
+    environmentId: ENV,
+    status: "succeeded",
+    record: record("succeeded"),
+    facts: [fact("assistant", "agent", status, { output })],
+    definition: withAgent,
+    failedStep: null,
+    agents,
+  });
+  const prints = new Map([["assistant", runPrints.get("fetch")!]]);
+
+  it("copies the output pin, the turns and the calls' results, each with a pointer for the host's check", () => {
+    const built = testDataFromRun(source(), withAgent, prints, NOW);
+    if ("refused" in built) throw new Error(built.refused);
+    expect(built.data.pins?.["assistant"]?.output).toEqual(output);
+    expect(built.data.pins?.["assistant#1.1"]).toEqual(callPin);
+    expect(built.data.aiTurns).toEqual(agents.aiTurns);
+    expect(built.pointers).toEqual([
+      "/input",
+      "/pins/assistant",
+      "/pins/assistant#1.1",
+      "/aiTurns/assistant",
+    ]);
+    expect(mergeQuestion(built, 1, "development").split("\n\n")[1]).toBe(
+      "Studio copies the run's input, assistant's output and assistant's turns.",
+    );
+  });
+
+  it("copies no turns of an agent whose output it didn't copy", () => {
+    const built = testDataFromRun(source("failed"), withAgent, prints, NOW);
+    if ("refused" in built) throw new Error(built.refused);
+    expect(built.data.aiTurns).toBeUndefined();
+    expect(built.data.pins).toBeUndefined();
+  });
+
+  it("Merge replaces the turns and the calls' pins of an agent the run reached", () => {
+    const built = testDataFromRun(source(), withAgent, prints, NOW);
+    if ("refused" in built) throw new Error(built.refused);
+    const old: StudioTestData = {
+      ...emptyTestData(NOW),
+      aiTurns: {
+        assistant: {
+          turns: [{ toolCalls: [] }, { final: "old" }],
+          source: "manual",
+        },
+      },
+      pins: { "assistant#2.1": { ...callPin, source: "manual" } },
+    };
+    const merged = mergedTestData(old, built, NOW);
+    expect(merged.aiTurns).toEqual(agents.aiTurns);
+    expect(Object.keys(merged.pins ?? {}).sort()).toEqual([
+      "assistant",
+      "assistant#1.1",
+    ]);
+  });
+});

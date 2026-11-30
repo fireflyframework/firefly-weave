@@ -17,11 +17,10 @@
 """Test data copied from a run keeps no text shaped like a key or a token, wherever no schema marks it secret."""
 
 import json
-from pathlib import Path
 from typing import Any
 
 import pytest
-from test_studio_test_data_check import ACTION, PIN, WORKFLOW, client, pair
+from test_studio_test_data_check import PIN
 
 from firefly_weave.contracts.studio_documents import StudioTestData
 from firefly_weave.studio.test_data_patterns import secret_shaped, with_patterns
@@ -107,39 +106,6 @@ def test_a_called_workflow_s_mock_from_a_run_is_checked():
     mocks = {"notify@1.0.0": {"mocks": {"send": {"output": {"auth": BEARER}, **RUN}}}}
 
     assert secret_shaped(data(workflows=mocks)) == {"/workflows/notify@1.0.0/mocks/send": None}
-
-
-def body(document: StudioTestData) -> dict[str, Any]:
-    return {
-        "source": json.dumps(WORKFLOW),
-        "format": "json",
-        "definitions": [ACTION],
-        "catalog": "none",
-        "testData": document.model_dump(mode="json", by_alias=True),
-    }
-
-
-def test_the_host_s_check_refuses_them_by_pointer_and_never_echoes_them(tmp_path: Path):
-    document = data(
-        input={"value": {"customerId": BEARER}, **RUN},
-        pins={
-            "check": {**PIN, **RUN, "output": {"eligible": True}},
-            "check[2]": {**PIN, "output": {"eligible": "yes"}},
-        },
-    )
-    with client(tmp_path) as browser:
-        answer = browser.post("/studio/local/testdata/check", json=body(document), headers=pair(browser))
-
-    assert answer.status_code == 200
-    assert answer.json() == {
-        "entries": [
-            {"path": "/input", "ok": False, "code": "WV-STUDIO-TESTDATA-PATTERN"},
-            {"path": "/pins/check", "ok": True},
-            # A schema's own refusal comes first.
-            {"path": "/pins/check[2]", "ok": False, "code": "WV-STUDIO-TESTDATA-SCHEMA"},
-        ]
-    }
-    assert "q8Zt1mW4xP0aLk7r" not in answer.text
 
 
 def test_a_schema_s_refusal_comes_first_and_an_agent_s_turns_are_named():

@@ -20,7 +20,6 @@ SPDX-License-Identifier: Apache-2.0
 // turn's arguments and an agent's answer are left out, a plain value is
 // kept; and when the host can't answer, nothing from a run is kept unchecked.
 import { describe, expect, it } from "vitest";
-import { withoutAgentTurns } from "../src/app/editor/agents/agent-from-run";
 import type { CheckTestDataEntry } from "../src/app/editor/state/execution";
 import {
   CHECK_WORDS,
@@ -120,30 +119,25 @@ function host(answers: CheckTestDataEntry[] | "down"): TestDataHost {
     }),
   };
 }
-const dropTurns = (
-  data: StudioTestData,
-  agent: string,
-  turns: readonly number[] | null,
-) => withoutAgentTurns(data, agent, turns, ISO);
-
-async function kept(answers: CheckTestDataEntry[]) {
-  const service = new TestDataService(host(answers));
-  await service.open({ kind: "local", draftId: "d-1" });
-  const outcome = await service.keepFromRun(
-    fromRun(),
-    POINTERS,
-    () => true,
-    dropTurns,
-  );
-  return { outcome, data: service.data() };
-}
-
 describe("a run's data shaped like a key or a token", () => {
-  it("leaves out a result and a turn's arguments, renumbering the turn kept, and keeps the plain values", async () => {
-    const { outcome, data } = await kept([
-      { path: "/pins/assistant#2.1", ok: false, code: PATTERN },
-      { path: "/aiTurns/assistant", ok: false, code: PATTERN, turns: [0] },
-    ]);
+  it("leaves out a result, then hands the agent's turns the host named to the caller, and keeps the plain values", async () => {
+    const service = new TestDataService(
+      host([
+        { path: "/pins/assistant#2.1", ok: false, code: PATTERN },
+        { path: "/aiTurns/assistant", ok: false, code: PATTERN, turns: [0] },
+      ]),
+    );
+    await service.open({ kind: "local", draftId: "d-1" });
+    const handed: { agent: string; turns: unknown; pins: string[] }[] = [];
+    const outcome = await service.keepFromRun(
+      fromRun(),
+      POINTERS,
+      () => true,
+      (data, agent, turns) => {
+        handed.push({ agent, turns, pins: Object.keys(data.pins ?? {}) });
+        return { ...data, aiTurns: {} };
+      },
+    );
     expect(outcome).toMatchObject({
       ok: true,
       refused: [
@@ -151,21 +145,21 @@ describe("a run's data shaped like a key or a token", () => {
         { pointer: "/aiTurns/assistant", code: PATTERN, turns: [0] },
       ],
     });
-    expect(data.aiTurns?.["assistant"]?.turns).toEqual([
-      { toolCalls: [call("REF-1029")] },
-      { final: "REF-1029 is open." },
+    // The result went first: dropping a turn renumbers the calls' pins.
+    expect(handed).toEqual([
+      {
+        agent: "assistant",
+        turns: [0],
+        pins: ["check", "assistant", "assistant#1.1"],
+      },
     ]);
-    // Turn 2 is turn 1 now, without its result; turn 1's result went with it.
-    expect(Object.keys(data.pins ?? {}).sort()).toEqual(["assistant", "check"]);
-    expect(JSON.stringify(data)).not.toMatch(/Bearer|sk-live/);
-  });
-
-  it("keeps nothing of the agent's turns when its answer holds one", async () => {
-    const { data } = await kept([
-      { path: "/aiTurns/assistant", ok: false, code: PATTERN, turns: [2] },
+    expect(service.data().aiTurns).toEqual({});
+    expect(Object.keys(service.data().pins ?? {})).toEqual([
+      "check",
+      "assistant",
+      "assistant#1.1",
     ]);
-    expect(data.aiTurns ?? {}).toEqual({});
-    expect(Object.keys(data.pins ?? {}).sort()).toEqual(["assistant", "check"]);
+    expect(JSON.stringify(service.data())).not.toContain("Bearer");
   });
 
   it("removes an agent's turns the check refuses for any other reason", async () => {
