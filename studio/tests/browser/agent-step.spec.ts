@@ -121,6 +121,24 @@ test.describe("an AI agent", () => {
     ).toBeVisible();
   });
 
+  test("a click on each chip opens its section", async ({ page }) => {
+    await openStoredWorkflow(page, {
+      id: "agent-chip-clicks",
+      source: workflow("agent-chip-clicks", [agent([LOOK_UP])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    const details = new StepDetailsPage(page);
+    for (const slot of ["model", "tools", "memory", "output"]) {
+      // A real pointer press at the chip's center, as a person makes it.
+      await chip(page, slot).click();
+      await expect(details.dialogFor("assistant")).toBeVisible();
+      // Output shows once a model is chosen; this agent has none yet.
+      if (slot !== "output") await expect(details.field(slot)).toBeInViewport();
+      await details.close();
+    }
+  });
+
   test("opens a tool's details from its row, and goes back to the list", async ({
     page,
   }) => {

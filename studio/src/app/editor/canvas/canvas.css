@@ -1105,6 +1105,9 @@ weave-canvas-view,
   color: var(--text);
   text-align: left;
   cursor: pointer;
+  /* The canvas layers it sits in let presses through; a chip takes its own,
+     as a tile's body does. */
+  pointer-events: auto;
 }
 .canvas-v2 .sub-node-chip:hover {
   border-color: var(--accent);
