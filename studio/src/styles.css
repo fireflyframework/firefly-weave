@@ -1048,8 +1048,13 @@ button.diagnostic-target:hover {
   font: var(--type-small);
   min-width: 0;
 }
+/* A button beside the words wraps under them before the words get narrow. */
+.error-banner {
+  flex-wrap: wrap;
+}
 .error-banner > span {
-  flex: 1;
+  flex: 1 1 16rem;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .settings-card {

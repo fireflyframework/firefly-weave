@@ -560,3 +560,36 @@ test("after the desktop session ends, the failed-read notice doesn't offer Try a
   );
 });
 
+test("on a phone the session-ended banner keeps its words wide, the button under them", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (window as unknown as Record<string, unknown>)["__TAURI_INTERNALS__"] = {};
+  });
+  const state = fresh();
+  state.document = named;
+  state.refuseRead = {
+    status: 503,
+    json: { status: 503, code: "WV-UNAVAILABLE", message: "Unavailable" },
+  };
+  await openDraft(page, state);
+  await routeTestDataCheck(page);
+  await setTestInput(page, new StepDetailsPage(page), { Name: "Ada" });
+  state.refuseRead = {
+    status: 401,
+    json: { status: 401, code: "WV-STUDIO-SESSION", message: "Pair again" },
+  };
+  await page
+    .locator(".test-data-unread")
+    .getByRole("button", { name: "Try again" })
+    .click();
+  const banner = page.locator(".error-banner");
+  await expect(
+    banner.getByRole("button", { name: "Reload and pair again" }),
+  ).toBeVisible();
+  await page.setViewportSize({ width: 360, height: 640 });
+  // The words keep a readable width: never squeezed beside the button.
+  await expect
+    .poll(async () => (await banner.locator("> span").boundingBox())!.width)
+    .toBeGreaterThanOrEqual(200);
+});
