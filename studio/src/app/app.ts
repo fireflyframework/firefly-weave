@@ -4199,6 +4199,10 @@ export class App implements CanvasHost {
       this.openStepDetails(step, subNodeRequest(slot)),
     );
   }
+  /** This editor reads agents' tool actions for the canvas's chips, as for step details. */
+  get toolReadsEditor() {
+    return this;
+  }
   kindContext(): KindContext {
     return {
       workflow: this.model.definition,

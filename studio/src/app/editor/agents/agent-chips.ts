@@ -56,8 +56,33 @@ export function toolProblems(step: Step, ctx: KindContext): (string | null)[] {
   );
 }
 
+/**
+ * The Tools chip: each tool with a problem, on its row or from the compiler,
+ * counts once, and so does each finding about the tool list as a whole; the
+ * first problem's sentence is the chip's tooltip.
+ */
 function toolsChip(step: Step, ctx: KindContext): SubNodeChip {
-  const problems = toolProblems(step, ctx).filter((p): p is string => !!p);
+  const findings = (ctx.findings?.(step.id) ?? []).flatMap((finding) => {
+    const match = /^\/tools(?:\/(\d+))?(?:\/|$)/.exec(finding.at);
+    return match
+      ? [
+          {
+            tool: match[1] === undefined ? null : Number(match[1]),
+            text: finding.text,
+          },
+        ]
+      : [];
+  });
+  const rows = toolProblems(step, ctx).map(
+    (problem, index) =>
+      problem ??
+      findings.find((finding) => finding.tool === index)?.text ??
+      null,
+  );
+  const problems = [
+    ...rows.filter((p): p is string => !!p),
+    ...findings.filter((finding) => finding.tool === null).map((f) => f.text),
+  ];
   if (problems.length)
     return {
       text: plural(problems.length, "problem"),

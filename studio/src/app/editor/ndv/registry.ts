@@ -74,6 +74,12 @@ export interface KindContext {
    * `workflowContract` already hold.
    */
   toolRead?(kind: "action" | "workflow", uses: string): ToolRead;
+  /**
+   * The compiler's findings in a step, by their pointer relative to it
+   * (`/tools/2/name`), in the words Problems uses; absent where the host
+   * shows none beside the step.
+   */
+  findings?(stepId: string): readonly { at: string; text: string }[];
   /** Try again on a read of a tool's action or workflow that failed. */
   retryToolRead?(kind: "action" | "workflow", uses: string): void;
   /** DecisionTable document. */

@@ -262,6 +262,52 @@ describe("the chips under an agent", () => {
   });
 });
 
+describe("the Tools chip with the compiler's findings", () => {
+  const tool = (name: string) => ({
+    name,
+    description: "Looks.",
+    action: READ_ONLY,
+    connection: "records",
+  });
+  it("counts each tool with a finding once, and the tool list's own findings, first sentence first", () => {
+    const { step, ctx } = agent((step) => {
+      step["tools"] = [tool("a"), tool("b"), tool("a")];
+    });
+    const findings = [
+      {
+        at: "/tools/0/fixed/object/id",
+        text: "This fixed value doesn't fit the tool.",
+      },
+      {
+        at: "/tools/0/description",
+        text: "A second finding of the first tool.",
+      },
+      { at: "/tools", text: "The tools' fields use more than 64 KiB." },
+    ];
+    const [chip] = agentChips(step, {
+      ...ctx,
+      findings: () => findings,
+    }).filter((c) => c.slot === "tools");
+    // Tool 0 by its finding, tool 2 by its row (a duplicate name), the list.
+    expect(chip).toMatchObject({
+      text: "3 problems",
+      state: "error",
+      problem: "This fixed value doesn't fit the tool.",
+    });
+  });
+  it("says the tools as usual when the compiler finds nothing under them", () => {
+    const { step, ctx } = agent((step) => {
+      step["tools"] = [tool("a"), tool("b"), tool("c")];
+    });
+    expect(
+      chipTexts(step, {
+        ...ctx,
+        findings: () => [{ at: "/memory/key", text: "Elsewhere." }],
+      })["tools"],
+    ).toEqual(["3 tools", "ok"]);
+  });
+});
+
 describe("the line under an agent after a run", () => {
   const output = (
     turns: number,

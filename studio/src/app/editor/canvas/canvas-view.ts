@@ -230,6 +230,9 @@ import {
 } from "./tile-facts";
 import { stepBadge, transactionTileRun } from "./transaction-tile";
 import { failureText } from "./error-lane";
+import { editorToolRead, editorToolReads } from "../agents/tool-reads";
+import { describeDiagnostic } from "../../designer/diagnostic-copy";
+import { locateDiagnostic } from "../../designer/diagnostic-location";
 
 const NO_FACTS: StepFacts = { errors: [], warnings: [], setup: [] };
 const NO_STEP_FACTS: ReadonlyMap<string, StepFacts> = new Map();
@@ -278,6 +281,35 @@ function frameView(
     suffix,
     run,
   };
+}
+/** The review findings a tool's row says itself, by Studio's read of the tool's action. */
+const ROW_REVIEW_CODES = new Set([
+  "WV-COMP-AGENT_REVIEW",
+  "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+]);
+/**
+ * The compiler's errors and warnings by step, at their pointer relative to
+ * the step, in Problems' words. The review findings of an agent's tools are
+ * left to the tools' rows, which follow what Studio read of each action.
+ */
+function stepFindings(
+  diagnostics: readonly Record<string, unknown>[],
+  definition: unknown,
+): Map<string, { at: string; text: string }[]> {
+  const found = new Map<string, { at: string; text: string }[]>();
+  for (const diagnostic of diagnostics) {
+    if (typeof diagnostic["path"] !== "string") continue;
+    if (diagnostic["severity"] === "info") continue;
+    if (ROW_REVIEW_CODES.has(String(diagnostic["code"]))) continue;
+    const where = locateDiagnostic(diagnostic["path"], definition);
+    const list = found.get(where.stepId) ?? [];
+    list.push({
+      at: where.fieldPath,
+      text: describeDiagnostic(diagnostic).text,
+    });
+    found.set(where.stepId, list);
+  }
+  return found;
 }
 /** A frame's facts for the badge on its header. */
 function frameFacts(
@@ -1601,35 +1633,59 @@ export class CanvasView implements OnInit, DoCheck {
     const run = this.host().canvasRun();
     if (isRecordedRun(run)) run.pick?.(loop, index);
   }
-  private readonly chipsMemo = memo((layout: LtrLayout): SubNodeView[] => {
-    if (!layout.subNodes.length) return [];
-    const ctx = this.host().kindContext();
-    return layout.subNodes.map((row) => {
-      const tile = layout.tiles.find((item) => item.id === row.step)!;
-      const slots = ndvRegistry.subNodes(tile.kind);
-      return {
-        step: row.step,
-        chips: row.chips.map((chip) => {
-          const data = slots
-            .find((slot) => slot.id === chip.id)
-            ?.chip(tile.step!, ctx) ?? { text: "", state: "ok" as const };
-          const warn = data.state === "missing" && chip.required;
-          const slot = chip.label.replace(/\*$/, "");
-          return {
-            ...chip,
-            icon: chipIcon(chip.id),
-            state: data.state,
-            warn,
-            value: data.text,
-            tip: data.problem ?? `${slot}: ${data.text}`,
-            name: `${slot}${chip.required ? ", required" : ""}, ${data.state === "missing" ? "not set" : data.text}`,
-          };
-        }),
+  private readonly chipsMemo = memo(
+    (
+      layout: LtrLayout,
+      diagnostics: CanvasHost["diagnostics"],
+      _reads: number,
+      _contracts: unknown,
+    ): SubNodeView[] => {
+      if (!layout.subNodes.length) return [];
+      const h = this.host();
+      const editor = h.toolReadsEditor;
+      const findings = stepFindings(
+        diagnostics?.diagnostics ?? [],
+        h.diagnosticsDefinition,
+      );
+      const ctx: KindContext = {
+        ...h.kindContext(),
+        ...(editor ? { toolRead: editorToolRead(editor) } : {}),
+        findings: (id) => findings.get(id) ?? [],
       };
-    });
-  });
+      return layout.subNodes.map((row) => {
+        const tile = layout.tiles.find((item) => item.id === row.step)!;
+        const slots = ndvRegistry.subNodes(tile.kind);
+        return {
+          step: row.step,
+          chips: row.chips.map((chip) => {
+            const data = slots
+              .find((slot) => slot.id === chip.id)
+              ?.chip(tile.step!, ctx) ?? { text: "", state: "ok" as const };
+            const warn = data.state === "missing" && chip.required;
+            const slot = chip.label.replace(/\*$/, "");
+            return {
+              ...chip,
+              icon: chipIcon(chip.id),
+              state: data.state,
+              warn,
+              value: data.text,
+              tip: data.problem ?? `${slot}: ${data.text}`,
+              name: `${slot}${chip.required ? ", required" : ""}, ${data.state === "missing" ? "not set" : data.text}`,
+            };
+          }),
+        };
+      });
+    },
+  );
   chips(): SubNodeView[] {
-    return this.chipsMemo(this.layout());
+    const h = this.host();
+    const editor = h.toolReadsEditor;
+    return this.chipsMemo(
+      this.layout(),
+      h.diagnostics,
+      editor ? editorToolReads(editor).version() : 0,
+      editor?.catalogContracts,
+    );
   }
 
   // ----------------------------------------------------------- pointer
