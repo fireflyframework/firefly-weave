@@ -527,7 +527,12 @@ const SPLIT_MIN_WIDTH = 1024;
     @if (h.testData?.readFailed()) {
       <div class="notice test-data-notice test-data-unread" data-tone="warning">
         <weave-icon name="warning" [size]="16" />
-        @let unread = readFailedNotice(!!h.testData?.changedAfterFailedRead());
+        <!-- Once the session ended, Try again isn't offered: the line
+             doesn't name it. -->
+        @let unread =
+          readFailedNotice(
+            !!h.testData?.changedAfterFailedRead() && !h.sessionLost
+          );
         <p role="status">
           <strong>{{ unread[0] }}</strong
           ><br />{{ unread[1] }}

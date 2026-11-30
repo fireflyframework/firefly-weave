@@ -558,6 +558,10 @@ test("after the desktop session ends, the failed-read notice doesn't offer Try a
   await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(
     0,
   );
+  // Nor does its text name Try again.
+  await expect(notice.locator("p")).toHaveText(
+    "Studio couldn't read this draft's test data from the platform.Changes to test data stay only until you close or reload Studio.",
+  );
 });
 
 test("on a phone the session-ended banner keeps its words wide, the button under them", async ({
