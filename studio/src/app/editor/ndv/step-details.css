@@ -521,9 +521,10 @@ weave-step-details {
   display: none;
 }
 /* A field of an agent's Limits that scrolls into view or takes focus (Open
-   Limits on the turn-limit stop) brings the group's heading with it. */
+   Limits on the turn-limit stop) brings the group's heading row with it, 8 px
+   clear: 24 px with a mouse, 44 px on touch and on a phone. */
 .step-details [data-param="limits"] [data-param] {
-  scroll-margin-block-start: 32px;
+  scroll-margin-block-start: calc(var(--sd-label-row) + var(--space-2));
 }
 .step-details[data-layout="sheet"] {
   --sd-inset: 0px;

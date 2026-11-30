@@ -421,11 +421,20 @@ test.describe("an AI agent's Test answer", () => {
     await expect(stop).toHaveCount(0);
   });
 
-  for (const width of [1440, 360])
-    test(`with the default limits, Open Limits adds Limits and goes to Turns at ${width}`, async ({
-      page,
+  for (const size of [
+    { width: 1440, height: 900, touch: false },
+    { width: 360, height: 640, touch: false },
+    { width: 768, height: 1024, touch: true },
+    { width: 360, height: 640, touch: true },
+  ])
+    test(`with the default limits, Open Limits adds Limits and goes to Turns at ${size.width}${size.touch ? " on a touchscreen" : ""}`, async ({
+      browser,
     }) => {
-      await page.setViewportSize({ width, height: width > 400 ? 900 : 640 });
+      const context = await browser.newContext({
+        viewport: { width: size.width, height: size.height },
+        hasTouch: size.touch,
+      });
+      const page = await context.newPage();
       const ask = {
         toolCalls: [{ name: "ask_lead", arguments: { question: "Next?" } }],
       };
@@ -466,7 +475,9 @@ test.describe("an AI agent's Test answer", () => {
       const turns = details.dialog.getByLabel("Turns", { exact: true });
       await expect(turns).toBeFocused();
       await expect(turns).toHaveValue("6");
-      // The group's heading shows above Turns, clear of the tabs' bar.
+      // The group's heading shows above Turns, clear of what covers the
+      // form's top: the Parameters and Settings bar, and on a phone the pane
+      // tabs and the sticky step header. Touch rows hold 44 px buttons.
       const heading = details.dialog
         .locator('[data-param="limits"]')
         .first()
@@ -476,10 +487,17 @@ test.describe("an AI agent's Test answer", () => {
       const top = await heading.evaluate(
         (element) => element.getBoundingClientRect().top,
       );
-      const bar = await details.dialog
-        .locator(".sd-tabs")
-        .evaluate((element) => element.getBoundingClientRect().bottom);
-      expect(top).toBeGreaterThanOrEqual(bar);
+      const covered = await details.dialog.evaluate((dialog) =>
+        Math.max(
+          ...[".sd-tabs", ".sd-segments", ".sd-head"].map(
+            (selector) =>
+              dialog.querySelector(selector)?.getBoundingClientRect().bottom ??
+              0,
+          ),
+        ),
+      );
+      expect(top).toBeGreaterThanOrEqual(covered);
+      await context.close();
     });
 
   test("after Turns is raised, the limit stop says so and Execute step tries the new limit", async ({
