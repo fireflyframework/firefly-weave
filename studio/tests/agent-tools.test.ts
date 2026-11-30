@@ -187,6 +187,12 @@ describe("which tools a person reviews, as the platform decides", () => {
     expect(needsReview({ workflow: "w@1.0.0" }, null)).toBe(true);
     expect(needsReview({ human: {} }, null)).toBe(false);
   });
+  it("reviews a tool that names no target, or several", () => {
+    expect(needsReview({ name: "x" }, "read_only")).toBe(true);
+    expect(needsReview({ action: "a@1.0.0", human: {} }, "read_only")).toBe(
+      true,
+    );
+  });
 });
 
 describe("the bytes of parameters a model reads, as the platform counts them", () => {
@@ -229,6 +235,9 @@ describe("the bytes of parameters a model reads, as the platform counts them", (
         "This tool's fields use 18 of 16 KiB. Use an action with fewer fields.",
       ],
     });
+    expect(sizeNotes({ tools: [], total: 49152 }).total).toBe(
+      "The tools' fields use 48 of 64 KiB.",
+    );
     expect(sizeNotes({ tools: [], total: 65537 }).total).toBe(
       "The tools' fields use 65 of 64 KiB. Past 64 KiB it can't be published. Remove a tool, or use actions with fewer fields.",
     );
@@ -384,6 +393,18 @@ describe("adding a tool", () => {
         },
       },
     ]);
+  });
+  it("never names a tool final_result, the agent's own answer", () => {
+    const workflow = withAgent();
+    const { changes } = newTool(workflow, agentOf(workflow), {
+      kind: "workflow",
+      uses: "final_result@1.0.0",
+    });
+    expect(
+      toolsOf(applied(workflow, "assistant", changes)).map(
+        (tool) => tool["name"],
+      ),
+    ).toEqual(["final_result_tool"]);
   });
   it("refuses an entry that can't be a tool, and a 33rd tool", () => {
     const workflow = withAgent();

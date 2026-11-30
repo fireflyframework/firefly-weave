@@ -350,6 +350,22 @@ describe("the port step details gives the tool panel", () => {
     // Read again only when something it reads changed.
     expect(port.source().catalog).toBe(source.catalog);
   });
+  it("keeps the newer workflows read when an older one answers after it", async () => {
+    const { value } = host();
+    const answers: ((list: ToolCatalog["workflows"]) => void)[] = [];
+    const port = agentToolPort(
+      parts(value, () => new Promise((resolve) => answers.push(resolve))),
+    );
+    openToolPanel(port, null);
+    port.retry();
+    answers[1]([{ uses: "notify-team@1.3.0", title: "notify-team" }]);
+    await Promise.resolve();
+    answers[0]([{ uses: "notify-team@1.2.0", title: "notify-team" }]);
+    await Promise.resolve();
+    expect(port.source().catalog.workflows).toEqual([
+      { uses: "notify-team@1.3.0", title: "notify-team" },
+    ]);
+  });
   it("says the catalog failed when the workflows couldn't be read, and reads both again on Try again", async () => {
     const { value, calls } = host();
     let fail = true;

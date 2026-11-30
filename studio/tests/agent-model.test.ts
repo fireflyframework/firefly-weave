@@ -33,6 +33,7 @@ import {
   AI_ACTION,
   AI_CONNECTOR,
   chooseModel,
+  ownSettingsName,
   sharingNote,
   stepsSharing,
   type ModelChoice,
@@ -275,6 +276,46 @@ describe("choosing an agent's model", () => {
     expect(sharingNote(workflow, stepOf(workflow, "second"))).toBe(
       "Shared with 1 other AI agent. A new model changes theirs too.",
     );
+  });
+  it("points This step only at new settings, and notes no sharing, when an AI task and an agent share settings", () => {
+    const workflow = withAgent("assistant", (w) => {
+      w.spec["llmProfiles"] = {
+        shared: {
+          provider: "openai-chat",
+          model: "old",
+          options: { max_tokens: 1024 },
+        },
+      };
+      w.spec.steps.push({
+        ...createStep("llm", "summarize"),
+        profile: "shared",
+      });
+    });
+    stepOf(workflow)["profile"] = "shared";
+    expect(ownSettingsName(workflow, stepOf(workflow))).toBe("assistant");
+    expect(ownSettingsName(workflow, stepOf(workflow, "summarize"))).toBe(
+      "summarize",
+    );
+    expect(sharingNote(workflow, stepOf(workflow))).toBe("");
+    expect(sharingNote(workflow, stepOf(workflow, "summarize"))).toBe("");
+  });
+  it("keeps settings that make exactly 8 requests", () => {
+    const workflow = withAgent();
+    workflow.spec["llmProfiles"] = {
+      assistant: {
+        provider: "openai-chat",
+        model: "old",
+        options: { max_tokens: 1024 },
+        maxCalls: 8,
+      },
+    };
+    const after = applied(
+      workflow,
+      "assistant",
+      chooseAgentModel(workflow, stepOf(workflow), qwen),
+    );
+    expect(stepOf(after)["profile"]).toBe("assistant");
+    expect(profiles(after)["assistant"]["model"]).toBe("qwen3:4b");
   });
   it("an AI task never changes the settings an agent uses", () => {
     let workflow = withAgent();
