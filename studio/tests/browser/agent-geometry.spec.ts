@@ -657,34 +657,76 @@ test.describe("the agent log's geometry", () => {
       expect(Math.round(output.width)).toBeGreaterThanOrEqual(400);
     });
 
-  // Every view that opens Output wider (the agent's log; its Test answer
-  // joins this list) keeps each pane inside the window through any resize,
-  // while it shows and after another view.
-  for (const view of ["Agent log"])
+  // Every view that opens Output wider keeps each pane inside the window
+  // through any resize, while it shows and after another view. Studio renders
+  // after a click returns: each check waits for the view it names, and reads
+  // the edges until they settle.
+  const wider: Record<
+    string,
+    {
+      open: (page: Page) => Promise<Locator>;
+      show: (pane: Locator) => Promise<void>;
+      leave: (pane: Locator) => Promise<void>;
+    }
+  > = {
+    "Agent log": {
+      open: async (page) =>
+        (await openRunLog(page, json(logPage([RECORDED])))).pane,
+      show: async (pane) => {
+        await pane.getByRole("radio", { name: "Agent log" }).click();
+        await expect(pane.locator("weave-agent-log .al-turns")).toBeVisible();
+      },
+      leave: async (pane) => {
+        await pane.getByRole("radio", { name: "Schema" }).click();
+      },
+    },
+  };
+  for (const [view, how] of Object.entries(wider))
     test(`at 1100 px resizing either pane while ${view} shows keeps every pane inside the window`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 1100, height: 800 });
-      const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
-      await expect(log.locator(".al-turns")).toBeVisible();
+      const pane = await how.open(page);
+      await how.show(pane);
       const dialog = page.getByRole("dialog", { name: /^Step details: / });
       const inside = async (when: string) => {
-        for (const region of ["input", "parameters", "output"]) {
-          const box = (await dialog
-            .locator(`[data-region="${region}"]`)
-            .boundingBox())!;
-          expect(
-            Math.round(box.x + box.width),
-            `${region}'s right edge ${when}`,
-          ).toBeLessThanOrEqual(1100);
-        }
+        // Two frames: the render a resize or a view asked for has run.
+        await page.evaluate(
+          () =>
+            new Promise<void>((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => done())),
+            ),
+        );
+        for (const region of ["input", "parameters", "output"])
+          await expect
+            .poll(
+              async () => {
+                const box = (await dialog
+                  .locator(`[data-region="${region}"]`)
+                  .boundingBox())!;
+                return Math.round(box.x + box.width);
+              },
+              { message: `${region}'s right edge ${when}` },
+            )
+            .toBeLessThanOrEqual(1100);
+      };
+      // A 3 px drag each way, and the keys: some move a pane, some can't.
+      const drags: Record<string, number> = {
+        "drag left": -3,
+        "drag right": 3,
       };
       for (const side of ["Output", "Input"])
-        for (const action of ["drag", "End", "ArrowLeft"]) {
+        for (const action of [
+          "drag left",
+          "drag right",
+          "End",
+          "ArrowLeft",
+          "ArrowRight",
+        ]) {
           const separator = dialog.getByRole("separator", {
             name: `Resize ${side}`,
           });
-          if (action === "drag") {
+          if (action in drags) {
             const box = (await separator.boundingBox())!;
             await page.mouse.move(
               box.x + box.width / 2,
@@ -692,7 +734,7 @@ test.describe("the agent log's geometry", () => {
             );
             await page.mouse.down();
             await page.mouse.move(
-              box.x + box.width / 2 - 3,
+              box.x + box.width / 2 + drags[action]!,
               box.y + box.height / 2,
             );
             await page.mouse.up();
@@ -702,9 +744,13 @@ test.describe("the agent log's geometry", () => {
           }
           const when = `after ${action} on ${side}`;
           await inside(`${when}, ${view} shown`);
-          await pane.getByRole("radio", { name: "Schema" }).click();
+          await how.leave(pane);
+          // Schema drawn: Output no longer keeps the view's least width.
+          await expect(
+            dialog.getByRole("separator", { name: "Resize Output" }),
+          ).toHaveAttribute("aria-valuemin", "240");
           await inside(`${when}, then Schema`);
-          await pane.getByRole("radio", { name: view }).click();
+          await how.show(pane);
         }
     });
 
