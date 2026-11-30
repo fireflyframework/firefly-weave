@@ -694,6 +694,28 @@ test.describe("the agent log's geometry", () => {
     expect(covered).toBe(false);
   });
 
+  test("on a 768 px touchscreen the activation picker's buttons are 44 px", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 768, height: 1024 },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const activation = (n: number) =>
+      agentLog({ instance_key: `assistant[${n}]`, turns: [turn()] });
+    const { log } = await openRunLog(
+      page,
+      json(logPage([activation(0), activation(1)])),
+    );
+    const items = log.getByRole("group", { name: "Items of assistant" });
+    for (const name of ["Previous item", "Next item"]) {
+      const box = (await items.getByRole("button", { name }).boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    await context.close();
+  });
+
   test("the activation picker comes first and counts the first activations while more exist", async ({
     page,
   }) => {

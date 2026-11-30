@@ -825,6 +825,17 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       .al-items button {
         min-height: 44px;
       }
+      /* The picker's compact form keeps 24 px buttons for Output's Result
+         panel; in the log they keep the 44 px touch size. The repeated class
+         outweighs the picker's own encapsulated rule. */
+      :host
+        ::ng-deep
+        weave-iteration-picker.compact
+        .picker-group.picker-group.picker-group
+        button {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+      }
     }
     @media (prefers-reduced-motion: reduce) {
       .al-spin {
