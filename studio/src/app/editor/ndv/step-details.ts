@@ -55,6 +55,7 @@ import {
   KEY_STEP,
   fitted,
   largest,
+  MIN_SIDE,
   RAIL,
   widened,
   TABLE_PANES,
@@ -1160,6 +1161,16 @@ export class StepDetails {
     if (layout === "two")
       return which === "parameters" || which === this.dataPane();
     return which === this.pane();
+  }
+  /** A side's width on screen, which a separator says. */
+  drawnWidth(side: keyof PaneWidths): number {
+    return this.effective()[side];
+  }
+  /** The narrowest a side draws: Output keeps the agent log's width while it shows, where the window has it. */
+  leastWidth(side: keyof PaneWidths): number {
+    return side === "output" && this.agentLogShown()
+      ? Math.min(AGENT_LOG_WIDTH, this.maxOf("output"))
+      : MIN_SIDE;
   }
   maxOf(side: keyof PaneWidths): number {
     return largest(this.effective(), side, this.total, this.profile());

@@ -708,6 +708,25 @@ test.describe("the agent log's geometry", () => {
         }
     });
 
+  test("Resize Output says the width drawn, and the log's width as its least while the log shows", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { log, pane } = await openRunLog(page, json(logPage([RECORDED])));
+    await expect(log.locator(".al-turns")).toBeVisible();
+    const separator = page
+      .getByRole("dialog", { name: /^Step details: / })
+      .getByRole("separator", { name: "Resize Output" });
+    const output = page.locator('[data-region="output"]');
+    const drawn = async () =>
+      String(Math.round((await output.boundingBox())!.width));
+    await expect(separator).toHaveAttribute("aria-valuenow", await drawn());
+    await expect(separator).toHaveAttribute("aria-valuemin", "440");
+    await pane.getByRole("radio", { name: "Schema" }).click();
+    await expect(separator).toHaveAttribute("aria-valuemin", "240");
+    await expect(separator).toHaveAttribute("aria-valuenow", await drawn());
+  });
+
   test("in a log under 400 px a turn scrolled into view clears totals on two rows", async ({
     page,
   }) => {
