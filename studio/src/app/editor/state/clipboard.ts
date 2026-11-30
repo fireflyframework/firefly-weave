@@ -512,6 +512,7 @@ const HELD_KINDS: ReadonlySet<string> = new Set([
   ...kinds,
   "forEach",
   "transaction",
+  "agent",
 ]);
 
 /** Text from the clipboard as steps, or why it isn't. */

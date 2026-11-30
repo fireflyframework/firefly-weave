@@ -1,0 +1,204 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An AI agent on the canvas and in step details: its chips are buttons that
+// move with the arrow keys and open their section, its tool list opens one
+// tool's details, and an agent pasted where its tool's slot is another kind
+// of connection gets a new slot and opens on that tool.
+import { expect, test, type Page } from "@playwright/test";
+import { stringify } from "yaml";
+import { openStoredWorkflow } from "./canvas-po";
+import { StepDetailsPage } from "./step-details-po";
+
+test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+const LIMITS = {
+  maxIterations: 6,
+  maxToolCalls: 12,
+  parallelToolCalls: 4,
+  maxTotalTokens: 60000,
+  timeoutSeconds: 900,
+  onToolError: "return_to_model",
+};
+const agent = (tools: unknown[] = []) => ({
+  id: "assistant",
+  kind: "agent",
+  uses: "weave-agentic-turn@1.0.0",
+  profile: "assistant",
+  connection: "ai",
+  instructions: { literal: "Answer from the tools." },
+  prompt: { ref: "/input/message" },
+  tools,
+  memory: { scope: "step", window: 24, contextTokens: 8192 },
+  limits: LIMITS,
+});
+const LOOK_UP = {
+  name: "look_up",
+  description: "Reads a record.",
+  action: "records.get@1.0.0",
+  connection: "records",
+};
+const workflow = (
+  name: string,
+  steps: unknown[],
+  connections: Record<string, unknown>,
+) =>
+  stringify({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name, version: "1.0.0" },
+    spec: {
+      inputSchema: {
+        type: "object",
+        properties: { message: { type: "string" } },
+      },
+      outputSchema: {},
+      connections: {
+        ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+        ...connections,
+      },
+      steps,
+      output: { literal: null },
+    },
+  });
+const toast = (page: Page, text: string) =>
+  page.locator(".toast").filter({ hasText: text });
+const chip = (page: Page, slot: string) =>
+  page.locator(
+    `.sub-node-chip[data-chip-step="assistant"][data-chip-slot="${slot}"]`,
+  );
+
+test.describe("an AI agent", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
+
+  test("its chips are named buttons that the arrow keys move between, and each opens its section", async ({
+    page,
+  }) => {
+    await openStoredWorkflow(page, {
+      id: "agent-chips",
+      source: workflow("agent-chips", [agent([LOOK_UP])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    await expect(chip(page, "model")).toHaveAccessibleName(
+      "Model, required, not set",
+    );
+    await expect(chip(page, "tools")).toHaveAccessibleName(/^Tools, /);
+    await chip(page, "model").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(chip(page, "memory")).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(chip(page, "output")).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(chip(page, "model")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(chip(page, "tools")).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    const details = new StepDetailsPage(page);
+    await expect(details.dialogFor("assistant")).toBeVisible();
+    const tools = details.field("tools");
+    await expect(tools).toContainText("1 of 32");
+    await expect(
+      tools.getByRole("button", { name: /^look_up, / }),
+    ).toBeVisible();
+  });
+
+  test("opens a tool's details from its row, and goes back to the list", async ({
+    page,
+  }) => {
+    await openStoredWorkflow(page, {
+      id: "agent-tools",
+      source: workflow("agent-tools", [agent([LOOK_UP])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    const details = new StepDetailsPage(page);
+    await details.open("assistant");
+    const tools = details.field("tools");
+    await tools.getByRole("button", { name: /^look_up, / }).click();
+    await expect(details.field("tools.0.name").locator("input")).toHaveValue(
+      "look_up",
+    );
+    await expect(details.field("tools.0.description")).toContainText(
+      "The model reads this to decide when to call the tool.",
+    );
+    await tools.getByRole("button", { name: "Tools", exact: true }).click();
+    await expect(
+      tools.getByRole("button", { name: /^look_up, / }),
+    ).toBeVisible();
+  });
+
+  test("pasted where its tool's slot is another kind of connection, it gets a new slot and opens on that tool", async ({
+    page,
+  }) => {
+    const a = await openStoredWorkflow(page, {
+      id: "agent-paste-a",
+      source: workflow("agent-paste-a", [agent([LOOK_UP])], {
+        records: { connector: "weave-http@2.0.0", required: true },
+      }),
+    });
+    await a.tileBody("assistant").focus();
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(toast(page, "Copied assistant.")).toBeVisible();
+
+    // Here `records` is another kind of connection.
+    const b = await openStoredWorkflow(page, {
+      id: "agent-paste-b",
+      source: workflow(
+        "agent-paste-b",
+        [{ id: "note", kind: "transform", value: { literal: {} } }],
+        { records: { connector: "weave-sql@1.0.0", required: true } },
+      ),
+    });
+    await b.tileBody("note").focus();
+    await page.keyboard.press("ControlOrMeta+v");
+    // The new slot is added with the paste.
+    const add = page.getByRole("dialog", {
+      name: "Add what the pasted steps use?",
+    });
+    await expect(add).toContainText(
+      "The steps use the connection slot records-2 (weave-http@2.0.0)",
+    );
+    await add
+      .getByRole("button", { name: "Paste and add", exact: true })
+      .click();
+    const pasted = toast(
+      page,
+      "The pasted assistant uses a new slot, records-2, because records here is another kind of connection. Choose its connection.",
+    );
+    await expect(pasted).toBeVisible();
+    await pasted
+      .getByRole("button", { name: "Open assistant", exact: true })
+      .click();
+    const details = new StepDetailsPage(page);
+    await expect(details.dialogFor("assistant")).toBeVisible();
+    // It opens on that tool's details, with the new slot in its Connection,
+    // which still needs a real connection.
+    await expect(details.field("tools.0.name").locator("input")).toHaveValue(
+      "look_up",
+    );
+    const connection = details.field("tools.0.connection");
+    await expect(connection).toBeVisible();
+    await expect(connection).toContainText(
+      "Choose the real connection when you activate",
+    );
+  });
+});

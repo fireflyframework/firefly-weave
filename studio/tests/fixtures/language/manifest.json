@@ -546,7 +546,7 @@
         "label": "AI agent",
         "blocks": [],
         "scope_roots": [],
-        "studio": "pending"
+        "studio": "ready"
       },
       {
         "kind": "transform",

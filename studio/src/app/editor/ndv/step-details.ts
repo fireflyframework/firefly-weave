@@ -2420,7 +2420,8 @@ export class StepDetails {
         focus.kind === "path"
           ? // A custom field's part with fields of its own (one tool of an
             // agent) opens on its first field.
-            ((holder?.spec.type === "custom"
+            ((holder?.spec.type === "custom" &&
+            focus.path.length > holder.spec.path.length
               ? placed.find(
                   ({ spec }) =>
                     spec.path.length > focus.path.length &&

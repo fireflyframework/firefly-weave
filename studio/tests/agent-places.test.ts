@@ -73,8 +73,6 @@ function source(): Workflow {
 function copied(pins: Record<string, unknown> = {}): ClipboardContent {
   const reading = readClipboard(
     copySteps(source(), ["assistant"], pins as never).yaml,
-    // The canvas holds agents once their kind is registered.
-    new Set(["agent"]),
   );
   if (!reading.ok) throw new Error(reading.reason);
   return reading.content;
@@ -95,6 +93,12 @@ const toolSlots = (plan: PastePlan) =>
   );
 
 describe("copying and pasting an agent", () => {
+  it("is read from the clipboard as the canvas reads it, now that its kind is registered", () => {
+    const reading = readClipboard(copySteps(source(), ["assistant"], {}).yaml);
+    expect(
+      reading.ok && reading.content.steps.map((step) => step.kind),
+    ).toEqual(["agent"]);
+  });
   it("carries its settings and every tool's slot", () => {
     const content = copied();
     expect(content.llmProfiles).toEqual({ assistant: settings });

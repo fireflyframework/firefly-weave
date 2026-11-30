@@ -665,11 +665,12 @@ export class StructuredCanvasAdapter {
       for (const s of steps) {
         if (!s.id || ids.has(s.id)) throw Error("Steps must have unique IDs.");
         ids.add(s.id);
-        // A call step comes from its own descriptor too.
+        // A call step and an AI agent come from their own descriptors too.
         if (
           !kinds.includes(s.kind) &&
           !isTransaction(s) &&
-          (s.kind as string) !== "callWorkflow"
+          (s.kind as string) !== "callWorkflow" &&
+          (s.kind as string) !== "agent"
         )
           throw Error(
             `Unsupported step ${s.kind}; source is preserved. The last valid graph is read-only.`,

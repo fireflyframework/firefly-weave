@@ -38,6 +38,7 @@ import {
   reviewerOf,
   setAgentReview,
   setApproval,
+  setFixed,
   setReview,
   toolEffect,
   toolTarget,
@@ -406,12 +407,28 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
         idPrefix: `${id}.fixed.`,
       });
       const children = [...fields.fields, ...(fields.options ?? [])].map(
-        // The model sets every field that isn't fixed, so none is required here.
-        (child): ParamSpec => ({ ...child, required: false }),
+        // The model sets every field that isn't fixed, so none is required
+        // here; a value is written into the tool's fixed object, which goes
+        // when its last field does.
+        (child): ParamSpec => ({
+          ...child,
+          required: false,
+          write: (step, value) =>
+            setFixed(
+              step,
+              index,
+              String(child.path[child.path.length - 1]),
+              value.mode === "mapped"
+                ? value.expression
+                : value.mode === "fixed"
+                  ? { literal: value.value }
+                  : null,
+            ),
+        }),
       );
       specs.push({
         id: `${id}.fixed`,
-        path: [],
+        path: [...base, "fixed"],
         type: "fields",
         label: "Fixed fields",
         hint: "The model can't see or change a fixed field.",
@@ -463,6 +480,8 @@ function toolsField(): ParamSpec {
     label: "Tools",
     default: [],
     whenRemoved: "default",
+    // A tool's details show every field, none behind an Add button.
+    expandChildren: true,
     // Every tool's details, so each finding finds its field; the tool list
     // shows one tool's at a time.
     children: (step, ctx) =>

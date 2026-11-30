@@ -1,0 +1,241 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// An AI agent in the editor: each agent of the definition set opens and
+// saves unchanged, and each choice in its step details is one undo step,
+// through the form session that step details uses.
+import "@angular/compiler";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { stringify } from "yaml";
+import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
+import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import type { ParamSpec } from "../src/app/editor/ndv/registry";
+import { ndvRegistry } from "../src/app/editor/ndv/registry";
+import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
+import type { StepDetailsHost } from "../src/app/editor/ndv/step-details-host";
+import { openRequest } from "../src/app/editor/ndv/step-details-service";
+import { StructuredCanvasAdapter, type Workflow } from "../src/app/model";
+import { AGENT_DEFINITIONS, workflowWith } from "./agent-definitions";
+
+vi.hoisted(() =>
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    documentElement: { style: {} },
+  }),
+);
+beforeAll(() => loadKindRegistrations());
+afterAll(() => vi.unstubAllGlobals());
+
+const READ_ONLY_ACTION = {
+  kind: "Action",
+  spec: {
+    sideEffect: "read_only",
+    inputSchema: {
+      type: "object",
+      required: ["id"],
+      properties: { id: { type: "string" }, note: { type: "string" } },
+    },
+    connection: { connector: "weave-http@2.0.0", required: true },
+  },
+};
+
+function open(workflow: Workflow, target: string) {
+  const model = new StructuredCanvasAdapter();
+  model.replace(workflow);
+  const notes: string[] = [];
+  const host = {
+    model,
+    error: "",
+    perform(edit: () => void) {
+      try {
+        edit();
+      } catch (error) {
+        host.error = (error as Error).message;
+      }
+    },
+    notify: (text: string) => notes.push(text),
+    undo: () => model.undo(),
+    catalogContracts: new Map([["records.get@1.0.0", READ_ONLY_ACTION]]),
+    decisionContracts: new Map(),
+    actionVersions: [{ uses: "records.get@1.0.0", document: READ_ONLY_ACTION }],
+    label: (kind: string) => kind,
+    editingLocked: false,
+    profile: null,
+    api: {} as never,
+    diagnostics: null,
+    diagnosticsDefinition: null,
+    inferSchema: null,
+    cacheDecisionContract: () => undefined,
+    can: () => true,
+    refreshView: () => undefined,
+  } as unknown as StepDetailsHost;
+  const controller = new StepDetailsController(host);
+  const form = new FormSession(host, controller, openRequest(target), {
+    confirm: async () => true,
+    announce: () => undefined,
+  });
+  /** Every field of the form, children included, as step details places them. */
+  const spec = (id: string): ParamSpec => {
+    const placed = form.placedSpecs().find((p) => p.spec.id === id);
+    if (!placed) throw new Error(`no field ${id}`);
+    return placed.spec;
+  };
+  const step = () =>
+    model.definition.spec.steps.find((s) => s.id === target) as Record<
+      string,
+      unknown
+    >;
+  return { model, form, notes, spec, step };
+}
+
+describe("an AI agent in the editor", () => {
+  it("is registered with its kind, its slots and its tool list", () => {
+    expect(ndvRegistry.kind("agent")?.label).toBe("AI agent");
+    expect(ndvRegistry.subNodes("agent").map((slot) => slot.id)).toEqual([
+      "model",
+      "memory",
+      "tools",
+      "output",
+    ]);
+    expect(ndvRegistry.parameters("agent", "tools")).toBeDefined();
+  });
+  it("opens and saves each agent of the definition set unchanged", () => {
+    for (const [name, step] of Object.entries(AGENT_DEFINITIONS)) {
+      const workflow = workflowWith(step);
+      const model = new StructuredCanvasAdapter();
+      model.replace(structuredClone(workflow));
+      expect(model.error, name).toBe("");
+      expect(model.readonly, name).toBe(false);
+      expect(stringify(model.definition), name).toBe(stringify(workflow));
+    }
+  });
+  it("makes each choice one undo step: memory, its key, a tool's name, review and fixed field", () => {
+    const tool = {
+      name: "look_up",
+      description: "Reads a record.",
+      action: "records.get@1.0.0",
+      connection: "records",
+    };
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      tools: [tool],
+    });
+    const id = String(base.spec.steps[0].id);
+    const f = open(base, id);
+    const choices: [string, () => boolean][] = [
+      [
+        "memory.scope",
+        () =>
+          f.form.write(f.spec("memory.scope"), {
+            mode: "fixed",
+            value: "conversation",
+          }),
+      ],
+      [
+        "memory.key",
+        () =>
+          f.form.write(f.spec("memory.key"), {
+            mode: "mapped",
+            expression: { ref: "/input/message" },
+          }),
+      ],
+      [
+        "tools.0.name",
+        () =>
+          f.form.write(f.spec("tools.0.name"), {
+            mode: "fixed",
+            value: "find_record",
+          }),
+      ],
+      [
+        "tools.0.approval",
+        () =>
+          f.form.write(f.spec("tools.0.approval"), {
+            mode: "fixed",
+            value: true,
+          }),
+      ],
+      [
+        "tools.0.fixed.note",
+        () =>
+          f.form.write(f.spec("tools.0.fixed.note"), {
+            mode: "fixed",
+            value: "Asked by the assistant",
+          }),
+      ],
+    ];
+    for (const [field, choose] of choices) {
+      const before = stringify(f.model.definition);
+      expect(choose(), `${field}: ${f.notes.join(" | ")}`).toBe(true);
+      expect(stringify(f.model.definition), field).not.toBe(before);
+      f.model.undo();
+      expect(stringify(f.model.definition), field).toBe(before);
+      // Done again, it stays for the next choice.
+      expect(choose(), field).toBe(true);
+    }
+    expect(f.step()["memory"]).toEqual({
+      scope: "conversation",
+      key: { ref: "/input/message" },
+      window: 24,
+      contextTokens: 8192,
+    });
+    expect((f.step()["tools"] as object[])[0]).toMatchObject({
+      name: "find_record",
+      approval: "required",
+      fixed: { object: { note: { literal: "Asked by the assistant" } } },
+    });
+    // Letting the model decide it again leaves no fixed fields behind.
+    f.form.clear(f.spec("tools.0.fixed.note"));
+    expect((f.step()["tools"] as object[])[0]).not.toHaveProperty("fixed");
+  });
+  it("refuses a tool name the platform refuses, and says why", () => {
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      tools: [
+        {
+          name: "look_up",
+          description: "Reads a record.",
+          action: "records.get@1.0.0",
+          connection: "records",
+        },
+      ],
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    const before = stringify(f.model.definition);
+    expect(
+      f.form.write(f.spec("tools.0.name"), {
+        mode: "fixed",
+        value: "final_result",
+      }),
+    ).toBe(false);
+    expect(f.notes).toEqual([
+      "final_result is the agent's own answer. Choose another name.",
+    ]);
+    expect(stringify(f.model.definition)).toBe(before);
+  });
+  it("says the conversation key's note under the key", () => {
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      memory: { scope: "conversation", window: 24, contextTokens: 8192 },
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    expect(f.form.line(f.spec("memory.key"), null)).toEqual({
+      kind: "error",
+      text: "Choose what identifies the conversation, such as a sender's ID.",
+    });
+  });
+});

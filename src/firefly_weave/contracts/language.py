@@ -283,7 +283,7 @@ def _kind(
 STEP_KINDS: Final[tuple[ManifestStepKind, ...]] = (
     _kind("action", "ActionStep", "actions", "Action"),
     _kind("llm", "LLMStep", "ai", "AI task"),
-    _kind("agent", "AgentStep", "ai", "AI agent", studio="pending"),
+    _kind("agent", "AgentStep", "ai", "AI agent"),
     _kind("transform", "TransformStep", "data", "Transform"),
     _kind("decisionTable", "DecisionTableStep", "data", "Decision table"),
     _kind("switch", "SwitchStep", "flow", "Decision", blocks=[("default", "/default", "Otherwise")]),
