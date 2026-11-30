@@ -438,11 +438,18 @@ let sequence = 0;
         visibility: hidden;
       }
       /* Forced colors repaint every text in a system color, a transparent one
-         too: the input keeps its own colors, so the value isn't drawn twice. */
+         too: the input keeps its own colors, so the value isn't drawn twice.
+         They also drop the accent fill of the active option, so an outline in
+         the system's highlight color marks the row Enter would choose. */
       @media (forced-colors: active) {
         .is-rich:not(.is-searching) input {
           forced-color-adjust: none;
           color: transparent;
+        }
+        .choice-option.active,
+        .choice-action.active {
+          outline: 2px solid Highlight;
+          outline-offset: -2px;
         }
       }
       .is-rich button {
