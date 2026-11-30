@@ -223,24 +223,30 @@ describe("the bytes of parameters a model reads, as the platform counts them", (
     const one = parameterBytes((lookUp as any).spec.inputSchema, ["tenant"]);
     expect(size).toEqual({ tools: [one, null], total: one });
   });
-  it("speaks from three quarters of the limit, and on a tool past its own", () => {
+  it("says nothing under three quarters of the limit", () => {
     expect(sizeNotes({ tools: [100], total: 49151 })).toEqual({
       total: null,
       tools: [null],
     });
-    expect(sizeNotes({ tools: [16384, 18000], total: 53000 })).toEqual({
-      total: "The tools' fields use 52 of 64 KiB.",
-      tools: [
-        null,
-        "This tool's fields use 18 of 16 KiB. Use an action with fewer fields.",
-      ],
-    });
+  });
+  it("says from three quarters of the limit that 64 KiB is the most", () => {
     expect(sizeNotes({ tools: [], total: 49152 }).total).toBe(
-      "The tools' fields use 48 of 64 KiB.",
+      "The tools' fields use 48 of 64 KiB, the most an agent can have.",
     );
+    expect(sizeNotes({ tools: [], total: 65536 }).total).toBe(
+      "The tools' fields use 64 of 64 KiB, the most an agent can have.",
+    );
+  });
+  it("says past the limit that the workflow can't be published, and that Fixed fields lower it", () => {
     expect(sizeNotes({ tools: [], total: 65537 }).total).toBe(
-      "The tools' fields use 65 of 64 KiB. Past 64 KiB it can't be published. Remove a tool, or use actions with fewer fields.",
+      "The tools' fields use 65 of 64 KiB, so the workflow can't be published. Remove a tool, or set some fields to Fixed.",
     );
+  });
+  it("says on a tool past 16 KiB that the workflow can't be published, and how to fix it", () => {
+    expect(sizeNotes({ tools: [16384, 18000], total: 34384 }).tools).toEqual([
+      null,
+      "This tool's fields use 18 of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or use an action with fewer fields.",
+    ]);
   });
 });
 
@@ -437,11 +443,17 @@ describe("editing a tool", () => {
       { scope: "step", path: ["tools", 0, "name"], value: "look_up" },
     ]);
     for (const [name, message] of [
-      ["1st", "Use letters, numbers, _ and -, starting with a letter."],
-      ["look up", "Use letters, numbers, _ and -, starting with a letter."],
+      [
+        "1st",
+        "Use up to 64 letters, numbers, _ and -, starting with a letter.",
+      ],
+      [
+        "look up",
+        "Use up to 64 letters, numbers, _ and -, starting with a letter.",
+      ],
       [
         "a".repeat(65),
-        "Use letters, numbers, _ and -, starting with a letter.",
+        "Use up to 64 letters, numbers, _ and -, starting with a letter.",
       ],
       ["ask_person", "Another tool of this agent has this name."],
       [

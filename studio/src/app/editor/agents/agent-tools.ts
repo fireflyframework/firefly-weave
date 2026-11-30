@@ -163,7 +163,11 @@ export function toolsSize(
   };
 }
 const kib = (bytes: number) => Math.ceil(bytes / 1024);
-/** What the tool list says about sizes: from three quarters of the limit, and on each tool past its own. */
+/**
+ * What the tool list says about sizes: from three quarters of the limit, and
+ * on each tool past its own. Fixed fields lower a size: the model never sees
+ * them.
+ */
 export function sizeNotes(size: ToolsSize): {
   total: string | null;
   tools: (string | null)[];
@@ -171,15 +175,14 @@ export function sizeNotes(size: ToolsSize): {
   const total =
     size.total < MAX_ALL_TOOL_BYTES * 0.75
       ? null
-      : `The tools' fields use ${kib(size.total)} of 64 KiB.` +
-        (size.total > MAX_ALL_TOOL_BYTES
-          ? " Past 64 KiB it can't be published. Remove a tool, or use actions with fewer fields."
-          : "");
+      : size.total > MAX_ALL_TOOL_BYTES
+        ? `The tools' fields use ${kib(size.total)} of 64 KiB, so the workflow can't be published. Remove a tool, or set some fields to Fixed.`
+        : `The tools' fields use ${kib(size.total)} of 64 KiB, the most an agent can have.`;
   return {
     total,
     tools: size.tools.map((bytes) =>
       bytes !== null && bytes > MAX_TOOL_BYTES
-        ? `This tool's fields use ${kib(bytes)} of 16 KiB. Use an action with fewer fields.`
+        ? `This tool's fields use ${kib(bytes)} of 16 KiB, so the workflow can't be published. Set some of its fields to Fixed, or use an action with fewer fields.`
         : null,
     ),
   };
@@ -467,7 +470,7 @@ export function renameTool(
     );
   if (!TOOL_NAME.test(name))
     throw new FormWriteError(
-      "Use letters, numbers, _ and -, starting with a letter.",
+      "Use up to 64 letters, numbers, _ and -, starting with a letter.",
     );
   if (toolsOf(step).some((other, at) => at !== index && other["name"] === name))
     throw new FormWriteError("Another tool of this agent has this name.");
