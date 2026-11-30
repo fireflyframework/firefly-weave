@@ -414,6 +414,14 @@ let sequence = 0;
       .is-rich.is-searching .choice-value {
         visibility: hidden;
       }
+      /* Forced colors repaint every text in a system color, a transparent one
+         too: the input keeps its own colors, so the value isn't drawn twice. */
+      @media (forced-colors: active) {
+        .is-rich:not(.is-searching) input {
+          forced-color-adjust: none;
+          color: transparent;
+        }
+      }
       .is-rich button {
         position: relative;
         margin-left: auto;

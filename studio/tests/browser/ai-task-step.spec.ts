@@ -683,6 +683,31 @@ const answer = {
 const keep = (pane: Locator) =>
   pane.getByRole("button", { name: "Keep as test data" });
 
+/** The Model field's row where a window size or a system setting changes how it draws. */
+test.describe("the Model field's row", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("in forced colors the chosen model is drawn once", async ({ page }) => {
+    await page.emulateMedia({ forcedColors: "active" });
+    const details = await openStepFixture(
+      page,
+      yamlFile("support-inbox.yaml", chosen),
+      platform,
+    );
+    await details.open("summarize");
+    await showParameters(page, details.dialog);
+    const model = details.field("model");
+    await expect(model.locator(".choice-value-text")).toHaveText("qwen3:4b");
+    // The row draws the model; the input under it keeps the value for
+    // assistive technology and stays unseen, though forced colors repaint text.
+    const combobox = model.getByRole("combobox", { name: "Model" });
+    await expect(combobox).toHaveValue("qwen3:4b");
+    expect(await combobox.evaluate((e) => getComputedStyle(e).color)).toBe(
+      "rgba(0, 0, 0, 0)",
+    );
+  });
+});
+
 /** Studio connected to Production with one AI connection, the step's model chosen there. */
 async function inProduction(
   page: Page,
