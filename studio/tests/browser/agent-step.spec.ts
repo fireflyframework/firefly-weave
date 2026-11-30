@@ -871,6 +871,93 @@ test.describe("an AI agent", () => {
     await expect(details.field("tools.0.approval")).toContainText(UNREVIEWED);
   });
 
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ])
+    test(`at ${viewport.width} px the sticky Tools line stays in view and never covers a focused field`, async ({
+      page,
+    }) => {
+      await page.setViewportSize(viewport);
+      await openStoredWorkflow(page, {
+        id: "agent-sticky",
+        source: workflow(
+          "agent-sticky",
+          [
+            {
+              ...agent([{ ...LOOK_UP, description: "x ".repeat(400) }]),
+              ...LEADS,
+            },
+          ],
+          { records: { connector: "weave-http@2.0.0", required: true } },
+        ),
+      });
+      const details = new StepDetailsPage(page);
+      if (viewport.width < 768) {
+        const outline = page.getByRole("tree", { name: "Workflow steps" });
+        if (!(await outline.isVisible())) await showView(page, "Outline");
+        await outline.getByRole("treeitem", { name: /assistant/ }).click();
+        await page
+          .locator("#inspector")
+          .getByRole("button", { name: "Open step details", exact: true })
+          .click();
+      } else await details.open("assistant");
+      const tools = details.field("tools");
+      await tools.getByRole("button", { name: /^look_up, / }).click();
+      const name = details.field("tools.0.name").locator("input");
+      const description = details
+        .field("tools.0.description")
+        .locator("textarea");
+      // Scroll so Description starts at the top, Name above it, then
+      // Shift+Tab to Name.
+      await description.focus();
+      await description.evaluate((field) => {
+        let scroller = field.parentElement;
+        while (
+          scroller &&
+          !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+        )
+          scroller = scroller.parentElement;
+        scroller!.scrollTop +=
+          field.getBoundingClientRect().top -
+          scroller!.getBoundingClientRect().top;
+      });
+      // Shift+Tab passes Description's field menu, then reaches Name.
+      for (let press = 0; press < 4; press++) {
+        await page.keyboard.press("Shift+Tab");
+        if (await name.evaluate((input) => input === document.activeElement))
+          break;
+      }
+      await expect(name).toBeFocused();
+      const back = tools.locator(".agent-tool-back");
+      const line = (await back.boundingBox())!;
+      const field = (await name.boundingBox())!;
+      // The focus ring is 2 px outside the box.
+      expect(field.y - 2).toBeGreaterThanOrEqual(line.y + line.height + 8);
+      // A field scrolled to the top (a jump from Problems) stops below it too.
+      await name.evaluate((input) =>
+        input.closest(".param")!.scrollIntoView({ block: "start" }),
+      );
+      const jumped = (await name.boundingBox())!;
+      const bar = (await back.boundingBox())!;
+      expect(jumped.y - 2).toBeGreaterThanOrEqual(bar.y + bar.height + 8);
+      // At the end of the tool's details the line, with its name, is in view.
+      await tools
+        .locator(".agent-tool-details > :last-child")
+        .evaluate((last) => last.scrollIntoView({ block: "end" }));
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(back).toContainText("look_up");
+      const header = await page.evaluate(() => {
+        const bars = [...document.querySelectorAll(".sd-segments, .sd-head")]
+          .map((bar) => bar.getBoundingClientRect())
+          .filter((box) => box.height && box.top < 200);
+        return Math.max(0, ...bars.map((box) => box.bottom));
+      });
+      expect((await back.boundingBox())!.y).toBeGreaterThanOrEqual(
+        viewport.width < 768 ? header - 1 : 0,
+      );
+    });
+
   test("on a phone, the outline's panel names the agent and opens its step details", async ({
     page,
   }) => {

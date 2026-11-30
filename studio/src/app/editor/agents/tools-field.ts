@@ -346,7 +346,8 @@ const KIND_ICON: Record<string, string> = {
     }
     .agent-tool-back {
       position: sticky;
-      top: 0;
+      /* Under step details' own sticky bars in the sheet; 0 elsewhere. */
+      top: var(--sd-sticky-top, 0);
       z-index: 1;
       display: flex;
       align-items: center;
