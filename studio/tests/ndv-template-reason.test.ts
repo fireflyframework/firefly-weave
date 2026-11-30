@@ -61,7 +61,14 @@ const literalTemplate = op("concat", [
 /** A human task whose Title holds `value`, on a platform listing `features` once loaded. */
 function setup(
   value: unknown,
-  step: { kind: string; id: string; key: string; field: string } = {
+  step: {
+    kind: string;
+    id: string;
+    key: string;
+    field: string;
+    /** A loop over the input's tags the step runs in. */
+    loop?: string;
+  } = {
     kind: "humanTask",
     id: "review",
     key: "title",
@@ -69,10 +76,17 @@ function setup(
   },
 ) {
   const model = new StructuredCanvasAdapter();
-  model.insert(step.kind as never, "root", undefined, {
-    id: step.id,
-    [step.key]: value,
-  });
+  if (step.loop)
+    model.insert("forEach", "root", undefined, {
+      id: step.loop,
+      items: { ref: "/input/tags" },
+    });
+  model.insert(
+    step.kind as never,
+    step.loop ? `${step.loop}/body` : "root",
+    undefined,
+    { id: step.id, [step.key]: value },
+  );
   model.clearHistory();
   const announced: string[] = [];
   let features: string[] = [];
@@ -182,6 +196,32 @@ describe("why a field can't fill text templates", () => {
       ]),
     ).toBe(JOIN_REASON);
     expect(await reasonFor(template, ["text.concat"])).toBeNull();
+  });
+
+  it("reads a saved formula inside a loop with the loop's own data", async () => {
+    const item = { ref: "/loops/batch/item" };
+    const f = setup(
+      op("coalesce", [item, op("concat", [{ literal: "Hi " }, item])]),
+      {
+        kind: "humanTask",
+        id: "review",
+        key: "title",
+        field: "title",
+        loop: "batch",
+      },
+    );
+    await f.platform([]);
+    expect(f.session.templateReason(f.spec)).toBe(CONCAT_REASON);
+  });
+
+  it("leaves other problems of a saved formula to the formula's own messages", async () => {
+    // A loop's data read outside the loop fails first, with its own message.
+    expect(
+      await reasonFor(
+        op("coalesce", [{ ref: "/loops/batch/item" }, template]),
+        [],
+      ),
+    ).toBeNull();
   });
 });
 
