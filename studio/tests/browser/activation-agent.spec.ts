@@ -85,61 +85,72 @@ async function withAgent(page: Page) {
   return captured;
 }
 
-test("nobody is chosen for an agent's reviews, and Activate waits until someone is", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  const captured = await withAgent(page);
-  const dialog = await openActivation(page, captured.contracts);
-  // A human task's only binding is still chosen; the agent's names never are.
-  await expect(dialog.getByLabel(/^reviewers/)).toHaveValue(binding);
-  const leads = dialog.getByLabel(/^leads/);
-  await expect(leads).toHaveValue("");
-  await expect(dialog.getByLabel(/^helpers/)).toHaveValue("");
-  await expect(dialog.locator("label", { hasText: /^leads/ })).toContainText(
-    "Reviews update_record; answers ask_lead",
-  );
-  await expect(leads).toHaveAccessibleDescription(
-    "Choose who receives the leads reviews.",
-  );
-  await expect(dialog.getByLabel(/^helpers/)).toHaveAccessibleDescription(
-    "Choose who answers ask_helper.",
-  );
-  await selectChoice(dialog.getByLabel(/^weave-http@2\.0\.0/), httpRelease);
-  // Activate waits for the first row that needs a choice and says why;
-  // pressing it moves focus there and sends nothing.
-  const helpers = dialog.getByLabel(/^helpers/);
-  const submit = dialog.getByRole("button", { name: "Activate version" });
-  await expect(submit).toHaveAttribute("aria-disabled", "true");
-  await expect(submit).toHaveAccessibleDescription(
-    "Choose who answers ask_helper.",
-  );
-  // It stays focusable (aria-disabled): pressed from the keyboard, focus moves.
-  await submit.focus();
-  await page.keyboard.press("Enter");
-  await expect(helpers).toBeFocused();
-  expect(captured.body).toBeNull();
-  await selectChoice(helpers, helpersBinding);
-  await expect(submit).toHaveAccessibleDescription(
-    "Choose who receives the leads reviews.",
-  );
-  await submit.focus();
-  await page.keyboard.press("Enter");
-  await expect(leads).toBeFocused();
-  expect(captured.body).toBeNull();
-  await selectChoice(leads, leadsBinding);
-  await expect(submit).not.toHaveAttribute("aria-disabled");
-  await submit.click();
-  await expect(dialog).toHaveCount(0);
-  expect(captured.body).toMatchObject({
-    connector_release_ids: { [connectorVersion]: httpRelease },
-    assignment_binding_ids: {
-      reviewers: binding,
-      leads: leadsBinding,
-      helpers: helpersBinding,
-    },
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test(`nobody is chosen for an agent's reviews, and Activate waits until someone is (${width}x${height})`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const captured = await withAgent(page);
+    const dialog = await openActivation(page, captured.contracts);
+    // A human task's only binding is still chosen; the agent's names never are.
+    await expect(dialog.getByLabel(/^reviewers/)).toHaveValue(binding);
+    const leads = dialog.getByLabel(/^leads/);
+    await expect(leads).toHaveValue("");
+    await expect(dialog.getByLabel(/^helpers/)).toHaveValue("");
+    await expect(dialog.locator("label", { hasText: /^leads/ })).toContainText(
+      "Reviews update_record; answers ask_lead",
+    );
+    await expect(leads).toHaveAccessibleDescription(
+      "Choose who receives the leads reviews.",
+    );
+    await expect(dialog.getByLabel(/^helpers/)).toHaveAccessibleDescription(
+      "Choose who answers ask_helper.",
+    );
+    await selectChoice(dialog.getByLabel(/^weave-http@2\.0\.0/), httpRelease);
+    await leads.scrollIntoViewIfNeeded();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: testInfo.outputPath(`activation-${width}-${scheme}.png`),
+      });
+    }
+    // Activate waits for the first row that needs a choice and says why;
+    // pressing it moves focus there and sends nothing.
+    const helpers = dialog.getByLabel(/^helpers/);
+    const submit = dialog.getByRole("button", { name: "Activate version" });
+    await expect(submit).toHaveAttribute("aria-disabled", "true");
+    await expect(submit).toHaveAccessibleDescription(
+      "Choose who answers ask_helper.",
+    );
+    // It stays focusable (aria-disabled): pressed from the keyboard, focus moves.
+    await submit.focus();
+    await page.keyboard.press("Enter");
+    await expect(helpers).toBeFocused();
+    expect(captured.body).toBeNull();
+    await selectChoice(helpers, helpersBinding);
+    await expect(submit).toHaveAccessibleDescription(
+      "Choose who receives the leads reviews.",
+    );
+    await submit.focus();
+    await page.keyboard.press("Enter");
+    await expect(leads).toBeFocused();
+    expect(captured.body).toBeNull();
+    await selectChoice(leads, leadsBinding);
+    await expect(submit).not.toHaveAttribute("aria-disabled");
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    expect(captured.body).toMatchObject({
+      connector_release_ids: { [connectorVersion]: httpRelease },
+      assignment_binding_ids: {
+        reviewers: binding,
+        leads: leadsBinding,
+        helpers: helpersBinding,
+      },
+    });
   });
-});
 
 test("without the version's export, the dialog says it can't list who reviews an agent's calls", async ({
   page,
@@ -178,4 +189,66 @@ test("without the version's export, the dialog says it can't list who reviews an
   );
   // No row is guessed from the draft's review.
   await expect(dialog.getByLabel(/^leads/)).toHaveCount(0);
+});
+
+test("an agent's model and tools name the connection rows they need", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // From the editor's slots: the export is refused here.
+  const captured = await platform(page, { exportStatus: 404 });
+  const withAgentStep = source
+    .replace(
+      "  connections:\n",
+      `  connections:
+    ai:
+      connector: weave-agentic-provider@1.0.0
+    records:
+      connector: weave-http@2.0.0
+  llmProfiles:
+    assistant:
+      provider: openai-chat
+      model: qwen3:4b
+`,
+    )
+    .replace(
+      "  output:\n",
+      `    - id: assistant
+      kind: agent
+      uses: weave-agentic-turn@1.0.0
+      profile: assistant
+      connection: ai
+      instructions:
+        literal: Answer the request.
+      prompt:
+        literal: Hello
+      tools:
+        - name: look_up_record
+          description: Read a record.
+          action: get-pet@1.0.0
+          connection: records
+        - name: update_record
+          description: Change a record.
+          action: get-pet@1.0.0
+          connection: records
+  output:
+`,
+    );
+  const dialog = await openActivation(
+    page,
+    captured.contracts,
+    true,
+    withAgentStep,
+  );
+  // The workflow's own slot was chosen for the person and stays folded.
+  const needs = dialog.locator(".slot-need");
+  await expect(needs.locator("strong")).toHaveText([
+    "AI model of assistant",
+    "Tools look_up_record and update_record",
+  ]);
+  await expect(needs.locator(".slot-detail")).toHaveText([
+    "qwen3:4b · slot ai",
+    "Used by assistant · slot records",
+  ]);
+  await expect(dialog.getByLabel(/^AI model of assistant/)).toBeVisible();
 });

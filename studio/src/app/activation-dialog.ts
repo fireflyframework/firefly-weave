@@ -37,7 +37,10 @@ import { describeError } from "./errors";
 import type { ActivationPinsPicker } from "./integrations/activation-requirements";
 import type { Workflow } from "./model";
 import {
+  aiSlotNeeds,
   connectionRows,
+  slotWords,
+  type ConnectionNeeds,
   type ConnectionRow,
 } from "./editor/activation/activation-rows";
 import type { ActivationSteps } from "./editor/activation/activation-steps";
@@ -194,11 +197,22 @@ function onceEach(api: StudioApi): StudioApi {
         <div class="binding-list">
           @for (slot of visibleSlots(); track slot.name) {
             <div class="binding-row slot-row">
-              <p class="slot-need" [id]="'slot-need-' + slot.name">
-                <strong>{{ slot.name }}</strong> needs a
-                <span class="tag">{{ connectorText(slot.connector) }}</span>
-                connection{{ slot.required ? "" : " (optional)" }}
-              </p>
+              @if (wordsOf(slot.name); as words) {
+                <!-- An AI step's model or an agent's tools: named by what uses it. -->
+                <p class="slot-need" [id]="'slot-need-' + slot.name">
+                  <strong>{{ words.title }}</strong>
+                  <small class="slot-detail"
+                    >{{ words.detail
+                    }}{{ slot.required ? "" : " (optional)" }}</small
+                  >
+                </p>
+              } @else {
+                <p class="slot-need" [id]="'slot-need-' + slot.name">
+                  <strong>{{ slot.name }}</strong> needs a
+                  <span class="tag">{{ connectorText(slot.connector) }}</span>
+                  connection{{ slot.required ? "" : " (optional)" }}
+                </p>
+              }
               <label
                 class="slot-label"
                 [id]="'slot-label-' + slot.name"
@@ -360,6 +374,12 @@ function onceEach(api: StudioApi): StudioApi {
     </form>
   </weave-modal>`,
   styles: `
+    .slot-detail {
+      display: block;
+      color: var(--muted);
+      font: var(--type-small);
+      overflow-wrap: anywhere;
+    }
     .activation-keeps {
       align-self: center;
       margin: 0 auto 0 0;
@@ -470,6 +490,15 @@ export class ActivationDialog implements OnInit {
   rowOf(slot: string): ConnectionRow | null {
     return this.rows().find((row) => row.slot === slot) ?? null;
   }
+  /** The AI steps' and agent tools' slots, for the words of their rows. */
+  private aiNeeds: Pick<ConnectionNeeds, "aiSteps" | "agentToolSlots"> = {
+    aiSteps: [],
+    agentToolSlots: [],
+  };
+  wordsOf(slot: string) {
+    const row = this.rowOf(slot);
+    return row ? slotWords(row, this.aiNeeds) : null;
+  }
   private automaticSlot(slot: ActivationSlot) {
     const row = this.rowOf(slot.name);
     return (
@@ -479,9 +508,14 @@ export class ActivationDialog implements OnInit {
     );
   }
   visibleSlots() {
-    return this.activeSlots().filter(
-      (slot) => this.reviewAutomatic() || !this.automaticSlot(slot),
-    );
+    // In the rows' order: the workflow's slots, then AI models, then tools.
+    const order = (slot: ActivationSlot) => {
+      const row = this.rowOf(slot.name);
+      return row ? this.rows().indexOf(row) : Number.MAX_SAFE_INTEGER;
+    };
+    return this.activeSlots()
+      .filter((slot) => this.reviewAutomatic() || !this.automaticSlot(slot))
+      .sort((a, b) => order(a) - order(b));
   }
   get automaticCount() {
     return (
@@ -725,16 +759,19 @@ export class ActivationDialog implements OnInit {
     const devBinding = (slot: string): DevBinding | null =>
       port?.binding(workflow, slot) ?? null;
     const slots = this.activeSlots();
+    const needs = aiSlotNeeds(
+      this.definition(),
+      slots.map((slot) => ({
+        name: slot.name,
+        connector: slot.connector,
+        required: slot.required,
+      })),
+    );
+    this.aiNeeds = needs;
     this.rows.set(
       connectionRows({
         environment: this.environmentLabel() || "this environment",
-        slots: slots.map((slot) => ({
-          name: slot.name,
-          connector: slot.connector,
-          required: slot.required,
-        })),
-        aiSteps: [],
-        agentToolSlots: [],
+        ...needs,
         bindable,
         devBindings: slots.flatMap((slot) => {
           const binding = devBinding(slot.name);

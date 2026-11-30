@@ -21,9 +21,11 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { BindableItem } from "../src/app/editor/connections/connections-api";
 import {
+  aiSlotNeeds,
   chosenSummary,
   connectionRows,
   missingFeatures,
+  slotWords,
   type ConnectionNeeds,
 } from "../src/app/editor/activation/activation-rows";
 
@@ -308,5 +310,97 @@ describe("connection rows", () => {
     expect(
       chosenSummary(connectionRows({ ...NEEDS, bindable: [] })),
     ).toBeNull();
+  });
+});
+
+describe("the connections of AI steps and agent tools", () => {
+  const slots = [
+    { name: "ai", connector: "weave-agentic-provider@1.0.0", required: true },
+    { name: "pets", connector: "weave-http@2.0.0", required: true },
+    { name: "records", connector: "records@1.0.0", required: true },
+  ];
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    action: "records-get@1.0.0",
+    connection: "records",
+  });
+  const definition = {
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "answer-requests", version: "1.0.0" },
+    spec: {
+      connections: {},
+      llmProfiles: {
+        assistant: { provider: "openai-chat", model: "qwen3:4b" },
+      },
+      steps: [
+        {
+          id: "fetch",
+          kind: "action",
+          uses: "get-pet@1.0.0",
+          connection: "pets",
+        },
+        {
+          id: "assistant",
+          kind: "agent",
+          profile: "assistant",
+          connection: "ai",
+          tools: [tool("look_up_record"), tool("update_record")],
+        },
+      ],
+    },
+  };
+  // Read in each test, so the rest of this file runs without it.
+  const split = () => aiSlotNeeds(definition, slots);
+  it("takes each AI step's model slot and each agent tool's slot out of the workflow's", () => {
+    const needs = split();
+    expect(needs.slots.map((slot) => slot.name)).toEqual(["pets"]);
+    expect(needs.aiSteps).toEqual([
+      {
+        name: "ai",
+        connector: "weave-agentic-provider@1.0.0",
+        required: true,
+        step: "assistant",
+        model: "qwen3:4b",
+      },
+    ]);
+    expect(needs.agentToolSlots.map((slot) => [slot.name, slot.tool])).toEqual([
+      ["records", "look_up_record"],
+      ["records", "update_record"],
+    ]);
+  });
+  it("keeps a slot an action uses with the workflow's", () => {
+    const shared = aiSlotNeeds(
+      {
+        ...definition,
+        spec: {
+          ...definition.spec,
+          steps: [
+            ...definition.spec.steps,
+            { id: "save", kind: "action", connection: "records" },
+          ],
+        },
+      },
+      slots,
+    );
+    expect(shared.slots.map((slot) => slot.name)).toEqual(["pets", "records"]);
+  });
+  it("names the agent and the tools each row is for", () => {
+    const needs = split();
+    const rows = connectionRows({
+      environment: "development",
+      ...needs,
+      bindable: [],
+      devBindings: [],
+    });
+    expect(rows.map((row) => slotWords(row, needs))).toEqual([
+      null,
+      { title: "AI model of assistant", detail: "qwen3:4b · slot ai" },
+      {
+        title: "Tools look_up_record and update_record",
+        detail: "Used by assistant · slot records",
+      },
+    ]);
   });
 });
