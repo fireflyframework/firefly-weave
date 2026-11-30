@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import "@angular/compiler";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { python, pythonAvailable } from "./python-path";
 import { describe, expect, it } from "vitest";
@@ -37,6 +38,11 @@ import { allParams } from "../src/app/editor/ndv/form-contract";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import { workflowSettingsForm } from "../src/app/editor/ndv/kinds/forms/workflow-forms";
 import { ndvRegistry, type KindContext } from "../src/app/editor/ndv/registry";
+import {
+  ARITY,
+  FUNCTIONS,
+  functionList,
+} from "../src/app/editor/formula/grammar";
 import { loadLanguageManifest } from "./support/language-manifest";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -298,14 +304,47 @@ describe.skipIf(!available)(
         .filter((f) => f.path[0] === "branches" && f.path[1] === "first")
         .map((f) => f.path[2]);
       expect([...branchFields, "steps"].sort()).toEqual(schema.branch.sort());
+      // The condition builder edits the operators every platform has; those
+      // behind a language feature are written in formulas (checked below).
       expect([...supportedOperators].sort()).toEqual(
         ready(manifest.operators)
+          .filter((entry) => !entry.feature)
           .map((entry) => entry.name)
           .sort(),
       );
     });
   },
 );
+
+// Formulas read and write every operator the language marks ready, with its
+// arity, and offer an operator behind a feature only on a target that has it.
+const published = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "fixtures/language/manifest.json"),
+    "utf8",
+  ),
+) as {
+  manifest: {
+    operators: (Marked & {
+      name: string;
+      arity: { min: number; max?: number };
+    })[];
+  };
+};
+describe("formulas against the language manifest", () => {
+  it("read and write exactly the ready operators, with their arity, each behind its feature", () => {
+    const operators = ready(published.manifest.operators);
+    expect(operators.map((entry) => entry.name).sort()).toEqual(
+      [...FUNCTIONS].sort(),
+    );
+    for (const { name, arity, feature } of operators) {
+      expect(ARITY[name], name).toEqual([arity.min, arity.max ?? Infinity]);
+      if (!feature) continue;
+      expect(functionList([feature]), name).toContain(name);
+      expect(functionList([]), name).not.toContain(name);
+    }
+  });
+});
 
 // Step details need a descriptor for every kind the language marks ready;
 // kinds still marked pending may lack one.
