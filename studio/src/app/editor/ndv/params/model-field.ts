@@ -143,6 +143,7 @@ const cache = new WeakMap<
       [detail]="chosen?.detail ?? null"
       [tag]="chosen?.tag ?? null"
       [disabled]="!!readOnly() || !session().host.profile"
+      [invalid]="invalid()"
       [describedBy]="described()"
       placeholder="Choose a model"
       (choose)="choose($event)"
@@ -160,6 +161,8 @@ export class ModelField {
   controlId = input.required<string>();
   describedBy = input("");
   readOnly = input<string | null>(null);
+  /** The field's own error: the picker says it (aria-invalid). */
+  invalid = input(false);
   private readonly lifetime = inject(DestroyRef);
   private groups: ConnectionModels[] | null = null;
   private failure = "";

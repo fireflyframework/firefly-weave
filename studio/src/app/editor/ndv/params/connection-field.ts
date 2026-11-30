@@ -56,6 +56,7 @@ const CREATE = "\u0000create";
           [options]="connectedOptions(view)"
           [value]="view.binding?.connectionId ?? ''"
           [disabled]="!!readOnly()"
+          [invalid]="invalid()"
           [describedBy]="describedBy()"
           [placeholder]="
             view.list ? 'Choose a connection' : 'Loading connections…'
@@ -102,6 +103,7 @@ const CREATE = "\u0000create";
         [options]="options()"
         [value]="value()"
         [disabled]="!!readOnly()"
+        [invalid]="invalid()"
         [describedBy]="describedBy()"
         placeholder="Choose a slot"
         (choose)="choose($event)"
@@ -168,6 +170,8 @@ export class ConnectionField implements DoCheck {
   controlId = input.required<string>();
   describedBy = input("");
   readOnly = input<string | null>(null);
+  /** The field's own error: the picker says it (aria-invalid). */
+  invalid = input(false);
   private readonly choices = viewChild(Select);
   /** What was last settled (preselection, a gone connection, a due test), and the last open request seen. */
   private settledFor = "";

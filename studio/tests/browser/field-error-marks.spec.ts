@@ -19,19 +19,22 @@ SPDX-License-Identifier: Apache-2.0
 // aria-invalid on its own controls from its own error, and the red border
 // follows that. A list's error marks none of its items' boxes, and an item
 // with its own error stays marked inside a card that has none. Two-choice
-// buttons, switches and the action picker say their field's error the same
-// way.
+// buttons, switches, the action picker and the connection and model pickers
+// say their field's error the same way.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { parse, stringify } from "yaml";
+import { OLLAMA_ENDPOINT } from "./ai-models-po";
+import { useNewEditor } from "./canvas-po";
 import { formulaBox, formulaText } from "./formula-po";
+import { applySource } from "./owned-actions";
 import {
   StepDetailsPage,
   stepFixture,
   withNewEditor,
   yamlFile,
 } from "./step-details-po";
-import { connected, lookupAction, tokenColor } from "./support";
+import { connected, lookupAction, newWorkflow, tokenColor } from "./support";
 
 const ITEMS = "/spec/steps/0/with/object/items";
 const note = (text: string) => ({
@@ -253,4 +256,162 @@ test("the action picker, two choices and a switch say their own field's error", 
   const other = panel.getByRole("switch", { name: "Other", exact: true });
   await expect(other).not.toHaveAttribute("aria-invalid", "true");
   expect(await edgeOf(other.locator(".param-switch-track"))).not.toBe(danger);
+});
+
+/** A published HTTP action that reads data. */
+const readAction = (name: string) => ({
+  apiVersion: "weave/v1alpha1",
+  kind: "Action",
+  metadata: { name, version: "1.0.0" },
+  spec: {
+    implementation: { uses: "weave-http@2.0.0" },
+    sideEffect: "read_only",
+    timeoutSeconds: 30,
+    inputSchema: { type: "object", properties: { id: { type: "string" } } },
+    outputSchema: { type: "object" },
+    connection: { connector: "weave-http@2.0.0" },
+  },
+});
+
+test("the model and connection pickers say their own field's error", async ({
+  page,
+}) => {
+  await useNewEditor(page);
+  await connected(page, {
+    catalog: [
+      { id: "act-get", document: readAction("records.get") },
+      { id: "act-find", document: readAction("records.find") },
+    ] as never,
+  });
+  // One AI connection serving one model, so the Model field has a choice to
+  // ask for.
+  await page.route("**/environments/development/bindable-connections?*", (r) =>
+    r.fulfill({
+      json: {
+        items: r.request().url().includes("connector=weave-agentic-provider")
+          ? [
+              {
+                connection_id: "11111111-1111-4111-8111-111111111111",
+                revision_id: "22222222-2222-4222-8222-222222222222",
+                name: "ollama-local",
+                connector: "weave-agentic-provider@1.0.0",
+                label: "Ollama · ollama-local",
+                enabled: true,
+                provider: "openai-chat",
+                endpoint_origin: "http://ollama:11434",
+              },
+            ]
+          : [],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.route("**/environments/development/ai/endpoints", (r) =>
+    r.fulfill({ json: { policy: "loaded", endpoints: [OLLAMA_ENDPOINT] } }),
+  );
+  await page.route("**/environments/development/ai/models?*", (r) =>
+    r.fulfill({
+      json: {
+        approval: "served",
+        discovery: "ok",
+        discovered_at: "2026-10-20T10:00:00Z",
+        models: [
+          {
+            name: "qwen3:4b",
+            approved: true,
+            available: true,
+            tools: "yes",
+            context_tokens: 8192,
+          },
+        ],
+      },
+    }),
+  );
+  await newWorkflow(page);
+  const tool = (name: string, action: string, connection?: string) => ({
+    name,
+    description: "Reads a record.",
+    action,
+    ...(connection ? { connection } : {}),
+  });
+  // An agent with no model yet, and a tool with no connection: each field's
+  // own rule is in error once the person leaves it.
+  await applySource(
+    page,
+    stringify({
+      apiVersion: "weave/v1alpha1",
+      kind: "Workflow",
+      metadata: { name: "agent-pickers", version: "1.0.0" },
+      spec: {
+        inputSchema: {
+          type: "object",
+          properties: { message: { type: "string" } },
+        },
+        outputSchema: {},
+        connections: {
+          ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+          records: { connector: "weave-http@2.0.0", required: true },
+        },
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            uses: "weave-agentic-turn@1.0.0",
+            profile: "assistant",
+            connection: "ai",
+            instructions: { literal: "Answer from the tools." },
+            prompt: { ref: "/input/message" },
+            tools: [
+              tool("look_up", "records.get@1.0.0"),
+              tool("find", "records.find@1.0.0", "records"),
+            ],
+            memory: { scope: "step", window: 24, contextTokens: 8192 },
+            limits: {
+              maxIterations: 6,
+              maxToolCalls: 12,
+              parallelToolCalls: 4,
+              maxTotalTokens: 60000,
+              timeoutSeconds: 900,
+              onToolError: "return_to_model",
+            },
+          },
+        ],
+        output: { literal: null },
+      },
+    }),
+  );
+  const details = new StepDetailsPage(page);
+  await details.open("assistant");
+  const model = details.field("model");
+  const picker = model.getByRole("combobox", { name: "Model", exact: true });
+  // Left without a model, the field's own rule is in error.
+  await picker.focus();
+  await page.keyboard.press("Tab");
+  await expect(model.locator(":scope > .param > .param-line")).toHaveAttribute(
+    "role",
+    "alert",
+  );
+  await expect(picker).toHaveAttribute("aria-invalid", "true");
+  // A tool's connection left empty is in error; another tool's, chosen,
+  // isn't.
+  const tools = details.field("tools");
+  await tools.getByRole("button", { name: /^look_up, / }).click();
+  const connection = details.field("tools.0.connection");
+  const choice = connection.getByRole("combobox", {
+    name: "Connection",
+    exact: true,
+  });
+  await choice.focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    connection.locator(":scope > .param > .param-line"),
+  ).toHaveAttribute("role", "alert");
+  await expect(choice).toHaveAttribute("aria-invalid", "true");
+  await tools.getByRole("button", { name: "Tools", exact: true }).click();
+  await tools.getByRole("button", { name: /^find, / }).click();
+  const plain = details
+    .field("tools.1.connection")
+    .getByRole("combobox", { name: "Connection", exact: true });
+  await expect(plain).toBeVisible();
+  await expect(plain).not.toHaveAttribute("aria-invalid", "true");
 });
