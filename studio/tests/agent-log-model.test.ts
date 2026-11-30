@@ -492,6 +492,29 @@ describe("text a model, a tool or a person wrote", () => {
     expect(shown(log.turns[1].final)?.text).toBe(seen);
   });
 
+  it("never shows an escape the same as text that spells one", () => {
+    // A real U+202E, the six characters \u202e, and a tag character past U+FFFF.
+    const log = platformLog(
+      agentLog({
+        turns: [
+          turn({
+            calls: [
+              call({
+                name: "x\u202ey \\u202e \u{e0041}",
+                output: { available: true, value: "a\\b\u202e", omissions: [] },
+              }),
+            ],
+          }),
+        ],
+      }),
+      { source: RUN },
+    );
+    const [named] = log.turns[0].calls;
+    expect(named.name).toBe("x\\u202ey \\\\u202e \\u{e0041}");
+    // JSON already writes a backslash as two, so a value isn't doubled again.
+    expect(shown(named.result)?.line).toBe('"a\\\\b\\u202e"');
+  });
+
   it("starts a 1 MB value shortened: one line, then its first 16 KiB, and says its size for Show all", () => {
     const big = "x".repeat(1024 * 1024);
     const result = shown(

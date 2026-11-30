@@ -117,12 +117,24 @@ const UNSAFE =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const UNSAFE_KEEPING_LINES =
   /(?![\n\t])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
-const escape = (character: string) =>
-  `\\u${character.codePointAt(0)!.toString(16).padStart(4, "0")}`;
-
-/** Text as the log shows it: control, separator and direction characters escaped. */
-export function shownText(text: string, keepLines = false): string {
+/** \u202e, or \u{e0041} past U+FFFF, so no escape reads as a shorter one and a digit. */
+function escape(character: string): string {
+  const point = character.codePointAt(0)!;
+  const hex = point.toString(16);
+  return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+}
+/** The unsafe characters escaped, backslashes as they are: JSON already writes its own as two. */
+function escapeCharacters(text: string, keepLines = false): string {
   return text.replace(keepLines ? UNSAFE_KEEPING_LINES : UNSAFE, escape);
+}
+
+/**
+ * Text as the log shows it: a backslash as two, so text that spells an
+ * escape never looks like one, and control, separator, direction and
+ * invisible characters escaped.
+ */
+export function shownText(text: string, keepLines = false): string {
+  return escapeCharacters(text.replace(/\\/g, "\\\\"), keepLines);
 }
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -160,11 +172,10 @@ function fitBytes(text: string, limit: number): number {
  * before it is escaped, and says its own size.
  */
 function shownValue(value: unknown, prose: boolean): LogValue {
-  const raw =
-    prose && typeof value === "string"
-      ? value
-      : (JSON.stringify(value) ?? "null");
-  const escape = (text: string) => shownText(text, prose);
+  const asText = prose && typeof value === "string";
+  const raw = asText ? (value as string) : (JSON.stringify(value) ?? "null");
+  const escape = (text: string) =>
+    asText ? shownText(text, true) : escapeCharacters(text);
   const fit = fitBytes(raw, SHOWN_BYTES);
   const cut = fit < raw.length;
   const full = escape(raw);
