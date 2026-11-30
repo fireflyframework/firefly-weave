@@ -405,12 +405,12 @@ import { describeError } from "../../../errors";
         (closed)="closeSimulate()"
       />
     }
-    @if (usage(); as line) {
+    @if (!agentLog && usage(); as line) {
       <!-- An AI task's model use, on a row of its own: the source and the
            controls above keep their room. -->
       <p class="pane-usage">{{ line }}</p>
     }
-    @if (answerText(); as text) {
+    @if (!agentLog && answerText(); as text) {
       <!-- A text answer, to read before keeping it: eight lines, then Show all. -->
       @let open = answerOpen() === text;
       <div class="pane-answer">

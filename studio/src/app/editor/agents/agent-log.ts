@@ -422,9 +422,8 @@ type Read =
     .al-totals {
       flex: 1;
       min-width: 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      padding-block: 4px;
+      overflow-wrap: anywhere;
     }
     .al-head button {
       flex: none;
@@ -525,10 +524,11 @@ type Read =
     }
     .al-turn-head {
       width: 100%;
+      flex-wrap: wrap;
       justify-content: flex-start;
-      gap: var(--space-2);
+      gap: 2px var(--space-2);
       min-height: 36px;
-      padding: 0 12px 0 8px;
+      padding: 6px 12px 6px 8px;
       border: 0;
       border-radius: 0;
       background: transparent;
@@ -714,8 +714,6 @@ type Read =
     }
     @container (max-width: 340px) {
       .al-turn-head {
-        flex-wrap: wrap;
-        row-gap: 2px;
         padding: 8px 10px;
       }
       .al-meta {
@@ -815,9 +813,13 @@ export class AgentLogPanel {
       ? { count: read.items.length, more: !!read.cursor }
       : null;
   });
-  readonly pillTone = computed(() =>
-    this.feed().kind === "simulated" ? null : "info",
-  );
+  /** A step test's source is news; a run's and a simulation's are neutral. */
+  readonly pillTone = computed(() => {
+    const feed = this.feed();
+    return feed.kind === "platform" && feed.source.kind === "test"
+      ? "info"
+      : null;
+  });
   readonly allOpen = computed(() => {
     const log = this.view();
     return !!log && log.turns.every((turn) => this.isOpen(turn.turn));

@@ -1382,6 +1382,10 @@ dialog.simulate-failure::backdrop {
 }
 /* An AI agent's Output offers four views: icons with a tooltip, the chosen
    one with its word; a narrow pane keeps the icons, the only thing they show. */
+.step-details .pane-views.compact button[role="radio"] {
+  min-width: 30px;
+  padding: 0 7px;
+}
 @container (max-width: 349px) {
   .pane-views.compact weave-icon {
     display: inline-flex;
