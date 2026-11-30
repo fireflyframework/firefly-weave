@@ -174,6 +174,24 @@ test.describe("the agent log of a run", () => {
     expect(platform.reads).toHaveLength(3);
   });
 
+  test("escapes the platform's words when it couldn't read the log", async ({
+    page,
+  }) => {
+    const { log } = await openRunLog(page, (route) =>
+      route.fulfill({
+        status: 503,
+        contentType: "application/problem+json",
+        body: JSON.stringify({
+          code: "WV-UNAVAILABLE",
+          message: "Down for now.\u202e.tnuocca",
+        }),
+      }),
+    );
+    await expect(log.getByRole("alert")).toContainText(
+      "Down for now.\\u202e.tnuocca",
+    );
+  });
+
   test("shows text a model, a tool or a person wrote as text, its direction and control characters escaped", async ({
     page,
   }) => {

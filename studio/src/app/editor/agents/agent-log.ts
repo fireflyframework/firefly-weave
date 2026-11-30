@@ -45,6 +45,7 @@ import {
 } from "./agent-log-api";
 import {
   platformLog,
+  shownText,
   simulatedLog,
   type LogSource,
   type LogView,
@@ -826,11 +827,11 @@ export class AgentLogPanel {
   });
   readonly failure = computed(() => {
     const read = this.read();
-    return read.kind === "failed" ? read.message : "";
+    return read.kind === "failed" ? shownText(read.message) : "";
   });
   readonly environment = computed(() => {
     const feed = this.feed();
-    return feed.kind === "platform" ? feed.environment : "";
+    return feed.kind === "platform" ? shownText(feed.environment) : "";
   });
   readonly several = computed(() => {
     const read = this.read();
