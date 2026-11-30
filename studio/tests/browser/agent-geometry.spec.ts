@@ -32,7 +32,7 @@ import {
   page as logPage,
   turn,
 } from "../agent-log-fixture";
-import { json, openRunLog } from "./agent-log-po";
+import { json, openRunLog, openSimulatedLog } from "./agent-log-po";
 
 const SIZES = [
   { width: 1440, height: 900 },
@@ -678,6 +678,30 @@ test.describe("the agent log's geometry", () => {
       },
       leave: async (pane) => {
         await pane.getByRole("radio", { name: "Schema" }).click();
+      },
+    },
+    // The Test answer takes the Output pane's place; Cancel brings Schema back.
+    "Test answer": {
+      open: async (page) => {
+        await openSimulatedLog(page);
+        const region = page.locator('[data-region="output"]');
+        await region.getByRole("radio", { name: "Schema" }).click();
+        return region;
+      },
+      show: async (region) => {
+        await region.getByRole("button", { name: "Edit test answer" }).click();
+        await expect(
+          region.locator("weave-agent-answer-editor .sd-pane-title"),
+        ).toHaveText("Test answer");
+      },
+      leave: async (region) => {
+        await region
+          .locator("weave-agent-answer-editor")
+          .getByRole("button", { name: "Cancel" })
+          .click();
+        await expect(region.locator("weave-agent-answer-editor")).toHaveCount(
+          0,
+        );
       },
     },
   };
