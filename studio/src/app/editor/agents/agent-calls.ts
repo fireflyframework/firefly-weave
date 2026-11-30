@@ -228,7 +228,8 @@ function edited(turns: Placed[], edit: TurnsEdit): Placed[] | null {
 /**
  * The test data after one edit of the saved turns at `agent` (an agent's
  * key, `support` or `support[2]`), in one change: the turns, and the pins
- * and review answers of their calls under their new keys. A call that is
+ * and review answers of their calls under their new keys, also those of
+ * every item that runs the step's turns for want of its own. A call that is
  * gone takes its pin and its review answer with it. The entry keeps where it
  * came from (a run stays a run). Unchanged when the edit doesn't apply.
  */
@@ -253,6 +254,13 @@ export function editTurns(
       if (place) places.set(place, `${index + 1}.${call + 1}`);
     }),
   );
+  // The step's turns are every item's that has none of its own (`savedCall`),
+  // so those items' calls move with them.
+  const follows = (owner: string) =>
+    owner === agent ||
+    (agent === instanceStep(agent) &&
+      instanceStep(owner) === agent &&
+      !Object.hasOwn(data.aiTurns ?? {}, owner));
   const rekeyed = <T>(
     entries: Record<string, T> | undefined,
     suffix: string,
@@ -263,12 +271,12 @@ export function editTurns(
       const at = key.endsWith(suffix)
         ? callOf(key.slice(0, key.length - suffix.length))
         : null;
-      if (!at || at.agent !== agent) {
+      if (!at || !follows(at.agent)) {
         next[key] = value;
         continue;
       }
       const place = places.get(`${at.turn}.${at.call}`);
-      if (place) next[`${agent}#${place}${suffix}`] = value;
+      if (place) next[`${at.agent}#${place}${suffix}`] = value;
     }
     return next;
   };
