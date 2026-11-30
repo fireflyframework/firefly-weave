@@ -73,9 +73,10 @@ def test_saved_turns_that_fit_the_step_are_kept():
 
 
 def test_saved_turns_name_only_the_steps_tools():
+    # No schema classifies the arguments of a call to a tool the agent doesn't have, so the entry is refused.
     turns = {"turns": [{"toolCalls": [{"name": "delete_everything", "arguments": {}}]}]}
 
-    assert check(aiTurns={"support": turns}) == {"/aiTurns/support": SCHEMA}
+    assert check(aiTurns={"support": turns}) == {"/aiTurns/support": "WV-SCHEMA-CLASSIFICATION"}
 
 
 def test_saved_tool_arguments_must_fit_the_tool():
@@ -83,8 +84,8 @@ def test_saved_tool_arguments_must_fit_the_tool():
     fixed_field = {"turns": [{"toolCalls": [{"name": "lookup_order", "arguments": {"id": "A-17", "region": "eu"}}]}]}
 
     assert check(aiTurns={"support": without_id}) == {"/aiTurns/support": SCHEMA}
-    # The model never sees a fixed field, so a saved call can't set one.
-    assert check(aiTurns={"support": fixed_field}) == {"/aiTurns/support": SCHEMA}
+    # The model never sees a fixed field, so a saved call can't set one, and no schema classifies its value.
+    assert check(aiTurns={"support": fixed_field}) == {"/aiTurns/support": "WV-SCHEMA-CLASSIFICATION"}
 
 
 def test_a_saved_final_must_fit_the_result_fields():
@@ -102,7 +103,7 @@ def test_saved_turns_of_an_agent_in_a_loop_are_checked_by_its_step():
 
     found = dict(check_test_data(workflow(loop, profile=PROFILE), data(aiTurns={"support[2]": turns}), catalog()))
 
-    assert found == {"/aiTurns/support[2]": SCHEMA}
+    assert found == {"/aiTurns/support[2]": "WV-SCHEMA-CLASSIFICATION"}
 
 
 def test_an_ai_tasks_saved_turns_keep_todays_checks():
@@ -265,3 +266,60 @@ def test_a_simulation_and_a_save_refuse_the_same_call_results_as_secret(value):
     saved = dict(check_test_data(document, data(pins={"support#1.1": {**PIN, "output": value}}), snapshot))
 
     assert (simulated == ["/mocks/node:support#1.1"]) == (saved["/pins/support#1.1"] == SECRET)
+
+
+# Saved turns are closed: what no schema classifies (a turn's text, an argument the tool doesn't have) is refused, and
+# the remembered messages are checked too: a person's message is text, the agent's answer fits its result fields.
+RESULT_PROFILE = {
+    **PROFILE,
+    "outputSchema": {
+        "type": "object",
+        "properties": {"answer": {"type": "string"}, "code": {"type": "string", "x-secret": True}},
+        "required": ["answer"],
+        "additionalProperties": False,
+    },
+}
+CLEAN_SEED = [
+    {"role": "user", "content": "Where is order A-17?"},
+    {"role": "assistant", "content": {"answer": "It shipped on Monday."}},
+]
+
+
+def saved_turns(*turns, memory=None):
+    entry = {"turns": list(turns), **({"memory": memory} if memory is not None else {})}
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    return dict(check_test_data(document, data(aiTurns={"support": entry}), catalog()))["/aiTurns/support"]
+
+
+def test_a_clean_entry_with_a_clean_seed_is_kept():
+    assert saved_turns({"toolCalls": [LOOKUP_CALL]}, {"final": {"answer": "Shipped."}}, memory=CLEAN_SEED) is None
+
+
+def test_a_turns_text_is_refused_because_no_schema_classifies_it():
+    with_text = {"toolCalls": [LOOKUP_CALL], "text": "planted-canary"}
+
+    assert saved_turns(with_text, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+    assert saved_turns({"final": {"answer": "Shipped."}, "text": "planted canary"}) == UNCLASSIFIED
+
+
+def test_an_argument_the_tool_doesnt_have_is_refused():
+    call = {"name": "lookup_order", "arguments": {"id": "A-17", "apiKey": "planted-canary"}}
+
+    assert saved_turns({"toolCalls": [call]}, {"final": {"answer": "Shipped."}}) == UNCLASSIFIED
+
+
+def test_a_seed_answer_marked_secret_by_the_result_fields_is_refused():
+    seed = [*CLEAN_SEED, {"role": "assistant", "content": {"answer": "Here", "code": "4711"}}]
+
+    assert saved_turns({"final": {"answer": "Shipped."}}, memory=seed) == SECRET
+
+
+def test_a_secret_wins_over_what_no_schema_classifies():
+    seed = [{"role": "assistant", "content": {"answer": "Here", "code": "4711"}}]
+
+    assert saved_turns({"final": {"answer": "Shipped."}, "text": "x"}, memory=seed) == SECRET
+
+
+def test_a_seed_that_breaks_its_messages_shape_is_out_of_date():
+    assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "user", "content": {"q": 1}}]) == SCHEMA
+    assert saved_turns({"final": {"answer": "Shipped."}}, memory=[{"role": "assistant", "content": "Hi"}]) == SCHEMA
