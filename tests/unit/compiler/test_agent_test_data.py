@@ -342,3 +342,42 @@ def test_a_call_pin_follows_the_local_references_of_each_tools_output():
     assert pinned({"status": "shipped"}) is None
     assert pinned({"status": 7}) == SCHEMA
     assert pinned({"token": "planted-canary"}) == SECRET
+
+
+def output_tool(name, output_schema):
+    action = order_action(f"orders-{name}", "get")
+    action["spec"]["outputSchema"] = output_schema
+    return action, {**LOOKUP, "name": f"lookup_{name}", "action": f"orders-{name}@1.0.0"}
+
+
+def test_a_call_pin_is_checked_by_a_tool_whose_output_names_itself():
+    # A root $id is allowed in an output schema; inside one combined schema it would no longer be at a root.
+    action, tool = output_tool("named", {"$id": "OrderResult", **TOKEN_ACTION["spec"]["outputSchema"]})
+    document = workflow(agent(tools=[tool, REFUND]), profile=PROFILE)
+
+    def pinned(value):
+        found = check_test_data(
+            document, data(pins={"support#1.1": {**PIN, "output": value}}), catalog(action, TOKEN_ACTION)
+        )
+        return dict(found)["/pins/support#1.1"]
+
+    assert pinned({"status": "shipped"}) is None
+    assert pinned({"status": "ok", "token": "tok-live-9"}) == SECRET
+    assert pinned({"status": 7}) == SCHEMA
+
+
+def test_a_call_pin_is_checked_by_tools_that_are_large_only_together():
+    # Each output is under the schema size limit; all of them together are over it.
+    wide = {"type": "object", "properties": {f"f{index}": {"type": "string"} for index in range(2600)}}
+    first, one = output_tool("wide-a", wide)
+    second, two = output_tool("wide-b", wide)
+    document = workflow(agent(tools=[one, two, REFUND]), profile=PROFILE)
+
+    def pinned(value):
+        found = check_test_data(
+            document, data(pins={"support#1.1": {**PIN, "output": value}}), catalog(first, second, TOKEN_ACTION)
+        )
+        return dict(found)["/pins/support#1.1"]
+
+    assert pinned({"f1": "x"}) is None
+    assert pinned({"status": "ok", "token": "tok-live-9"}) == SECRET

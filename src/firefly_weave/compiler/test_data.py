@@ -397,26 +397,47 @@ def _union(tools: list[tuple[JsonObject, ...]]) -> JsonObject:
 
 def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
     """A call's result is refused when any schema of any tool marks it secret, whether it fits that tool or not; then
-    unresolved when a tool's result can't be read; kept when it fits every schema of one tool."""
+    unresolved when a tool's result can't be read; kept when it fits every schema of one tool.
+
+    The tools' schemas are classified as one schema first, which prepares them once. A schema that only works at its
+    own root (a root ``$id``), or schemas too large together, fail there without saying anything about the value: any
+    failure but a secret is decided one schema at a time instead.
+    """
     readable = [schemas for schemas in target.tools if schemas]
-    union = _union(readable) if readable else None
+    if not readable:
+        return UNRESOLVED if target.tools else SCHEMA
+    union = _union(readable)
+    try:
+        classify(union, value, bundle)
+    except _Failure as failure:
+        if failure.code == "SECRET_VALUE":
+            return SECRET
+        return _call_verdict_each(target, value, bundle)
+    except (RecursionError, ArithmeticError):
+        return _call_verdict_each(target, value, bundle)
+    if len(readable) < len(target.tools):
+        return UNRESOLVED
+    return SCHEMA if validate_payload(union, value, bundle) else None
+
+
+def _call_verdict_each(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
+    """``_call_verdict`` one schema at a time: a value that fits one tool is kept even when another tool's schema
+    can't classify it."""
     unclassified = False
-    if union is not None:
+    for schema in (schema for schemas in target.tools for schema in schemas):
         try:
-            classify(union, value, bundle)
+            classify(schema, value, bundle)
         except _Failure as failure:
             if failure.code == "SECRET_VALUE":
                 return SECRET
             unclassified = True
         except (RecursionError, ArithmeticError):
             unclassified = True
-    if len(readable) < len(target.tools):
+    if any(not schemas for schemas in target.tools):
         return UNRESOLVED
-    if union is None:
-        return SCHEMA
-    if unclassified:
-        return UNCLASSIFIED
-    return SCHEMA if validate_payload(union, value, bundle) else None
+    if any(all(not validate_payload(schema, value, bundle) for schema in schemas) for schemas in target.tools):
+        return None
+    return UNCLASSIFIED if unclassified else SCHEMA
 
 
 def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
