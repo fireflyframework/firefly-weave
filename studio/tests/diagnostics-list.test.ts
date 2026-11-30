@@ -295,14 +295,44 @@ describe("diagnostic rows", () => {
         ],
       ]);
     });
-    it("keeps every finding of Validate against the catalog, where the platform read each action", () => {
-      expect(
-        rows("AGENT_REVIEW", "", {}, { catalogChecked: true }).map(
-          ([field]) => field,
-        ),
-      ).toEqual(
+    it("keeps every finding of Validate against the catalog, worded as the after-edit check words it", () => {
+      const found = rows("AGENT_REVIEW", "", {}, { catalogChecked: true });
+      expect(found.map(([field]) => field)).toEqual(
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => `tools/${index}`),
       );
+      expect(found.filter(([field]) => /\/[45689]$/.test(field))).toEqual([
+        [
+          "tools/4",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+        ["tools/5", UNREAD_REVIEW, "Set Who reviews in the tool's details."],
+        ["tools/6", ...MISSING],
+        ["tools/8", ...UNFOUND],
+        [
+          "tools/9",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+      ]);
+      const auto = rows(
+        "AGENT_UNREVIEWED_EFFECT",
+        "/approval",
+        { approval: "auto" },
+        { catalogChecked: true },
+      );
+      expect(auto.filter(([field]) => /\/[45]\//.test(field))).toEqual([
+        [
+          "tools/4/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+        ],
+        [
+          "tools/5/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details.",
+        ],
+      ]);
     });
   });
 

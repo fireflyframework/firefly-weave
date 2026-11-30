@@ -281,7 +281,8 @@ function missingUses(
  * each edit has no catalog, so it fails closed for every action tool: for an
  * action, a finding waits while Studio reads it and goes when it reads data,
  * as the platform's compile never raises it then. A workflow's findings and
- * Validate's against the catalog always show.
+ * Validate's against the catalog always show, Validate's worded by the same
+ * causes as the after-edit check's.
  */
 function reviewCause(
   diagnostic: DiagnosticInput,
@@ -301,13 +302,12 @@ function reviewCause(
     ...(options.toolRead ? { toolRead: options.toolRead } : {}),
   })(tool);
   const basis = reviewBasis(tool, read);
-  if (options.catalogChecked)
-    return basis === "workflow" || basis === "unknown" ? basis : null;
+  const catalog = !!options.catalogChecked;
   if (
     toolTarget(tool) === "action" &&
     (basis === "reads" || basis === "reading")
   )
-    return DROP;
+    return catalog ? null : DROP;
   if (basis === "missing") return "missing";
   if (read.state === "unfound") return "unfound";
   if (basis === "unreadable")
@@ -316,6 +316,7 @@ function reviewCause(
       ? "unreadable"
       : "unreadable-final";
   if (
+    !catalog &&
     diagnostic.code === "WV-COMP-AGENT_REVIEW" &&
     options.reviewersAdded?.(location.stepId)
   )
