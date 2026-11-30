@@ -550,15 +550,19 @@ export class TestDataService {
   /** The platform's document: it replaces this copy, except entries waiting for publishing. */
   syncFrom(document: StudioDocument | null): void {
     // Read, even when the platform holds none yet: saving may start.
-    this.platformRead = true;
-    if (!document) return;
+    if (!document) {
+      this.platformRead = true;
+      return;
+    }
     // Their copy replaces this one: what deleted steps held here is gone with it.
     this.deleted.clear();
     const reading = readTestData(document.document);
+    // One Studio can't read is never saved over: its run entries would go.
     if (!reading.ok) {
       this.problem = UNREADABLE;
       return;
     }
+    this.platformRead = true;
     let next = reading.data;
     for (const pointer of this.waiting) {
       const entry = entryAt(this.current, pointer);

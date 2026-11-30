@@ -178,6 +178,17 @@ describe("this computer's copy of a platform draft's test data", () => {
     expect(service.platformSaveAllowed()).toBe(true);
   });
 
+  it("saves nothing over a platform copy Studio couldn't read, so its run entries stay", async () => {
+    const { value } = host();
+    const service = new TestDataService(value);
+    await service.open(PLATFORM);
+    service.syncFrom(platformDocument({ kind: "not test data" }));
+    expect(service.notice()).toBe(
+      "Studio couldn't read the test data kept for this workflow, so it starts empty.",
+    );
+    expect(service.platformSaveAllowed()).toBe(false);
+  });
+
   it("keeps one the platform can't keep yet for this session only", async () => {
     const { value, stored } = host();
     const service = new TestDataService(value);
