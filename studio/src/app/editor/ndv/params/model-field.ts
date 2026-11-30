@@ -36,6 +36,7 @@ import {
   type BindableConnection,
 } from "../../../integrations/ai-setup-api";
 import type { StudioApi } from "../../../api";
+import { AGENT_RULES } from "../../agents/agent-model";
 import { connectionsPort } from "../../connections/connections-port";
 import {
   AI_CONNECTOR,
@@ -195,9 +196,21 @@ export class ModelField {
       ? { label: profile["model"], provider: String(profile["provider"]) }
       : null;
   }
+  /** An agent lists the models that can call tools; an AI task every approved one. */
+  private agent(): boolean {
+    return (this.session().subject().step?.kind as string) === "agent";
+  }
   options(): SelectOption[] {
     const groups = this.load() ?? [];
-    const options = modelOptions(groups);
+    const options = modelOptions(
+      groups,
+      this.agent()
+        ? {
+            kind: "agent",
+            environment: connectionsPort(this.session().host)?.environment.name,
+          }
+        : { kind: "llm" },
+    );
     const current = this.current();
     if (current && !this.listedValue())
       options.unshift({
@@ -279,6 +292,7 @@ export class ModelField {
           model: parsed.model,
         },
         this.boundTo(),
+        this.agent() ? AGENT_RULES : undefined,
       );
       const name = changes.find((change) => change.path[1] === "llmProfiles")
         ?.path[2];

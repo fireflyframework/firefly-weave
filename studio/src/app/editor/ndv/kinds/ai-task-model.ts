@@ -313,10 +313,23 @@ export function modelFacts(
     ...(local(connection) ? ["Local"] : []),
   ];
 }
-/** The model field's choices: approved models grouped by AI connection. */
+/** Which step the model field lists models for: an agent lists only those that can call tools. */
+export interface ModelFor {
+  kind: AiKind;
+  /** The environment Execute in an environment runs in, for the sentence of a model nobody can vouch for. */
+  environment?: string | null;
+}
+/**
+ * The model field's choices: approved models grouped by AI connection. For
+ * an agent, a model that can't call tools is disabled, one Weave can't tell
+ * about carries a note, and no model says Local (whether a connection needs
+ * no key isn't known yet).
+ */
 export function modelOptions(
   groups: readonly ConnectionModels[],
+  usedBy: ModelFor = { kind: "llm" },
 ): SelectOption[] {
+  const agent = usedBy.kind === "agent";
   return groups.flatMap(({ connection, models, error }) => {
     const group = connection.label;
     const unusable = !connection.provider
@@ -338,21 +351,36 @@ export function modelOptions(
     return models
       .filter((model) => model.available)
       .map((model) =>
-        model.approved
+        model.approved && agent && model.tools === "no"
           ? {
               value: modelValue(connection.revision_id, model.name),
               label: model.name,
-              description: modelFacts(model, connection).join(" · "),
-              group,
-            }
-          : {
-              value: modelValue(connection.revision_id, model.name),
-              label: model.name,
-              description:
-                "Not approved for this connection. Approve it in Settings › AI models.",
+              description: "Cannot call tools",
               group,
               disabled: true,
-            },
+            }
+          : model.approved
+            ? {
+                value: modelValue(connection.revision_id, model.name),
+                label: model.name,
+                description: modelFacts(model, connection)
+                  .filter((fact) => !agent || fact !== "Local")
+                  .join(" · "),
+                ...(agent && model.tools === "unknown"
+                  ? {
+                      note: `Weave can't tell whether this model calls tools. Try it with Execute in ${usedBy.environment || "an environment"}.`,
+                    }
+                  : {}),
+                group,
+              }
+            : {
+                value: modelValue(connection.revision_id, model.name),
+                label: model.name,
+                description:
+                  "Not approved for this connection. Approve it in Settings › AI models.",
+                group,
+                disabled: true,
+              },
       );
   });
 }
