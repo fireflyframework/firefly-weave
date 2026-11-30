@@ -61,13 +61,19 @@ const TOO_MANY =
 /** Separates a connection revision and a model name in one select value. */
 const SEPARATOR = "\u0000";
 
-/** The AI tasks that use one set of settings, in workflow order. */
-export function stepsSharing(workflow: Workflow, name: string): string[] {
+/** The kinds of step that read AI settings: AI tasks and AI agents. */
+export type AiKind = "llm" | "agent";
+/** The steps of one AI kind that use one set of settings, in workflow order. */
+export function stepsSharing(
+  workflow: Workflow,
+  name: string,
+  kind: AiKind = "llm",
+): string[] {
   const found: string[] = [];
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(visit);
     else if (isRecord(value)) {
-      if (value["kind"] === "llm" && value["profile"] === name)
+      if (value["kind"] === kind && value["profile"] === name)
         found.push(String(value["id"]));
       Object.values(value).forEach(visit);
     }
@@ -75,6 +81,26 @@ export function stepsSharing(workflow: Workflow, name: string): string[] {
   visit(workflow.spec.steps);
   return found;
 }
+
+/**
+ * What one kind of AI step needs of its settings: the action a model choice
+ * writes, and whether settings it points at may be kept (an agent's may hold
+ * no reasoning pattern and at most 8 requests). Settings are shared only
+ * between steps of one kind: an AI task never changes an agent's model.
+ */
+export interface AiKindRules {
+  kind: AiKind;
+  action: string;
+  fits(profile: Record_): boolean;
+}
+export const AI_TASK_RULES: AiKindRules = {
+  kind: "llm",
+  action: AI_ACTION,
+  fits: () => true,
+};
+const otherKind = (kind: AiKind): AiKind => (kind === "llm" ? "agent" : "llm");
+const ruleOf = (step: Step): AiKind =>
+  (step.kind as string) === "agent" ? "agent" : "llm";
 
 const TEXT_KEYWORDS = new Set([
   "type",
@@ -148,9 +174,11 @@ export const DEFAULT_PROFILE = "default";
 
 /** Whether the step's settings exist and no other AI step points at them. */
 export function ownsSettings(workflow: Workflow, step: Step): boolean {
+  const name = profileNameOf(step);
   return (
     !!profileOf(workflow, step) &&
-    stepsSharing(workflow, profileNameOf(step)).every((id) => id === step.id)
+    stepsSharing(workflow, name, ruleOf(step)).every((id) => id === step.id) &&
+    !stepsSharing(workflow, name, otherKind(ruleOf(step))).length
   );
 }
 /**
@@ -167,14 +195,34 @@ export function ownSettingsName(workflow: Workflow, step: Step): string {
 /** What the Model field says when other AI steps use the same settings, or "". */
 export function sharingNote(workflow: Workflow, step: Step): string {
   if (!profileOf(workflow, step)) return "";
-  const others = stepsSharing(workflow, profileNameOf(step)).filter(
-    (id) => id !== step.id,
-  ).length;
+  const others = stepsSharing(
+    workflow,
+    profileNameOf(step),
+    ruleOf(step),
+  ).filter((id) => id !== step.id).length;
   if (!others) return "";
-  const steps = others === 1 ? "1 other AI step" : `${others} other AI steps`;
+  const noun = (step.kind as string) === "agent" ? "AI agent" : "AI step";
+  const steps = others === 1 ? `1 other ${noun}` : `${others} other ${noun}s`;
   return profileNameOf(step) === DEFAULT_PROFILE
     ? `Uses the default settings, like ${steps}. Choosing a model gives this step its own.`
     : `Shared with ${steps}. A new model changes theirs too.`;
+}
+
+/**
+ * Whether a step may keep the settings it points at when a model is chosen:
+ * they fit its kind and no step of the other kind uses them.
+ */
+function keepsSettings(
+  workflow: Workflow,
+  step: Step,
+  rules: AiKindRules,
+): boolean {
+  const profile = profileOf(workflow, step);
+  return (
+    !!profile &&
+    rules.fits(profile) &&
+    !stepsSharing(workflow, profileNameOf(step), otherKind(rules.kind)).length
+  );
 }
 
 /** The changes one model choice makes, as one undo step. */
@@ -183,13 +231,17 @@ export function chooseModel(
   step: Step,
   choice: ModelChoice,
   boundTo: BoundTo = () => null,
+  rules: AiKindRules = AI_TASK_RULES,
 ): FormChange[] {
   const profiles = profilesOf(workflow);
   // Settings named default that other AI steps also use are where a new AI
   // task starts, not a choice to share them: the step gets its own instead.
   const startedShared =
     profileNameOf(step) === DEFAULT_PROFILE && !ownsSettings(workflow, step);
-  const current = startedShared ? null : profileOf(workflow, step);
+  const current =
+    startedShared || !keepsSettings(workflow, step, rules)
+      ? null
+      : profileOf(workflow, step);
   // A step without settings gets its own, named after it (another name when taken).
   const name = current ? profileNameOf(step) : freeName(profiles, step.id);
   if (!current && Object.keys(profiles).length >= MAX_PROFILES)
@@ -223,7 +275,7 @@ export function chooseModel(
         ]),
     { scope: "step", path: ["profile"], value: name },
     { scope: "step", path: ["connection"], value: slot },
-    { scope: "step", path: ["uses"], value: AI_ACTION },
+    { scope: "step", path: ["uses"], value: rules.action },
   ];
 }
 
