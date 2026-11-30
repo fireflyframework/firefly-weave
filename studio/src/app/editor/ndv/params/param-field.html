@@ -357,7 +357,37 @@ SPDX-License-Identifier: Apache-2.0
           }
         }
         @case ("select") {
-          @if (segmented()) {
+          @if (spec.display === "cards") {
+            <div
+              class="param-cards"
+              role="radiogroup"
+              [attr.aria-labelledby]="ids.control + '-label'"
+              [attr.aria-describedby]="describedBy()"
+            >
+              @for (option of selectOptions(); track option.value) {
+                <label
+                  class="param-card-choice"
+                  [class.selected]="selectedIndex() === option.value"
+                  [class.unavailable]="option.disabled"
+                >
+                  <input
+                    type="radio"
+                    [name]="ids.control"
+                    [id]="$first ? ids.control : null"
+                    [value]="option.value"
+                    [checked]="selectedIndex() === option.value"
+                    [disabled]="!!reason || option.disabled"
+                    (change)="choose(option.value)"
+                  /><span class="param-card-copy"
+                    ><strong>{{ option.label }}</strong>
+                    @if (option.description) {
+                      <small>{{ option.description }}</small>
+                    }
+                  </span>
+                </label>
+              }
+            </div>
+          } @else if (segmented()) {
             <div
               class="param-segments"
               role="radiogroup"

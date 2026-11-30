@@ -278,8 +278,12 @@ export interface ParamSpec {
   expandChildren?: boolean;
   /** "Add recipient", "Add header". */
   addLabel?: string;
-  /** list: chips for short identifier lists such as answers; select: segments whatever the labels' length. */
-  display?: "rows" | "chips" | "segments";
+  /**
+   * list: chips for short identifier lists such as answers; select: segments
+   * whatever the labels' length, or cards, one per choice with its
+   * description under its label (an agent's memory).
+   */
+  display?: "rows" | "chips" | "segments" | "cards";
   /**
    * fields only: shown as one more card after the cards of the list just
    * before it, above that list's add button (a decision's Otherwise, after

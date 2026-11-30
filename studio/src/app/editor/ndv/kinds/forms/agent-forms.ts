@@ -605,6 +605,7 @@ function memoryField(): ParamSpec {
         type: "select",
         label: "What the agent remembers",
         labelHidden: true,
+        display: "cards",
         default: "step",
         choices: memoryScope(ctx),
         write: (step, value) =>

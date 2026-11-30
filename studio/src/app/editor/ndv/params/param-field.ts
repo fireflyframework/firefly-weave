@@ -1066,7 +1066,7 @@ export class ParamField {
     return this.loadChoices().map((choice, index) => ({
       value: String(index),
       // Segments show which is chosen; a list marks the language's default.
-      label: `${choice.label}${spec.display !== "segments" && spec.default !== undefined && JSON.stringify(choice.value) === JSON.stringify(spec.default) ? " (default)" : ""}`,
+      label: `${choice.label}${spec.display !== "segments" && spec.display !== "cards" && spec.default !== undefined && JSON.stringify(choice.value) === JSON.stringify(spec.default) ? " (default)" : ""}`,
       description: choice.disabled ?? choice.description,
       group: choice.group,
       disabled: !!choice.disabled,

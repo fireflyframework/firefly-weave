@@ -398,6 +398,8 @@ describe("an agent's Memory", () => {
   it("offers three options, across runs only where the platform remembers conversations", () => {
     const { step, ctx } = agent([], {}, ["ai.agent"]);
     const scope = field(step, ctx, "memory.scope");
+    // Studio's radio cards, each with its helper line.
+    expect(scope.display).toBe("cards");
     expect(scope.choices).toEqual([
       {
         value: "step",
