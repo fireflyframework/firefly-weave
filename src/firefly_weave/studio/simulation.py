@@ -557,7 +557,9 @@ def _refused_turns(document: JsonObject, request: SimulationRequest, unclassifie
         if path not in unclassified or step is None or step.get("kind") != "agent":
             continue
         tools = agent_tools(step)
-        calls = (call for turn in entry.turns for call in cast(list[JsonValue], turn.get("toolCalls", [])))
+        # Calls that aren't a list hold nothing to name: the turns can't be checked.
+        listed = (turn.get("toolCalls") for turn in entry.turns)
+        calls = (call for found in listed if isinstance(found, list) for call in found)
         names = (call.get("name") for call in calls if isinstance(call, dict))
         unknown = next((name for name in names if isinstance(name, str) and name not in tools), None)
         sentence = (

@@ -531,3 +531,14 @@ def test_a_simulation_says_saved_turns_hold_what_the_agents_schemas_cant_check()
 
     assert (refused.code, refused.paths) == ("WV-SCHEMA-CLASSIFICATION", ["/scripts/aiTurns/support"])
     assert refused.message == "The saved turns of support hold calls or messages this agent's schemas can't check"
+
+
+@pytest.mark.parametrize("calls", [None, 5], ids=["null", "number"])
+def test_a_simulation_refuses_saved_turns_whose_calls_arent_a_list(calls):
+    document = workflow(agent(), profile=RESULT_PROFILE)
+    turns = {"turns": [{"toolCalls": calls}]}
+
+    refused = refusal(document, catalog(), scripts={"aiTurns": {"support": turns}})
+
+    assert (refused.code, refused.paths) == ("WV-SCHEMA-CLASSIFICATION", ["/scripts/aiTurns/support"])
+    assert refused.message == "The saved turns of support hold calls or messages this agent's schemas can't check"
