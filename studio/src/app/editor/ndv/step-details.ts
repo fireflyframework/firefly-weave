@@ -118,7 +118,12 @@ import { TriggerEventPane } from "../triggers/test-event-pane";
 import { TriggerSetup } from "../triggers/trigger-setup";
 import { Icon } from "../../icon";
 import { coveredBy, keepUsable } from "../../modal-sheet";
-import { revealTop, scrollingParent, visibleBox } from "./scroll-area";
+import {
+  clearOfLine,
+  revealTop,
+  scrollingParent,
+  visibleBox,
+} from "./scroll-area";
 import { moveToStep } from "./step-move";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import {
@@ -201,6 +206,31 @@ const inView = (element: HTMLElement): boolean => {
   const view = visibleBox(scroller);
   return bounds.top >= view.top - 0.5 && bounds.bottom <= view.bottom + 0.5;
 };
+
+/**
+ * Keyboard focus on a field of an agent's open tool that starts under the
+ * tool's sticky back line, or less than 8 px below it, brings the whole
+ * field, label included, to 8 px below the line when it fits there (WCAG
+ * 2.4.11). The browser scrolls a text box's caret into view, not its field,
+ * and a control's scroll margin leaves out a hint line above it. A field
+ * taller than the room keeps the browser's own scroll.
+ */
+function clearOfBackLine(control: HTMLElement) {
+  const details = control.closest<HTMLElement>(".agent-tool-details");
+  const field = control.closest<HTMLElement>(".param");
+  const line = details?.parentElement?.querySelector<HTMLElement>(
+    ":scope > .agent-tool-back",
+  );
+  if (!details || !field || !line || !details.contains(field)) return;
+  const scroller = scrollingParent(field);
+  if (!scroller) return;
+  const move = clearOfLine(
+    field.getBoundingClientRect(),
+    line.getBoundingClientRect().bottom,
+    Math.min(visibleBox(scroller).bottom, window.innerHeight),
+  );
+  if (move !== null) scroller.scrollTop += move;
+}
 
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -335,7 +365,12 @@ const visible = (element: HTMLElement): boolean =>
   ],
   templateUrl: "./step-details.html",
   styleUrls: ["./step-details.css", "./panes/panes.css"],
-  host: { "(document:focusin)": "focusIn($event)" },
+  host: {
+    "(document:focusin)": "focusIn($event)",
+    "(document:pointerdown)": "pressing = true",
+    "(document:pointerup)": "pressing = false",
+    "(document:pointercancel)": "pressing = false",
+  },
 })
 export class StepDetails {
   host = input.required<StepDetailsHost>();
@@ -418,6 +453,8 @@ export class StepDetails {
   private readonly renames: { from: string; to: string }[] = [];
   private lastInside: HTMLElement | null = null;
   private lastRegion: Region | null = null;
+  /** A pointer is down: focus it moves leaves the scroll alone. */
+  pressing = false;
   private renderedLayout: ReturnType<StepDetails["layout"]> | null = null;
   readonly titles = {
     previous: `Previous step (${formatCombo("Mod+Alt+Shift+ArrowLeft", KEY_PLATFORM)})`,
@@ -2584,6 +2621,7 @@ export class StepDetails {
         this.lastInside = target;
         this.lastRegion = this.regionOf(target);
       }
+      if (!this.pressing) clearOfBackLine(target);
       return;
     }
     // Confirmations and toasts sit above step details; everything else is behind it.

@@ -205,9 +205,24 @@ for (const size of SIZES)
             continue;
           const line = (await back.boundingBox())!;
           const bottom = line.y + line.height;
-          // A box of several lines keeps its caret in view instead, so only
+          // A field taller than the room below the line keeps the
+          // browser's own scroll: a text box's caret stays in view, so only
           // its top part may stay under the line.
-          if (await target.evaluate((el) => el.tagName === "TEXTAREA")) {
+          const tall = await target.evaluate((el, bottom) => {
+            let scroller = el.parentElement;
+            while (
+              scroller &&
+              !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+            )
+              scroller = scroller.parentElement;
+            const view = Math.min(
+              scroller!.getBoundingClientRect().top + scroller!.clientHeight,
+              innerHeight,
+            );
+            const field = el.closest(".param")!.getBoundingClientRect();
+            return field.height > view - (bottom + 8);
+          }, bottom);
+          if (tall) {
             const box = (await target.boundingBox())!;
             expect(box.y + box.height).toBeGreaterThan(bottom + 8);
             continue;
@@ -340,4 +355,74 @@ for (const size of SIZES)
     expect(line.height).toBeLessThanOrEqual(line.lineHeight + 1);
     expect(line.nameRoom).toBe(true);
     expect(line.under).toBe(form < 480);
+  });
+
+for (const size of SIZES)
+  test(`at ${size.width} px Tab and Shift+Tab onto Name or Description, above the back line or half under it, show the whole field 8 px below it`, async ({
+    page,
+  }) => {
+    const tools = await openAgent(page, size);
+    await tools.getByRole("button", { name: /^look_up, / }).click();
+    const back = tools.locator(".agent-tool-back");
+    await expect(back).toBeVisible();
+    const details = tools.locator(".agent-tool-details");
+    const stops = await details.evaluate((root) => {
+      const stops = [
+        ...root.querySelectorAll<HTMLElement>(
+          "input, textarea, select, button, [tabindex], .cm-content",
+        ),
+      ].filter(
+        (el) =>
+          el.tabIndex >= 0 &&
+          !(el as HTMLButtonElement).disabled &&
+          el.getClientRects().length > 0,
+      );
+      stops.forEach((el, i) => el.setAttribute("data-stop", String(i)));
+      return stops.length;
+    });
+    for (const [label, selector] of [
+      ["Name", '[data-param="tools.1.name"] input'],
+      ["Description", '[data-param="tools.1.description"] textarea'],
+    ] as const) {
+      const target = details.locator(selector);
+      const at = Number(await target.getAttribute("data-stop"));
+      for (const key of ["Tab", "Shift+Tab"])
+        for (const start of ["above", "half"] as const) {
+          const from = details.locator(
+            `[data-stop="${key === "Tab" ? at - 1 : at + 1}"]`,
+          );
+          expect(at + (key === "Tab" ? -1 : 1)).toBeLessThan(stops);
+          // The field wholly above the line, or its control's middle at the
+          // line's bottom edge.
+          await target.evaluate((el, start) => {
+            const line = document
+              .querySelector(".agent-tool-back")!
+              .getBoundingClientRect();
+            let scroller = el.parentElement;
+            while (
+              scroller &&
+              !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)
+            )
+              scroller = scroller.parentElement;
+            const field = el.closest(".param")!.getBoundingClientRect();
+            const box = el.getBoundingClientRect();
+            scroller!.scrollTop +=
+              start === "above"
+                ? field.bottom - line.top + 4
+                : box.top + box.height / 2 - line.bottom;
+          }, start);
+          await from.evaluate((el) => el.focus({ preventScroll: true }));
+          await page.keyboard.press(key);
+          await expect(target).toBeFocused();
+          const line = (await back.boundingBox())!;
+          const bottom = line.y + line.height;
+          const field = await target.evaluate(
+            (el) => el.closest(".param")!.getBoundingClientRect().top,
+          );
+          expect(
+            field,
+            `${key} onto ${label} from ${start} the line: its field starts 8 below it`,
+          ).toBeGreaterThanOrEqual(bottom + 8 - 0.5);
+        }
+    }
   });

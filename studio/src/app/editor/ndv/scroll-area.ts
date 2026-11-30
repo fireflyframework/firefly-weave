@@ -46,6 +46,24 @@ export function visibleBox(scroller: HTMLElement) {
   };
 }
 
+/**
+ * How far a pane scrolls so a field starts `gap` px below a sticky line
+ * over it (`line` is the line's bottom edge, `bottom` the view's, in
+ * viewport pixels): null when the field already starts there or lower, or
+ * when it is taller than the room from there to the view's bottom.
+ */
+export function clearOfLine(
+  field: { top: number; bottom: number },
+  line: number,
+  bottom: number,
+  gap = 8,
+): number | null {
+  const top = line + gap;
+  if (field.top >= top - 0.5) return null;
+  if (field.bottom - field.top > bottom - top) return null;
+  return field.top - top;
+}
+
 /** Scrolls as little as needed for the element's top to be in view. */
 export function revealTop(element: HTMLElement) {
   const scroller = scrollingParent(element);
