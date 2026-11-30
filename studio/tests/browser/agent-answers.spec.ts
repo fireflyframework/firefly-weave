@@ -452,6 +452,20 @@ test.describe("an AI agent's Test answer", () => {
       const turns = details.dialog.getByLabel("Turns", { exact: true });
       await expect(turns).toBeFocused();
       await expect(turns).toHaveValue("6");
+      // The group's heading shows above Turns, clear of the tabs' bar.
+      const heading = details.dialog
+        .locator('[data-param="limits"]')
+        .first()
+        .getByText("Limits", { exact: true })
+        .first();
+      await expect(heading).toBeInViewport({ ratio: 1 });
+      const top = await heading.evaluate(
+        (element) => element.getBoundingClientRect().top,
+      );
+      const bar = await details.dialog
+        .locator(".sd-tabs")
+        .evaluate((element) => element.getBoundingClientRect().bottom);
+      expect(top).toBeGreaterThanOrEqual(bar);
     });
 
   test("after Turns is raised, the limit stop says so and Execute step tries the new limit", async ({

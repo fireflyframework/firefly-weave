@@ -64,12 +64,17 @@ export function clearOfLine(
   return field.top - top;
 }
 
-/** Scrolls as little as needed for the element's top to be in view. */
+/**
+ * Scrolls as little as needed for the element's top to be in view, with
+ * its scroll margin above it (a group's heading over its first field).
+ */
 export function revealTop(element: HTMLElement) {
   const scroller = scrollingParent(element);
   if (!scroller) return;
   const view = visibleBox(scroller);
-  const top = element.getBoundingClientRect().top;
+  const margin =
+    parseFloat(getComputedStyle(element).scrollMarginBlockStart) || 0;
+  const top = element.getBoundingClientRect().top - margin;
   if (top < view.top || top >= view.bottom)
     scroller.scrollTop += top - view.top;
 }

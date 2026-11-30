@@ -520,6 +520,11 @@ weave-step-details {
 .step-details:not([data-layout="two"]) .answer-of {
   display: none;
 }
+/* A field of an agent's Limits that scrolls into view or takes focus (Open
+   Limits on the turn-limit stop) brings the group's heading with it. */
+.step-details [data-param="limits"] [data-param] {
+  scroll-margin-block-start: 32px;
+}
 .step-details[data-layout="sheet"] {
   --sd-inset: 0px;
   inset: 0;
