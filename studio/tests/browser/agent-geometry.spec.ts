@@ -334,6 +334,25 @@ for (const size of SIZES)
     // row's status takes its own line under it; from 900 px it sits beside
     // the one-line action line, 12 px from it.
     await expect(tools.locator(".agent-tool-row")).toHaveCount(2);
+    // A row's problem wraps inside the row, clear of its Remove button.
+    await expect(tools.locator(".agent-tool-problem")).not.toHaveCount(0);
+    const spill = await tools
+      .locator(".agent-tool-problem")
+      .evaluateAll((problems) =>
+        problems.map((problem) => {
+          const row = problem.closest(".agent-tool-open")!;
+          return (
+            problem.scrollWidth -
+            problem.clientWidth +
+            Math.max(
+              0,
+              problem.getBoundingClientRect().right -
+                row.getBoundingClientRect().right,
+            )
+          );
+        }),
+      );
+    for (const over of spill) expect(over).toBeLessThanOrEqual(0.5);
     const rows = await lines(tools.locator(".agent-tool-list"));
     expect(rows).toHaveLength(2);
     expect(rows.some((row) => row.statusUnder !== null)).toBe(true);

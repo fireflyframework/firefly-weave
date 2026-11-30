@@ -356,12 +356,19 @@ const KIND_ICON: Record<string, string> = {
       flex: none;
       margin-inline-start: 2px;
     }
+    /* It wraps inside the row: the row is a button, and buttons keep their
+       text on one line. */
     .agent-tool-problem {
       display: flex;
       gap: 4px;
-      align-items: center;
+      align-items: flex-start;
       font-size: 12px;
       color: var(--danger);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    .agent-tool-problem weave-icon {
+      flex: none;
     }
     .agent-tool-remove {
       flex: none;
