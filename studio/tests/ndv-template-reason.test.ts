@@ -331,7 +331,7 @@ describe("the line under a field that takes text templates", () => {
     });
   });
 
-  it("keeps the Text field the same field once text is typed, so typing goes on", async () => {
+  it("hints under the empty Text field without changing the field once text is typed, so typing goes on", async () => {
     const textTemplate = {
       kind: "transform",
       id: "text-template",
@@ -340,6 +340,9 @@ describe("the line under a field that takes text templates", () => {
     };
     const empty = setup(op("concat", [{ literal: "" }]), textTemplate);
     await empty.platform(["text.concat", "text.join"]);
+    expect(empty.session.line(empty.spec, null).text).toBe(
+      "Type the text. Type {{ to insert data from earlier steps.",
+    );
     const typed = setup(template, textTemplate);
     await typed.platform(["text.concat", "text.join"]);
     expect(canonicalJson(typed.spec)).toBe(canonicalJson(empty.spec));
