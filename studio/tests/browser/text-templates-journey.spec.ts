@@ -355,6 +355,8 @@ for (const size of sizes)
       const line = fieldLine(details, "title");
       await expect(line).toHaveAttribute("data-kind", "warning");
       await expect(line).toContainText(BRACES_REASON);
+      // On a short window too, the reason comes into view as it appears.
+      await expect(line).toBeInViewport({ ratio: 1 });
       await expect(
         line.getByRole("button", { name: "Update the platform" }),
       ).toBeVisible();

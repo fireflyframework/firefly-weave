@@ -1336,13 +1336,16 @@ export class FormSession {
   /**
    * Text typed in a Fixed field. When the platform can't fill templates and
    * the text now holds `{{`, screen readers hear why once, as it appears.
+   * True when it appeared: the field brings its line into view.
    */
-  typeText(spec: ParamSpec, value: string): void {
+  typeText(spec: ParamSpec, value: string): boolean {
     const before = this.templateReason(spec);
     if (value === "" && !spec.required) this.write(spec, ABSENT);
     else this.write(spec, { mode: "fixed", value });
     const after = this.templateReason(spec);
-    if (after && after !== before) this.announce(after);
+    if (!after || after === before) return false;
+    this.announce(after);
+    return true;
   }
   /** What a value resolves to at this field: a Fixed value as it is, a formula through the preview. */
   previewOf(spec: ParamSpec, value: ParamValue): PreviewResult | null {

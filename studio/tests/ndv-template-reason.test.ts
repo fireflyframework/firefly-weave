@@ -348,11 +348,14 @@ describe("the line under a field that takes text templates", () => {
     expect(canonicalJson(typed.spec)).toBe(canonicalJson(empty.spec));
   });
 
-  it("is announced once each time it appears while the person types", async () => {
+  it("is announced once each time it appears while the person types, and says when it appeared", async () => {
     const f = setup({ literal: "" });
     await f.platform([]);
-    for (const text of ["Hi {", "Hi {{", "Hi {{ name", "Hi ", "Hi {{"])
-      f.session.typeText(f.spec, text);
+    const appeared = ["Hi {", "Hi {{", "Hi {{ name", "Hi ", "Hi {{"].map(
+      (text) => f.session.typeText(f.spec, text),
+    );
+    // The field scrolls its line into view each time the reason appears.
+    expect(appeared).toEqual([false, true, false, false, true]);
     expect(f.announced).toEqual([BRACES_REASON, BRACES_REASON]);
     expect(f.session.read(f.spec)).toEqual({ mode: "fixed", value: "Hi {{" });
     expect(f.session.line(f.spec, null)).toMatchObject({

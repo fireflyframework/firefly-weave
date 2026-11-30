@@ -22,11 +22,13 @@ SPDX-License-Identifier: Apache-2.0
 // conditions, resources, connections, schemas and URLs have components of
 // their own.
 import {
+  afterNextRender,
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
   ElementRef,
   inject,
+  Injector,
   input,
   signal,
   viewChild,
@@ -172,6 +174,7 @@ export class ParamField {
   private readonly resource = viewChild(ResourceField);
   private readonly conditions = viewChild(ConditionsField);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
   private readonly lifetime = inject(DestroyRef);
@@ -759,10 +762,20 @@ export class ParamField {
         : String(this.fixedValue() ?? "");
   }
   text(event: Event) {
-    this.session().typeText(
+    const appeared = this.session().typeText(
       this.spec(),
       (event.target as HTMLInputElement).value,
     );
+    // Why the braces stay text shows under the field as it appears; on a
+    // short window that can be below the fold. Focus and caret stay here.
+    if (appeared)
+      afterNextRender(
+        () =>
+          this.element.nativeElement.ownerDocument
+            .getElementById(this.ids().line)
+            ?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+        { injector: this.injector },
+      );
   }
   /** Identifiers are typed freely and stored normalized when the field is left. */
   identifierLeft(event: Event) {
