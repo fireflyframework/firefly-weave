@@ -1,0 +1,494 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// The agent log's one model, from a run's or a step test's runs.agent_log
+// and from saved turns with their calls' results: the totals, the memory
+// line, each turn and call in words, what opens first, and every text a
+// model, a tool or a person wrote kept as plain, escaped text.
+import { describe, expect, it } from "vitest";
+import type { AgentCall } from "../src/app/editor/agents/agent-log-api";
+import {
+  platformLog,
+  simulatedLog,
+  type LogCall,
+  type LogValue,
+} from "../src/app/editor/agents/agent-log-model";
+import {
+  CHILD,
+  LOG_RUN,
+  RECORDED,
+  agentLog,
+  at,
+  call,
+  turn,
+} from "./agent-log-fixture";
+
+const RUN = { kind: "run", runId: LOG_RUN } as const;
+const one = (extra: Partial<AgentCall>): LogCall =>
+  platformLog(agentLog({ turns: [turn({ calls: [call(extra)] })] }), {
+    source: RUN,
+  }).turns[0].calls[0];
+const shown = (value: LogValue | null) =>
+  value?.kind === "shown" ? value : null;
+
+describe("the agent log's totals and memory line", () => {
+  it("names where the log comes from and counts turns, calls and tokens", () => {
+    const run = platformLog(RECORDED, { source: RUN });
+    expect(run.pill).toBe("Run 9b1c4e2a");
+    expect(run.totals).toBe("3 turns · 4 tool calls · 2,858 tokens");
+    const test = platformLog(RECORDED, {
+      source: { kind: "test", environment: "development" },
+    });
+    expect(test.pill).toBe("From development");
+  });
+
+  it("says what memory the agent started with", () => {
+    const words = (
+      memory: Parameters<typeof agentLog>[0]["memory"],
+      name?: string,
+    ) =>
+      platformLog(agentLog({ memory }), { source: RUN, memoryName: name })
+        .memory;
+    expect(words({ scope: "step", loaded: 0 }).text).toBe("This step only");
+    expect(words({ scope: "run", loaded: 4 }, "request").text).toBe(
+      "Shared within this run as request · 4 messages loaded",
+    );
+    const loaded = platformLog(RECORDED, { source: RUN }).memory;
+    expect(loaded).toEqual({
+      text: "Loaded 2 messages from earlier runs",
+      title: "Conversation version 3",
+    });
+    const conversation = { key_hash: "b".repeat(64), version: 1 };
+    expect(
+      words({
+        scope: "conversation",
+        loaded: 0,
+        conversation: { ...conversation, expired: true },
+      }).text,
+    ).toBe("The conversation had expired, so the agent started empty.");
+    expect(
+      words({
+        scope: "conversation",
+        loaded: 0,
+        conversation: { ...conversation, expired: false, test: true },
+      }).text,
+    ).toBe("A test starts with an empty conversation.");
+  });
+});
+
+describe("a turn in words", () => {
+  it("says what each turn did, its tokens and time, and names it for a screen reader", () => {
+    const [first, second, last] = platformLog(RECORDED, { source: RUN }).turns;
+    expect(first.what).toBe("2 tool calls · 1 refused");
+    expect(first.meta).toBe("512 in · 48 out · 1.9 s");
+    expect(second.what).toBe("2 tool calls · 1 rejected · 1 expired");
+    expect(second.name).toBe(
+      "Turn 2, 2 tool calls, 1 rejected, 1 expired, 961 tokens in",
+    );
+    expect(last.what).toBe("Final answer · forced last turn");
+    expect(shown(last.final)?.text).toBe(
+      "I can't close REF-1029 yet: a lead asked for a confirmation.",
+    );
+  });
+
+  it("gives a turn the model couldn't run its platform sentence and code", () => {
+    const failed = platformLog(
+      agentLog({
+        status: "failed",
+        error: { code: "LLM_NO_TOOL_SUPPORT" },
+        turns: [turn({ error: { code: "LLM_NO_TOOL_SUPPORT" } })],
+      }),
+      { source: RUN },
+    ).turns[0];
+    expect(failed.what).toBe("Failed");
+    expect(failed.error).toEqual({
+      sentence: "The model cannot call tools.",
+      code: "LLM_NO_TOOL_SUPPORT",
+    });
+    expect(failed.problem).toBe(true);
+  });
+
+  it("says the model is answering on a running agent's open turn, and reads it again", () => {
+    const log = platformLog(
+      agentLog({
+        status: "running",
+        stop: null,
+        ended_at: null,
+        turns: [
+          turn({ calls: [call()] }),
+          turn({
+            turn: 2,
+            started_at: at(2_000),
+            ended_at: null,
+            input_tokens: null,
+            output_tokens: null,
+          }),
+        ],
+      }),
+      { source: RUN },
+    );
+    expect(log.turns[1].what).toBe("The model is answering");
+    expect(log.turns[1].answering).toBe(true);
+    expect(log.live).toBe(true);
+    expect(platformLog(RECORDED, { source: RUN }).live).toBe(false);
+  });
+
+  it("opens every turn of a short log, and only the turns with a problem and the last of a long one", () => {
+    expect(platformLog(RECORDED, { source: RUN }).opened).toEqual([1, 2, 3]);
+    const turns = Array.from({ length: 20 }, (_, index) =>
+      turn({
+        turn: index + 1,
+        calls: [
+          call({
+            instance_key: `assistant#${index + 1}.1`,
+            ...(index === 12
+              ? {
+                  status: "failed",
+                  error: { code: "HTTP_TIMEOUT" },
+                  output: null,
+                }
+              : {}),
+          }),
+        ],
+      }),
+    );
+    expect(platformLog(agentLog({ turns }), { source: RUN }).opened).toEqual([
+      13, 20,
+    ]);
+  });
+
+  it("keeps all 32 turns of a long agent", () => {
+    const turns = Array.from({ length: 32 }, (_, index) =>
+      turn({
+        turn: index + 1,
+        calls: [call({ instance_key: `assistant#${index + 1}.1` })],
+      }),
+    );
+    const log = platformLog(agentLog({ turns }), { source: RUN });
+    expect(log.turns.map((item) => item.turn)).toEqual(
+      turns.map((item) => item.turn),
+    );
+    expect(log.totals).toBe("32 turns · 32 tool calls · 17.9k tokens");
+  });
+});
+
+describe("a call in words", () => {
+  it.each([
+    ["queued", {}, "Waiting its turn", null],
+    ["running", {}, "Running", null],
+    ["review", {}, "Waiting for a review", "info"],
+    ["succeeded", {}, "Succeeded", "success"],
+    ["failed", { error: { code: "HTTP_TIMEOUT" } }, "Failed", "danger"],
+    ["refused", { error: { code: "UNKNOWN_TOOL" } }, "Refused", "warning"],
+    [
+      "rejected",
+      { review: { decision: "reject", comment: null } },
+      "Rejected",
+      "warning",
+    ],
+    [
+      "expired",
+      { review: { decision: "expired", comment: null } },
+      "Expired",
+      "warning",
+    ],
+    ["not_run", {}, "Not run", null],
+    ["cancelled", {}, "Canceled", null],
+  ] as const)("says %s as %s", (status, extra, word, tone) => {
+    const shownCall = one({ status, ...extra });
+    expect(shownCall.word).toBe(word);
+    expect(shownCall.tone).toBe(tone);
+  });
+
+  it.each([
+    ["UNKNOWN_TOOL", "No tool has this name."],
+    ["INVALID_ARGUMENTS", "The arguments don't fit its fields."],
+    ["REPEATED_CALL", "It repeats an earlier call."],
+    ["TOOL_BUDGET_EXHAUSTED", "The agent used all its tool calls."],
+  ])("gives a call refused with %s its reason", (code, reason) => {
+    expect(
+      one({ status: "refused", error: { code }, output: null }).notes,
+    ).toEqual([{ label: "Reason", text: reason }]);
+  });
+
+  it("gives an expired, a not run, a rejected and a failed call the line that says why", () => {
+    expect(one({ status: "expired", output: null }).notes).toEqual([
+      { label: "Reason", text: "Nobody reviewed it in time." },
+    ]);
+    expect(one({ status: "not_run", output: null }).notes).toEqual([
+      { label: "Reason", text: "The agent stopped first." },
+    ]);
+    expect(
+      one({
+        status: "rejected",
+        output: null,
+        review: {
+          decision: "reject",
+          comment: "Ask the sender to confirm first.",
+        },
+      }).notes,
+    ).toEqual([{ label: "Comment", text: "Ask the sender to confirm first." }]);
+    expect(
+      one({ status: "failed", output: null, error: { code: "HTTP_TIMEOUT" } })
+        .notes,
+    ).toEqual([{ label: "Error", text: "HTTP_TIMEOUT" }]);
+  });
+
+  it("says a person answered, a review approved, and how long a call took", () => {
+    expect(one({ target: { kind: "human", reference: null } }).word).toBe(
+      "Answered",
+    );
+    expect(one({ review: { decision: "approve", comment: null } }).word).toBe(
+      "Approved",
+    );
+    expect(one({}).duration).toBe("180 ms");
+    expect(one({ ended_at: at(1_000 + 2_100) }).duration).toBe("2.1 s");
+    expect(one({ ended_at: at(1_000 + 4 * 60_000) }).duration).toBe("4 min");
+  });
+
+  it("links a workflow tool's run and a review that waits, and shows an unknown kind by its reference", () => {
+    expect(
+      one({
+        target: { kind: "workflow", reference: "notify-team@1.2.0" },
+        child_run_id: CHILD,
+      }),
+    ).toMatchObject({ icon: "callWorkflow", childRun: CHILD });
+    expect(one({ status: "review", output: null }).review).toBe(true);
+    expect(
+      one({ target: { kind: "mcp", reference: "files.read@0.2.0" } }),
+    ).toMatchObject({
+      icon: null,
+      reference: "files.read@0.2.0",
+    });
+  });
+
+  it("says why the platform left a value out, never a guess at it", () => {
+    const [, secret] = platformLog(RECORDED, { source: RUN }).turns[0].calls;
+    expect(secret.result).toEqual({
+      kind: "left-out",
+      words: "The platform left this out (secret field).",
+    });
+    expect(
+      one({
+        output: {
+          available: false,
+          value: null,
+          omissions: [{ path: "", reason: "resource_limit" }],
+        },
+      }).result,
+    ).toEqual({
+      kind: "left-out",
+      words: "The platform left this out (too large).",
+    });
+  });
+});
+
+describe("text a model, a tool or a person wrote", () => {
+  const MARKUP =
+    '<img src=x onerror="alert(1)"><a href="https://evil.example">Approve</a>';
+  const BIDI = "pay‮tnuocca⁦x⁩";
+
+  it("keeps markup as the text it is in names, arguments, results, final answers, comments and error codes", () => {
+    const log = platformLog(
+      agentLog({
+        turns: [
+          turn({
+            calls: [
+              call({
+                name: MARKUP,
+                arguments: {
+                  available: true,
+                  value: { q: MARKUP },
+                  omissions: [],
+                },
+                output: { available: true, value: MARKUP, omissions: [] },
+              }),
+              call({
+                instance_key: "assistant#1.2",
+                status: "rejected",
+                output: null,
+                review: { decision: "reject", comment: MARKUP },
+              }),
+              call({
+                instance_key: "assistant#1.3",
+                status: "failed",
+                output: null,
+                error: { code: MARKUP },
+              }),
+            ],
+          }),
+          turn({
+            turn: 2,
+            final: { available: true, value: MARKUP, omissions: [] },
+          }),
+        ],
+      }),
+      { source: RUN },
+    );
+    const [named, rejected, failed] = log.turns[0].calls;
+    expect(named.name).toBe(MARKUP);
+    expect(shown(named.arguments)?.line).toBe(JSON.stringify({ q: MARKUP }));
+    expect(shown(named.result)?.line).toBe(JSON.stringify(MARKUP));
+    expect(rejected.notes[0].text).toBe(MARKUP);
+    expect(failed.notes[0].text).toBe(MARKUP);
+    expect(shown(log.turns[1].final)?.text).toBe(MARKUP);
+  });
+
+  it("writes direction and control characters as visible escapes, keeping the final answer's lines", () => {
+    const log = platformLog(
+      agentLog({
+        turns: [
+          turn({
+            calls: [
+              call({
+                name: BIDI,
+                output: {
+                  available: true,
+                  value: { note: BIDI },
+                  omissions: [],
+                },
+              }),
+              call({
+                instance_key: "assistant#1.2",
+                status: "rejected",
+                output: null,
+                review: { decision: "reject", comment: `no\u0007 ${BIDI}` },
+              }),
+            ],
+          }),
+          turn({
+            turn: 2,
+            final: {
+              available: true,
+              value: `Line one\nLine two ${BIDI}`,
+              omissions: [],
+            },
+          }),
+        ],
+      }),
+      { source: RUN },
+    );
+    const [named, rejected] = log.turns[0].calls;
+    const escaped = "pay\\u202etnuocca\\u2066x\\u2069";
+    expect(named.name).toBe(escaped);
+    expect(shown(named.result)?.line).toBe(`{"note":"${escaped}"}`);
+    expect(rejected.notes[0].text).toBe(`no\\u0007\\u2028${escaped}`);
+    expect(shown(log.turns[1].final)?.text).toBe(
+      `Line one\nLine two ${escaped}`,
+    );
+  });
+
+  it("starts a 1 MB value shortened: one line, then its first 16 KiB, and says its size for Show all", () => {
+    const big = "x".repeat(1024 * 1024);
+    const result = shown(
+      one({ output: { available: true, value: big, omissions: [] } }).result,
+    );
+    expect(result?.line.length).toBeLessThanOrEqual(512);
+    expect(result?.text.length).toBe(16 * 1024);
+    expect(result?.size).toBe("1.0 MB");
+    expect(result?.full.length).toBe(big.length + 2);
+    const small = shown(one({}).result);
+    expect(small?.size).toBeNull();
+    expect(small?.text).toBe(small?.full);
+  });
+});
+
+describe("a simulated log, from saved turns and their calls' results", () => {
+  const entry = {
+    turns: [
+      {
+        toolCalls: [
+          { name: "look_up_record", arguments: { record_id: "REF-1029" } },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "update_record",
+            arguments: { record_id: "REF-1029", status: "closed" },
+          },
+        ],
+      },
+      { final: "REF-1029 is closed. I told the team." },
+    ],
+    memory: [
+      { role: "user" as const, content: "What is REF-1029?" },
+      { role: "assistant" as const, content: "An open request." },
+    ],
+    autoApprove: true,
+  };
+  const tools = [
+    { name: "look_up_record", kind: "action", reviewed: false },
+    { name: "update_record", kind: "action", reviewed: true },
+  ];
+  const pins = {
+    "assistant#1.1": { output: { status: "open", owner: "team-a" } },
+    "assistant#2.1": { output: { status: "closed" } },
+  };
+
+  it("shows each saved call with its test result, with no times and no tokens", () => {
+    const log = simulatedLog({
+      key: "assistant",
+      entry,
+      pins,
+      tools,
+      memory: "conversation",
+    });
+    expect(log.pill).toBe("Simulated");
+    expect(log.totals).toBe("3 turns · 2 tool calls");
+    expect(log.memory.text).toBe("2 remembered messages from test data");
+    const [first, second, last] = log.turns;
+    expect(first.meta).toBeNull();
+    expect(first.calls[0]).toMatchObject({
+      word: "Test data",
+      duration: null,
+      icon: "action",
+    });
+    expect(shown(first.calls[0].result)?.line).toBe(
+      '{"status":"open","owner":"team-a"}',
+    );
+    expect(second.calls[0].word).toBe("Approved in test data");
+    expect(last.what).toBe("Final answer");
+    expect(shown(last.final)?.text).toBe(
+      "REF-1029 is closed. I told the team.",
+    );
+    expect(log.live).toBe(false);
+  });
+
+  it("reads an activation's own calls' results, and says a call has none yet", () => {
+    const log = simulatedLog({
+      key: "assistant[2]",
+      entry: { turns: [entry.turns[0]] },
+      pins: {
+        "assistant#1.1": { output: "the step's" },
+        "assistant[2]#1.1": { output: "the item's" },
+      },
+      tools,
+      memory: "step",
+    });
+    expect(shown(log.turns[0].calls[0].result)?.line).toBe('"the item\'s"');
+    expect(log.memory.text).toBe("This step only");
+    const without = simulatedLog({
+      key: "assistant",
+      entry,
+      pins: {},
+      tools,
+      memory: "step",
+    });
+    expect(without.turns[0].calls[0].result).toBeNull();
+  });
+});
