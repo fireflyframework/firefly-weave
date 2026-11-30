@@ -20,6 +20,7 @@ import json
 import math
 from bisect import bisect_left
 from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
 from functools import partial
 from typing import Any
@@ -345,6 +346,21 @@ def test_the_default_limits_refuse_large_schemas_and_admit_the_most_steps(admitt
 def test_a_stored_draft_is_read_without_a_total(admitted):
     refused(lambda: admitted(titled(50), max_compile_schema_nodes=1))
     admitted(titled(50), total=False, max_compile_schema_nodes=1, max_compile_schema_work=1)
+
+
+def test_stored_drafts_whose_check_answers_after_their_shared_time_ran_out_are_unreadable(monkeypatch):
+    # Each read of the clock is 100 s after the one before, and every charge reads it.
+    reads = iter(range(0, 10**6, 100))
+    monkeypatch.setattr(schemas, "_cpu", lambda: float(next(reads)))
+    monkeypatch.setattr(schemas, "_CLOCK_WORK", 1)
+
+    def answers_all_the_same(document: JsonObject, catalog: CatalogSnapshot, *, incomplete: bool) -> None:
+        """A check that reaches the drafts' shared time, and answers without an issue all the same."""
+        with schemas.timed(), suppress(schemas.TotalLimit):
+            schemas.spend(work=1, counted=False)
+
+    monkeypatch.setattr(admission, "admit_authoring", answers_all_the_same)
+    assert admission.admit_stored([workflow([]), workflow([])], EMPTY) == [False, False]
 
 
 class TestOneCompile:

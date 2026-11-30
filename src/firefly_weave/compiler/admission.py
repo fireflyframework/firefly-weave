@@ -157,7 +157,8 @@ def admit_stored(documents: Sequence[JsonObject], catalog: CatalogSnapshot) -> l
             except (_Failure, ValueError):
                 readable.append(False)
             else:
-                readable.append(True)
+                # A check that reached the shared time is not read as a pass, whatever it answered.
+                readable.append(total_issue() is None)
     return readable
 
 
