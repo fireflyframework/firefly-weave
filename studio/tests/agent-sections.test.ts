@@ -574,3 +574,59 @@ describe("an agent's limits out of range", () => {
     );
   });
 });
+
+describe("a secret value an agent would read", () => {
+  const SECRET =
+    "This value is marked secret, so it can't reach the model. Choose another field.";
+  function secretInput(extra: Record<string, unknown>) {
+    const made = agent([], extra);
+    made.workflow.spec.inputSchema = {
+      type: "object",
+      properties: {
+        message: { type: "string" },
+        token: { type: "string", "x-secret": true },
+      },
+    };
+    return made;
+  }
+  it("is refused under the prompt and the instructions, before the compiler says it", () => {
+    const { step, ctx } = secretInput({ prompt: { ref: "/input/token" } });
+    expect(field(step, ctx, "prompt").note!(step, ctx)).toEqual({
+      kind: "error",
+      text: SECRET,
+    });
+    expect(field(step, ctx, "instructions").note!(step, ctx)).toBeNull();
+    const templated = secretInput({
+      instructions: {
+        op: {
+          name: "text.concat",
+          args: [{ literal: "Use " }, { ref: "/input/token" }],
+        },
+      },
+    });
+    expect(
+      field(templated.step, templated.ctx, "instructions").note!(
+        templated.step,
+        templated.ctx,
+      ),
+    ).toEqual({ kind: "error", text: SECRET });
+  });
+  it("can't be the conversation key", () => {
+    const { step, ctx } = secretInput({
+      memory: {
+        scope: "conversation",
+        key: { ref: "/input/token" },
+        window: 24,
+        contextTokens: 8192,
+      },
+    });
+    expect(field(step, ctx, "memory.key").note!(step, ctx)).toEqual({
+      kind: "error",
+      text: "This value is marked secret, so it can't be the key. Choose another field.",
+    });
+  });
+  it("says nothing of a field that isn't secret", () => {
+    const { step, ctx } = secretInput({ prompt: { ref: "/input/message" } });
+    expect(field(step, ctx, "prompt").note!(step, ctx)).toBeNull();
+  });
+});

@@ -48,7 +48,7 @@ export interface KeyNote {
  * is data, so nothing inside it is read; an object's field named `literal`
  * is a field like any other.
  */
-function refsOf(expression: unknown): string[] {
+export function refsOf(expression: unknown): string[] {
   const refs: string[] = [];
   const work: unknown[] = [expression];
   while (work.length) {

@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 // chosen. An agent has no Retry setting: the platform retries a turn itself.
 import type { Step } from "../../../../model";
 import { memoryKeyNote } from "../../../agents/agent-memory";
+import { readsSecret } from "../../../agents/agent-secrets";
 import {
   AGENT_LIMITS,
   AGENT_MEMORY,
@@ -161,6 +162,22 @@ function limits(): ParamSpec[] {
     },
   ];
 }
+
+// ------------------------------------------------------------ secrets
+
+const SECRET_TO_MODEL =
+  "This value is marked secret, so it can't reach the model. Choose another field.";
+const SECRET_KEY =
+  "This value is marked secret, so it can't be the key. Choose another field.";
+/** A field's note when its value reads a secret, which the compiler refuses. */
+const secretNote =
+  (field: string, text: string) =>
+  (step: Step, ctx: KindContext): { kind: "error"; text: string } | null => {
+    const value = field === "key" ? memoryOf(step)["key"] : step[field];
+    return readsSecret(ctx.workflow, value, ctx)
+      ? { kind: "error", text }
+      : null;
+  };
 
 // ------------------------------------------------------------ tools
 
@@ -554,6 +571,8 @@ function memoryFields(step: Step): ParamSpec[] {
           key: value.mode === "mapped" ? value.expression : null,
         }),
       note: (step, ctx) => {
+        const secret = secretNote("key", SECRET_KEY)(step, ctx);
+        if (secret) return secret;
         const note = memoryKeyNote(ctx.workflow, step);
         return note.blocked
           ? { kind: "error", text: note.blocked }
@@ -674,6 +693,7 @@ export function agentForm(step: Step, _ctx: KindContext): FormSpec {
         mapping: "both",
         templateCapable: true,
         hint: "What the model is told before every turn.",
+        note: secretNote("instructions", SECRET_TO_MODEL),
       },
       {
         id: "prompt",
@@ -686,6 +706,7 @@ export function agentForm(step: Step, _ctx: KindContext): FormSpec {
         mapping: "both",
         templateCapable: true,
         hint: "Sent to the model and kept with the run.",
+        note: secretNote("prompt", SECRET_TO_MODEL),
       },
       toolsField(),
       memoryField(),
@@ -710,6 +731,7 @@ export function agentForm(step: Step, _ctx: KindContext): FormSpec {
         mapping: "both",
         addLabel: "Add context field",
         hint: "Data the model reads with the prompt.",
+        note: secretNote("context", SECRET_TO_MODEL),
       },
       {
         id: "limits",
