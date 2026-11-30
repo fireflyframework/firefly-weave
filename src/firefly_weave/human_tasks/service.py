@@ -346,7 +346,7 @@ class HumanTaskService:
                     raise CatalogError(409, "WV-HUMAN-TASK-OWNER", "Claim ownership is required")
                 output: JsonObject = {"decision": request.decision, "data": request.data}
                 measure_value(output)
-                artifact = import_artifact(run["artifact"])
+                artifact = await execute_pure(partial(import_artifact, run["artifact"]))
                 schema: JsonObject = {
                     "type": "object",
                     "properties": {"decision": {"enum": row["decisions"]}, "data": row["form_schema"]},
@@ -384,7 +384,7 @@ class HumanTaskService:
                 from firefly_weave.files.authority import admit_human_files
 
                 await admit_human_files(tx, row, output, actor, context=context)
-                view = view_of(run)
+                view = await execute_pure(partial(view_of, run))
                 result = await transition_async(view.state, event, artifact)
                 await repository.execute(
                     "INSERT INTO human_task_decisions "

@@ -639,3 +639,17 @@ async def test_a_decision_is_checked_in_a_worker_thread(
     assert (completed.status_code, meanwhile.status_code, threads) == (status, 200, ["weave-pure"]), completed.text
     if status == 422:
         assert completed.json()["code"] == "WV-HUMAN-TASK-FORM"
+
+
+@pytest.mark.parametrize("name", ["view_of", "import_artifact"])
+async def test_a_decision_reads_its_run_in_a_worker_thread(client, headers, env_url, human_run, monkeypatch, name):
+    from firefly_weave.human_tasks import service
+
+    run, task = human_run
+    assert (await mutate(client, headers, env_url, task, "claim", {"expected_revision": 1}, "claim")).status_code == 200
+    payload = {"expected_revision": 2, "decision": "reject", "data": {"note": "No"}}
+    completed, threads, _ = await held(
+        monkeypatch, service, name, lambda: mutate(client, headers, env_url, task, "complete", payload, "complete")
+    )
+    assert completed.status_code == 200, completed.text
+    assert threads and set(threads) == {"weave-pure"}
