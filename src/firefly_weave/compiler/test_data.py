@@ -25,16 +25,17 @@ entry's result; the platform's studio documents refuse secrets and entries it ca
 """
 
 import copy
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from firefly_weave.compiler.agent_tools import model_parameters, offline_input_schema
+from firefly_weave.compiler.agent_tools import call_tools, model_parameters, offline_input_schema
 from firefly_weave.compiler.agents import agent_output_schema
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.llm import llm_output_schema
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
 from firefly_weave.compiler.schema_profile import schema_children
-from firefly_weave.compiler.schemas import _Failure, validate_payload
+from firefly_weave.compiler.schemas import _Failure, _resolve, validate_payload
 from firefly_weave.contracts.instance_keys import InvalidInstanceKey, node_of
 from firefly_weave.contracts.studio_documents import StudioTestData
 from firefly_weave.contracts.transactions import split_phase
@@ -48,8 +49,19 @@ SECRET: CheckCode = "WV-SCHEMA-SECRET_VALUE"
 UNCLASSIFIED: CheckCode = "WV-SCHEMA-CLASSIFICATION"
 SCHEMA: CheckCode = "WV-STUDIO-TESTDATA-SCHEMA"
 UNRESOLVED: CheckCode = "WV-STUDIO-TESTDATA-UNRESOLVED"
-# A schema the entry is checked against, or the code that says why there is none.
-type Target = JsonObject | CheckCode
+
+
+@dataclass(frozen=True)
+class ToolResults:
+    """What one call of an AI agent may return: each of the agent's tools, with every schema a live run checks that
+    tool's result with. A call's saved turns decide which tool it runs, so its value is checked against all of them."""
+
+    tools: tuple[tuple[JsonObject, ...], ...]
+
+
+# A schema the entry is checked against, the tools a call's result is checked against, or the code that says why there
+# is none. An AI agent's saved turns are checked against ``AgentTurns``.
+type Target = JsonObject | ToolResults | AgentTurns | CheckCode
 
 _NOTHING: JsonObject = {"type": "null"}
 # The phases a step inside a transaction may be undone or confirmed with (`hold#confirm`, `add#undo`). Each runs an
@@ -145,11 +157,15 @@ def output_target(workflow: JsonObject, step: JsonObject | None, catalog: Catalo
 def pin_target(workflow: JsonObject, key: str, catalog: CatalogSnapshot) -> Target:
     """The schema a pin or a mock at this instance key is checked against.
 
-    A confirm, cancel or undo (`hold#confirm`, `add[2]#undo`) returns what its own operation returns: the output of the
+    One call of an AI agent (`support#1.1`) returns what one of the agent's tools returns (``ToolResults``). A
+    confirm, cancel or undo (`hold#confirm`, `add[2]#undo`) returns what its own operation returns: the output of the
     action or of the called workflow the step declares for it. A phase its step doesn't declare has no schema. Any
     other key is its step's output.
     """
     step = step_at(workflow, key)
+    tools = call_tools(step, key, catalog)
+    if tools is not None:
+        return ToolResults(tuple(tuple(schemas) for schemas in tools))
     if not _phase(key):
         return output_target(workflow, step, catalog)
     try:
@@ -203,13 +219,25 @@ def _tool_parameters(tool: JsonValue, catalog: CatalogSnapshot) -> JsonObject | 
     return model_parameters(source, list(names))
 
 
-def agent_turns_target(workflow: JsonObject, step: JsonObject, catalog: CatalogSnapshot) -> JsonObject | None:
-    """The schema an AI agent's recorded turns fit: calls to its tools only, and a final that fits its result."""
+@dataclass(frozen=True)
+class AgentTurns:
+    """What an AI agent's saved turns are checked against: ``schema`` (closed turn and call objects, calls to the
+    agent's tools only, a final and the agent's remembered answers that fit its result fields, a person's remembered
+    message as text) and, to find what no schema classifies, each tool's parameters and the result fields."""
+
+    schema: JsonObject
+    parameters: dict[str, JsonObject]
+    result: JsonObject
+
+
+def agent_turns_target(workflow: JsonObject, step: JsonObject, catalog: CatalogSnapshot) -> AgentTurns | None:
+    """What an AI agent's saved turns are checked against; None when a tool or the result fields can't be read."""
     profile = _profile(workflow, step)
     tools = step.get("tools", [])
     if profile is None or not isinstance(tools, list):
         return None
     calls: list[JsonValue] = []
+    parameters_of: dict[str, JsonObject] = {}
     base = "/properties/turns/items/anyOf/0/properties/toolCalls/items/anyOf"
     for tool in tools:
         parameters = _tool_parameters(tool, catalog)
@@ -217,28 +245,137 @@ def agent_turns_target(workflow: JsonObject, step: JsonObject, catalog: CatalogS
         name = cast(JsonObject, tool).get("name")
         if parameters is None or not isinstance(name, str):
             return None
+        parameters_of[name] = parameters
         calls.append(
             {
                 "type": "object",
                 "required": ["name", "arguments"],
+                "additionalProperties": False,
                 "properties": {
                     "name": {"const": name},
                     "arguments": _embedded(parameters, f"{base}/{len(calls)}/properties/arguments"),
                 },
             }
         )
-    final = _embedded(cast(JsonObject, profile["outputSchema"]), "/properties/turns/items/anyOf/1/properties/final")
+    result = cast(JsonObject, profile["outputSchema"])
+    final = _embedded(result, "/properties/turns/items/anyOf/1/properties/final")
+    answer = _embedded(result, "/properties/memory/items/anyOf/1/properties/content")
     call_turn: JsonObject = {
         "type": "object",
         "required": ["toolCalls"],
+        "additionalProperties": False,
         "properties": {"toolCalls": {"type": "array", "items": {"anyOf": calls} if calls else False}},
     }
-    final_turn: JsonObject = {"type": "object", "required": ["final"], "properties": {"final": final}}
-    return {
+    final_turn: JsonObject = {
+        "type": "object",
+        "required": ["final"],
+        "additionalProperties": False,
+        "properties": {"final": final},
+    }
+    said: JsonObject = {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {"role": {"const": "user"}, "content": {"type": "string"}},
+    }
+    answered: JsonObject = {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {"role": {"const": "assistant"}, "content": answer},
+    }
+    schema: JsonObject = {
         "type": "object",
         "required": ["turns"],
-        "properties": {"turns": {"type": "array", "items": {"anyOf": [call_turn, final_turn]}}},
+        "properties": {
+            "turns": {"type": "array", "items": {"anyOf": [call_turn, final_turn]}},
+            "memory": {"type": "array", "items": {"anyOf": [said, answered]}},
+        },
     }
+    return AgentTurns(schema, parameters_of, result)
+
+
+# The name the walk gives the schema it starts from, among the bundle's names (which never start with "#").
+_ROOT = "#root"
+
+
+def _undeclared(schema: JsonValue, value: JsonValue, bundle: dict[str, JsonObject]) -> bool:
+    """Whether a part of ``value`` sits where ``schema`` allows nothing (``false``), so no schema classifies it.
+
+    It follows references as the classification resolves them (local ones inside the document that holds them, and the
+    bundle's named schemas), properties, additional properties and items. A reference it can't follow, or a part
+    deeper than 64, counts as allowing nothing, so the value is refused rather than kept. A part under a
+    composed schema (``anyOf``, ``oneOf``, ``allOf``, ``if``, ``not``) or a pattern is left to the classification, which
+    reads every branch. The value was measured by that classification first, so its depth is bounded; the walk is a
+    loop.
+    """
+    documents: dict[str, object] = {**bundle, _ROOT: schema if isinstance(schema, dict) else {}}
+    pending: list[tuple[JsonValue, JsonValue, str, int]] = [(schema, value, _ROOT, 0)]
+    while pending:
+        node, item, document, depth = pending.pop()
+        # Past the depth the classification reads, nothing says the part is declared.
+        if node is False or depth > 64:
+            return True
+        if not isinstance(node, dict):
+            continue
+        reference = node.get("$ref")
+        if reference is not None:
+            try:
+                named, _, target = _resolve(reference, document, cast(dict[str, JsonObject], documents))
+            except _Failure:
+                return True
+            pending.append((cast(JsonValue, target), item, named, depth + 1))
+        if any(keyword in node for keyword in ("anyOf", "oneOf", "allOf", "if", "not", "patternProperties")):
+            continue
+        if isinstance(item, dict):
+            properties = node.get("properties")
+            declared = properties if isinstance(properties, dict) else {}
+            for key, child in item.items():
+                pending.append(
+                    (
+                        declared[key] if key in declared else node.get("additionalProperties", True),
+                        child,
+                        document,
+                        depth + 1,
+                    )
+                )
+        elif isinstance(item, list):
+            prefix = node.get("prefixItems")
+            leading = prefix if isinstance(prefix, list) else []
+            for index, child in enumerate(item):
+                pending.append(
+                    (leading[index] if index < len(leading) else node.get("items", True), child, document, depth + 1)
+                )
+    return False
+
+
+def _unclassified_turns(target: AgentTurns, entry: JsonValue, bundle: dict[str, JsonObject]) -> bool:
+    """Whether saved turns hold a value no schema classifies: a turn's text or any other field a turn or a call
+    doesn't have, calls that aren't a list, a call to a tool the agent doesn't have, an argument its tool doesn't
+    have, a person's remembered message that isn't text, or a part of a final or of a remembered answer the result
+    fields don't have."""
+    recorded = entry if isinstance(entry, dict) else {}
+    for turn in cast(list[JsonValue], recorded.get("turns") or []):
+        if not isinstance(turn, dict):
+            continue
+        if "toolCalls" in turn:
+            if set(turn) != {"toolCalls"} or not isinstance(turn["toolCalls"], list):
+                return True
+            for call in turn["toolCalls"]:
+                if not isinstance(call, dict) or not set(call) <= {"name", "arguments"}:
+                    return True
+                name = call.get("name")
+                parameters = target.parameters.get(name) if isinstance(name, str) else None
+                if parameters is None or _undeclared(parameters, call.get("arguments"), bundle):
+                    return True
+        elif set(turn) != {"final"} or _undeclared(target.result, turn["final"], bundle):
+            return True
+    for message in cast(list[JsonValue], recorded.get("memory") or []):
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "user" and not isinstance(message.get("content"), str):
+            return True
+        if message.get("role") == "assistant" and _undeclared(target.result, message.get("content"), bundle):
+            return True
+    return False
 
 
 # The module's own callers keep the short name.
@@ -258,9 +395,79 @@ def _framed(workflow: JsonObject, frame: object, catalog: CatalogSnapshot) -> Js
     return current
 
 
+def _union(tools: list[tuple[JsonObject, ...]]) -> JsonObject:
+    """One schema a value fits when it fits every schema of one of ``tools``; classifying a value by it reads every
+    schema of every tool, so it is prepared once instead of once per schema."""
+    return {
+        "anyOf": [
+            {"allOf": [_embedded(schema, f"/anyOf/{index}/allOf/{place}") for place, schema in enumerate(schemas)]}
+            for index, schemas in enumerate(tools)
+        ]
+    }
+
+
+def _call_verdict(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
+    """A call's result is refused when any schema of any tool marks it secret, whether it fits that tool or not; then
+    unresolved when a tool's result can't be read; kept when it fits every schema of one tool.
+
+    The tools' schemas are classified as one schema first, which prepares them once. A schema that only works at its
+    own root (a root ``$id``), or schemas too large together, fail there without saying anything about the value: any
+    failure but a secret is decided one schema at a time instead.
+    """
+    # An agent without tools has no result a call could return: nothing classifies the value.
+    if not target.tools:
+        return UNCLASSIFIED
+    readable = [schemas for schemas in target.tools if schemas]
+    if not readable:
+        return UNRESOLVED
+    union = _union(readable)
+    try:
+        classify(union, value, bundle)
+    except _Failure as failure:
+        if failure.code == "SECRET_VALUE":
+            return SECRET
+        return _call_verdict_each(target, value, bundle)
+    except (RecursionError, ArithmeticError):
+        return _call_verdict_each(target, value, bundle)
+    if len(readable) < len(target.tools):
+        return UNRESOLVED
+    return SCHEMA if validate_payload(union, value, bundle) else None
+
+
+def _call_verdict_each(target: ToolResults, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
+    """``_call_verdict`` one schema at a time, so a schema that only fails beside others (a root ``$id``, a joint size)
+    decides nothing. A schema that fails on its own may mark the value secret where nobody can see it: the value is
+    refused as unclassified, even when it fits another tool."""
+    unclassified = False
+    for schema in (schema for schemas in target.tools for schema in schemas):
+        try:
+            classify(schema, value, bundle)
+        except _Failure as failure:
+            if failure.code == "SECRET_VALUE":
+                return SECRET
+            unclassified = True
+        except (RecursionError, ArithmeticError):
+            unclassified = True
+    if any(not schemas for schemas in target.tools):
+        return UNRESOLVED
+    if unclassified:
+        return UNCLASSIFIED
+    if any(all(not validate_payload(schema, value, bundle) for schema in schemas) for schemas in target.tools):
+        return None
+    return SCHEMA
+
+
 def _verdict(target: Target, value: JsonValue, bundle: dict[str, JsonObject]) -> CheckCode | None:
     if isinstance(target, str):
         return target
+    if isinstance(target, ToolResults):
+        return _call_verdict(target, value, bundle)
+    if isinstance(target, AgentTurns):
+        # A secret first, then what no schema classifies, then what only misses its schema.
+        verdict = _verdict(target.schema, value, bundle)
+        if verdict is SECRET or verdict is UNCLASSIFIED:
+            return verdict
+        return UNCLASSIFIED if _unclassified_turns(target, value, bundle) else verdict
     try:
         classify(target, value, bundle)
     except _Failure as failure:
@@ -310,16 +517,34 @@ def _targets(
     # An AI agent's recorded turns may call only its tools, with arguments that fit them, and end with an answer that
     # fits its result fields. An AI task's recorded turns are not checked here.
     for key, turns in cast(dict[str, Any], document.get("aiTurns", {})).items():
-        step = _step(workflow, key)
-        recorded = (
-            agent_turns_target(workflow, step, catalog) if step is not None and step.get("kind") == "agent" else None
-        )
-        yield f"/aiTurns/{_escape(key)}", recorded or UNRESOLVED, turns
+        yield f"/aiTurns/{_escape(key)}", _agent_turns(workflow, key, catalog), turns
     for reference, callee in cast(dict[str, Any], document.get("workflows", {})).items():
         called = _document(catalog, "Workflow", reference)
         for key, mock in cast(dict[str, Any], callee["mocks"]).items():
             path = f"/workflows/{_escape(reference)}/mocks/{_escape(key)}"
             yield path, pin_target(called or {}, key, catalog), mock["output"]
+
+
+def _agent_turns(workflow: JsonObject, key: str, catalog: CatalogSnapshot) -> Target:
+    """What the saved turns at ``key`` are checked against; unresolved when they aren't an agent's that can be read."""
+    step = _step(workflow, key)
+    recorded = agent_turns_target(workflow, step, catalog) if step is not None and step.get("kind") == "agent" else None
+    return recorded or UNRESOLVED
+
+
+def agent_turns_verdict(
+    workflow: JsonObject, key: str, entry: JsonValue, catalog: CatalogSnapshot, bundle: dict[str, JsonObject]
+) -> CheckCode | None:
+    """Why an AI agent's saved turns at ``key`` are refused, or None: the rule a save applies, for the simulation."""
+    return _verdict(_agent_turns(workflow, key, catalog), entry, bundle)
+
+
+def call_verdict(
+    tools: Sequence[Sequence[JsonObject]], value: JsonValue, bundle: dict[str, JsonObject]
+) -> CheckCode | None:
+    """Why one AI agent call's result is refused, or None, given every schema of each of the agent's tools: the rule a
+    save applies, for the simulation."""
+    return _call_verdict(ToolResults(tuple(tuple(schemas) for schemas in tools)), value, bundle)
 
 
 def check_test_data(

@@ -390,15 +390,28 @@ def classify_test_data(
 
     Only typed values are classified, each against its own schema: the input, each step mock by its step's output
     fields (a confirm's, cancel's or undo's by that operation's own), each action mock by its action's, each AI agent
-    tool's mock by every schema of the tool's result and a mock of one agent call for secrets by every tool's, each
-    mock inside a called workflow by that workflow's step, each signal payload, each person's answer, each saved AI
-    turn's final answer by its profile's output fields, and each saved tool call's arguments by its tool's input. Both
-    lists are refused before anything is simulated.
+    tool's mock by every schema of the tool's result, each mock inside a called workflow by that workflow's step, each
+    signal payload and each person's answer. A mock of one agent call and an agent's saved turns follow the rule a
+    save applies (``call_verdict``, ``agent_turns_verdict``); an AI task's saved turns have their final answer checked
+    by the profile's output fields and each tool call's arguments by its tool's input. Both lists are refused before
+    anything is simulated.
     """
-    from firefly_weave.compiler.agent_tools import offline_input_schema
+    from firefly_weave.compiler.agent_tools import (
+        action_outputs,
+        agent_tools,
+        call_tools,
+        offline_input_schema,
+        tool_outputs,
+    )
     from firefly_weave.compiler.platform_catalog import platform_schema_bundle
     from firefly_weave.compiler.schemas import _Failure
-    from firefly_weave.compiler.test_data import pin_target, step_at
+    from firefly_weave.compiler.test_data import (
+        SECRET,
+        agent_turns_verdict,
+        call_verdict,
+        pin_target,
+        step_at,
+    )
     from firefly_weave.operations.debug.ai_turns import tool_values
     from firefly_weave.operations.redaction import classify
 
@@ -409,48 +422,45 @@ def classify_test_data(
     secret: list[str] = []
     unclassified: list[str] = []
 
-    def check(path: str, schema: object, value: JsonValue, *, secrets_only: bool = False) -> None:
-        # ``secrets_only`` for a schema the value may not fit: only a value it marks secret is counted.
+    def check(path: str, schema: object, value: JsonValue) -> None:
         if not isinstance(schema, dict):
             return
         try:
             classify(schema, value, bundle)
         except _Failure as failure:
-            if failure.code == "SECRET_VALUE":
-                secret.append(path)
-            elif not secrets_only:
-                unclassified.append(path)
+            (secret if failure.code == "SECRET_VALUE" else unclassified).append(path)
         except (RecursionError, ArithmeticError):
-            if not secrets_only:
-                unclassified.append(path)
+            unclassified.append(path)
 
-    tools_of = _agent_tools
+    def refuse(path: str, verdict: str | None) -> None:
+        # A save's verdict: a secret, or a value nothing can classify. One that only misfits is the simulator's.
+        if verdict == SECRET:
+            secret.append(path)
+        elif verdict in ("WV-SCHEMA-CLASSIFICATION", "WV-STUDIO-TESTDATA-UNRESOLVED"):
+            unclassified.append(path)
 
     def mocks_of(workflow: JsonObject, mocks: Mapping[str, JsonValue], *prefix: str) -> None:
         for key, value in mocks.items():
             if key.startswith("node:"):
                 instance = key.removeprefix("node:")
-                tools = _call_tools(workflow, instance, catalog)
+                tools = call_tools(step_at(workflow, instance), instance, catalog)
                 if tools is None:
                     check(_pointer(*prefix, key), pin_target(workflow, instance, catalog), value)
-                # A mock of one call is checked for secrets by every schema of every tool, whether it fits that tool
-                # or not, since the saved turns decide which tool the call runs.
-                for schema in (schema for schemas in tools or [] for schema in schemas):
-                    found = len(secret)
-                    check(_pointer(*prefix, key), schema, value, secrets_only=True)
-                    if len(secret) > found:
-                        break
+                else:
+                    # A mock of one call follows the save's rule: refused when any schema of any tool marks it
+                    # secret, whether it fits that tool or not, since the saved turns decide which tool it runs.
+                    refuse(_pointer(*prefix, key), call_verdict(tools, value, bundle))
             elif key.startswith("action:"):
                 # Like a live run: by the Action's output and its connector action's or worker task's output.
-                for schema in _action_outputs(catalog, key.removeprefix("action:")):
+                for schema in action_outputs(catalog, key.removeprefix("action:")):
                     found = len(secret) + len(unclassified)
                     check(_pointer(*prefix, key), schema, value)
                     if len(secret) + len(unclassified) > found:
                         break
             elif key.startswith("tool:"):
                 activation, _, name = key.removeprefix("tool:").rpartition("/")
-                tool = tools_of(step_at(workflow, activation)).get(name)
-                returned = _tool_outputs(tool, catalog) if tool is not None else []
+                tool = agent_tools(step_at(workflow, activation)).get(name)
+                returned = tool_outputs(tool, catalog) if tool is not None else []
                 for item in tool_values(value):
                     for schema in returned:
                         found = len(secret) + len(unclassified)
@@ -475,9 +485,14 @@ def classify_test_data(
     profiles = cast(JsonObject, spec).get("llmProfiles")
     for key, entry in request.scripts.aiTurns.items():
         step = step_at(document, key) or {}
+        if step.get("kind") == "agent":
+            # An agent's saved turns follow the save's rule: closed turns and calls, its remembered messages too.
+            value = cast(JsonValue, entry.model_dump(mode="json", by_alias=True))
+            refuse(_pointer("scripts", "aiTurns", key), agent_turns_verdict(document, key, value, catalog, bundle))
+            continue
         profile = profiles.get(cast(str, step.get("profile"))) if isinstance(profiles, dict) else None
         schema = profile.get("outputSchema") if isinstance(profile, dict) else None
-        tools = tools_of(step)
+        tools = agent_tools(step)
         for index, turn in enumerate(entry.turns):
             if "final" in turn:
                 check(_pointer("scripts", "aiTurns", key, "turns", str(index), "final"), schema, turn["final"])
@@ -488,57 +503,6 @@ def classify_test_data(
                     arguments = cast(JsonObject, call).get("arguments")
                     check(pointer + "/arguments", offline_input_schema(tool, catalog), arguments)
     return secret, unclassified
-
-
-def _agent_tools(step: JsonObject | None) -> dict[str, JsonObject]:
-    """An AI agent step's tools by name; none for any other step."""
-    tools = step.get("tools") if step is not None and step.get("kind") == "agent" else None
-    listed = tools if isinstance(tools, list) else []
-    return {cast(str, tool["name"]): tool for tool in listed if isinstance(tool, dict) and "name" in tool}
-
-
-def _action_outputs(catalog: CatalogSnapshot, reference: str) -> list[JsonObject]:
-    """What a live run checks an Action's result with: the Action's output, and its connector action's or its worker
-    task's output (``action_schemas``)."""
-    resource = catalog.resources.get(("Action", reference))
-    spec = resource.definition.value.get("spec") if resource is not None else None
-    if not isinstance(spec, dict):
-        return []
-    schemas = [spec.get("outputSchema")]
-    implementation = spec.get("implementation")
-    if isinstance(implementation, dict) and implementation.get("kind") == "worker":
-        task = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
-        capability = catalog.resources.get(("TaskCapability", task))
-        schemas.append(capability.definition.value.get("outputSchema") if capability is not None else None)
-    elif isinstance(implementation, dict) and isinstance(implementation.get("uses"), str):
-        connector = catalog.resources.get(("Connector", cast(str, implementation["uses"])))
-        connector_spec = connector.definition.value.get("spec") if connector is not None else None
-        actions = connector_spec.get("actions") if isinstance(connector_spec, dict) else None
-        name = implementation.get("action")
-        action = actions.get(name) if isinstance(actions, dict) and isinstance(name, str) else None
-        schemas.append(action.get("outputSchema") if isinstance(action, dict) else None)
-    return [schema for schema in schemas if isinstance(schema, dict)]
-
-
-def _tool_outputs(tool: JsonObject, catalog: CatalogSnapshot) -> list[JsonObject]:
-    """Every schema a live run checks an AI agent tool's result with: what the tool returns and, for a tool that runs
-    an Action, the schemas of that Action's result."""
-    from firefly_weave.compiler.agent_tools import offline_output_schema
-
-    schemas = [schema] if (schema := offline_output_schema(tool, catalog)) is not None else []
-    action = tool.get("action")
-    return schemas + (_action_outputs(catalog, action) if isinstance(action, str) else [])
-
-
-def _call_tools(workflow: JsonObject, instance: str, catalog: CatalogSnapshot) -> list[list[JsonObject]] | None:
-    """For a mock of one AI agent call (``node:support#1.1``), the schemas of each of the agent's tools, the way
-    ``_tool_outputs`` reads them; None when ``instance`` isn't a call of an agent with tools."""
-    from firefly_weave.compiler.test_data import step_at
-    from firefly_weave.runtime.agents import parse_agent_key
-
-    called = parse_agent_key(instance)
-    tools = _agent_tools(step_at(workflow, instance)) if called is not None and called.call is not None else {}
-    return [_tool_outputs(tool, catalog) for tool in tools.values()] or None
 
 
 def _fits_a_tool(tools: list[list[JsonObject]], value: JsonValue, bundle: dict[str, JsonObject]) -> bool:
@@ -566,6 +530,10 @@ def refuse_test_data(
         raise SimulationRefused(
             422, "WV-SCHEMA-SECRET_VALUE", "Test data can't hold values marked secret; leave them out", secret
         )
+    turns = _refused_turns(document, request, unclassified)
+    if turns:
+        path, sentence = turns[0]
+        raise SimulationRefused(422, "WV-SCHEMA-CLASSIFICATION", sentence, [path for path, _ in turns])
     if unclassified:
         raise SimulationRefused(
             422,
@@ -573,6 +541,34 @@ def refuse_test_data(
             "This test data is too large or too deeply nested to check; make it smaller",
             unclassified,
         )
+
+
+def _refused_turns(document: JsonObject, request: SimulationRequest, unclassified: list[str]) -> list[tuple[str, str]]:
+    """An AI agent's saved turns that no schema of the agent classifies, by pointer, each with a sentence: the tool
+    they call that the agent doesn't have, or that they hold what its schemas can't check."""
+    from firefly_weave.compiler.agent_tools import agent_tools
+    from firefly_weave.compiler.test_data import step_at
+    from firefly_weave.contracts.agent_log import shown_name
+
+    refused: list[tuple[str, str]] = []
+    for key, entry in request.scripts.aiTurns.items():
+        path = _pointer("scripts", "aiTurns", key)
+        step = step_at(document, key)
+        if path not in unclassified or step is None or step.get("kind") != "agent":
+            continue
+        tools = agent_tools(step)
+        # Calls that aren't a list hold nothing to name: the turns can't be checked.
+        listed = (turn.get("toolCalls") for turn in entry.turns)
+        calls = (call for found in listed if isinstance(found, list) for call in found)
+        names = (call.get("name") for call in calls if isinstance(call, dict))
+        unknown = next((name for name in names if isinstance(name, str) and name not in tools), None)
+        sentence = (
+            f"The saved turns of {shown_name(key)} call {shown_name(unknown)}, a tool the agent doesn't have"
+            if unknown is not None
+            else f"The saved turns of {shown_name(key)} hold calls or messages this agent's schemas can't check"
+        )
+        refused.append((path, sentence))
+    return refused
 
 
 def _label(switch: JsonObject, branch: str) -> str:
@@ -1962,22 +1958,24 @@ def misfitting_mocks(document: JsonObject, mocks: Mapping[str, JsonValue], catal
     """Step mocks that no longer fit their step's output fields, or those of the confirm, cancel or undo they stand
     for: left out, so the step asks for test data instead of the whole run being refused for a pin it may never
     reach."""
+    from firefly_weave.compiler.agent_tools import call_tools
     from firefly_weave.compiler.platform_catalog import platform_schema_bundle
     from firefly_weave.compiler.schemas import validate_payload
-    from firefly_weave.compiler.test_data import pin_target
+    from firefly_weave.compiler.test_data import pin_target, step_at
 
     bundle = platform_schema_bundle() | {name: schema.value for name, schema in catalog.schemas.items()}
     misfits = set()
     for key, value in mocks.items():
         if not key.startswith("node:"):
             continue
-        tools = _call_tools(document, key.removeprefix("node:"), catalog)
+        instance = key.removeprefix("node:")
+        tools = call_tools(step_at(document, instance), instance, catalog)
         if tools is not None:
             # A mock of one AI agent call is a tool's result, not the agent's output: it fits a tool's or misfits.
             if not _fits_a_tool(tools, value, bundle):
                 misfits.add(key)
             continue
-        target = pin_target(document, key.removeprefix("node:"), catalog)
+        target = pin_target(document, instance, catalog)
         if isinstance(target, dict) and validate_payload(target, value, bundle):
             misfits.add(key)
     return misfits

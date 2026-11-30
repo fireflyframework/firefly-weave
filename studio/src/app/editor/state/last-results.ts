@@ -49,6 +49,12 @@ export interface LastResult {
   real?: RealResult;
   /** The step failed and its On error went on: the failure, and the setting that handled it. */
   handled?: HandledResult;
+  /**
+   * Made by an execution that carried a run's data (test data from a run or
+   * a test call, or a replayed result that was real or made from one). Like
+   * a real result, it stays in memory only.
+   */
+  fromRun?: true;
 }
 /** A failure a step's On error handled, as the simulated run reported it. */
 export interface HandledResult {
@@ -84,13 +90,15 @@ export const lastResultsKey = (prefix: string, draftId: string): string =>
  * The results after an execution: every step it reached replaces its own
  * result; steps it didn't reach keep theirs, so executing one step never
  * forgets what earlier executions found. A step without fingerprints (it was
- * removed meanwhile) is left out.
+ * removed meanwhile) is left out. `fromRun`: the execution carried a run's
+ * data, and each result it makes says so.
  */
 export function withExecution(
   previous: LastResults | null,
   response: ExecuteResponse,
   prints: ReadonlyMap<string, StepFingerprints>,
   at: string,
+  fromRun = false,
 ): LastResults {
   const steps: Record<string, LastResult> = { ...(previous?.steps ?? {}) };
   // A step it reached replaces all of its results: a loop that ran fewer
@@ -128,6 +136,7 @@ export function withExecution(
       ...(output !== undefined ? { output } : {}),
       ...(branch ? { branch } : {}),
       ...(handled ? { handled } : {}),
+      ...(fromRun ? { fromRun } : {}),
     };
   }
   return { schemaVersion: 1, at, status: response.status, steps };
@@ -189,6 +198,15 @@ export function branchVariables(
   };
 }
 
+/**
+ * Whether a last result may stand in for its step in an execution: never one
+ * with no output, nor one from a real run (its values would come back as a
+ * simulated result, without the run they came from).
+ */
+export function replayable(result: LastResult): boolean {
+  return result.output !== undefined && !result.real;
+}
+
 /** Results whose step changed, or something it reads changed, since it ran. */
 export function staleResults(
   results: LastResults | null,
@@ -214,11 +232,14 @@ export function pruneResults(
 
 /**
  * The text kept, or null when it is larger than 1 MiB (then nothing is kept).
- * Results of real runs are left out: they stay in memory only.
+ * Results of real runs, and results made from a run's data, are left out:
+ * they stay in memory only.
  */
 export function keptText(results: LastResults): string | null {
   const steps = Object.fromEntries(
-    Object.entries(results.steps).filter(([, result]) => !result.real),
+    Object.entries(results.steps).filter(
+      ([, result]) => !result.real && !result.fromRun,
+    ),
   );
   const text = JSON.stringify({ ...results, steps });
   return new TextEncoder().encode(text).length > LAST_RESULTS_MAX_BYTES

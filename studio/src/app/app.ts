@@ -59,6 +59,7 @@ import {
   studioStorage,
 } from "./editor/state/studio-storage";
 import { Autosave } from "./editor/state/autosave";
+import { reloadLoses, sessionEndedWords } from "./editor/state/session-only";
 import {
   readStudioDocument,
   saveStudioDocument,
@@ -508,8 +509,10 @@ const decisionVerb = (decision: string) =>
 const decisionPast = (decision: string) =>
   ({ approve: "Approved", reject: "Rejected" })[decision] ??
   `Decided "${decision}" for`;
-const sessionLostMessage =
-  "Your Studio session ended. Export your workflow to keep your edits, then quit and reopen Firefly Weave Studio.";
+const sessionLostMessage = sessionEndedWords({
+  canReload: false,
+  testDataAtStake: true,
+});
 const noHiddenFields: string[] = [];
 const actionPickerHiddenFields = ["connection", "uses"];
 const actionFieldsPickerHiddenFields = ["connection", "with", "uses"];
@@ -1659,12 +1662,14 @@ export class App implements CanvasHost {
     if (!this.paired || this.sessionLost) return;
     this.loginWatcher.stop();
     const desktop = isDesktopShell();
-    if (desktop && !this.dirty && !this.recentRepair()) {
+    // Test data kept only in this window goes with a reload, as edits do.
+    const unkept = this.dirty || !!this.testData?.sessionOnlyWork();
+    if (desktop && !unkept && !this.recentRepair()) {
       location.reload();
       return;
     }
     this.clearPlatformState();
-    if (desktop && this.dirty) {
+    if (desktop && unkept) {
       this.sessionLost = true;
       this.error = sessionLostMessage;
       this.errorCode = "WV-STUDIO-SESSION";
@@ -1678,6 +1683,50 @@ export class App implements CanvasHost {
       ? "Your Studio session ended and the desktop app could not pair again automatically. Quit and reopen Firefly Weave Studio."
       : "Your Studio session ended. Sessions last up to eight hours and end when another browser pairs. Restart weave studio in your terminal for a new pairing code, then enter it here.";
     this.cdr.markForCheck();
+  }
+  /**
+   * The desktop session ended while only test data that lasts this session
+   * kept the window from reloading: reloading pairs again, and loses it.
+   */
+  get canReloadToPair() {
+    return (
+      this.sessionLost && this.desktopShell && !this.dirty && !this.unsavedEdits
+    );
+  }
+  /**
+   * The error banner's words. For the ended session, by what Reload and pair
+   * again would lose: while it shows, test data that lasts this session only
+   * says to export first, and with none, that nothing is lost; otherwise the
+   * plain ended-session sentence (export, then quit and reopen).
+   */
+  get shownError() {
+    if (this.error !== sessionLostMessage) return this.error;
+    return sessionEndedWords({
+      canReload: this.canReloadToPair,
+      testDataAtStake: !!this.testData?.sessionOnlyWork(),
+    });
+  }
+  /** Set once the person chose to reload: the reload guard doesn't ask again. */
+  private reloadChosen = false;
+  async reloadToPair() {
+    const service = this.testData;
+    const lost = reloadLoses({
+      runs: !!service?.sessionOnlyRunData(),
+      changes: !!service?.changedAfterFailedRead(),
+    });
+    // Nothing is lost any more (the run's data was removed since): no question.
+    const reload =
+      lost === null ||
+      (await this.dialogs.confirm({
+        title: "Reload and pair again?",
+        message: lost,
+        confirmLabel: "Reload and pair again",
+        cancelLabel: "Cancel",
+        danger: true,
+      }));
+    if (!reload || !this.canReloadToPair) return;
+    this.reloadChosen = true;
+    location.reload();
   }
   /** Records a desktop re-pairing reload; true when one already happened in the last minute. */
   private recentRepair() {
@@ -2284,7 +2333,7 @@ export class App implements CanvasHost {
     else if (this.localList[0]) this.openLocalDraft(this.localList[0].id);
   }
   /** Edits not yet kept anywhere: on this computer or on the platform. */
-  get unsavedWork() {
+  get unsavedEdits() {
     if (this.inspectorProblem) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
@@ -2293,6 +2342,14 @@ export class App implements CanvasHost {
     if (this.profile || this.draftRevision !== undefined || this.published)
       return true;
     return !!this.localTimer || this.localDrafts.failed;
+  }
+  /**
+   * What a reload loses: edits not kept anywhere, and test data that lasts
+   * this session only (data from a run kept nowhere else, or changes made
+   * since the platform's copy couldn't be read).
+   */
+  get unsavedWork() {
+    return this.unsavedEdits || !!this.testData?.sessionOnlyWork();
   }
   /** The reload guard: the browser asks before edits that aren't kept go. */
   @HostListener("window:beforeunload", ["$event"])
@@ -2304,7 +2361,8 @@ export class App implements CanvasHost {
     // Not awaited: the recovery copy covers what doesn't land.
     void this.flushAutosave();
     void flushStudioStorage();
-    if (!this.unsavedWork) return;
+    // Reload and pair again already said the test data goes; edits still ask.
+    if (this.reloadChosen ? !this.unsavedEdits : !this.unsavedWork) return;
     event.preventDefault();
     event.returnValue = "";
   }
@@ -7605,6 +7663,11 @@ export class App implements CanvasHost {
           changed: () => {
             if (this.profile) this.autosave.touch();
           },
+          isAgent: (stepId) =>
+            (tools.findStep(
+              this.model.definition.spec.steps ?? [],
+              (item) => item.id === stepId,
+            )?.kind as string) === "agent",
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,
@@ -8217,14 +8280,32 @@ export class App implements CanvasHost {
   ) {
     await service.open({ kind: "connected", scope, draftId }, { carry });
     if (draftId !== this.draftId) return;
+    await this.readPlatformTestData(service, draftId);
+  }
+  /** Try again, after reading the platform's test data failed. */
+  async retryTestDataRead() {
+    const service = this.testData;
+    const place = service?.place();
+    if (!service?.readFailed() || place?.kind !== "connected") return;
+    await this.readPlatformTestData(service, place.draftId);
+    this.cdr.markForCheck();
+  }
+  /**
+   * Reads the platform's copy of a draft's test data into `service`. A 403
+   * (data from runs this account can't read) and any other failure, an
+   * unanswered request included, are said, and nothing is saved over it.
+   */
+  private async readPlatformTestData(
+    service: TestDataService,
+    draftId: string,
+  ) {
     let document: StudioDocument | null;
     try {
       document = await readStudioDocument(this.api, draftId, "test-data");
     } catch (e) {
-      // Test data with data from runs this account can't read: say so, and
-      // save nothing over it.
-      if (e instanceof ApiError && draftId === this.draftId)
-        service.refuseRead(e.status);
+      if (draftId === this.draftId)
+        service.refuseRead(e instanceof ApiError ? e.status : 0);
+      this.cdr.markForCheck();
       return;
     }
     if (draftId !== this.draftId) return;

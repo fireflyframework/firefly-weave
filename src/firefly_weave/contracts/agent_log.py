@@ -35,6 +35,7 @@ import unicodedata
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
+import regex
 from pydantic import AwareDatetime, Field
 
 from firefly_weave.contracts.agent_conversations import ConversationKeyHash
@@ -84,20 +85,26 @@ def agent_log_key(value: object) -> str:
     return value
 
 
+# Characters that draw nothing (variation selectors, fillers, the Braille blank): text could hide between them.
+_DRAWS_NOTHING: Final = regex.compile(r"[\p{Default_Ignorable_Code_Point}\u2800]")
+
+
 def shown_name(text: str) -> str:
-    """A model-written tool name as every surface shows it: format characters dropped, control characters and line
-    separators written as ``\\uXXXX`` (a backslash as ``\\\\``), at most ``SHOWN_NAME_LENGTH`` characters, never cut
-    inside an escape."""
+    """A model-written tool name as every surface shows it: format characters dropped; control characters, lone
+    surrogates, line separators and characters that draw nothing written as ``\\uXXXX`` (``\\u{XXXXX}`` past
+    U+FFFF; a backslash as ``\\\\``), as Studio's agent log writes them; at most ``SHOWN_NAME_LENGTH`` characters,
+    never cut inside an escape."""
     shown: list[str] = []
     length = 0
     for character in text:
         category = unicodedata.category(character)
         if category == "Cf":
             continue
+        point = ord(character)
         if character == "\\":
             piece = "\\\\"
-        elif category in {"Cc", "Zl", "Zp"}:
-            piece = f"\\u{ord(character):04x}"
+        elif category in {"Cc", "Cs", "Zl", "Zp"} or _DRAWS_NOTHING.match(character):
+            piece = f"\\u{{{point:x}}}" if point > 0xFFFF else f"\\u{point:04x}"
         else:
             piece = character
         if length + len(piece) > SHOWN_NAME_LENGTH:

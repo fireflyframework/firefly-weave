@@ -165,6 +165,9 @@ import {
 import { downloadFile } from "../../../forms/core/file-transfer";
 import { fileValue } from "./file-value";
 import { describeError } from "../../../errors";
+import { formatPointer } from "../../../forms/core/json";
+import { sessionOnlyNotice } from "../../state/session-only";
+import { SessionOnlyNotice } from "./session-only-notice";
 
 @Component({
   selector: "weave-output-pane",
@@ -184,6 +187,7 @@ import { describeError } from "../../../errors";
     ScriptEditor,
     RunStepLogs,
     IterationPicker,
+    SessionOnlyNotice,
   ],
   template: `@let none = noOutput();
     @let pin = pinned();
@@ -423,6 +427,9 @@ import { describeError } from "../../../errors";
     @let around = pickerRows();
     @if (around.length) {
       <weave-iteration-picker [loops]="around" (picked)="pick($event)" />
+    }
+    @if (sessionOnlyLines(); as lines) {
+      <weave-session-only-notice [lines]="lines" />
     }
     <!-- A platform event's fields run past the pane and none takes focus: the
          keyboard scrolls the pane itself. -->
@@ -1426,6 +1433,20 @@ export class OutputPane {
   aiTask(): boolean {
     const { controller, target } = this.session();
     return controller.descriptor(target)?.script === "ai-turns";
+  }
+  /**
+   * The notice for what this pane shows when it lasts this session only:
+   * the pinned output, or an AI step's kept answer; null when it is kept.
+   */
+  sessionOnlyLines(): readonly [string, string] | null {
+    const { controller, target } = this.session();
+    const data = controller.testData;
+    const pin = this.pinned();
+    if (pin) {
+      const reason = data.sessionOnly(formatPointer(["pins", pin.key]));
+      return reason ? sessionOnlyNotice("output", reason) : null;
+    }
+    return controller.viewingRuns() ? null : controller.answerNotice(target);
   }
   /** The answer shown is the one kept as test data: Execute step replays it. */
   answerKept(): boolean {

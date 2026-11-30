@@ -58,6 +58,7 @@ import type { App } from "../app";
 import { DialogService } from "../dialog";
 import { workflowTestItem } from "../editor/activation/execute-in-environment";
 import { connectionsPort } from "../editor/connections/connections-port";
+import { readFailedNotice } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
@@ -137,6 +138,39 @@ const SPLIT_MIN_WIDTH = 1024;
       .test-data-notice weave-icon {
         flex: none;
         color: var(--warning-ink);
+      }
+      /* Two lines and Try again: the icon on the first line, the button at
+         the end; in a narrow editor column, the button on a row of its own
+         under the text. The column's width changes with the inspector, so
+         the notice measures itself. */
+      .test-data-unread {
+        container: unread / inline-size;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        column-gap: var(--space-3);
+        row-gap: var(--space-2);
+      }
+      .test-data-unread weave-icon {
+        margin-top: 2px;
+      }
+      .test-data-unread p {
+        flex: 1 1 0;
+        min-width: 0;
+        max-inline-size: 60ch;
+        margin: 0;
+      }
+      .test-data-unread button {
+        flex: none;
+      }
+      @container unread (max-width: 767px) {
+        /* The text takes the row; the button starts under it, at its width. */
+        .test-data-unread p {
+          flex-basis: calc(100% - 16px - var(--space-3));
+        }
+        .test-data-unread button {
+          width: auto;
+          margin-left: calc(16px + var(--space-3));
+        }
       }
       /* The Runs tab: the list and the run edge to edge, nothing to edit
          beside them. */
@@ -487,6 +521,28 @@ const SPLIT_MIN_WIDTH = 1024;
     @if (h.testData?.notice(); as said) {
       <div class="notice test-data-notice" data-tone="warning" role="status">
         <weave-icon name="lock" [size]="16" /><span>{{ said }}</span>
+      </div>
+    }
+    <!-- Reading the platform's test data failed: changes last this session only. -->
+    @if (h.testData?.readFailed()) {
+      <div class="notice test-data-notice test-data-unread" data-tone="warning">
+        <weave-icon name="warning" [size]="16" />
+        <!-- Once the session ended, Try again isn't offered: the line
+             doesn't name it. -->
+        @let unread =
+          readFailedNotice(
+            !!h.testData?.changedAfterFailedRead() && !h.sessionLost
+          );
+        <p role="status">
+          <strong>{{ unread[0] }}</strong
+          ><br />{{ unread[1] }}
+        </p>
+        <!-- After the session ended, a read can only fail again. -->
+        @if (!h.sessionLost) {
+          <button type="button" class="sm" (click)="h.retryTestDataRead()">
+            Try again
+          </button>
+        }
       </div>
     }
     @if (h.recoveryOffer) {
@@ -1542,6 +1598,7 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
+  protected readonly readFailedNotice = readFailedNotice;
   /** An AI agent whose form only step details show: the inspector opens them instead. */
   agentInDetails(step: { kind: string }): boolean {
     return step.kind === "agent" && this.host().stepDetailsOn();

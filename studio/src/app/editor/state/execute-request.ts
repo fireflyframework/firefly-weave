@@ -41,8 +41,9 @@ import type {
   TraceEntry,
 } from "./execution";
 import { instanceStep } from "./instance-keys";
-import type { LastResults } from "./last-results";
+import { replayable, type LastResult, type LastResults } from "./last-results";
 import type { StudioTestData } from "./test-data";
+import { runDerived } from "./test-data-ops";
 
 type JsonObject = { [key: string]: Json };
 
@@ -83,15 +84,29 @@ function everyId(step: Step): string[] {
 }
 
 /** Kinds whose output a mock stands for in a simulation (the rest compute theirs). */
-export const MOCKED_KINDS: ReadonlySet<string> = new Set(["action", "llm"]);
+export const MOCKED_KINDS: ReadonlySet<string> = new Set([
+  "action",
+  "llm",
+  "agent",
+]);
 const isCall = (step: Step | undefined) =>
   (step?.kind as string) === "callWorkflow" && step?.["mode"] !== "detach";
-/** A pin stands in for these steps; a waiting call's too. */
+/**
+ * A pin stands in for these steps; a waiting call's too. An AI agent's pin
+ * stands for the agent, and a pin under one of its calls (`support#1.1`) for
+ * that tool's result.
+ */
 const mocked = (step: Step | undefined): boolean =>
   !!step && (MOCKED_KINDS.has(step.kind) || isCall(step));
-/** A last result stands in for these: not a call, whose called workflow runs here again. */
-const replayed = (step: Step | undefined): boolean =>
-  !!step && MOCKED_KINDS.has(step.kind);
+/**
+ * Whether a last result stands in for its step: one of these kinds, not a
+ * call, whose called workflow runs here again. An agent's only when
+ * `replayable` allows it (never a real result from a step test).
+ */
+const replayed = (step: Step | undefined, result: LastResult): boolean =>
+  !!step &&
+  MOCKED_KINDS.has(step.kind) &&
+  ((step.kind as string) !== "agent" || replayable(result));
 
 /** The most called workflows the host runs in one test. */
 export const CALLEE_LIMIT = 50;
@@ -132,11 +147,27 @@ export interface ExecuteParts {
 
 /**
  * The host request for one execution. A step's mock is its pin (under its
- * instance key, then its step ID), otherwise its last result, however old;
- * scripts and AI turns come from test data. Nothing else is sent.
+ * instance key, then its step ID), otherwise its last result, however old,
+ * except an AI agent's while it has saved turns; a call of an agent sends its
+ * pin as that tool's result. Scripts and AI turns come from test data.
+ * Nothing else is sent.
  */
 export function executeRequest(parts: ExecuteParts): ExecuteRequest {
+  return executeBody(parts).request;
+}
+
+/**
+ * The request, and whether it carries a run's data: test data from a run or
+ * a test call, or a replayed last result that is real or was made from one.
+ * What a value flows into isn't tracked, so every result of such an
+ * execution counts as made from that run.
+ */
+export function executeBody(parts: ExecuteParts): {
+  request: ExecuteRequest;
+  runData: boolean;
+} {
   const { testData, results, workflow } = parts;
+  let runData = false;
   const steps = new Map<string, Step>();
   /** The steps a transaction holds, each to that transaction. */
   const inside = new Map<string, Step>();
@@ -201,6 +232,7 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       splitPhase(key) || !inside.has(step.id) || !undoChoiceOf(step)
         ? undefined
         : (entry.effect ?? (outcome === "unknown" ? "unknown" : undefined));
+    runData ||= runDerived(entry);
     errors[`node:${key}`] = {
       code,
       ...(outcome === undefined ? {} : { outcome }),
@@ -219,19 +251,29 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       sent(key) &&
       !Object.hasOwn(failures, key) &&
       (splitPhase(key) ? !!undoes(key) : mocked(steps.get(instanceStep(key))))
-    )
+    ) {
+      runData ||= runDerived(pin);
       mocks[`node:${key}`] = pin.output;
+    }
+  // A mock of an agent wins over its saved turns, so its last result would
+  // hide them: while it has turns, they run.
+  const turns = testData.aiTurns ?? {};
+  const scripted = (key: string, step: string) =>
+    (steps.get(step)?.kind as string) === "agent" &&
+    (Object.hasOwn(turns, key) || Object.hasOwn(turns, step));
   for (const [key, result] of Object.entries(results?.steps ?? {})) {
     const step = instanceStep(key);
     if (
       result.output === undefined ||
       !sent(key) ||
       fails(key) ||
-      !replayed(steps.get(step)) ||
+      !replayed(steps.get(step), result) ||
+      scripted(key, step) ||
       Object.hasOwn(pins, key) ||
       Object.hasOwn(pins, step)
     )
       continue;
+    runData ||= !!result.real || !!result.fromRun;
     mocks[`node:${key}`] = result.output;
   }
   // Every workflow it reaches goes, so the host runs it from its source here
@@ -252,12 +294,25 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
       ...reached.sources[reference],
       mocks: Object.fromEntries(
         Object.entries(testData.workflows?.[reference]?.mocks ?? {}).map(
-          ([key, mock]) => [`node:${key}`, mock.output],
+          ([key, mock]) => {
+            runData ||= runDerived(mock);
+            return [`node:${key}`, mock.output];
+          },
         ),
       ) as Record<MockKey, Json>,
     };
   const input = testData.input?.value;
-  return {
+  if (input !== undefined) runData ||= runDerived(testData.input);
+  const aiTurns = Object.fromEntries(
+    Object.entries(testData.aiTurns ?? {}).filter(([key]) => !fails(key)),
+  );
+  const scripts = [
+    ...Object.values(testData.signals ?? {}),
+    ...Object.values(testData.humans ?? {}),
+    ...Object.values(aiTurns),
+  ];
+  runData ||= scripts.some(runDerived);
+  const request: ExecuteRequest = {
     source: parts.source,
     format: parts.format,
     ...(parts.definitions.length ? { definitions: parts.definitions } : {}),
@@ -271,14 +326,13 @@ export function executeRequest(parts: ExecuteParts): ExecuteRequest {
     scripts: {
       signals: { ...(testData.signals ?? {}) },
       humans: { ...(testData.humans ?? {}) },
-      aiTurns: Object.fromEntries(
-        Object.entries(testData.aiTurns ?? {}).filter(([key]) => !fails(key)),
-      ),
+      aiTurns,
       autoAdvanceWaits: true,
     },
     target: parts.target,
     now: parts.now.toISOString(),
   };
+  return { request, runData };
 }
 
 /**

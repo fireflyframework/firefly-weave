@@ -234,7 +234,7 @@ test("a refused run read shows the access state and nothing of the run", async (
   expect(outputReads(platform.requests)).toEqual([]);
 });
 
-test("signing out forgets the chosen run, the list and the run's data kept here", async ({
+test("signing out forgets the chosen run and the list, and the run's data never reaches this computer", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(NOW) });
@@ -273,7 +273,15 @@ test("signing out forgets the chosen run, the list and the run's data kept here"
   );
   const runData = async () =>
     (await storage(page)).filter((item) => item.includes('"source":"run"'));
-  await expect.poll(runData).not.toEqual([]);
+  // The copy on this computer is written 800 ms after a change: once it is,
+  // it holds none of the run's data.
+  await page.clock.runFor(2_000);
+  await expect
+    .poll(async () =>
+      (await storage(page)).some((item) => /testData\.[0-9a-f-]+$/.test(item)),
+    )
+    .toBe(true);
+  expect(await runData()).toEqual([]);
   // Execute stopped where the run's data ended: its step details open.
   const details = new StepDetailsPage(page);
   await expect(details.dialog).toBeVisible();

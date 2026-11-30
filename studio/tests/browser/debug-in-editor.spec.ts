@@ -283,7 +283,7 @@ test("on the Runs tab, keys never act on the Designer's selection or pins", asyn
 });
 
 test("Copy to editor runs a succeeded run to its end", async ({ page }) => {
-  const { runs } = await openDraftRuns(page);
+  const { runs, saved } = await openDraftRuns(page);
   const calls = await localAuthoring(page);
   await choose(page, runs, RUN_IDS.retry);
   await runs.canvas.getByRole("button", { name: "Copy to editor" }).click();
@@ -296,8 +296,12 @@ test("Copy to editor runs a succeeded run to its end", async ({ page }) => {
   ).toHaveText(/^Completed/);
   // Nothing stopped: no step details open.
   await expect(new StepDetailsPage(page).dialog).toHaveCount(0);
-  const data = await kept(page);
-  expect(Object.keys(data.pins).sort()).toEqual(["fetch", "send"]);
+  // The run's data goes to the platform, never to this computer's copy.
+  await page.clock.runFor(11_000);
+  await expect
+    .poll(() => savedPins(saved).at(-1)?.sort())
+    .toEqual(["fetch", "send"]);
+  expect((await kept(page))?.pins).toBeUndefined();
 });
 
 /** The runs' workflow with a step after send, which no run reaches. */
@@ -366,9 +370,11 @@ test("with test data present it asks, and Merge keeps what the run didn't reach"
   await expect(outputRegion(details)).toContainText(
     "In run 1c0d7f8a, this step failed: SMTP_REJECTED.",
   );
+  // Merged: this computer's copy keeps notify's sample and none of the
+  // run's data (the platform gets it with the next save).
   await expect
-    .poll(async () => Object.keys((await kept(page))?.pins ?? {}).sort())
-    .toEqual(["fetch", "notify"]);
+    .poll(async () => Object.keys((await kept(page))?.pins ?? {}))
+    .toEqual(["notify"]);
   expect((await kept(page)).pins.notify).toMatchObject({ source: "schema" });
 
   // Undo puts the test data back as it was: the next save is the original.
@@ -527,7 +533,7 @@ test("switching workflow while the run's data loads changes nothing", async ({
 });
 
 test("a still-running run copies what it finished", async ({ page }) => {
-  const { runs } = await openDraftRuns(page);
+  const { runs, saved } = await openDraftRuns(page);
   await localAuthoring(page);
   // Opening the tab chose the newest run: the running one.
   await expect(runs.canvas.locator(".run-header")).toContainText(
@@ -537,10 +543,12 @@ test("a still-running run copies what it finished", async ({ page }) => {
   await expect(toast(page)).toContainText(
     "Test data now holds run 4f3a0cbd's data.",
   );
-  const data = await kept(page);
-  expect(Object.keys(data.pins)).toEqual(["fetch"]);
-  expect(data.humans).toBeUndefined();
-  expect(data.signals).toBeUndefined();
+  await page.clock.runFor(11_000);
+  await expect.poll(() => savedPins(saved).at(-1)).toEqual(["fetch"]);
+  const data = saved.at(-1)!;
+  expect(data["humans"]).toBeUndefined();
+  expect(data["signals"]).toBeUndefined();
+  expect((await kept(page))?.pins).toBeUndefined();
   // Execute stops where the run's data ends: approve has no answer yet.
   await expect(new StepDetailsPage(page).dialogFor("approve")).toBeVisible();
 });
