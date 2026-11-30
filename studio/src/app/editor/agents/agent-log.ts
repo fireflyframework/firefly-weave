@@ -605,6 +605,8 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
       list-style: none;
     }
     .al-turn {
+      /* Below the sticky totals when it scrolls into view. */
+      scroll-margin-top: 52px;
       border: 1px solid var(--border);
       border-radius: var(--radius-md);
       overflow: hidden;
@@ -1084,6 +1086,12 @@ export class AgentLogPanel {
         afterNextRender(() => this.root()?.nativeElement.focus(), {
           injector: this.injector,
         });
+      // The log's first look shows its first open problem turn; re-reads,
+      // Expand all and Show more never scroll.
+      if (!cursor)
+        afterNextRender(() => this.showFirstProblem(), {
+          injector: this.injector,
+        });
     } catch (error) {
       if (generation !== this.generation) return;
       this.loadingMore.set(false);
@@ -1164,6 +1172,13 @@ export class AgentLogPanel {
     this.refreshFailed.set(failed);
     if (!failed) this.refreshIn.clear();
     this.followPicked();
+  }
+  /** Scrolls the first open turn with a problem into view; focus stays where it is. */
+  private showFirstProblem(): void {
+    const turn = this.root()?.nativeElement.querySelector(
+      ".al-turn.al-problem:has(> .al-turn-body)",
+    );
+    turn?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
   private pickedKey(): string | null {
     const read = this.read();

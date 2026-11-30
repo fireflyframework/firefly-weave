@@ -724,6 +724,40 @@ test.describe("the agent log of a run", () => {
     ).toBe(24);
   });
 
+  test("brings a long log's first problem turn into view below its totals, and leaves focus where it was", async ({
+    page,
+  }) => {
+    const turns = Array.from({ length: 20 }, (_, index) =>
+      turn({
+        turn: index + 1,
+        calls: [
+          call({
+            instance_key: `assistant#${index + 1}.1`,
+            ...(index === 12
+              ? {
+                  status: "failed",
+                  error: { code: "HTTP_TIMEOUT" },
+                  output: null,
+                }
+              : {}),
+          }),
+        ],
+      }),
+    );
+    const { log, pane } = await openRunLog(
+      page,
+      json(logPage([agentLog({ turns })])),
+    );
+    const failed = log.locator('[data-turn="13"]');
+    await expect(failed.locator(".al-call")).toBeVisible();
+    await expect(failed.locator(".al-call")).toBeInViewport();
+    const head = (await log.locator(".al-head").boundingBox())!;
+    expect((await failed.boundingBox())!.y).toBeGreaterThanOrEqual(
+      head.y + head.height,
+    );
+    await expect(pane.getByRole("radio", { name: "Agent log" })).toBeFocused();
+  });
+
   test("pages through an agent's activations twenty at a time", async ({
     page,
   }) => {
