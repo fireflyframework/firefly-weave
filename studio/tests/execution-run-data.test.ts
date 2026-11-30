@@ -193,11 +193,26 @@ const RUN_SOURCED: Record<string, StudioTestData> = {
   }),
 };
 
+/** The same test data entered by hand: no source from a run, no run named. */
+const byHand = (data: StudioTestData): StudioTestData =>
+  JSON.parse(JSON.stringify(data), (key, value) =>
+    key === "runId" || key === "runEnvironmentId"
+      ? undefined
+      : key === "source" && (value === "run" || value === "test-call")
+        ? "manual"
+        : value,
+  );
+
 describe("results of an execution that ran on a run's data", () => {
   for (const [place, testData] of Object.entries(RUN_SOURCED))
-    it(`are never kept on this computer when ${place} came from a run`, async () => {
+    it(`are never kept on this computer when ${place} came from a run, and are when it was entered by hand`, async () => {
       const { service, state, execute, kept } = fixture();
       await service.open("d-1");
+      state.testData = byHand(testData);
+      await execute(answer("BY-HAND-12"));
+      expect(JSON.parse(kept()).steps["shape"].output).toEqual({
+        copy: "BY-HAND-12",
+      });
       state.testData = testData;
       await execute(answer("RUN-DATA-41"));
       expect(kept()).not.toContain("RUN-DATA-41");
@@ -207,24 +222,7 @@ describe("results of an execution that ran on a run's data", () => {
       });
     });
 
-  it("are kept when every entry was entered by hand, generated or sampled", async () => {
-    const { service, state, execute, kept } = fixture();
-    await service.open("d-1");
-    state.testData = withData({
-      input: { value: { id: "c-1" }, source: "manual" },
-      pins: { check: { output: { ok: 1 }, source: "simulated", ...PIN } },
-      aiTurns: {
-        support: { turns: [{ final: { reply: "x" } }], source: "manual" },
-      },
-      errors: { ask: { code: "AI.DOWN", source: "manual" } },
-    });
-    await execute(answer("MANUAL-12"));
-    expect(JSON.parse(kept()).steps["shape"].output).toEqual({
-      copy: "MANUAL-12",
-    });
-  });
-
-  it("are kept when the run's entry belongs to a step this execution doesn't run", async () => {
+  it("count a run's entry only when the execution runs its step", async () => {
     const { service, state, execute, kept } = fixture();
     await service.open("d-1");
     state.testData = RUN_SOURCED["an agent's pin"]!;
@@ -233,6 +231,8 @@ describe("results of an execution that ran on a run's data", () => {
       { mode: "step", stepId: "ask" },
     );
     expect(JSON.parse(kept()).steps["ask"].output).toEqual({ text: "SLICE-5" });
+    await execute(answer("WHOLE-6"));
+    expect(kept()).not.toContain("WHOLE-6");
   });
 
   const real = {
@@ -280,6 +280,7 @@ describe("results of an execution that ran on a run's data", () => {
     await service.open("d-1");
     state.testData = RUN_SOURCED["the workflow input"]!;
     await execute(answer("RUN-DATA-41"));
+    expect(kept()).not.toContain("RUN-DATA-41");
     state.testData = EMPTY;
     const done = service.execute({ mode: "workflow" }, { fresh: true });
     await new Promise((settled) => setTimeout(settled, 0));
