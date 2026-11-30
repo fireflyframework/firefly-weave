@@ -21,12 +21,16 @@ import { python, pythonAvailable } from "./python-path";
 import { describe, expect, it } from "vitest";
 import {
   activationPins,
+  agentToolsUnread,
   assignmentCandidates,
   assignmentLabel,
+  assignmentPreselect,
   connectorKey,
   connectorReleaseCandidates,
   connectorVersionFor,
   onlyChoice,
+  peopleDetail,
+  peopleMissing,
   readAssignmentBindings,
   readConnectorVersions,
   readDescriptor,
@@ -301,6 +305,77 @@ describe("an AI agent's people, read from the compiled agent", () => {
       }),
     )!;
     expect(requirements.agentAssignments).toEqual([]);
+  });
+});
+
+describe("an AI agent's people rows", () => {
+  const leads = {
+    name: "leads",
+    reviews: ["update_record", "notify_team"],
+    answers: ["ask_lead"],
+  };
+  const helpers = { name: "helpers", reviews: [], answers: ["ask_lead"] };
+  it("says which tools' calls a name reviews and which questions it answers", () => {
+    expect(peopleDetail(leads)).toBe(
+      "Reviews update_record and notify_team; answers ask_lead",
+    );
+    expect(peopleDetail(helpers)).toBe("Answers ask_lead");
+    expect(
+      peopleDetail({
+        name: "leads",
+        reviews: ["a", "b", "c"],
+        answers: [],
+      }),
+    ).toBe("Reviews a, b and c");
+  });
+  it("asks who receives a name's reviews, or who answers when it only answers", () => {
+    expect(peopleMissing(leads)).toBe("Choose who receives the leads reviews.");
+    expect(peopleMissing(helpers)).toBe("Choose who answers ask_lead.");
+  });
+  const one = readAssignmentBindings([
+    {
+      binding_id: binding,
+      name: "leads",
+      enabled: true,
+      revision: 1,
+      principal_ids: ["p"],
+    },
+  ]);
+  it("never preselects a reviewer or a person, even the only binding", () => {
+    expect(assignmentPreselect("leads", one, [leads])).toBe("");
+  });
+  it("still chooses the only binding of a human task's name", () => {
+    expect(assignmentPreselect("leads", one, [])).toBe(binding);
+  });
+});
+
+describe("activating without the version's export", () => {
+  const draft = (steps: unknown[]) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "answer-requests", version: "1.0.0" },
+    spec: { steps },
+  });
+  it("says the agents' reviewers aren't listed when an agent has a tool", () => {
+    // Inside a loop too: the draft's steps at any depth.
+    const loop = {
+      id: "each",
+      kind: "forEach",
+      items: { ref: "/input/items" },
+      body: {
+        steps: [{ id: "assistant", kind: "agent", tools: [{ name: "x" }] }],
+      },
+    };
+    expect(agentToolsUnread(draft([loop]))).toBe(true);
+  });
+  it("says nothing for an agent without tools or a workflow without agents", () => {
+    expect(
+      agentToolsUnread(draft([{ id: "assistant", kind: "agent", tools: [] }])),
+    ).toBe(false);
+    expect(agentToolsUnread(draft([{ id: "fetch", kind: "action" }]))).toBe(
+      false,
+    );
+    expect(agentToolsUnread(null)).toBe(false);
   });
 });
 

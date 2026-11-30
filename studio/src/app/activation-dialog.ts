@@ -302,7 +302,7 @@ function onceEach(api: StudioApi): StudioApi {
           <span class="loading-spinner small"></span>Setting up the triggers…
         </p>
       }
-      @if (!activated() && missingConnection(); as missing) {
+      @if (!activated() && waitsFor(); as missing) {
         <p class="hint activation-missing" id="activation-missing">
           {{ missing }}
         </p>
@@ -344,11 +344,11 @@ function onceEach(api: StudioApi): StudioApi {
               !!steps()?.blocked() ||
               !!missingConnection()
             "
-            [attr.aria-disabled]="reopen() || null"
+            [attr.aria-disabled]="reopen() || !!picker()?.missing() || null"
             [attr.aria-describedby]="
               reopen()
                 ? 'activation-problem'
-                : missingConnection()
+                : waitsFor()
                   ? 'activation-missing'
                   : null
             "
@@ -449,6 +449,10 @@ export class ActivationDialog implements OnInit {
       (item) => item.required && !(this.choices[item.name] ?? "").trim(),
     );
     return slot ? `Choose a connection for ${slot.name} first.` : null;
+  }
+  /** What Activate waits for: a connection, else who reviews or answers an agent's tools. */
+  waitsFor(): string | null {
+    return this.missingConnection() ?? this.picker()?.missing() ?? null;
   }
   state = signal<"loading" | "ready" | "forbidden" | "error">("loading");
   error = signal<{ message: string; code: string } | null>(null);
@@ -650,6 +654,7 @@ export class ActivationDialog implements OnInit {
       ref.setInput("slots", this.slots());
       ref.setInput("workerTaskTypes", this.workerTaskTypes());
       ref.setInput("assignments", this.assignments());
+      ref.setInput("definition", this.definition());
       ref.instance.changed.subscribe(() => (this.problem = ""));
       this.picker.set(ref.instance);
       ref.instance.reviewAutomatic.set(this.reviewAutomatic());
@@ -766,6 +771,11 @@ export class ActivationDialog implements OnInit {
       return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
+    // Nobody is chosen for an agent's reviews or questions: Activate waits there.
+    if (this.picker()?.missing()) {
+      this.picker()?.focusMissing();
+      return;
+    }
     const connections: Record<string, string> = {};
     for (const slot of this.activeSlots()) {
       const value = this.choices[slot.name] ?? "";
