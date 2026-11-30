@@ -36,7 +36,7 @@ from firefly_weave.compiler.catalog import CatalogLock, CatalogSnapshot, FrozenD
 from firefly_weave.compiler.decision_tables import DecisionFailure, evaluate_decision_table
 from firefly_weave.compiler.expressions import ExpressionFailure, measure_value
 from firefly_weave.compiler.ir import DecisionTableIR, UnsupportedIR, require_supported_ir
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.connections.registry import ConnectorRegistry
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.catalog import Activation, ActivationRequest, DefinitionKind, Draft, PublishedVersion
@@ -379,7 +379,7 @@ class DefinitionService:
                 require_supported_ir(result.artifact.executable)
             except UnsupportedIR as error:
                 raise ir_unsupported(error.missing) from None
-            model = load_definition(parse_source(source, format=format).value)
+            model = load_definition(parse_value(source, format=format))
             if model.kind != kind:
                 raise CatalogError(422, "WV-KIND", "Definition kind does not match collection")
             document = model.model_dump(by_alias=True)

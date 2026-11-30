@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import rfc8785
+import yaml
 
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.parser import parse_source
@@ -668,3 +669,22 @@ def test_schema_closure_does_not_treat_literal_reference_text_as_dependency():
     result = compile(source)
     assert result.ok, result.diagnostics
     assert api().import_artifact(result.artifact.to_bytes()).digest == result.artifact.digest
+
+
+@pytest.mark.parametrize("format", ["json", "yaml"])
+def test_a_source_map_larger_than_an_artifact_is_not_made(monkeypatch, format):
+    from firefly_weave.compiler.lowering import ArtifactLimits
+    from firefly_weave.compiler.source_map import SourceMap
+
+    made, span = [], SourceMap.span
+    monkeypatch.setattr(SourceMap, "span", lambda self, *offsets: made.append(offsets) or span(self, *offsets))
+    # The executable takes a part of what the pointers of the 200 items take.
+    step = {"id": "a", "kind": "transform", "value": {"literal": {"k" * 1_000: [0] * 200}}}
+    source = json.dumps(workflow([step])) if format == "json" else yaml.safe_dump(workflow([step]))
+    limits = ArtifactLimits(max_bytes=150_000)
+    result = api().compile_source(source, format=format, catalog=CatalogSnapshot.empty(), artifact_limits=limits)
+    assert [issue.code for issue in result.diagnostics] == ["WV-COMP-ARTIFACT_LIMIT"]
+    assert result.artifact is None
+    assert made == []
+    assert api().compile_source(source, format=format, catalog=CatalogSnapshot.empty()).ok
+    assert made

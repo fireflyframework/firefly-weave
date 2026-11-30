@@ -339,48 +339,178 @@ def test_truncation_counts_terminal_failure_after_diagnostic_cap():
     assert caught.value.truncated is True
 
 
+# A long name above many nodes, in a few kilobytes of text.
+WIDE = {"ascii": "k" * 5_000, "emoji": "k" * 5_000 + "😀", "tilde-emoji": "~" * 5_000 + "😀"}
+
+
+def wide(key):
+    return {key: [0] * 4_000}
+
+
+def nested(levels=28):
+    value = [0] * 2_000
+    for _ in range(levels):
+        value = {"~" * 300 + "😀": value}
+    return value
+
+
+def source_of(value, format):
+    """The value as a source of the format; every name is an explicit key, because YAML bounds the implicit ones."""
+    if format == "object":
+        return value
+
+    def flow(item):
+        if not isinstance(item, dict):
+            return json.dumps(item, separators=(",", ":"))
+        lead = "? " if format == "yaml" else ""
+        return "{" + ",".join(f"{lead}{json.dumps(k, ensure_ascii=False)} : {flow(v)}" for k, v in item.items()) + "}"
+
+    return flow(value).encode()
+
+
+def peak(call):
+    """The most memory a call held at once, in bytes, without what its first run imports or keeps."""
+    call()
+    gc.collect()
+    tracemalloc.start()
+    try:
+        call()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "object"])
+@pytest.mark.parametrize("key", list(WIDE))
+def test_the_memory_of_a_document_does_not_grow_with_the_names_above_its_nodes(key, format):
+    value = wide(WIDE[key])
+    source = source_of(value, format)
+    assert parser().parse_source(source, format=format).value == value
+    assert peak(lambda: parser().parse_source(source, format=format)) < 3_000_000
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "object"])
+def test_the_memory_of_a_document_does_not_grow_with_the_names_of_nested_objects(format):
+    value = nested()
+    source = source_of(value, format)
+    assert parser().parse_source(source, format=format).value == value
+    assert peak(lambda: parser().parse_source(source, format=format)) < 3_000_000
+
+
+def test_a_node_without_long_names_takes_little_memory():
+    source = source_of({"k": [0] * 10_000}, "json")
+    assert peak(lambda: parser().parse_source(source, format="json")) < 200 * 10_000
+
+
+def test_the_lines_of_a_text_take_little_memory():
+    source = b'{"a":' + b"\n" * 50_000 + b"1}"
+    assert parser().parse_source(source, format="json").locations["/a"].line == 50_001
+    assert peak(lambda: parser().parse_source(source, format="json").locations["/a"]) < 20 * len(source)
+
+
+@pytest.fixture
+def made(monkeypatch):
+    """How many pointers and ranges the parser made."""
+    from firefly_weave.compiler import source_map
+
+    counts = {"pointers": 0, "ranges": 0}
+
+    def counted(name, function):
+        def call(*arguments):
+            counts[name] += 1
+            return function(*arguments)
+
+        return call
+
+    for holder in (parser(), source_map):
+        pointer_child = counted("pointers", source_map.pointer_child)
+        monkeypatch.setattr(holder, "pointer_child", pointer_child, raising=False)
+    monkeypatch.setattr(source_map.SourceMap, "span", counted("ranges", source_map.SourceMap.span))
+    return counts
+
+
+@pytest.mark.parametrize("format", ["json", "yaml", "object"])
+def test_reading_a_document_makes_no_pointer_and_no_range(made, format):
+    value = {f"k{i}": [i, {"x": None}] for i in range(200)}
+    assert parser().parse_source(source_of(value, format), format=format).value == value
+    assert made == {"pointers": 0, "ranges": 0}
+
+
 NESTED = {"a/b": {"~key": [1, {"x": None}], "": True}, "é": "s"}
 
 
 @pytest.mark.parametrize("format", ["json", "yaml"])
-def test_the_locations_of_a_text_are_read_by_the_pointer_of_each_node(format):
+def test_the_locations_of_a_text_are_made_for_who_reads_them(made, format):
     text = json.dumps(NESTED, indent=1) if format == "json" else yaml.safe_dump(NESTED, sort_keys=False)
     found = parser().parse_source(text, format=format, filename="f").locations
+    assert found["/é"].line == len(text.splitlines()) - (format == "json")
+    assert made == {"pointers": 0, "ranges": 1}
     pointers = ["", "/a~1b", "/a~1b/~0key", "/a~1b/~0key/0", "/a~1b/~0key/1", "/a~1b/~0key/1/x", "/a~1b/", "/é"]
     assert list(found) == pointers
     assert len(found) == len(pointers)
     assert [(pointer, found[pointer]) for pointer in pointers] == list(found.items())
     assert found == dict(found)
-    lines = text.splitlines()
-    assert found["/é"].line == len(lines) - (format == "json")
     for unknown in ("/a/b", "/a~1b/~key", "/a~1b/~0key/2", "/a~1b/~0key/0/x", "a", "a~1b", "//", "/é/"):
         assert unknown not in found
         assert found.get(unknown) is None
 
 
-def test_a_place_of_a_long_document_is_named_in_full():
-    issue = failure('{"a/b": [0, {"~": ]}', format="json")[0]
-    assert issue.path == "/a~1b/1/~0"
+def test_a_key_that_is_not_text_is_not_a_location():
+    found = parser().parse_source('{"a": [1]}', format="json").locations
+    for key in (None, 0, b"/a", ("/a",)):
+        assert key not in found
+        assert found.get(key) is None
+        with pytest.raises(KeyError):
+            found[key]
 
 
 @pytest.mark.parametrize("format", ["json", "yaml", "object"])
-def test_a_document_keeps_each_place_once(format):
-    def peak(name: str) -> int:
-        value = {name: {f"p{i}": i for i in range(500)}}
-        texts = {
-            "json": json.dumps(value),
-            "yaml": f"? {name}\n: {json.dumps(value[name])}\n",
-            "object": value,
-        }
-        call = parser().parse_source
-        assert call(texts[format], format=format).value == value
-        gc.collect()
-        tracemalloc.start()
-        try:
-            call(texts[format], format=format)
-            return tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
+def test_the_value_alone_is_the_value_of_the_document(made, format):
+    value = {f"k{i}": [i, {"x": None}] for i in range(200)}
+    assert parser().parse_value(source_of(value, format), format=format) == value
+    assert made == {"pointers": 0, "ranges": 0}
 
-    # The text itself is read a few times over, and no node repeats its name.
-    assert peak("n" * 20_000) - peak("n") < 1_000_000
+
+@pytest.mark.parametrize(
+    "format,source",
+    [
+        ("json", '{"a": {"b": 1, "b": 2}}'),
+        ("json", '{"a": [1, 2,]}'),
+        ("json", '{"a/b": [0, {"~": tru}]}'),
+        ("json", '{"a": 9007199254740993}'),
+        ("json", '{"a": "\\ud83d"}'),
+        ("json", "[1]"),
+        ("json", '{"a":' * 33 + "1" + "}" * 33),
+        ("json", b"\xff"),
+        ("yaml", "a: {b: 1, b: 2}"),
+        ("yaml", "a: &x 1\nb: *x\n"),
+        ("yaml", "a: !foo 1\n"),
+        ("yaml", "a: 1\n---\nb: 2\n"),
+        ("object", {"a": [{1: "x"}]}),
+        ("object", {"a": [math.nan]}),
+    ],
+)
+def test_the_value_alone_is_refused_as_the_document_is(format, source):
+    module = parser()
+    refused = []
+    for parse in (module.parse_source, module.parse_value):
+        with pytest.raises(module.ParseFailure) as caught:
+            parse(source, format=format, filename="f")
+        refused.append([(issue.code, issue.path) for issue in caught.value.diagnostics])
+    assert refused[0] == refused[1]
+
+
+def test_the_value_alone_is_bounded_by_the_limits():
+    module = parser()
+    for limits in (Limits(max_document_nodes=3), Limits(max_depth=1), Limits(max_source_bytes=10)):
+        with pytest.raises(module.ParseFailure):
+            module.parse_value(b'{"a": [1, 2, 3]}', format="json", limits=limits)
+
+
+@pytest.mark.parametrize("format", ["json", "object"])
+@pytest.mark.parametrize("value", [{"k": [0] * 10_000}, {f"key{i}": 0 for i in range(10_000)}], ids=["items", "keys"])
+def test_the_value_alone_takes_the_memory_of_the_value(value, format):
+    source = source_of(value, format)
+    text = len(source) if format == "json" else 0
+    # The text and its copy, the list or the dictionary, and its keys.
+    assert peak(lambda: parser().parse_value(source, format=format)) < 3 * text + peak(lambda: dict(value)) + 600_000

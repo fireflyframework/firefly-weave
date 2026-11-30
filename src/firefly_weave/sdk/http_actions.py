@@ -46,7 +46,7 @@ from firefly_weave.contracts.definitions import (
     ResourceName,
     SemVer,
 )
-from firefly_weave.contracts.diagnostics import Diagnostic
+from firefly_weave.contracts.diagnostics import Diagnostic, bounded_path
 from firefly_weave.contracts.http_profiles import (
     HTTP_PROFILE_DESCRIPTOR,
     PROFILE_VERSION,
@@ -320,8 +320,10 @@ def _merge(left: JsonObject, right: JsonObject) -> JsonObject:
 
 
 def _schema_issues(schema: JsonObject, path: str) -> list[Diagnostic]:
+    # A copy is not validated again, so the longer path is bounded here.
     return [
-        issue.model_copy(update={"path": path + issue.path, "related": []}) for issue in validate_schema(schema, {})
+        issue.model_copy(update={"path": bounded_path(path + issue.path), "related": []})
+        for issue in validate_schema(schema, {})
     ]
 
 

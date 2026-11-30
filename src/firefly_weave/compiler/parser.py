@@ -39,7 +39,7 @@ from yaml.events import (
     SequenceStartEvent,
 )
 
-from firefly_weave.compiler.source_map import Place, SourceMap, pointer_child, pointer_text
+from firefly_weave.compiler.source_map import Place, SourceMap, bounded_pointer, pointer_segment, pointer_text
 from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import MAX_SAFE_INTEGER, JsonObject, JsonValue
@@ -54,24 +54,17 @@ _ALLOWED_TAGS = {_TAG_PREFIX + name for name in ("str", "null", "bool", "int", "
 type _Span = tuple[int, int]
 
 
-@dataclass
-class _Branch:
-    """A node of a text, and those directly in it by their escaped segments."""
-
-    number: int
-    children: dict[str, _Branch] = field(default_factory=dict)
-
-
 class Locations(Mapping[str, SourceRange]):
     """Where each node of a text is, by its pointer.
 
-    The text of a pointer is only made for who asks for it: those of all nodes repeat the names above each one.
+    A node keeps its place and two offsets. Its pointer and its range are made for who asks for them, because the
+    pointers of all nodes repeat the names above each one.
     """
 
     def __init__(self, source_map: SourceMap | None, places: list[Place]) -> None:
         self._source_map, self._places = source_map, places
         self._starts, self._ends = array("Q"), array("Q")
-        self._root: _Branch | None = None
+        self._children: dict[int, dict[str, int]] | None = None
 
     def add(self, span: _Span) -> int:
         """The number of the last place, which ends where ``end`` says once it was read."""
@@ -90,33 +83,36 @@ class Locations(Mapping[str, SourceRange]):
         assert self._source_map is not None
         return self._source_map.span(self._starts[number], self._ends[number])
 
-    def _tree(self) -> _Branch | None:
-        if self._root is None:
-            branches: dict[int, _Branch] = {}
+    def _index(self) -> dict[int, dict[str, int]]:
+        """The numbers of the nodes directly in each one, by their escaped segments."""
+        if self._children is None:
+            self._children = {}
+            numbers: dict[int, int] = {}
             # A node is read before those in it, and these hold its place.
-            for number, place in enumerate(self._places[: len(self)]):
-                branches[id(place)] = branch = _Branch(number)
-                if isinstance(place, str):
-                    self._root = branch
-                else:
+            for number, place in enumerate(self._places):
+                numbers[id(place)] = number
+                if not isinstance(place, str):
                     parent, segment = place
-                    branches[id(parent)].children[pointer_child("", segment)[1:]] = branch
-        return self._root
+                    self._children.setdefault(numbers[id(parent)], {})[pointer_segment(segment)] = number
+        return self._children
 
     def __getitem__(self, pointer: str) -> SourceRange:
-        branch = self._tree()
-        before, *segments = pointer.split("/")
-        for segment in segments:
-            branch = branch.children.get(segment) if branch is not None else None
-        if branch is None or before:
+        if not isinstance(pointer, str):
+            # As in a dict, a key of another type is not there, so ``in`` and ``get`` answer for it.
             raise KeyError(pointer)
-        return self._range(branch.number)
+        before, *segments = pointer.split("/")
+        number = 0 if self._places and not before else None
+        for segment in segments:
+            number = self._index().get(number, {}).get(segment) if number is not None else None
+        if number is None:
+            raise KeyError(pointer)
+        return self._range(number)
 
     def __iter__(self) -> Iterator[str]:
-        return map(pointer_text, self._places[: len(self)])
+        return map(pointer_text, self._places)
 
     def __len__(self) -> int:
-        return len(self._starts)
+        return len(self._places)
 
     def items(self) -> ItemsView[str, SourceRange]:
         return _Items(self)
@@ -157,11 +153,13 @@ class ParseFailure(ValueError):
 
 
 class _Context:
-    def __init__(self, limits: Limits, source_map: SourceMap | None = None) -> None:
+    def __init__(self, limits: Limits, source_map: SourceMap | None = None, *, locate: bool = True) -> None:
         self.limits = limits
         self.source_map = source_map
+        self.locate = locate
         self.places: list[Place] = []
-        self.locations = Locations(source_map, self.places)
+        # A source that is no text has places and no locations.
+        self.locations = Locations(source_map, self.places if source_map is not None else [])
         self.diagnostics: list[Diagnostic] = []
         self.nodes = 0
         self.omitted_count = 0
@@ -177,19 +175,18 @@ class _Context:
         if len(self.diagnostics) >= self.limits.max_diagnostics:
             self.omitted_count += 1
             return
+        path = bounded_pointer(place)
         self.diagnostics.append(
             Diagnostic(
                 code=f"WV-PARSE-{code}",
                 severity="error",
                 stage="parse",
                 message=message,
-                path=pointer_text(place),
+                path=path,
                 source=self.range(span),
                 related=[]
                 if first is None
-                else [
-                    RelatedLocation(path=pointer_text(place), source=self.range(first), message="First key occurrence.")
-                ],
+                else [RelatedLocation(path=path, source=self.range(first), message="First key occurrence.")],
             )
         )
 
@@ -201,14 +198,20 @@ class _Context:
         raise ParseFailure(tuple(self.diagnostics), omitted_count=self.omitted_count)
 
     def visit(self, place: Place, depth: int, span: _Span | None = None) -> int:
-        """Enter a node; the number of a text's one in its locations."""
+        """Enter a node; the number of a text's one in its locations, to leave it with."""
         self.nodes += 1
         if self.nodes > self.limits.max_document_nodes:
             self.fail("NODE_LIMIT", "Source node budget exceeded.", place, span)
         if depth > self.limits.max_depth:
             self.fail("DEPTH_LIMIT", "Source nesting budget exceeded.", place, span)
+        if not self.locate:
+            return -1
         self.places.append(place)
         return -1 if span is None else self.locations.add(span)
+
+    def leave(self, number: int, end: int) -> None:
+        if number >= 0:
+            self.locations.end(number, end)
 
     def scalar(self, value: object, place: Place, span: _Span | None = None) -> JsonValue:
         valid = value is None or type(value) is bool
@@ -222,7 +225,7 @@ class _Context:
             self.fail("VALUE", "Value is outside the interoperable JSON domain.", place, span)
         return cast(JsonValue, value)
 
-    def duplicate(self, place: Place, span: _Span, first: _Span) -> None:
+    def duplicate(self, place: Place, span: _Span, first: _Span | None) -> None:
         self.issue("DUPLICATE_KEY", "Duplicate object key.", place, span, first)
 
 
@@ -282,9 +285,9 @@ class _JsonParser:
                     key = self.string(place)
                     child: Place = place, key
                     key_span = key_start, self.index
-                    if key in keys:
-                        self.context.duplicate(child, key_span, keys[key])
-                    else:
+                    if key in result:
+                        self.context.duplicate(child, key_span, keys.get(key))
+                    elif self.context.locate:
                         keys[key] = key_span
                     self.whitespace()
                     if self.index >= len(self.text) or self.text[self.index] != ":":
@@ -336,7 +339,7 @@ class _JsonParser:
                 except ValueError:
                     self.context.fail("VALUE", "Invalid JSON number.", place, (start, self.index))
                 result = self.context.scalar(result, place, (start, self.index))
-        self.context.locations.end(number, self.index)
+        self.context.leave(number, self.index)
         return result
 
     def parse(self) -> JsonValue:
@@ -406,7 +409,7 @@ def _parse_yaml(text: str, context: _Context) -> JsonValue:
             if isinstance(event, AliasEvent):
                 context.fail("ALIAS", "YAML aliases are not allowed.", place, span)
             if isinstance(event, (MappingEndEvent, SequenceEndEvent)):
-                context.locations.end(stack.pop().number, event.end_mark.index)
+                context.leave(stack.pop().number, event.end_mark.index)
                 continue
             if not isinstance(event, (ScalarEvent, MappingStartEvent, SequenceStartEvent)):
                 continue
@@ -423,9 +426,9 @@ def _parse_yaml(text: str, context: _Context) -> JsonValue:
                 place = parent.place, key
                 if key == "<<":
                     context.fail("MERGE_KEY", "YAML merge keys are not allowed.", place, span)
-                if key in parent.keys:
-                    context.duplicate(place, span, parent.keys[key])
-                else:
+                if key in parent.value:
+                    context.duplicate(place, span, parent.keys.get(key))
+                elif context.locate:
                     parent.keys[key] = span
                 parent.key = key
                 continue
@@ -525,11 +528,37 @@ def parse_source(
     filename: str | None = None,
     limits: Limits = _DEFAULT_LIMITS,
 ) -> ParsedSource:
-    context = _Context(limits)
+    value, context, digest = _parse(source, format, filename, limits, locate=True)
+    return ParsedSource(value, context.locations, digest, context.places)
+
+
+def parse_value(
+    source: str | bytes | JsonObject,
+    *,
+    format: Literal["yaml", "json", "object"],
+    filename: str | None = None,
+    limits: Limits = _DEFAULT_LIMITS,
+) -> JsonObject:
+    """The value of a document, checked as ``parse_source`` checks it, for who reads nothing else of it.
+
+    It keeps no place of any node and no digest. A failure names its place, without the first of two equal keys.
+    """
+    return _parse(source, format, filename, limits, locate=False)[0]
+
+
+def _parse(
+    source: str | bytes | JsonObject,
+    format: Literal["yaml", "json", "object"],
+    filename: str | None,
+    limits: Limits,
+    *,
+    locate: bool,
+) -> tuple[JsonObject, _Context, str]:
+    context = _Context(limits, locate=locate)
     if format == "object":
         try:
             value = _parse_object(source, context)
-            digest = hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+            digest = hashlib.sha256(rfc8785.dumps(value)).hexdigest() if locate else ""
         except RecursionError:
             context.fail("DEPTH_LIMIT", "Source nesting exceeds parser capacity.")
     else:
@@ -555,7 +584,7 @@ def parse_source(
                     context.fail("SOURCE_LIMIT", "Source byte budget exceeded.")
             text = source
             raw = source.encode("utf-8")
-        context = _Context(limits, SourceMap(text, filename, yaml_line_breaks=format == "yaml"))
+        context = _Context(limits, SourceMap(text, filename, yaml_line_breaks=format == "yaml"), locate=locate)
         if text.startswith("\ufeff"):
             context.fail("BOM", "UTF-8 BOM is not allowed.", "", (0, 1))
         try:
@@ -565,7 +594,7 @@ def parse_source(
         if not isinstance(parsed, dict):
             context.fail("ROOT", "Source root must be an object.", "", context.locations.root)
         value = parsed
-        digest = hashlib.sha256(raw).hexdigest()
+        digest = hashlib.sha256(raw).hexdigest() if locate else ""
     if context.diagnostics:
         raise ParseFailure(tuple(context.diagnostics), omitted_count=context.omitted_count)
-    return ParsedSource(value, context.locations, digest, context.places)
+    return value, context, digest

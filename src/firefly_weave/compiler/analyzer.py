@@ -134,7 +134,7 @@ from firefly_weave.compiler.transactions import (
 from firefly_weave.compiler.transactions import Sequence as StepSequence
 from firefly_weave.compiler.typecheck import TypeCheckLimit, check_compatibility, schema_types
 from firefly_weave.contracts.definitions import SideEffect, load_definition
-from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange, SuggestedEdit
+from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange, SuggestedEdit, bounded_path
 from firefly_weave.contracts.language_features import UNDO_FIELDS, UNDO_KINDS
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.step_errors import STEP_ERROR_SCHEMA
@@ -436,7 +436,7 @@ class _Analyzer:
 
     def add(self, issue: Diagnostic, prefix: str = "") -> None:
         path = prefix + issue.path
-        issue = issue.model_copy(update={"path": path, "source": self.location(path)})
+        issue = issue.model_copy(update={"path": bounded_path(path), "source": self.location(path)})
         self.error_count += int(issue.severity == "error")
         self.schema_truncated |= issue.code == "WV-SCHEMA-DIAGNOSTICS_TRUNCATED"
         self.issues.append(issue)

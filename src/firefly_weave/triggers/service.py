@@ -283,12 +283,14 @@ class WebhookService:
                 raw_body,
                 {k.lower(): v for k, v in headers.items()},
                 tolerance=route["tolerance_seconds"],
+                max_body=route["max_body_bytes"],
             )
             del secret
-        except Exception:
+        except Exception as error:
+            # Only a signed body learns that it is over the limit of its route.
+            if isinstance(error, CatalogError) and error.code == "WV-WEBHOOK-SIZE":
+                raise
             raise denied() from None
-        if len(raw_body) > route["max_body_bytes"]:
-            raise CatalogError(413, "WV-WEBHOOK-SIZE", "Webhook body exceeds limit")
         try:
             payload = json.loads(raw_body)["payload"]
         except (ValueError, UnicodeError, RecursionError):

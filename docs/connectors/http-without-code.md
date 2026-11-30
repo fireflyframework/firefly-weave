@@ -848,8 +848,8 @@ when the call needs anything the profile excludes, for example:
 | `Not encrypted: requests to http://… travel in plain text.` on standard error | The connection's API address is `http://` | Nothing fails. Switch to the `https://` address when the API offers one, because credentials and data cross the network unencrypted |
 | `HTTP_PROFILE_STATUS` | The API answered a status the Action does not accept, including any `3xx`, `4xx`, or `5xx` | Check the input values and the Action's accepted statuses |
 | `HTTP_PROFILE_OUTPUT` | The body was not JSON, did not match the output schema, or an empty status carried a body | Compare a real response with the Action's output schema; regenerate it if needed |
-| `HTTP_PROFILE_AUTH` | The secret value is empty, too long, or not valid for its slot | Store a corrected value behind the same handle |
-| `HTTP_PROFILE_INPUT` | The input does not match the Action, or a credential grant is missing for a connection with secret handles; the request was not sent | Check the step's input; check [step 5](#5-grant-the-executor-the-connection) |
+| `HTTP_PROFILE_AUTH` | The secret value is too long or not valid for its slot | Store a corrected value behind the same handle |
+| `HTTP_PROFILE_INPUT` | The input does not match the Action, or a credential grant is missing or its value is blank for a connection with secret handles; the request was not sent | Check the step's input; check [step 5](#5-grant-the-executor-the-connection) |
 | `HTTP_PROFILE_CONFIG` | The operation or connection configuration is outside the profile; the request was not sent | Rebuild the Action or recreate the connection with the guided flags |
 
 Read the run with `weave runs read RUN_ID` and its facts with `weave runs history

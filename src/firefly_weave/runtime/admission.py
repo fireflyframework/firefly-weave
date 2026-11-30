@@ -118,11 +118,11 @@ def terminal_signals(row: dict[str, Any]) -> dict[str, str] | None:
     """Structurally verified pinned control metadata; no secret-policy/execution bypass."""
     from firefly_weave.compiler.ir import ArtifactEnvelope, HumanTaskNode, SignalNode, WorkflowIR
     from firefly_weave.compiler.lowering import DEFAULT_ARTIFACT_LIMITS
-    from firefly_weave.compiler.parser import ParseFailure, parse_source
+    from firefly_weave.compiler.parser import ParseFailure, parse_value
 
     try:
-        parsed = parse_source(row["artifact"], format="object", limits=DEFAULT_ARTIFACT_LIMITS.value_limits())
-        executable = ArtifactEnvelope.model_validate(parsed.value).executable
+        value = parse_value(row["artifact"], format="object", limits=DEFAULT_ARTIFACT_LIMITS.value_limits())
+        executable = ArtifactEnvelope.model_validate(value).executable
         if not isinstance(executable, WorkflowIR):
             return None
         # A wait whose step handles its timeout never ends the run.

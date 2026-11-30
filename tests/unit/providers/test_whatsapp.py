@@ -165,6 +165,19 @@ async def test_signature_is_for_exact_raw_bytes():
     assert failure.value.status == 401
 
 
+async def test_a_body_without_its_signature_is_never_parsed(monkeypatch):
+    whatsapp = module()
+    parsed, parse = [], whatsapp.parse_value
+    monkeypatch.setattr(whatsapp, "parse_value", lambda body, **options: parsed.append(body) or parse(body, **options))
+    for signature in ("", "sha256=" + "0" * 64):
+        with pytest.raises(CatalogError) as failure:
+            await verify(envelope(), signature=signature)
+        assert failure.value.status == 401
+    assert parsed == []
+    await verify(envelope())
+    assert len(parsed) == 1
+
+
 @pytest.mark.parametrize(
     "mutate",
     [

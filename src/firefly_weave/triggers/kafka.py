@@ -34,7 +34,7 @@ from firefly_weave.access.service import audit
 from firefly_weave.compiler.api import import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.ir import SignalNode
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.compiler.schemas import validate_payload, validate_schema
 from firefly_weave.connections.models import unavailable
 from firefly_weave.connections.source_bindings import SourceBindingService
@@ -689,7 +689,7 @@ def _record_value(
         if record.raw_value is None or len(record.raw_value) > 1048576:
             raise ValueError
         wrapped = b'{"value":' + record.raw_value + b"}"
-        parsed = parse_source(wrapped, format="json", limits=Limits(max_source_bytes=1048590, max_depth=33)).value
+        parsed = parse_value(wrapped, format="json", limits=Limits(max_source_bytes=1048590, max_depth=33))
         if set(parsed) != {"value"}:
             raise ValueError("Broker value must be one complete JSON value")
         value = parsed["value"]
