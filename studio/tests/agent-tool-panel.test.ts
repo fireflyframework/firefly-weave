@@ -22,6 +22,7 @@ import { notCallable } from "../src/app/editor/calls/callable-catalog";
 import type { ToolCatalog } from "../src/app/editor/agents/agent-tools";
 import {
   agentToolPort,
+  openPastedAgent,
   openToolPanel,
   stepDetailsToolPort,
   subNodeRequest,
@@ -537,5 +538,34 @@ describe("step details' port for an open agent", () => {
     expect(port.commit([])).toBe(false);
     port.openDetails(subNodeRequest("tools", 0));
     expect(seen).toMatchObject({ commits: 0, details: [] });
+  });
+});
+
+describe("the paste toast's Open action", () => {
+  it("opens the pasted agent on its tool, or on its model, while the same opening of the workflow is shown", async () => {
+    const opened: unknown[] = [];
+    const open = (step: string, request: unknown) =>
+      opened.push([step, request]);
+    expect(
+      await openPastedAgent({ step: "assistant", tool: 1 }, () => true, open),
+    ).toBe(true);
+    expect(
+      await openPastedAgent({ step: "triage", tool: null }, () => true, open),
+    ).toBe(true);
+    expect(opened).toEqual([
+      ["assistant", subNodeRequest("tools", 1)],
+      ["triage", subNodeRequest("model")],
+    ]);
+  });
+  it("opens nothing once another workflow, or another opening of it, is shown", async () => {
+    const opened: unknown[] = [];
+    expect(
+      await openPastedAgent(
+        { step: "assistant", tool: 0 },
+        () => false,
+        (...call) => opened.push(call),
+      ),
+    ).toBe(false);
+    expect(opened).toEqual([]);
   });
 });

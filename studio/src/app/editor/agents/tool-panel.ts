@@ -227,6 +227,30 @@ export function subNodeRequest(
   };
 }
 
+/**
+ * The paste toast's Open action: step details of the pasted agent on its
+ * first tool without a connection, else on its model. Nothing opens once
+ * `here` says another workflow, or another opening of it, is shown: a step
+ * of the same ID there is another step.
+ */
+export async function openPastedAgent(
+  open: { step: string; tool: number | null },
+  here: () => boolean,
+  openDetails: (
+    step: string,
+    request: ReturnType<typeof subNodeRequest>,
+  ) => unknown,
+): Promise<boolean> {
+  if (!here()) return false;
+  await openDetails(
+    open.step,
+    open.tool === null
+      ? subNodeRequest("model")
+      : subNodeRequest("tools", open.tool),
+  );
+  return true;
+}
+
 /** The open panel's request: the editor's Add a step panel draws it in place of steps. */
 export interface ToolPanelRequest {
   /** The agent's ID. */

@@ -4620,14 +4620,15 @@ export class App implements CanvasHost {
         ? {
             label: open.label,
             run: async () => {
-              const { subNodeRequest } = await import(
+              const { openPastedAgent } = await import(
                 "./editor/agents/tool-panel"
               );
-              await this.openStepDetails(
-                open.step,
-                open.tool === null
-                  ? subNodeRequest("model")
-                  : subNodeRequest("tools", open.tool),
+              // Only in the workflow it was pasted into, as it was opened:
+              // elsewhere a step of the same ID is another step.
+              await openPastedAgent(
+                open,
+                () => !moved(),
+                (step, request) => this.openStepDetails(step, request),
               );
             },
           }
