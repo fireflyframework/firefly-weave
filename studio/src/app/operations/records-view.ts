@@ -59,6 +59,7 @@ import {
   type Pill,
   type RowContext,
 } from "./records-model";
+import { agentReview } from "./agent-review";
 
 type Json = Record<string, unknown>;
 /** The lists this view shows; Runs has its own Operate page. */
@@ -468,8 +469,31 @@ const icons: Record<ShownView, string> = {
               sheetInitialFocus="#record-detail-title"
               (sheetDismiss)="h.closeRecord()"
             >
+              @if (v === "tasks" && agentCard()?.effect; as effect) {
+                <!-- What the call does to data comes first, in words. -->
+                <p
+                  class="notice review-effect"
+                  id="review-effect"
+                  [attr.data-tone]="
+                    effect.tone === 'neutral' ? 'neutral' : null
+                  "
+                >
+                  <weave-icon
+                    [name]="effect.tone === 'neutral' ? 'info' : 'warning'"
+                    [size]="16"
+                  /><span>{{ effect.words }}</span>
+                </p>
+              }
               <header class="detail-header">
-                <h2 id="record-detail-title" tabindex="-1">
+                <h2
+                  id="record-detail-title"
+                  tabindex="-1"
+                  [attr.aria-describedby]="
+                    v === 'tasks' && agentCard()?.effect
+                      ? 'review-effect'
+                      : null
+                  "
+                >
                   {{ rowTitle(v, record, context()) }}
                 </h2>
                 <button
@@ -555,8 +579,44 @@ const icons: Record<ShownView, string> = {
     <ng-template #taskDetail>
       @let record = h.selectedRecord!;
       @let facts = taskFacts();
+      @let card = agentCard();
+      @if (card) {
+        <!-- An AI model wrote this task: everything it wrote is plain text. -->
+        @if (card.lead) {
+          <p class="review-lead">{{ card.lead }}</p>
+        }
+        <section class="review-arguments" aria-labelledby="review-arguments">
+          <header>
+            <h3 id="review-arguments">
+              {{ card.kind === "question" ? card.tool + " asks" : "Arguments" }}
+            </h3>
+            <span class="review-source"
+              ><weave-icon name="agent" [size]="16" />Written by the AI
+              model</span
+            >
+          </header>
+          <dl>
+            @for (argument of card.arguments; track $index) {
+              <div class="review-argument">
+                <dt>{{ argument.name }}</dt>
+                <!-- Text only, kept whole: no markup, link or extra space. -->
+                <dd
+                  class="review-value"
+                  [class.review-hidden]="argument.hidden"
+                  [textContent]="argument.value"
+                ></dd>
+                @if (argument.fixed) {
+                  <dd class="review-source review-fixed">
+                    <weave-icon name="lock" [size]="16" />Set by the workflow
+                  </dd>
+                }
+              </div>
+            }
+          </dl>
+        </section>
+      }
       <dl class="task-metadata">
-        @for (fact of facts.facts; track fact.label) {
+        @for (fact of card ? [] : facts.facts; track fact.label) {
           <dt>{{ fact.label }}</dt>
           <dd>{{ fact.value }}</dd>
         }
@@ -602,7 +662,7 @@ const icons: Record<ShownView, string> = {
           />
         }
       }
-      @if (hasKeys(facts.nested)) {
+      @if (!card && hasKeys(facts.nested)) {
         <details class="disclosure">
           <summary>Technical details</summary>
           <pre>{{ h.pretty(facts.nested) }}</pre>
@@ -685,6 +745,11 @@ const icons: Record<ShownView, string> = {
                 }
               }
             </div>
+            @if (card?.kind === "review") {
+              <p class="hint">
+                Approving runs {{ card?.tool }} with exactly these arguments.
+              </p>
+            }
             @if (!h.taskFormValid) {
               <p class="field-error" id="task-form-invalid">
                 Correct the fields marked with an error.
@@ -1005,6 +1070,10 @@ export class RecordsView {
   }
   taskFacts() {
     return contextFacts(this.host().selectedRecord?.["context"]);
+  }
+  /** The review card of a task an AI model wrote, or null. */
+  agentCard() {
+    return agentReview(this.host().selectedRecord?.["context"]);
   }
   taskFiles() {
     const record = this.host().selectedRecord;

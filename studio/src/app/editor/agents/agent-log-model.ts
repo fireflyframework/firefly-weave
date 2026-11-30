@@ -132,7 +132,7 @@ function escape(character: string): string {
   return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
 }
 /** The unsafe characters escaped, backslashes as they are: JSON already writes its own as two. */
-function escapeCharacters(text: string, keepLines = false): string {
+export function escapeCharacters(text: string, keepLines = false): string {
   return text.replace(keepLines ? UNSAFE_KEEPING_LINES : UNSAFE, escape);
 }
 

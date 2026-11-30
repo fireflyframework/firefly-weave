@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 import { TRANSACTION_CODE_TEXT } from "../editor/transactions/transaction-words";
 import { durationText, relativeTime, shortId, toDate } from "../format";
 import { localKeepLabel } from "../local-drafts";
+import { agentReview } from "./agent-review";
 import { incidentStep } from "../operate/incidents/incidents-model";
 import { stoppedForTransaction } from "../operate/transactions/transaction-contracts";
 import {
@@ -152,11 +153,13 @@ export function rowSecondary(
     }
     case "tasks": {
       const run = context.runs?.get(text(record["run_id"]));
-      return (
+      const where =
         (run ? runWorkflow(run, context) : "") ||
         text(record["workflow_name"]) ||
-        `Step ${text(record["node_id"]) || "unknown"}`
-      );
+        `Step ${text(record["node_id"]) || "unknown"}`;
+      // A review of an AI agent's call says what it does to data first.
+      const effect = agentReview(record["context"])?.effect;
+      return effect ? `${effect.list} · ${where}` : where;
     }
     case "connections":
       return connectorLabel(record["connector"]);
