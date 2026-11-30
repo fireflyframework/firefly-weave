@@ -162,6 +162,22 @@ async function execute(page: Page, details: StepDetailsPage, status = 200) {
 const lastScripts = (calls: LocalCalls[]) =>
   (executions(calls).at(-1)!.body as { scripts: Record<string, unknown> })
     .scripts;
+/**
+ * Holds the host's check of test data until `release`, counting the checks
+ * that ask about the agent's turns; a released check goes on to the real one.
+ */
+async function holdCheck(page: Page) {
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  const asked: string[] = [];
+  await page.route("**/studio/local/testdata/check", async (route) => {
+    const body = route.request().postData() ?? "";
+    if (body.includes("aiTurns")) asked.push(body);
+    await held;
+    await route.fallback();
+  });
+  return { release, asked };
+}
 
 test.describe("an AI agent's Test answer", () => {
   test.beforeEach(async ({ page }) => {
@@ -507,6 +523,36 @@ test.describe("an AI agent's Test answer", () => {
         label,
       ).toBeLessThanOrEqual(1);
     }
+  });
+
+  test("while Save is checked, the fields can't change and Cancel waits, so what is kept is what was saved", async ({
+    page,
+  }) => {
+    const { details } = await opened(page, agent([ASK_LEAD]));
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    const answer = editor(details);
+    await answer.getByRole("button", { name: "Generate a sample" }).click();
+    const check = await holdCheck(page);
+    await answer.getByRole("button", { name: "Save test answer" }).click();
+    await expect.poll(() => check.asked.length).toBe(1);
+    await expect(answer.getByLabel("Final answer")).not.toBeEditable();
+    // Pressed while it is marked busy, as a person can: nothing closes.
+    const cancel = answer.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await cancel.click({ force: true });
+    await expect(answer).toHaveCount(1);
+    check.release();
+    await expect(answer).toHaveCount(0);
+    await expect(said(details)).toHaveText("Test answer saved.");
+    // Opened again, it holds what Save sent.
+    await (await showOutput(details))
+      .getByRole("button", { name: "Edit test answer" })
+      .click();
+    await expect(editor(details).getByLabel("Final answer")).toHaveValue(
+      "Sample answer.",
+    );
   });
 
   test("closing step details with an unsaved test answer asks first, and Save there keeps it", async ({

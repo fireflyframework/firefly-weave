@@ -71,10 +71,12 @@ type Field = AnswerPlace["field"];
       <span class="answer-of">of {{ stepId() }}</span>
       <span class="answer-scope">{{ scope() }}</span>
     </header>
+    <!-- While Save is checked nothing here changes: what is kept is what was sent. -->
     <div
       class="sd-pane-body answer-body"
       role="group"
       [attr.aria-labelledby]="ids + '-title'"
+      [attr.inert]="saving() ? '' : null"
     >
       @if (!turns.length) {
         <div class="pane-empty answer-empty">
@@ -202,6 +204,7 @@ type Field = AnswerPlace["field"];
                         <textarea
                           class="param-input answer-json"
                           rows="1"
+                          [readOnly]="saving()"
                           spellcheck="false"
                           [id]="id + '-args'"
                           [value]="call.args"
@@ -228,6 +231,7 @@ type Field = AnswerPlace["field"];
                         <textarea
                           class="param-input answer-json"
                           rows="1"
+                          [readOnly]="saving()"
                           spellcheck="false"
                           [id]="id + '-result'"
                           [value]="call.result"
@@ -261,6 +265,7 @@ type Field = AnswerPlace["field"];
                 <textarea
                   class="param-input"
                   rows="1"
+                  [readOnly]="saving()"
                   [class.answer-json]="!inText()"
                   [attr.spellcheck]="inText() ? null : 'false'"
                   [id]="id + '-final'"
@@ -352,6 +357,7 @@ type Field = AnswerPlace["field"];
                 <textarea
                   class="param-input"
                   rows="1"
+                  [readOnly]="saving()"
                   [class.answer-json]="!prompt && !inText()"
                   [id]="id"
                   [value]="message.content"
@@ -397,7 +403,12 @@ type Field = AnswerPlace["field"];
         >
           Save test answer
         </button>
-        <button type="button" class="answer-cancel" (click)="cancel()">
+        <button
+          type="button"
+          class="answer-cancel"
+          [attr.aria-disabled]="saving() || null"
+          (click)="cancel()"
+        >
           Cancel
         </button>
       </div>
@@ -1132,13 +1143,15 @@ export class AgentAnswerEditor {
     if (this.saving()) return false;
     this.checked.set("all");
     const session = this.session();
+    // What is sent is what Studio keeps and the editor compares with.
+    const sent = this.draft();
     this.saving.set(true);
     const outcome = await session.controller
-      .keepAnswer(this.key(), this.draft())
+      .keepAnswer(this.key(), sent)
       .finally(() => this.saving.set(false));
     if (this.session() !== session) return false;
     if (outcome.ok) {
-      this.initial = JSON.stringify(this.draft());
+      this.initial = JSON.stringify(sent);
       return true;
     }
     if (outcome.at) {
@@ -1150,7 +1163,9 @@ export class AgentAnswerEditor {
   async save() {
     if (await this.saveEdit()) this.closed.emit(true);
   }
+  /** Closes without keeping; while a Save is checked it waits, as the save may still land. */
   cancel() {
+    if (this.saving()) return;
     this.closed.emit(false);
   }
   focusEditor() {
