@@ -464,7 +464,9 @@ const fitting = (item: Listed | undefined): item is AgentLog =>
        next one whole. */
     .al-head {
       position: sticky;
-      top: 0;
+      /* Flush with the pane's top edge, over the pane body's top padding
+         (--space-3), so no scrolled turn shows in a strip above it. */
+      top: calc(-1 * var(--space-3));
       z-index: 1;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;

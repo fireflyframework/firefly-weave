@@ -755,6 +755,9 @@ test.describe("the agent log of a run", () => {
     expect((await failed.boundingBox())!.y).toBeGreaterThanOrEqual(
       head.y + head.height,
     );
+    // The totals stick flush with the pane's top edge: no turn shows above them.
+    const body = (await pane.locator(".sd-pane-body").boundingBox())!;
+    expect(Math.round(head.y)).toBe(Math.round(body.y));
     await expect(pane.getByRole("radio", { name: "Agent log" })).toBeFocused();
   });
 
