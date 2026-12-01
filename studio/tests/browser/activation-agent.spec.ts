@@ -371,6 +371,17 @@ test("an AI step's connection says what activation would refuse, as advice", asy
   const provider =
     "assistant needs an Ollama connection. openai-dev is an OpenAI connection.";
   await expect(model).toHaveAccessibleDescription(provider);
+  // Advice, not a blocking error: the warning tone, as the effect line in My tasks.
+  expect(
+    await dialog.locator("#slot-problem-ai").evaluate((element) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--warning)";
+      element.append(probe);
+      const warning = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(element).color === warning;
+    }),
+  ).toBe(true);
   for (const [width, height] of [
     [1440, 900],
     [390, 844],

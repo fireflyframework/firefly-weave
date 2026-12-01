@@ -288,8 +288,12 @@ function onceEach(api: StudioApi): StudioApi {
                   }
                 }
                 @if (aiProblemOf(slot.name); as problem) {
-                  <p class="field-error" [id]="'slot-problem-' + slot.name">
-                    <weave-icon name="failCircle" [size]="16" />{{ problem }}
+                  <!-- Advice, never blocking: the warning tone, not an error's. -->
+                  <p
+                    class="field-error slot-advice"
+                    [id]="'slot-problem-' + slot.name"
+                  >
+                    <weave-icon name="warning" [size]="16" />{{ problem }}
                   </p>
                 }
               } @else if (state() !== "loading") {
@@ -401,6 +405,9 @@ function onceEach(api: StudioApi): StudioApi {
     </form>
   </weave-modal>`,
   styles: `
+    .slot-advice {
+      color: var(--warning);
+    }
     .slot-detail {
       display: block;
       color: var(--muted);
