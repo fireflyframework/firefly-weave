@@ -608,6 +608,23 @@ export class CanvasView implements OnInit, DoCheck {
         });
       });
     });
+    // A tile opened while the chosen run was read opens once that run shows.
+    // Another run chosen, a read that failed or leaving the tab drops it.
+    effect(() => {
+      const shown = this.host().runView?.() ?? null;
+      untracked(() => {
+        const wanted = this.openWhenShown;
+        if (!wanted) return;
+        if (!this.viewingRuns() || shown?.chosen !== wanted.run)
+          return void (this.openWhenShown = null);
+        if (shown.loading) return;
+        this.openWhenShown = null;
+        if (!this.host().runData) return;
+        afterNextRender(() => this.openDetails(wanted.id), {
+          injector: this.injector,
+        });
+      });
+    });
     inject(FControlSchemeController).setScheme({
       nodeMove: () => false,
       createConnection: () => false,
@@ -1772,9 +1789,25 @@ export class CanvasView implements OnInit, DoCheck {
       ?.closest("[data-tile]");
     const id = tile?.getAttribute("data-tile");
     if (!id) return;
+    this.openDetails(id);
+  }
+  /** A tile to open once the run being read shows, on the Runs tab. */
+  private openWhenShown: { id: string; run: string | null } | null = null;
+  /**
+   * Opens a tile's step details: a trigger's, End's (the workflow's result)
+   * or a step's. On the Runs tab the canvas still draws the draft while the
+   * chosen run is read: the request waits for that run and opens on it.
+   */
+  private openDetails(id: string) {
+    const h = this.host();
+    const shown = h.runView?.();
+    if (this.viewingRuns() && shown?.loading) {
+      this.openWhenShown = { id, run: shown.chosen };
+      return;
+    }
     if (id.startsWith("$trigger:")) this.openTrigger(id);
-    else if (id === "$end") void this.host().openWorkflowSection("spec/output");
-    else void this.host().openStep(id, "details");
+    else if (id === "$end") void h.openWorkflowSection("spec/output");
+    else void h.openStep(id, "details");
   }
   /**
    * A click selects; with Shift, Ctrl or Command it adds the step to the
@@ -3349,10 +3382,9 @@ export class CanvasView implements OnInit, DoCheck {
         this.fit();
         return true;
       case "openStepDetails":
-        if (focus.startsWith("$trigger:")) this.openTrigger(focus);
-        else if (focus === "$end") void h.openWorkflowSection("spec/output");
-        else if (step) void h.openStep(step, "details");
-        else return false;
+        if (!step && !focus.startsWith("$trigger:") && focus !== "$end")
+          return false;
+        this.openDetails(step || focus);
         return true;
       case "renameStep":
         if (!step) return false;

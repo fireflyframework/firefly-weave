@@ -30,6 +30,7 @@ import type { KindContext } from "../ndv/registry";
 import type { ToolReadsEditor } from "../agents/tool-reads";
 import type { CallSourcesHost } from "../calls/call-sources";
 import type { Insertion } from "./layout-ltr";
+import type { RunViewPort } from "../runs-tab/run-port";
 import type { CanvasRun } from "./run-state";
 import type { StepFacts } from "./tile-facts";
 import type { CheckedInput } from "../triggers/event-trigger";
@@ -52,6 +53,8 @@ export interface CanvasHost {
   readonly viewingRuns?: boolean;
   /** The run drawn on the Runs tab ("run 1c0d7f8a"), once its data has loaded. */
   readonly runData?: { label(): string } | null;
+  /** The Runs tab's chosen run, while it loads too; null when none is chosen. */
+  readonly runView?: Signal<Pick<RunViewPort, "chosen" | "loading"> | null>;
   /** The step "Move to…" is placing, or "". */
   readonly connectingNode: string;
   showTemplates: boolean;

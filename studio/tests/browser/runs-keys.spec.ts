@@ -76,6 +76,80 @@ test("the list, the canvas and step details work by keyboard", async ({
   await expect(sheet).toContainText("Show the run on the canvas");
 });
 
+// While another chosen run is read, the canvas still draws the draft: Enter
+// on a tile waits for the run and opens its step, never the draft's.
+test("Enter on a tile while another run loads opens that run's step once it shows, and one Escape closes it", async ({
+  page,
+}) => {
+  const { runs, platform } = await openRunsTab(page);
+  await runs.row(RUN_IDS.failed).click();
+  const header = runs.canvas.locator(".run-header h2");
+  await expect(header).toHaveText("Run 1c0d7f8a");
+  const release = platform.holdRead();
+  await runs.row(RUN_IDS.retry).click();
+  await expect(runs.row(RUN_IDS.retry)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const details = new StepDetailsPage(page);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  // Nothing opens on the draft while the run is read.
+  await expect(details.dialog).toHaveCount(0);
+  release();
+  await expect(header).toHaveText("Run 3e2f9bac");
+  await expect(details.dialogFor("send")).toBeVisible();
+  const note = details.dialog.locator(".sd-run-note");
+  // The run's step, read-only: not the draft's values.
+  await expect(note).toContainText("You're looking at run 3e2f9bac.");
+  await expect(note).not.toContainText("draft's values");
+  await page.keyboard.press("Escape");
+  await expect(details.dialog).toHaveCount(0);
+  await expect(details.node("send")).toBeFocused();
+});
+
+test("a tile pressed while a run loads opens nothing once another run is chosen, or the read is refused", async ({
+  page,
+}) => {
+  const { runs, platform } = await openRunsTab(page);
+  const details = new StepDetailsPage(page);
+  const header = runs.canvas.locator(".run-header h2");
+  const choose = async (id: string) => {
+    await runs.row(id).click();
+    await expect(runs.row(id)).toHaveAttribute("aria-selected", "true");
+  };
+  await choose(RUN_IDS.failed);
+  await expect(header).toHaveText("Run 1c0d7f8a");
+  // Another run chosen while the first is read: the press goes with it.
+  let release = platform.holdRead();
+  await choose(RUN_IDS.retry);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await expect(details.dialog).toHaveCount(0);
+  await choose(RUN_IDS.waiting);
+  release();
+  await expect(header).toHaveText("Run 6b5c2edf");
+  await expect(details.dialog).toHaveCount(0);
+  // The chosen run shows: Enter opens its step at once.
+  await details.openWithKeyboard("send");
+  await page.keyboard.press("Escape");
+  await expect(details.dialog).toHaveCount(0);
+  // A refused read: nothing opens, and the panel says why.
+  release = platform.holdRead();
+  platform.readFailure = {
+    status: 403,
+    code: "WV-FORBIDDEN",
+    message: "Not allowed.",
+  };
+  await choose(RUN_IDS.retry);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await expect(details.dialog).toHaveCount(0);
+  release();
+  await expect(runs.panel).toContainText("You need run.read in development.");
+  await expect(details.dialog).toHaveCount(0);
+});
+
 // Enter and Space open a tile's step details as on the editor canvas, on a
 // phone as on a desktop. Below 768 px the chosen run replaces the list, so
 // its tiles take focus only once the run shows.
