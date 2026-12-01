@@ -113,6 +113,8 @@ export interface Platform {
   nodes?: unknown[];
   /** The published version's own steps in its export, such as an agent whose tool calls a workflow. */
   steps?: unknown[];
+  /** The environment's name, which the identity then lists; without it the dialog names the workspace. */
+  environmentName?: string;
 }
 /** Each page's activations, as its platform keeps them. */
 const kept = new WeakMap<Page, Activations>();
@@ -136,6 +138,9 @@ export async function platform(page: Page, options: Platform = {}) {
     await connected(page, {
       catalog,
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+      ...(options.environmentName
+        ? { environmentName: options.environmentName }
+        : {}),
     })
   ).exports;
   await page.route("**/environments/development/connections?*", (r) =>
