@@ -125,7 +125,11 @@ let sequence = 0;
         position: relative;
         display: inline-flex;
       }
+      /* The list opens in the top layer, but it inherits from the field it
+         sits in: a field's tools that take no taps while hidden (touch) must
+         not pass that on to an open menu's items. */
       .row-menu-list {
+        pointer-events: auto;
         color: var(--text);
         overflow: auto;
         padding: var(--space-1);

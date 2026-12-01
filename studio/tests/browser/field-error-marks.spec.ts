@@ -216,34 +216,55 @@ const edgeOf = (target: Locator, pseudo: string | null = null) =>
     pseudo,
   );
 
-test("the action picker, two choices and a switch say their own field's error", async ({
+/** The box a select or picker draws around its combobox. */
+const boxOf = (combobox: Locator) => combobox.locator("xpath=..");
+
+test("the action picker, a select, two choices and a switch say their own field's error", async ({
   page,
 }) => {
+  const tiers = ["bronze", "silver", "gold", "platinum", "diamond"];
   const details = await openActionInError(
     page,
     {
       mode: { type: "string", title: "Mode", enum: ["fast", "safe"] },
+      tier: { type: "string", title: "Tier", enum: tiers },
+      level: { type: "string", title: "Level", enum: tiers },
       notify: { type: "boolean", title: "Notify", default: false },
       other: { type: "boolean", title: "Other", default: false },
     },
     {
       mode: { literal: "fast" },
+      tier: { literal: "gold" },
+      level: { literal: "gold" },
       notify: { literal: false },
       other: { literal: false },
     },
     [
       { path: `${ACTION_AT}/uses`, message: "Choose a newer version." },
       { path: `${ACTION_AT}/with/object/mode`, message: "Choose safe." },
+      { path: `${ACTION_AT}/with/object/tier`, message: "Choose silver." },
       { path: `${ACTION_AT}/with/object/notify`, message: "Turn it on." },
     ],
     // Required, so each shows without Add option.
-    ["mode", "notify", "other"],
+    ["mode", "tier", "level", "notify", "other"],
   );
   const danger = await tokenColor(page, "--danger");
   const panel = details.dialog.locator(".sd-tabpanel:not([hidden])");
-  // The action picker in list mode: its combobox.
+  // The action picker in list mode: its combobox, and the box around it.
   const picker = panel.getByRole("combobox", { name: "Action", exact: true });
   await expect(picker).toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(boxOf(picker))).toBe(danger);
+  // A select of five choices: the same; a select without an error stays plain.
+  const tier = panel.getByRole("combobox", { name: "Tier", exact: true });
+  await expect(tier).toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(boxOf(tier))).toBe(danger);
+  const level = panel.getByRole("combobox", { name: "Level", exact: true });
+  await expect(level).not.toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(boxOf(level))).not.toBe(danger);
+  // Focused, the box shows the focus ring; the message still says the error.
+  await tier.focus();
+  expect(await edgeOf(boxOf(tier))).toBe(await tokenColor(page, "--focus"));
+  await tier.blur();
   // Two short choices: the group, and the box it draws.
   const mode = panel.getByRole("radiogroup", { name: "Mode", exact: true });
   await expect(mode).toHaveAttribute("aria-invalid", "true");
@@ -392,6 +413,8 @@ test("the model and connection pickers say their own field's error", async ({
     "alert",
   );
   await expect(picker).toHaveAttribute("aria-invalid", "true");
+  const danger = await tokenColor(page, "--danger");
+  expect(await edgeOf(boxOf(picker))).toBe(danger);
   // A tool's connection left empty is in error; another tool's, chosen,
   // isn't.
   const tools = details.field("tools");
@@ -407,6 +430,7 @@ test("the model and connection pickers say their own field's error", async ({
     connection.locator(":scope > .param > .param-line"),
   ).toHaveAttribute("role", "alert");
   await expect(choice).toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(boxOf(choice))).toBe(danger);
   await tools.getByRole("button", { name: "Tools", exact: true }).click();
   await tools.getByRole("button", { name: /^find, / }).click();
   const plain = details
@@ -414,4 +438,5 @@ test("the model and connection pickers say their own field's error", async ({
     .getByRole("combobox", { name: "Connection", exact: true });
   await expect(plain).toBeVisible();
   await expect(plain).not.toHaveAttribute("aria-invalid", "true");
+  expect(await edgeOf(boxOf(plain))).not.toBe(danger);
 });

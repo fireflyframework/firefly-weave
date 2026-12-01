@@ -1364,6 +1364,23 @@ test.describe("an AI agent", () => {
     await expect(row).toHaveAccessibleName(
       "look_up, Action · records.update 1.0.0, Another tool of this agent has this name., Reviewed by leads",
     );
+    // Label in name (WCAG 2.5.3): the row's text keeps a space between its
+    // parts, so a checker reading it finds the visible words in the name.
+    await expect(row).toHaveText(
+      "look_up Action · records.update 1.0.0 Another tool of this agent has this name. Reviewed by leads",
+    );
+    const [text, name] = await row.evaluate((button) => [
+      button.textContent ?? "",
+      button.getAttribute("aria-label") ?? "",
+    ]);
+    // As axe compares them: lower case, no punctuation, single spaces.
+    const words = (value: string) =>
+      value
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    expect(words(name)).toContain(words(text));
   });
 
   test("after Remove, focus goes to the next tool's row, else to Add a tool", async ({
