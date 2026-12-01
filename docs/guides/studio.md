@@ -1873,7 +1873,10 @@ call's result as the agent's test answer, so **Execute step** replays them:
 as it checks what **Debug in editor** copies, so a turn whose arguments hold
 text that looks like a key or a token is left out. The message then also
 offers **Add turn 1**, which opens Test answer with a new turn in its place;
-nothing changes until **Save test answer**. When you switch account,
+nothing changes until **Save test answer**. Test answer keeps that offer after
+the message closes: it lists what Keep left out under **Left out when kept
+from run 7d20b5c1**, with **Add turn 1** and **Dismiss**, as described in
+[Agents in recorded runs](#agents-in-recorded-runs). When you switch account,
 environment, or draft while Studio reads the test run, it keeps nothing.
 
 Keeping the turns reads the test run's agent log, so it needs permission to
@@ -1949,9 +1952,19 @@ call's result, and the final answer. They never copy messages from earlier
 conversations, which may be another person's. A turn Studio can't replay, a
 value the platform left out, and a value that holds text that looks like a key
 or a token are left out. The test answer lists each one under **Left out when
-copied from run …**, with **Dismiss**. The platform keeps the copied turns
-with the draft, and only people who can read that run can read them; Studio
-never keeps them in its copy on this computer.
+copied from run …**, with **Dismiss**. After **Keep as test data**, the heading
+reads **Left out when kept from run …**. When Studio left out a turn for its
+arguments, the list also offers **Add turn N**, which adds a new turn where
+that one would go and moves you into it. Nothing changes until **Save test
+answer**. Each line gives the turn's number in the run, while N counts the
+turns Studio copied. When Studio can't replay turn 1 and leaves out turn 2 for
+its arguments, the line reads "look_up_record, turn 2 · Left out: these
+arguments hold text that looks like a key or a token." and the button reads
+**Add turn 1**. The button goes once
+you use it or save the agent's turns again, and the list stays until
+**Dismiss**. The platform keeps the copied turns with the draft, and only
+people who can read that run can read them; Studio never keeps them in its
+copy on this computer.
 
 #### Activate it and answer its reviews
 
@@ -1995,10 +2008,33 @@ the platform**, and one it hid part of keeps its value with **Partly hidden by
 the platform**. Only the platform's own record of what it hid sets these:
 `[redacted]` that the model wrote shows as written. An argument the tool
 doesn't have, such as a look-alike of a real one's name, says **Not a field of
-this tool**. Text the model stacks on one character stays inside its row.
-**Approve** runs the call with exactly those arguments; **Reject** tells the
-agent, with your comment ("The model reads it
-when you reject."). See [Complete human work](#complete-human-work).
+this tool**.
+
+One line under the **Arguments** header counts what those marks flag, so you
+see it before any long value. It names the arguments that aren't fields first,
+then what the platform hid: "1 argument isn't a field of this tool. The
+platform hid 2 arguments and part of another." When the platform hid the
+whole input, the line says "The platform hid this call's arguments, so you
+can't see what it sends." A task without the platform's record of what it hid
+has no line.
+
+Each value shows at most six lines. A longer one offers **Show all 1,431
+characters**, which shows the rest in place, and **Show less** folds it again.
+Text the model stacks on one character stays inside its row.
+
+Under **Approve** and **Reject**, a line says what approving runs:
+
+| The arguments | The line |
+| --- | --- |
+| The platform's record shows every value in full | "Approving runs update_record with exactly these arguments." |
+| The platform hid a value or part of one | "Approving runs update_record with these arguments, including the parts you can't see." |
+| The platform hid the whole input | "Approving runs update_record with arguments you can't see here." |
+| The task has no record of what the platform hid | "Approving runs update_record with these arguments, including any parts the platform hid." |
+
+After you approve, the card says "The call runs with exactly these arguments."
+only in the first case. **Reject** tells the agent, with your comment ("The
+model reads it when you reject."). See
+[Complete human work](#complete-human-work).
 
 ### React to a transaction
 

@@ -123,7 +123,9 @@ SPDX-License-Identifier: Apache-2.0
   and time. An empty **Test answer** offers the same test.
 - **Keep as test data** on an agent's real result keeps the answer, the turns,
   and each call's result as its test answer, and offers **Add turn N** for a
-  turn it left out. Without permission to read runs, **Keep the answer only**
+  turn it left out. Test answer then lists what it left out under "Left out
+  when kept from run …", with **Add turn N** and **Dismiss**, as it does after
+  **Debug in editor**. Without permission to read runs, **Keep the answer only**
   keeps the answer until you close or reload Studio.
 - An agent's Output pane has an **Agent log** view: what the agent did, turn
   by turn, after Execute step, after a test run, and for a recorded run on the
@@ -146,9 +148,15 @@ SPDX-License-Identifier: Apache-2.0
   can't list assignment bindings.
 - My tasks shows an agent's call for review: what it does to data first, then
   the tool, the arguments the model wrote, and the ones the workflow fixed.
-  **Approve** runs exactly those arguments, and **Reject** tells the agent,
-  with your comment. When Studio doesn't know whether an answer arrived, it
-  says so and reads the task again; it never sends the answer twice by itself.
+  A line under the arguments counts the ones the platform hid and the ones that
+  aren't fields of the tool, and a value longer than six lines offers **Show
+  all N characters**. The line under **Approve** says "exactly these
+  arguments" only when every value shows in full. Otherwise it says
+  "including the parts you can't see" or, for a task without the platform's
+  record of what it hid, "including any parts the platform hid" instead.
+  **Reject** tells the agent, with your comment. When Studio doesn't know
+  whether an answer arrived, it says so and reads the task again; it never
+  sends the answer twice by itself.
 - Copying an agent carries its AI settings and its tools' connection slots; a
   pasted slot whose name binds another kind of connection here gets a new
   name. Removing a connection slot names the agents that use it.
