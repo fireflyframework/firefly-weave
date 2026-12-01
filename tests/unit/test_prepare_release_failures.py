@@ -108,6 +108,14 @@ def test_a_private_key_block_that_starts_above_the_shown_lines_is_redacted(tmp_p
         assert line not in err
 
 
+def test_the_failed_step_is_named_whole_even_when_a_secret_shares_its_words(tmp_path, monkeypatch, capsys):
+    # A secret-named variable whose value is a word of the step's name hides that word in the log, not in the name.
+    monkeypatch.setenv("SSH_AUTH_SOCK", "build")
+    err = failed_build(tmp_path, monkeypatch, capsys, ["build backend: build failed"])
+    assert err.splitlines()[0].startswith("Release preparation failed at uv build: DeploymentError: ")
+    assert err.splitlines()[-1] == "[redacted] backend: [redacted] failed"
+
+
 def test_the_credentials_of_every_url_in_a_variable_are_redacted(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv(
         "UV_EXTRA_INDEX_URL", "https://alice:first-pass@one.example/simple https://bob:second-pass@two.example/simple"

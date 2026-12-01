@@ -259,8 +259,10 @@ def failure_report(error: Exception, environ: Mapping[str, str]) -> str:
     if isinstance(error, PreparationFailed) and isinstance(error.__cause__, Exception):
         step_name, log, cause = error.step, error.log, error.__cause__
     message = str(cause)
+    # The step's name is the script's own text, so only the cause goes through redaction.
     lines = [
-        safe(f"Release preparation failed at {step_name}: {type(cause).__name__}" + (f": {message}" if message else ""))
+        f"Release preparation failed at {step_name}: "
+        + safe(type(cause).__name__ + (f": {message}" if message else ""))
     ]
     if log is None:
         return "\n".join(lines)
