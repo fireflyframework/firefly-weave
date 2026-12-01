@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 // the tool, then the arguments the model wrote, each as plain text. Internal
 // values (the input's digest) never show.
 import { escapeCharacters, shownText } from "../editor/agents/agent-log-model";
+import type { Schema } from "../task-schema";
 
 /** What a call does to data, as the card and the list say it. */
 export interface EffectWords {
@@ -314,4 +315,37 @@ export function answerWords(
     default:
       return [];
   }
+}
+
+/**
+ * A review's form as the card shows it: the comment says the model reads it
+ * when you reject. A question's form is the workflow author's, unchanged.
+ */
+export function reviewFormSchema(card: AgentReviewCard, form: Schema): Schema {
+  const comment = form.properties?.["comment"];
+  if (card.kind !== "review" || !comment) return form;
+  return {
+    ...form,
+    properties: {
+      ...form.properties,
+      comment: {
+        ...comment,
+        description: "The model reads it when you reject.",
+      },
+    },
+  };
+}
+
+/** A question's required fields left empty, each with "Choose an answer." under it. */
+export function missingAnswers(
+  card: AgentReviewCard,
+  form: Schema,
+  data: Record<string, unknown>,
+): Record<string, string> {
+  if (card.kind !== "question") return {};
+  return Object.fromEntries(
+    (form.required ?? [])
+      .filter((name) => data[name] === undefined || data[name] === "")
+      .map((name) => [name, "Choose an answer."]),
+  );
 }

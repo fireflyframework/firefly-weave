@@ -73,6 +73,8 @@ import {
   answerAfterRefusal,
   answerWords,
   approvalLine,
+  missingAnswers,
+  reviewFormSchema,
   readAnswer,
   type AnswerState,
 } from "./agent-review";
@@ -736,7 +738,13 @@ const icons: Record<ShownView, string> = {
               <weave-task-form
                 [fileAccess]="h.taskFileAccess"
                 [schema]="taskSchema()"
-                (dataChange)="h.taskData = $event"
+                [choicePrompt]="
+                  card?.kind === 'question'
+                    ? 'Choose an answer'
+                    : 'Choose a value'
+                "
+                [extraErrors]="answerErrors()"
+                (dataChange)="h.taskData = $event; answerErrors.set({})"
                 (validityChange)="h.taskFormValid = $event"
               />
             }
@@ -1120,9 +1128,27 @@ export class RecordsView {
   hasKeys(value: Json) {
     return Object.keys(value).length > 0;
   }
+  /** The task's form; a review's comment says the model reads it when you reject. */
   taskSchema() {
-    return (this.host().selectedRecord?.["form_schema"] ?? {}) as Schema;
+    const form = (this.host().selectedRecord?.["form_schema"] ?? {}) as Schema;
+    const card = this.agentCard();
+    if (!card) return form;
+    // One object per form and card kind: a new one would reset what was typed.
+    if (this.formCache?.form !== form || this.formCache.kind !== card.kind)
+      this.formCache = {
+        form,
+        kind: card.kind,
+        shown: reviewFormSchema(card, form),
+      };
+    return this.formCache.shown;
   }
+  private formCache: {
+    form: Schema;
+    kind: string;
+    shown: Schema;
+  } | null = null;
+  /** A question's required fields left empty when Send answer was pressed. */
+  readonly answerErrors = signal<Record<string, string>>({});
   taskFacts() {
     return contextFacts(this.host().selectedRecord?.["context"]);
   }
@@ -1228,6 +1254,15 @@ export class RecordsView {
       ".human-decision-form",
     );
     if (form && !form.reportValidity()) return;
+    const card = this.agentCard();
+    const missing = card
+      ? missingAnswers(card, this.taskSchema(), h.taskData)
+      : {};
+    if (Object.keys(missing).length) {
+      this.answerErrors.set(missing);
+      this.cdr.markForCheck();
+      return;
+    }
     this.setAnswer(id, { kind: "sending" }, decision);
     try {
       const result = await h.api.mutate<Record<string, unknown>>(

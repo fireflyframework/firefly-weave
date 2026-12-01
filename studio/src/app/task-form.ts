@@ -886,6 +886,8 @@ export class TaskForm implements OnChanges {
   schema = input<Schema>({});
   /** The icon on a choice list's toggle; "chevronDown" where step details opens it in place. */
   choiceIcon = input("chevron");
+  /** The empty choice of a list of values, as the form's owner words it ("Choose an answer"). */
+  choicePrompt = input("Choose a value");
   /** Original document when an object wrapper adapts a scalar or list root. */
   schemaRoot = input<unknown>(undefined);
   initialData = input<Record<string, unknown>>({});
@@ -1406,7 +1408,7 @@ export class TaskForm implements OnChanges {
   }
   choiceOptions(field: FieldInfo) {
     return [
-      { value: "", label: "Choose a value" },
+      { value: "", label: this.choicePrompt() },
       ...(field.options ?? []).map((option, index) => ({
         value: String(index),
         label: option.label,

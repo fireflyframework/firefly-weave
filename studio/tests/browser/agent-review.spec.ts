@@ -69,8 +69,11 @@ async function openReview(page: Page, shown: Record<string, unknown> = task) {
   );
   await page.goto("/");
   await page.getByRole("button", { name: "My tasks", exact: true }).click();
+  // A review's row says its effect first; a question changes nothing.
   await expect(page.locator(".resource-row")).toContainText(
-    "Changes data · answer-requests",
+    shown["instance_key"] === task.instance_key
+      ? "Changes data · answer-requests"
+      : "answer-requests",
   );
   await page.locator(".resource-row").click();
   const detail = page.locator(".record-detail");
@@ -457,4 +460,53 @@ test("an answer that arrives for one task never changes another task's state", a
   );
   await expect(status).toContainText("It couldn't read the task again either.");
   await expect(approve).toHaveAttribute("aria-disabled", "true");
+});
+
+test("a review's comment says the model reads it when you reject", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await openReview(page);
+  await expect(
+    detail.getByRole("textbox", { name: /Comment/ }),
+  ).toHaveAccessibleDescription("The model reads it when you reject.");
+});
+
+test("a question's answer starts empty and asks to choose one before it is sent", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const question = {
+    ...task,
+    instance_key: "assistant#1.3",
+    title: "Answer ask_lead for assistant",
+    decisions: ["submit"],
+    form_schema: {
+      type: "object",
+      required: ["decision"],
+      properties: {
+        decision: { type: "string", enum: ["close", "keep open"] },
+        reason: { type: "string" },
+      },
+    },
+    context: {
+      question: { question: "Close REF-1029 now?" },
+      tool: "ask_lead",
+      aiWritten: true,
+    },
+  };
+  let sent = 0;
+  await page.route("**/human-tasks/task-1/complete", (route) => {
+    sent++;
+    return route.fulfill({ json: question });
+  });
+  const detail = await openReview(page, question);
+  await expect(detail.locator(".review-arguments")).toContainText(
+    "ask_lead asks",
+  );
+  const choice = detail.getByRole("combobox", { name: "Decision" });
+  await expect(choice).toHaveValue("Choose an answer");
+  await detail.getByRole("button", { name: "Send answer" }).click();
+  await expect(choice).toHaveAccessibleDescription("Choose an answer.");
+  expect(sent).toBe(0);
 });

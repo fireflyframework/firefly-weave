@@ -22,6 +22,8 @@ import {
   agentReview,
   answerWords,
   approvalLine,
+  missingAnswers,
+  reviewFormSchema,
   effectWords,
   answerAfterRefusal,
   readAnswer,
@@ -419,5 +421,41 @@ describe("after the platform refused an answer (409)", () => {
     expect(
       answerAfterRefusal(waiting, "me", "approve", "Task revision changed"),
     ).toEqual({ kind: "refused", reason: "Task revision changed" });
+  });
+});
+
+describe("the answer forms' words", () => {
+  const card = reviewOf(review())!;
+  const question = reviewOf(
+    { question: { question: "Close it?" }, tool: "ask_lead", aiWritten: true },
+    "assistant#1.3",
+  )!;
+  const reviewForm = {
+    type: "object",
+    properties: { comment: { type: "string", maxLength: 1024 } },
+  };
+  it("says the model reads a review's comment when you reject", () => {
+    expect(reviewFormSchema(card, reviewForm).properties?.["comment"]).toEqual({
+      type: "string",
+      maxLength: 1024,
+      description: "The model reads it when you reject.",
+    });
+    // A question's own form is the workflow author's: unchanged.
+    expect(reviewFormSchema(question, reviewForm)).toBe(reviewForm);
+  });
+  it("asks to choose an answer for a question's required field left empty", () => {
+    const form = {
+      type: "object",
+      required: ["decision"],
+      properties: {
+        decision: { type: "string", enum: ["yes", "no"] },
+        reason: { type: "string" },
+      },
+    };
+    expect(missingAnswers(question, form, {})).toEqual({
+      decision: "Choose an answer.",
+    });
+    expect(missingAnswers(question, form, { decision: "yes" })).toEqual({});
+    expect(missingAnswers(card, form, {})).toEqual({});
   });
 });
