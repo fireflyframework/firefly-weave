@@ -1,0 +1,56 @@
+# Copyright 2026 Firefly Software Foundation.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+# Author: Firefly Software Foundation
+# SPDX-License-Identifier: Apache-2.0
+
+# A reaction to a transaction: platform events start this workflow when a transaction of move-between-systems goes in
+# doubt or is undone, and it builds what a team needs to hear. The event is the run's input. A field only some events
+# carry, such as incident_id, is read with coalesce. A real workflow would send the summary on with an action; this one
+# stops at the summary, so it compiles with no published action. Runs on platforms that list flow.eventTrigger.
+apiVersion: weave/v1alpha1
+kind: Workflow
+metadata:
+  name: notify-team
+  version: 1.0.0
+spec:
+  inputSchema: {$ref: weave.platform-event-v1}
+  # The names, keys and codes copied from the event have no type here: the compiler can't prove that they fit a
+  # string schema, so typing them would add the warning WV-COMP-UNKNOWN_COMPATIBILITY.
+  outputSchema:
+    type: object
+    properties:
+      event: {type: string}
+      urgent: {type: boolean}
+      sourceRun: {type: string}
+    required: [event, urgent, sourceWorkflow, sourceRun, businessKey, cause, incident]
+  eventTrigger:
+    events: [transaction.in_doubt, transaction.compensated]
+    from: [move-between-systems]
+  steps:
+    - id: summary
+      kind: transform
+      value:
+        object:
+          event: {ref: /input/type}
+          urgent:
+            op: {name: eq, args: [{ref: /input/type}, {literal: transaction.in_doubt}]}
+          sourceWorkflow: {ref: /input/transaction/workflow/name}
+          sourceRun: {ref: /input/transaction/run_id}
+          businessKey:
+            op: {name: coalesce, args: [{ref: /input/transaction/business_key}, {literal: ""}]}
+          cause:
+            op: {name: coalesce, args: [{ref: /input/transaction/cause/code}, {literal: ""}]}
+          incident:
+            op: {name: coalesce, args: [{ref: /input/transaction/incident_id}, {literal: ""}]}
+  output: {ref: /steps/summary/output}
