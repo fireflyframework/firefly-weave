@@ -32,12 +32,12 @@ from pyfly.client.ports.outbound import BoundedHttpClientPort
 from pyfly.container import service
 
 from firefly_weave.compiler.schemas import validate_payload
+from firefly_weave.connectors.checks import check_input, check_output
 from firefly_weave.connectors.credential_output import contains_sensitive
 from firefly_weave.connectors.egress import EgressDenied, EgressPolicy, origin
 from firefly_weave.contracts.connectors import ActionContext, BoundConnection, ConnectionTestResult, ConnectorFailure
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonObject, JsonValue, validate_json_value
-from firefly_weave.operations.execution import execute_pure
 from firefly_weave.private_origins import PrivateOrigins, Purpose
 
 
@@ -114,7 +114,7 @@ class HttpConnector:
         config = HttpConfig.model_validate(invocation.config)
         connection = invocation.connection
         checked = partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)
-        if await execute_pure(checked) or set(input) - {"query", "body"}:
+        if await check_input(checked) or set(input) - {"query", "body"}:
             raise ConnectorFailure("HTTP_INPUT", "not_started")
         if invocation.action == "read" and config.method not in {"GET", "HEAD"}:
             raise ConnectorFailure("HTTP_CONFIG", "not_started")
@@ -193,7 +193,7 @@ class HttpConnector:
                         raise ConnectorFailure("HTTP_OUTPUT", "failed") from None
                     if credential_value and _contains_credential(result, credential_value):
                         raise ConnectorFailure("HTTP_SENSITIVE_OUTPUT", "failed")
-                    issues = await execute_pure(
+                    issues = await check_output(
                         partial(validate_payload, invocation.output_schema, result, invocation.schema_bundle)
                     )
                     # The authenticated completion boundary owns classified rejection receipts.
