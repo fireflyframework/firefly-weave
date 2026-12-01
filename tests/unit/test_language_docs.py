@@ -22,14 +22,16 @@ from pathlib import Path
 
 import pytest
 
-from firefly_weave.compiler import agents, calls, step_errors, transactions
+from firefly_weave.compiler import agents, analyzer, calls, step_errors, transactions
+from firefly_weave.compiler.action_config import ACTION_CONFIG_CODES
 from firefly_weave.compiler.api import validate_authoring
 from firefly_weave.contracts.language import language_manifest
 from firefly_weave.contracts.language_features import ERROR_FIELDS, LANGUAGE_FEATURES, UNDO_FIELDS
 
-DOCS = Path("docs")
+ROOT = Path(__file__).parents[2]
+DOCS = ROOT / "docs"
 CONTRACTS = DOCS / "contracts.md"
-COMPILER = Path("src/firefly_weave/compiler")
+COMPILER = ROOT / "src/firefly_weave/compiler"
 # The parser reports WV-PARSE- codes through its own issue method; every other compiler module reports WV-COMP- codes.
 PARSER = COMPILER / "parser.py"
 # The analyzer reports this step-error message key under a shorter code. Conversation message keys are not codes:
@@ -54,10 +56,11 @@ def table_column(page: Path, heading: str) -> list[str]:
     return [match.group(1) for match in map(_BACKTICKED.search, cells) if match]
 
 
-def fenced_definitions(root: Path = DOCS) -> list[tuple[str, int, str]]:
-    """`(page, line, text)` for each YAML block under `root` that starts with `apiVersion:`, one per document.
+def fenced_definitions(root: Path = DOCS, base: Path = ROOT) -> list[tuple[str, int, str]]:
+    """`(page, line, text)` for each YAML document under `root` that starts with `apiVersion:`.
 
-    `line` is the fence, or the `---` separator before a later document.
+    Comment and blank lines before `apiVersion:` are allowed. `page` is relative to the repository root, and `line`
+    is the fence, or the `---` separator before a later document.
     """
     found: list[tuple[str, int, str]] = []
     for page in sorted(root.rglob("*.md")):
@@ -79,8 +82,9 @@ def fenced_definitions(root: Path = DOCS) -> list[tuple[str, int, str]]:
             for offset, line in enumerate([*body, "---"]):
                 if line.strip() == "---":
                     text = "\n".join(document) + "\n"
-                    if text.startswith("apiVersion:"):
-                        found.append((page.as_posix(), document_line, text))
+                    first = next((x for x in document if x.strip() and not x.lstrip().startswith("#")), "")
+                    if first.startswith("apiVersion:"):
+                        found.append((page.relative_to(base).as_posix(), document_line, text))
                     document = []
                     document_line = body_start + offset + 1  # the separator, 1-based
                 else:
@@ -99,7 +103,13 @@ def _issued(expression: ast.expr) -> set[str]:
 
 
 def compiler_codes(root: Path = COMPILER) -> set[str]:
-    """Every WV-COMP- code the compiler can report: its issue call sites, its full codes and its message tables."""
+    """Every WV-COMP- code the compiler can report.
+
+    It reads the written-out codes of the issue call sites and of full `WV-COMP-` strings, and the tables that hold the
+    codes the compiler reports through a variable: the transaction rule codes, the unknown-reference codes, the
+    action configuration codes and the message tables. A code reported through a variable that none of these tables
+    holds is not found.
+    """
     names: set[str] = set()
     full: set[str] = set()
     for path in sorted(root.glob("*.py")):
@@ -116,6 +126,8 @@ def compiler_codes(root: Path = COMPILER) -> set[str]:
             ):
                 names |= _issued(node.args[0])
     names |= set(transactions.RULE_CODES.values())
+    names |= set(analyzer.UNKNOWN_REFERENCE_CODES.values()) | {analyzer.UNKNOWN_RESOURCE}
+    names |= set(ACTION_CONFIG_CODES)
     names |= set(agents.MESSAGES) | set(calls.CALL_MESSAGES)
     names |= {ERROR_REPORTED_AS.get(key, key) for key in step_errors.ERROR_MESSAGES}
     return full | {"WV-COMP-" + name for name in names}
@@ -154,6 +166,20 @@ def test_every_operator_and_field_is_named(name):
 def test_every_compiler_code_is_documented(code):
     if code not in _docs_text():
         pytest.fail(f"{code} is named on no page under docs/")
+
+
+def test_the_docs_hold_complete_definitions_to_validate():
+    # 13 complete definitions today; a path or fence change that finds none would skip the check below silently.
+    assert len(fenced_definitions()) >= 13
+
+
+def test_a_complete_definition_may_start_with_comments(tmp_path):
+    page = tmp_path / "docs" / "page.md"
+    page.parent.mkdir()
+    page.write_text("```yaml\n# a comment\n\napiVersion: weave/v1alpha1\nkind: Workflow\n```\n")
+    assert [(line, text.splitlines()[-1]) for _, line, text in fenced_definitions(page.parent, base=tmp_path)] == [
+        (1, "kind: Workflow")
+    ]
 
 
 @pytest.mark.parametrize(
