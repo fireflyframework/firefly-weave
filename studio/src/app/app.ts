@@ -7652,6 +7652,8 @@ export class App implements CanvasHost {
   testData: TestDataService | null = null;
   /** True once the test data service is made. */
   readonly testDataReady = signal(false);
+  /** The designer waits for the test data service, whose code didn't load: it says so with Try again. */
+  readonly testDataFailed = signal(false);
   private testDataLoading: Promise<TestDataService> | null = null;
   /**
    * The test data service, made once when the test data tools load. A failed
@@ -7710,15 +7712,27 @@ export class App implements CanvasHost {
             {},
         });
         this.testDataReady.set(true);
+        this.testDataFailed.set(false);
         this.cdr.markForCheck();
         return this.testData;
       },
       (error: unknown) => {
         this.testDataLoading = null;
+        this.testDataFailed.set(true);
+        this.cdr.markForCheck();
         throw error;
       },
     );
     return this.testDataLoading;
+  }
+  /** Try again, after the designer's code didn't load: on success the workflow's heading takes focus. */
+  retryTestData() {
+    this.testDataFailed.set(false);
+    this.requireTestData().then(
+      () =>
+        this.focusLater(() => document.querySelector<HTMLElement>("#main h1")),
+      () => undefined,
+    );
   }
   /** Execute step, Execute previous steps and Execute workflow (null until the test data tools load). */
   execution: ExecutionService | null = null;
@@ -8200,11 +8214,13 @@ export class App implements CanvasHost {
         },
         (error: unknown) => {
           this.toolsLoading = null;
-          this.notify(
-            "Studio couldn't load what test data needs. Reload the page to try again.",
-            undefined,
-            "danger",
-          );
+          // The designer waiting for them says it in place, with Try again.
+          if (this.view !== "designer" || this.testDataReady())
+            this.notify(
+              "Studio couldn't load what test data needs. Reload the page to try again.",
+              undefined,
+              "danger",
+            );
           throw error;
         },
       );

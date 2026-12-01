@@ -4400,6 +4400,15 @@ kbd {
 .designer-loading {
   padding: 24px;
 }
+.designer-load-failed {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 60ch;
+}
+.designer-load-failed p {
+  margin: 0;
+}
 /* The nav rail in the designer gives the canvas its room. */
 .shell.in-designer.collapsed {
   grid-template-columns: 64px minmax(0, 1fr);
