@@ -15,50 +15,16 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
+// An action input whose type is a nullable $ref keeps its formula when the
+// action's contract loads after step details open: no error, no rewrite.
 import { test, expect } from "@playwright/test";
 import { parse } from "yaml";
-import {
-  withClassicDesigner,
-  connected,
-  newWorkflow,
-  sourceText,
-  workerAction,
-} from "./support";
-import { DesignerPage } from "./designer-po";
+import { openStepFixture, yamlFile } from "./step-details-po";
+import { connected, sourceText, workerAction } from "./support";
 
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
-
-for (const width of [1440, 600]) {
-  test(`nullable action formulas retain their field type through lazy loading at ${width}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 });
-    await connected(page);
-    await page.route("**/actions/a2/export", (route) =>
-      route.fulfill({
-        json: {
-          id: "a2",
-          document: {
-            ...workerAction,
-            spec: {
-              ...workerAction.spec,
-              inputSchema: {
-                type: "object",
-                $defs: { Customer: { type: ["string", "null"] } },
-                properties: {
-                  customer: { $ref: "#/$defs/Customer", title: "Customer" },
-                },
-              },
-            },
-          },
-        },
-      }),
-    );
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.setSource(`apiVersion: weave/v1alpha1
+const nullableInput = yamlFile(
+  "nullable-input.yaml",
+  `apiVersion: weave/v1alpha1
 kind: Workflow
 metadata: {name: nullable-input, version: 1.0.0}
 spec:
@@ -72,27 +38,55 @@ spec:
         object:
           customer: {op: {name: coalesce, args: [{literal: null}, {literal: fallback}]}}
   output: {literal: {}}
-`);
-    await designer.selectStep("lookup");
-    const form = designer.inspector.locator("weave-task-form");
-    const operator = form.getByRole("combobox", {
-      name: "Customer operator",
-      exact: true,
+`,
+);
+
+for (const width of [1440, 600]) {
+  test(`nullable action formulas retain their field type through lazy loading at ${width}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    let exported = 0;
+    const details = await openStepFixture(page, nullableInput, async (p) => {
+      const result = await connected(p);
+      await p.route("**/actions/a2/export", (route) => {
+        exported++;
+        return route.fulfill({
+          json: {
+            id: "a2",
+            document: {
+              ...workerAction,
+              spec: {
+                ...workerAction.spec,
+                inputSchema: {
+                  type: "object",
+                  $defs: { Customer: { type: ["string", "null"] } },
+                  properties: {
+                    customer: { $ref: "#/$defs/Customer", title: "Customer" },
+                  },
+                },
+              },
+            },
+          },
+        });
+      });
+      return result;
     });
-    await operator.click();
-    await expect(page.getByRole("listbox").getByRole("option")).toHaveCount(1);
-    await page.keyboard.press("Escape");
-    const firstType = form
-      .getByRole("combobox", { name: "Value type", exact: true })
+    const before = parse(await sourceText(page)).spec.steps[0].with;
+    await details.open("lookup");
+    await expect.poll(() => exported).toBeGreaterThan(0);
+    const customer = details
+      .topFields()
+      .filter({ hasText: "Customer" })
       .first();
-    await firstType.click();
-    const options = page.getByRole("listbox").getByRole("option");
-    await expect(options).toHaveCount(2);
-    await expect(options).toContainText(["Text", "Empty"]);
-    await page.keyboard.press("Escape");
-    await expect(form.locator('.property-error[role="status"]')).toHaveCount(0);
-    expect(
-      parse(await sourceText(page)).spec.steps[0].with.object.customer.op.args,
-    ).toEqual([{ literal: null }, { literal: "fallback" }]);
+    await expect(customer).toBeVisible();
+    await expect(customer.locator('[aria-invalid="true"]')).toHaveCount(0);
+    await expect(customer.getByRole("alert")).toHaveCount(0);
+    await details.close();
+    expect(parse(await sourceText(page)).spec.steps[0].with).toEqual(before);
+    expect(before.object.customer.op.args).toEqual([
+      { literal: null },
+      { literal: "fallback" },
+    ]);
   });
 }
