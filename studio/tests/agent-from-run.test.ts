@@ -392,4 +392,21 @@ describe("the left-out lines one Test answer shows", () => {
       ),
     ).toEqual(["One line."]);
   });
+
+  it("never names an item twice when its line already starts with it", () => {
+    const lines = [
+      "assistant[1] · Nothing was kept: the platform left its answer out (redacted).",
+      "assistant[60]'s turns aren't copied: Studio couldn't read its agent log.",
+    ];
+    expect(
+      answerLeftOut(
+        [
+          { agent: "assistant[1]", turn: null, text: lines[0]! },
+          { agent: "assistant[60]", turn: null, text: lines[1]! },
+        ],
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual(lines);
+  });
 });

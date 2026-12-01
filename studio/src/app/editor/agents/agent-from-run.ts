@@ -332,9 +332,13 @@ export function answerLeftOut(
     return notes
       .filter((note) => note.agent === key || note.agent === stepId)
       .map((note) => note.text);
+  // A line that already starts with its item ("assistant[1] · Nothing was
+  // kept…") isn't led by it again.
   return notes
     .filter((note) => instanceStep(note.agent) === stepId)
     .map((note) =>
-      note.agent === stepId ? note.text : `${note.agent}: ${note.text}`,
+      note.agent === stepId || note.text.startsWith(note.agent)
+        ? note.text
+        : `${note.agent}: ${note.text}`,
     );
 }
