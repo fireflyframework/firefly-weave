@@ -28,6 +28,7 @@ import type { Step, Workflow } from "../../model";
 import { memo } from "../memo";
 import type { PanelEntry, PanelSection, PanelView } from "../add-step/entries";
 import type { PanelState, Shown } from "../add-step/panel-model";
+import { toolCatalogStatus } from "../add-step/catalog-sources";
 import { matchScore } from "../add-step/search";
 import { FormWriteError, type FormChange } from "../ndv/params/value-io";
 import type { FocusTarget } from "../ndv/step-details-service";
@@ -320,6 +321,8 @@ export function openToolPanel(
 export interface ToolPortHost {
   readonly profile: unknown;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
+  /** Why the project's action list read failed, with the platform's HTTP status; null when it didn't. */
+  readonly catalogError?: { readonly status: number } | null;
   readonly actionVersions: Record<string, unknown>[];
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   can(capability: string): boolean;
@@ -412,7 +415,8 @@ export function agentToolPort(parts: ToolPortParts): AgentToolPort {
               ? "ready"
               : "loading";
       return {
-        status,
+        // A 403 to the action list is no access, as a missing catalog.read is.
+        status: toolCatalogStatus(status, host.catalogError ?? null),
         catalog: catalogOf(
           actionsOf(host.actionVersions, host.catalogContracts),
           workflows,
@@ -489,6 +493,9 @@ export function stepDetailsToolPort(
       },
       get catalogContracts() {
         return editor.catalogContracts;
+      },
+      get catalogError() {
+        return editor.catalogError ?? null;
       },
       can: (capability) => editor.can(capability),
       loadActionCatalog: async (append, force) =>

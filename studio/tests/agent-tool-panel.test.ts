@@ -385,6 +385,21 @@ describe("the port step details gives the tool panel", () => {
     expect(calls.loads).toEqual([]);
     expect(asked).toBe(0);
   });
+  it("can't read when the platform refused the action list, and a 503 stays a failed read", () => {
+    for (const [status, shown] of [
+      [403, "forbidden"],
+      [503, "error"],
+    ] as const) {
+      const { value } = host();
+      const port = agentToolPort(
+        parts(
+          { ...value, catalogState: "error", catalogError: { status } },
+          async () => [],
+        ),
+      );
+      expect(port.source().status, String(status)).toBe(shown);
+    }
+  });
   it("is offline without a connection, and reads nothing", () => {
     const { value, calls } = host(null);
     const port = agentToolPort(parts(value, async () => []));
