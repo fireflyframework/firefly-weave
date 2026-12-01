@@ -103,6 +103,7 @@ import { isPlatformEventInput } from "../../triggers/platform-event";
 import { referenceScope, WORKFLOW } from "../../../forms/core/scope";
 import type { FormSession } from "../params/form-session";
 import { usageLine } from "../kinds/ai-task-model";
+import { agentUsageLine } from "../../agents/agent-real";
 import {
   CANT_SAMPLE,
   pinSubject,
@@ -334,17 +335,27 @@ import { SessionOnlyNotice } from "./session-only-notice";
           >
         } @else if (pin) {
           <span class="pill" data-tone="info">{{ pinWords(pin.key) }}</span>
+        } @else if (real && !canOpenReal()) {
+          <!-- Without permission to read runs, the run can't be opened. -->
+          <span class="pill pane-source-tag pane-real-tag" data-tone="info"
+            ><span class="pane-real-text"
+              >From {{ real.environmentName }} · run
+              <span class="pane-real-run">{{ short(real.runId) }}</span></span
+            ></span
+          >
         } @else if (real) {
           <button
             type="button"
             class="pill pane-source-tag pane-real-tag"
             data-tone="info"
             [attr.aria-label]="
-              'From ' +
-              real.environmentName +
-              ', run ' +
-              real.runId +
-              '. Open it in Operate'
+              isAgent()
+                ? 'Open run ' + short(real.runId)
+                : 'From ' +
+                  real.environmentName +
+                  ', run ' +
+                  real.runId +
+                  '. Open it in Operate'
             "
             (click)="openRun(real.runId)"
           >
@@ -435,6 +446,23 @@ import { SessionOnlyNotice } from "./session-only-notice";
         (closed)="closeSimulate()"
       />
     }
+    @if (!agentLog && noReadTurns(); as turns) {
+      <!-- Keeping a real run's turns reads its agent log, under run.read. -->
+      <div class="notice pane-run-notice pane-no-read" data-tone="info">
+        <weave-icon name="lock" [size]="16" />
+        <div>
+          <p>
+            You need permission to read runs in
+            {{ realOf()?.environmentName }} to keep this test's {{ turns }}.
+          </p>
+          <div class="pane-empty-actions">
+            <button type="button" class="sm" (click)="keepAnswerOnly()">
+              Keep the answer only
+            </button>
+          </div>
+        </div>
+      </div>
+    }
     @if (!agentLog && usage(); as line) {
       <!-- An AI task's model use, on a row of its own: the source and the
            controls above keep their room. -->
@@ -484,6 +512,30 @@ import { SessionOnlyNotice } from "./session-only-notice";
              view: Schema, Table, JSON and the agent log show them alike. -->
         @if (problem()) {
           <p class="pane-problem" role="alert">{{ problem() }}</p>
+        }
+        @if (isAgent() && realRun(); as running) {
+          <!-- No live region: step details announce the start and the end,
+               never each second. -->
+          <div class="pane-notice pane-agent-stop pane-agent-running">
+            <span class="loading-spinner small" aria-hidden="true"></span>
+            <div class="pane-agent-text">
+              <p class="pane-notice-text pane-agent-title">
+                {{
+                  running.checking
+                    ? "Checking whether " + running.stepId + " started…"
+                    : "Running the agent · " + elapsed(running.since)
+                }}
+              </p>
+              <p class="pane-notice-text">
+                Its turns show in the agent log when it ends.
+              </p>
+              <div class="pane-empty-actions">
+                <button type="button" class="sm" (click)="stopReal()">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
         }
         @if (agentStop(); as stop) {
           <!-- An AI agent's stop: its sentence, and the one action that
@@ -606,7 +658,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
               (edit)="openSimulate(undo.phase)"
             />
           }
-          @if (realRun(); as running) {
+          @if (!isAgent() && realRun(); as running) {
             <div class="pane-empty pane-real-running" role="status">
               <span class="loading-spinner small" aria-hidden="true"></span>
               <h4>
@@ -637,6 +689,17 @@ import { SessionOnlyNotice } from "./session-only-notice";
                 <p>{{ said.text }}</p>
                 @if (said.failed) {
                   <p>A failed step returns no output.</p>
+                }
+                @if (said.log) {
+                  <div class="pane-empty-actions">
+                    <button
+                      type="button"
+                      class="sm"
+                      (click)="choose('agentLog')"
+                    >
+                      Open agent log
+                    </button>
+                  </div>
                 }
               </div>
             </div>
@@ -1161,6 +1224,8 @@ export class OutputPane {
     icon: string;
     /** Failed or timed out: no output comes back, as the Runs tab says. */
     failed?: boolean;
+    /** An AI agent canceled or out of time: its agent log shows how far it got. */
+    log?: boolean;
   } | null {
     const real = this.realOf();
     if (!real) return null;
@@ -1172,14 +1237,48 @@ export class OutputPane {
       { status: real.status, error: real.error ?? null },
       real.timeoutSeconds ?? 0,
     );
+    const stopped =
+      this.isAgent() &&
+      (real.status === "cancelled" || real.status === "timed_out");
     return text
       ? {
           text,
           tone: real.status === "cancelled" ? "info" : "danger",
           icon: real.status === "cancelled" ? "info" : "critical",
-          failed: real.status === "failed" || real.status === "timed_out",
+          failed:
+            !stopped &&
+            (real.status === "failed" || real.status === "timed_out"),
+          ...(stopped ? { log: true } : {}),
         }
       : null;
+  }
+  /** Whether the real result's run can be opened: an agent's needs permission to read runs. */
+  canOpenReal(): boolean {
+    return !this.isAgent() || this.session().host.can("run.read");
+  }
+  /** The platform refused to read the agent log to keep this result's turns. */
+  private readonly logRefused = signal<string | null>(null);
+  /**
+   * "2 turns" when an AI agent's real answer can be kept but its turns
+   * can't: the person can't read runs there. Null otherwise, and once the
+   * answer is kept.
+   */
+  noReadTurns(): string | null {
+    const real = this.realOf();
+    if (!real || !this.isAgent() || !this.realPinnable() || this.answerKept())
+      return null;
+    if (this.session().host.can("run.read") && this.logRefused() !== real.runId)
+      return null;
+    const turns = (this.event() as { turns?: unknown } | undefined)?.turns;
+    const count = typeof turns === "number" && turns > 0 ? turns : 1;
+    return `${count.toLocaleString("en-US")} ${count === 1 ? "turn" : "turns"}`;
+  }
+  /** Keep the answer only: the agent's answer as its one saved turn, without the turns. */
+  async keepAnswerOnly() {
+    const { controller, target } = this.session();
+    const refused = await controller.pinReal(target);
+    this.problem.set(refused ?? "");
+    if (!refused) this.focusPin();
   }
   /** A real result that can become test data: it succeeded and holds an output. */
   realPinnable(): boolean {
@@ -1194,7 +1293,16 @@ export class OutputPane {
     );
   }
   async pinReal() {
-    const { controller, target } = this.session();
+    const { controller, target, host } = this.session();
+    // An agent keeps its turns from the agent log, when the person can read it.
+    if (this.isAgent() && host.can("run.read")) {
+      const runId = this.realOf()?.runId ?? null;
+      const kept = await controller.keepAgentRun(target);
+      if (kept === "no-read") return void this.logRefused.set(runId);
+      this.problem.set(kept.ok ? "" : kept.message);
+      if (kept.ok) this.focusPin();
+      return;
+    }
     const refused = await controller.pinReal(target);
     this.problem.set(refused ?? "");
     if (!refused) this.focusPin();
@@ -1579,7 +1687,14 @@ export class OutputPane {
   }
   /** An AI task's model requests and tokens for the output shown ("1 request · 812 in · 64 out tokens"). */
   usage(): string | null {
-    return this.aiTask() ? usageLine(this.event()) : null;
+    if (!this.aiTask()) return null;
+    const { controller, target } = this.session();
+    const real = this.isAgent() ? this.realOf() : null;
+    return (
+      (real && controller.pickedStepData(target)?.source === "test-call"
+        ? agentUsageLine(this.event(), real.durationMs ?? null)
+        : null) ?? usageLine(this.event())
+    );
   }
   // ------------------------------------------------- an AI task's answer
   /** The step is an AI task (its test data is the answer Execute step replays). */

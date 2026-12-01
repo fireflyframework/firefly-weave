@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 // agent log load on their own.
 import { AGENT_SLOTS } from "../../agents/agent-chips";
 import { newAgentStep } from "../../agents/agent-model";
+import { agentRealBlocked, agentRequest } from "../../agents/agent-real";
 import { toolsOf } from "../../agents/agent-slots";
 import {
   registerKind,
@@ -65,6 +66,7 @@ export const agentKind: StepKindDescriptor = {
   outputSchema: inferredOutput,
   pinnable: true,
   script: "ai-turns",
+  real: { request: agentRequest, blocked: agentRealBlocked },
   form: agentForm,
   settings: agentSettings,
 };

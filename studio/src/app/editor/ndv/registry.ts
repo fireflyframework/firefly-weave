@@ -631,13 +631,24 @@ export interface SubNodeSlotSpec {
   items?(step: Step, ctx: KindContext): SubNodeChip[];
   entries(ctx: NdvContext): Promise<SubNodeEntry[]>;
 }
+/**
+ * What a kind's own question says before it runs for real, asked every
+ * time (an AI agent's): what it calls, each tool with the connection it
+ * uses here (null: none), and the limits it runs with.
+ */
+export interface RealQuestion {
+  calls: string;
+  tools: { name: string; connection: string | null }[];
+  limits: string[];
+}
 export interface RealExecutionSupport {
   /**
    * Body for POST {ENV}/step-tests, or why the step can't run in an
    * environment. The body is the whole request except `draft_id` and
    * `draft_revision`: the editor adds the saved draft's when it sends it.
    * `confirm` is a sentence of the kind's own that the confirmation shows
-   * (a cost notice, say). `kind` reads contracts the editor already has.
+   * (a cost notice, say); `question` the kind's own question, asked every
+   * time in its place. `kind` reads contracts the editor already has.
    */
   request(
     ctx: NdvContext,
@@ -646,8 +657,15 @@ export interface RealExecutionSupport {
     | {
         body: Omit<StepTestRequest, "draft_id" | "draft_revision">;
         confirm?: string;
+        question?: RealQuestion;
       }
     | { blocked: string };
+  /**
+   * Why the step can't run in the environment, known without working out
+   * its input, for the menu entry; null when it can try. Absent: what the
+   * step needs is said after trying.
+   */
+  blocked?(ctx: NdvContext, kind: KindContext): string | null;
 }
 
 export class RegistryError extends Error {

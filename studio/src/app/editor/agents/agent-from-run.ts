@@ -67,7 +67,8 @@ export interface ShapedRefusal {
 
 const MEMORY = "Messages from earlier conversations aren't copied.";
 const LOOKS = "text that looks like a key or a token";
-type RunProvenance = Required<Provenance> & { source: "run" };
+/** Debug in editor copies a run's data; Keep as test data a test run's. */
+type RunProvenance = Required<Provenance> & { source: "run" | "test-call" };
 
 const usable = (value: SafeProjection | null): value is SafeProjection =>
   !!value && value.available && !value.omissions.length;

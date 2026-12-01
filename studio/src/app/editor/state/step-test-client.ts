@@ -60,6 +60,14 @@ export type StepTestRefusal =
   | { kind: "forbidden" }
   | { kind: "not-found" }
   | { kind: "kind"; message: string }
+  /** An AI agent's tools the platform won't run in a step test, each with why. */
+  | { kind: "agent-tool"; tools: Record<string, string> }
+  /** What the step's texts read couldn't be checked: the platform's sentence. */
+  | {
+      kind: "draft";
+      message: string;
+      diagnostics: { path: string; code: string }[];
+    }
   | { kind: "busy"; retryAfterMs: number }
   | { kind: "account-changed" }
   | { kind: "offline" }
@@ -255,6 +263,19 @@ function readStrings(value: unknown): Record<string, string> | null {
   return read;
 }
 
+function readDiagnostics(
+  raw: unknown,
+): { path: string; code: string }[] | null {
+  if (!Array.isArray(raw)) return null;
+  const diagnostics: { path: string; code: string }[] = [];
+  for (const item of raw) {
+    if (!isRecord(item) || !isString(item["path"]) || !isString(item["code"]))
+      return null;
+    diagnostics.push({ path: item["path"], code: item["code"] });
+  }
+  return diagnostics;
+}
+
 function typedRefusal(error: ApiError): StepTestRefusal | null {
   const detail = isRecord(error.detail) ? error.detail : {};
   const result = isRecord(detail["result"]) ? detail["result"] : {};
@@ -274,19 +295,20 @@ function typedRefusal(error: ApiError): StepTestRefusal | null {
         : null;
     }
     case "WV-STEPTEST-INPUT": {
-      const raw = result["diagnostics"];
-      if (!Array.isArray(raw)) return null;
-      const diagnostics: { path: string; code: string }[] = [];
-      for (const item of raw) {
-        if (
-          !isRecord(item) ||
-          !isString(item["path"]) ||
-          !isString(item["code"])
-        )
-          return null;
-        diagnostics.push({ path: item["path"], code: item["code"] });
-      }
-      return { kind: "input", diagnostics };
+      const diagnostics = readDiagnostics(result["diagnostics"]);
+      return diagnostics ? { kind: "input", diagnostics } : null;
+    }
+    case "WV-STEPTEST-DRAFT": {
+      const diagnostics = readDiagnostics(result["diagnostics"]);
+      return diagnostics
+        ? { kind: "draft", message: error.message, diagnostics }
+        : null;
+    }
+    case "WV-STEPTEST-AGENT-TOOL": {
+      const tools = readStrings(result["tools"]);
+      return tools && Object.keys(tools).length
+        ? { kind: "agent-tool", tools }
+        : null;
     }
     case "WV-SCHEMA-SECRET_VALUE": {
       const paths = result["paths"];

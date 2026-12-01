@@ -102,6 +102,8 @@ export interface StepDetailsHost {
     action?: ToastAction,
     tone?: "neutral" | "danger",
     detail?: string,
+    /** Lines under the detail, one item each. */
+    items?: readonly string[],
   ): void;
   /** Runs a model edit: marks the workflow changed, or shows the failure. */
   perform(edit: () => void): void;

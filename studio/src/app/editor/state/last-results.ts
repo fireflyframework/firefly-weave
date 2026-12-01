@@ -74,6 +74,8 @@ export interface RealResult {
   error?: { code: string; message: string };
   /** The step test's limit, for "didn't finish within 120 s". */
   timeoutSeconds?: number;
+  /** How long the step test took, when the platform said. */
+  durationMs?: number;
 }
 export interface LastResults {
   schemaVersion: 1;
