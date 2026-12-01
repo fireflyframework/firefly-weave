@@ -28,6 +28,8 @@ SPDX-License-Identifier: Apache-2.0
 
 ### AI and connections
 
+- An AI agent whose conversation key is empty, too long or not text fails with
+  `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE`.
 - An AI agent's review of a workflow tool names the workflow version its call
   runs (`workflow` in the review task's context, added when the platform
   stores the task), and Studio's review card leads with it, for example "Runs
