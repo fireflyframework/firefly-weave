@@ -225,24 +225,41 @@ A `CompiledArtifact` owns canonical, immutable bytes. Its `executable` and
 
 **IR version.** Executables use `irVersion: weave/ir-v1alpha1`, or
 `weave/ir-v1alpha2` when the workflow contains a human task. Workflows using
-`contains`, `notContains`, `in`, `notIn`, `startsWith`, or `endsWith` select
-`weave/ir-v1alpha3`, including workflows that also contain human tasks. Feature
-selection reads expression syntax, never operator-shaped literal data. Existing
-workflows retain their prior IR version and executable digest. Readers that do
-not support v1alpha3 reject these artifacts; upgrade runtime readers before
-activating them. The capabilities response advertises accepted IR versions.
-Executables also define a sorted `features` list of the language features they
-need (`text.concat`, `text.join`, `flow.forEach`, `flow.callWorkflow`,
-`ai.agent`, `ai.memory`). It is omitted when empty, so existing digests do not
-change. A workflow that uses `concat` or `join` in any expression compiles to
-`weave/ir-v1alpha4` with `text.concat`, `text.join`, or both, a workflow with
-a `forEach` step lists `flow.forEach`, and a workflow with a `callWorkflow` step
-lists `flow.callWorkflow`; v1alpha4 always has a non-empty list, and
-the validator recomputes the version and the list from the graph. The version is the highest level any construct needs, so a workflow
-with a human task and `join` is v1alpha4, not v1alpha2. A platform imports and
-activates such an artifact only when its capabilities list every feature in
-`language_features`; otherwise it answers `ir_unsupported`. `ir.py` defines
-every node, edge, control, join, guard, dependency, and executable field as a
+`contains`, `notContains`, `in`, `notIn`, `startsWith`, or `endsWith`, a
+decision table step, or an AI task select `weave/ir-v1alpha3`, including
+workflows that also contain human tasks. Feature selection reads expression
+syntax, never operator-shaped literal data. Existing workflows retain their
+prior IR version and executable digest. Readers that do not support v1alpha3
+reject these artifacts; upgrade runtime readers before activating them. The
+capabilities response advertises accepted IR versions.
+
+Executables also define a sorted `features` list of the language features their
+graph needs. It is omitted when empty, so existing digests do not change. Each
+construct adds its feature:
+
+| Construct in the workflow | Feature in `features` |
+| --- | --- |
+| `concat` or `join` in any expression | `text.concat`, `text.join`, or both |
+| A `forEach` step | `flow.forEach` |
+| A `callWorkflow` step, or an AI agent tool whose target is a `workflow` | `flow.callWorkflow` |
+| A `transaction` step, or an undo field (`confirm`, `cancel`, `compensate`, `irreversible`) on a step inside one | `flow.transaction` |
+| `onError: continue` or `onError: errorOutput`; an explicit `stop` adds nothing | `flow.onError` |
+| An `agent` step | `ai.agent` |
+| An `agent` step with `memory.scope: conversation` | `ai.memory` |
+
+The workflow fields `callable` and `eventTrigger` are not part of the graph:
+the compiler needs `flow.callWorkflow` and `flow.eventTrigger` for them, but the
+executable doesn't list them. Any listed feature selects `weave/ir-v1alpha4`;
+v1alpha4 always has a non-empty list, and the validator recomputes the version
+and the list from the graph. The version is the highest level any construct
+needs, so a workflow with a human task and `join` is v1alpha4, not v1alpha2. A
+platform imports and activates such an artifact only when its capabilities list
+every feature in `language_features`; otherwise it answers `ir_unsupported`.
+[Language versions and features](../contracts.md#language-versions-and-features)
+lists the release that first ran each feature.
+
+`ir.py` defines every node, edge, control, join, guard, dependency, and
+executable field as a
 strict Pydantic model, and `export_schemas()` publishes `executable` and
 `compiled-artifact` with the other contracts.
 
@@ -491,8 +508,10 @@ anything. A workflow with `onError` needs `flow.onError`.
 re-checks an artifact before you trust it:
 
 - Input size, and an IR version and language features the platform runs.
-  `features` defaults to the platform's own (`flow.callWorkflow`,
-  `flow.forEach`, `text.concat` and `text.join` in this version). Anything else, including an unknown feature name, raises
+  `features` defaults to the features this platform advertises, all nine in
+  this version (see
+  [Language versions and features](../contracts.md#language-versions-and-features)).
+  Anything else, including an unknown feature name, raises
   `UnsupportedIR` (a `ValueError` whose `missing` names the missing features and
   is empty when the IR version itself is unknown). Activation and catalog reads
   answer it as `WV-IR-UNSUPPORTED`, and compatibility scans as `ir_unsupported`.
@@ -572,7 +591,7 @@ environment access, and remote references are not supported.
 **Text operators.** `concat` and `join` write strings unchanged, Booleans as
 `true` and `false`, and numbers as JavaScript's `String(x)` does (the RFC 8785
 number form of canonical JSON): `2.0` is `2`, `0.1` is `0.1`, `-0.0` is `0`, and
-`1e21` is `1e+21`. There is no locale and no Unicode normalization. Any other
+`1e21` is `1e+21`. They apply no locale and no Unicode normalization. Any other
 value (`null`, an object, or a list inside `concat`) fails with `WV-EXPR-TYPE`,
 and a missing reference with `WV-EXPR-MISSING`; use `coalesce` for a default.
 The compiler reports an operand that can never be text as
@@ -650,10 +669,25 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | `ok: false` after `weave workflow validate` with `validationOk: true` | Partial validation never produces an artifact | Compile with `--catalog` |
 | `WV-COMP-TYPE_MISMATCH` at `/spec/output` | An expression's type cannot satisfy the target schema | Change the expression or the schema; the authoring guide shows an example |
 | `WV-COMP-UNAVAILABLE_REFERENCE` | An expression reads a step that has not run yet in its scope, or a value private to another branch | Read the step only after it runs, or read the decision or parallel step's output |
+| `WV-COMP-MISSING_REFERENCE` | An expression reads a field that its schema proves is never there, such as a property that a closed `inputSchema` doesn't declare | Read a field the schema declares, or add the field to the schema |
+| `WV-COMP-INCOMPLETE_BRANCH_OUTPUT` | An expression reads a field of a decision or parallel step's output that the `output` of at least one path doesn't produce | Produce the field on every path, or read it with `coalesce` |
+| `WV-COMP-DUPLICATE_ID` at `…/id` | Two steps share an ID; `related` points at the first one. Step IDs are unique in the whole workflow; steps in branches and loop bodies count too | Rename one of the steps |
+| `WV-COMP-DUPLICATE_SIGNAL` at `…/name` | Two **Wait for signal** steps wait for the same signal `name`; `related` points at the first one | Give each wait its own signal name |
+| `WV-COMP-STEP_LIMIT`, `WV-COMP-DEPTH_LIMIT` | The definition has more than 1,000 steps (`max_steps`), or nests steps more than 32 deep (`max_depth`). The parser reports deep source nesting first, as `WV-PARSE-DEPTH_LIMIT` | Move part of the steps into a workflow you call, or flatten the nesting |
+| `WV-COMP-ARTIFACT_LIMIT` | The compiled artifact would exceed the artifact limits: 32 MiB, 2,000,000 JSON values, or depth 128 | Move part of the workflow into a workflow you call, or compile and import with larger `ArtifactLimits` |
+| `WV-COMP-DIAGNOSTICS_TRUNCATED` | The compiler found more problems than `max_diagnostics` (100) returns; the message says how many it left out. It is an error when any reported diagnostic is an error, otherwise a warning | Fix the reported problems and compile again |
+| `WV-COMP-IMMUTABLE_VERSION` at `/metadata/version` | The catalog already holds this name and version with a different definition; a published version never changes | Give the changed definition a new `metadata.version` |
 | Incident `WV-RUNTIME-LOOP-ITEMS` on a loop | `items` was not a list when the loop started | Terminate the run, then fix the step that produces the list or point `items` at a list |
 | Incident `WV-RUNTIME-LOOP-LIMIT` on a loop | `items` had more elements than the loop's `maxItems` | Terminate the run; raise `maxItems` (at most 10,000) or split the list before the loop |
 | Incident `WV-RUNTIME-LOOP-OUTPUT` on a loop | The collected results would exceed the 1 MiB payload limit | Terminate the run; return only what later steps need from the body, or use `collect: nonNull` to drop empty results |
 | `WV-COMP-UNKNOWN_ACTION` (or `_CONNECTOR`, `_TASK`, `_ADAPTER`) | The catalog does not contain that exact reference | Add the exact version to the catalog, or fix the reference |
+| `WV-COMP-UNKNOWN_RESOURCE` at `…/uses` | A decision table step names a decision table version that the catalog does not contain | Publish that decision table version first, or fix the reference |
+| `WV-COMP-UNKNOWN_CONNECTOR_ACTION` at `…/implementation/action` | An action's connector implementation names an action that the connector's manifest doesn't list | Use an action name from the connector's `actions` |
+| `WV-COMP-ROUTING_CONTRACT` at `…/routing` | An action with a connector implementation sets `routing`; a queue routes only worker tasks | Remove `routing`, or use a worker implementation |
+| `WV-COMP-TIMEOUT_CONTRACT` at `…/timeoutSeconds` | An action's `timeoutSeconds` is longer than its task's or connector action's, or a connector action's is longer than its manifest's `limits.maxTimeoutSeconds` | Lower `timeoutSeconds` to the limit |
+| `WV-COMP-DECISION_EMPTY_OUTPUT` at `…/outputSchema` | A decision table with `hitPolicy: collect` has an output schema that refuses `[]`, which it returns when no row matches | Let the schema accept an empty list, for example by removing `minItems` |
+| `WV-COMP-LLM_PROFILE` at `…/profile` | An AI task names a profile that the workflow's `llmProfiles` doesn't define | Add the profile to `spec.llmProfiles`, or fix the name |
+| `WV-COMP-LLM_ACTION` at `…/uses` | An AI task's action doesn't fit its profile: it must run the worker task `weave-agentic.generate@1.0.0`, be `non_idempotent` with one attempt, require its connection, and allow from the profile's `timeoutSeconds` up to 600 seconds | Use `weave-agentic-generate@1.0.0`, or an action that follows the same rules; see [Run AI steps](../guides/ai-workers.md#author-your-first-ai-task) |
 | `WV-COMP-UNSUPPORTED_FEATURE` | The workflow uses a construct whose language feature this compiler does not compile; the message names the feature | Upgrade the CLI or SDK that compiles it, or use the steps and operators this version compiles |
 | `WV-COMP-UNKNOWN_WORKFLOW` at `…/uses` | The catalog does not contain the exact workflow version a call names | Publish that version first, or fix the reference |
 | `WV-COMP-CALL_NOT_CALLABLE` at `…/uses` | The called version has no `spec.callable`, or its `allowedCallers` does not name this workflow | Publish a new version of the called workflow whose `callable` allows this workflow |
@@ -670,14 +704,18 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | `WV-COMP-TXN_ORDER` at `…/compensate` or `…/confirm` | A step that can be undone runs after one that can't, on some path | Apply the suggested edit, which moves the step that can't be undone to the end of the transaction |
 | `WV-COMP-TXN_PIVOT_PLACEMENT` | The step that decides the transaction (the first that can't be undone) sits in a loop, or in a parallel branch beside branches that change data; after it, such steps may repeat or run side by side | Move it out of the loop or the parallel step |
 | `WV-COMP-TXN_AFTER_PIVOT_UNSAFE` | An action after the step that can't be undone is `non_idempotent` | Move it after the transaction, or use an action that is safe to retry |
-| `WV-COMP-TXN_AFTER_PIVOT_PURE` (info), `WV-COMP-TXN_AFTER_PIVOT_WAIT` (warning) | A step after the point of no return can fail or is a Fail step, or waits for a signal or a person (a timer always resumes, so it gets no note), with nothing left to undo | Nothing to fix; consider moving the step after the transaction |
+| `WV-COMP-TXN_AFTER_PIVOT_PURE` (info), `WV-COMP-TXN_AFTER_PIVOT_WAIT` (warning) | A step after the point of no return can fail or is a **Stop with error** step, or waits for a signal or a person (a timer always resumes, so it gets no note), with nothing left to undo | Nothing to fix; consider moving the step after the transaction |
 | `WV-COMP-TXN_UNDO_SIDE_EFFECT` at `…/uses` | A confirm, cancel or compensate action is not `idempotent` or `idempotency_key` | Use an action that is safe to retry |
 | `WV-COMP-TXN_CALL_TIMEOUT` at `…/uses` | A workflow called inside a transaction has no `spec.timeoutSeconds` | Publish a version of that workflow with `timeoutSeconds` |
 | `WV-COMP-TXN_HOLD_PIVOT` at `…/holdSeconds` | A reservation is held for less than the step that can't be undone may take, plus 30 seconds | Apply the suggested `holdSeconds` |
 | `WV-COMP-TXN_HOLD_WAIT` (warning) | A wait, signal or human task before the point of no return can outlast the shortest reservation | Shorten the wait, or hold the reservations longer |
 | `WV-COMP-TXN_CANCEL_OUTPUT` at `…/ref` | A `cancel` reads its own step's output, which is missing when the reservation never went through | Identify the reservation by the step's inputs or `/participant/operationKey` |
 | `WV-COMP-TXN_RESERVE_PAIR`, `WV-COMP-TXN_UNDO_FORMS` | `confirm` without `cancel` (or the reverse), `holdSeconds` without them, or two ways of undoing one step | Keep exactly one choice |
-| `WV-COMP-TXN_OUTSIDE`, `_NESTED`, `_DETACH`, `_SCOPE` | Undo fields outside a transaction, a transaction inside another, a call that doesn't wait inside one, or `/participant` and `/transaction` read outside an undo | Move the step into or out of the transaction as the message says |
+| `WV-COMP-TXN_OUTSIDE` | A step outside a transaction has `confirm`, `cancel`, `compensate`, `irreversible`, or `holdSeconds` | Move the step into a transaction, or remove the undo fields |
+| `WV-COMP-TXN_NESTED` at `…/kind` | A transaction contains another transaction | Call a workflow that has its own transaction instead |
+| `WV-COMP-TXN_DETACH` at `…/mode` | A call inside a transaction has `mode: detach`; a call that runs on its own can't be undone | Set `mode: wait`, or move the call after the transaction |
+| `WV-COMP-TXN_SCOPE` at `…/ref` | An expression outside a step's `confirm`, `cancel`, and `compensate` reads `/participant` or `/transaction` | Read them only in an undo's `with` |
+| `WV-COMP-TXN_AGENT` | An AI agent step sits inside a transaction; its tool calls aren't known before it runs, so they can't be undone | Move the agent before or after the transaction |
 | `WV-COMP-TXN_SIZE` | Loops inside the transaction could make it include more than 1,000 steps that change data | Apply the suggested `maxItems` |
 | `WV-COMP-TXN_NOTHING_TO_UNDO` (warning) | No step in the transaction can be undone | Nothing to fix if that is intended |
 | `WV-COMP-ACTION_DEFINITE_TRANSIENT` at `…/definiteFailures/N` | An action lists a temporary failure code as definite | Remove the code; temporary failures never prove that nothing was applied |
@@ -685,7 +723,7 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | `WV-COMP-UNKNOWN_COMPATIBILITY` at `…/items` | The compiler cannot prove that `items` is a list; the run checks it | Declare the field as an array where it comes from |
 | `WV-COMP-LOOP_SCOPE` at `…/ref` | `/item`, `/index`, or `/loops/<id>` is read outside a loop body, in the loop's own `items`, or names a loop that does not enclose the expression | Read loop data only inside the loop's body; use `/loops/<id>/item` for an enclosing loop |
 | `WV-COMP-LOOP_SIGNAL` | A loop body contains a **Wait for signal** step | Move the wait before or after the loop |
-| `WV-COMP-LOOP_BODY_INCOMPLETE` at `…/body` | Every path through the body ends in **Fail** | Let the body finish with a result for each element |
+| `WV-COMP-LOOP_BODY_INCOMPLETE` at `…/body` | Every path through the body ends in **Stop with error** | Let the body finish with a result for each element |
 | `WV-COMP-LOOP_DEPTH` | A loop is nested more than three deep | Flatten the inner loops |
 | `WV-COMP-LOOP_MAX_ITEMS` at `…/maxItems` | `maxItems` is above the platform's 10,000 | Lower `maxItems` |
 | `WV-COMP-LOOP_BUDGET` | All loops together, each multiplied by the `maxItems` of the loops around it, could need more than 100,000 iterations in one run | Apply the suggested edit, which lowers the inner loop's `maxItems`, or lower another loop's |

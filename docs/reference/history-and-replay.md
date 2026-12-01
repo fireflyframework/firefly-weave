@@ -44,10 +44,10 @@ authorized decision that changes execution.
 
 **In Studio**, open **Runs**, select a run, and read its **Timeline**: the
 first page of its accepted facts (up to 100) as plain sentences, such as "Run
-started". **View raw event** shows a fact as it was recorded. The run's **Now**
-line explains why it waits, for example "Waiting for a signal at STEP", where
-STEP is the step's ID. A run blocked by an incident shows "This run stopped at
-STEP." instead.
+started" for the first one. **View raw event** shows a fact as it was recorded.
+The run's **Now** line explains why it waits: for a signal it reads "Waiting for
+a signal at STEP" with the step's ID in place of STEP. A run blocked by an
+incident shows "This run stopped at STEP." instead.
 
 **From the CLI**, run the commands with a saved platform and workspace from
 `weave auth setup` (see
@@ -63,6 +63,28 @@ weave runs history RUN_ID --limit 100 --output json
 Expected: an event page with `run_id`, `scope`, `high_water_sequence`, `events`,
 and `next_cursor`. When `next_cursor` is not `null`, pass it unchanged with
 `--cursor` to read the next page. Do not compute sequence offsets yourself.
+
+## Event types
+
+Each event's `type` says what the run accepted. Its `data` names the step
+instance in `node_id` when the event belongs to one.
+
+| `type` | Recorded when | Explained in |
+| --- | --- | --- |
+| `started` | The run started with its input | [Manage runs and business cases](../guides/execution-management.md) |
+| `task_completed` | A task returned its result: an action, an AI task, an AI agent's turn, or a tool call | [Implement and operate a worker](../guides/workers.md) |
+| `task_failed` | One attempt of a task failed; another attempt may follow | [What the evidence contains](#what-the-evidence-contains) |
+| `recovery_scheduled` | Recovery scheduled another attempt after a failed or lost one | [What the evidence contains](#what-the-evidence-contains) |
+| `step_failed` | A step failed for good and its On error setting handles the failure | [Handled step failures in a history](#handled-step-failures-in-a-history) |
+| `signal_received` | A signal reached a **Wait for signal** step | [Waits and deadlines inside a run](schedules-and-timers.md#waits-and-deadlines-inside-a-run) |
+| `human_completed` | A person completed a human task, or the review of an AI agent's tool call | [Add human approvals with human tasks](../guides/human-tasks.md), [AI agent runs in a history](#ai-agent-runs-in-a-history) |
+| `paused`, `resumed` | Someone paused the run at its next safe point, or let it continue | [Pause and resume](../guides/human-tasks.md#6-pause-and-resume-when-operationally-necessary) |
+| `wait_elapsed` | A deadline passed that lets the run go on: a **Wait for time** step, a loop's yield, a transaction's hold or settle deadline, or an AI agent's own deadline or its reviews' | [Waits and deadlines inside a run](schedules-and-timers.md#waits-and-deadlines-inside-a-run), [Transactions in a history](#transactions-in-a-history) |
+| `timed_out` | The run timed out: its `timeoutSeconds` passed, or a signal or human task reached its deadline with no On error setting to handle it | [Waits and deadlines inside a run](schedules-and-timers.md#waits-and-deadlines-inside-a-run) |
+| `incident_opened`, `incident_resolved` | An incident stopped the run, and a person's decision resolved it | [Resolve incidents, cancel runs, and retry them](incident-operations.md) |
+| `cancelled` | Someone canceled the run | [Cancel a run](incident-operations.md#cancel-a-run) |
+| `call_completed` | The child run of a workflow call ended | [Calls in a history](#calls-in-a-history) |
+| `memory_loaded` | An AI agent loaded its conversation memory before its first turn | [AI agent runs in a history](#ai-agent-runs-in-a-history) |
 
 ## Check that the history is consistent
 
@@ -249,6 +271,20 @@ records the incident's `code`, so its `output` (the step's output, or a
 reconciliation record whose `blockOutput` is classified by the block's output
 schema) is exported safely. Replay checks the resolution through the kernel and
 compares transitions byte for byte: a tampered `effect` replays `inconsistent`.
+
+A transaction that leaves its normal path records why as its `cause`, which
+`weave runs transactions` shows and a platform event carries in
+`transaction.cause`. Besides the failing step's own code, `WV-TXN-HOLD-EXPIRED`,
+and `WV-TXN-PIVOT-UNKNOWN`, which
+[Undo steps together with a transaction](../guides/transactions.md) explains,
+the cause can be one of these:
+
+| Cause | Meaning |
+| --- | --- |
+| `WV-TXN-HOLD-INSUFFICIENT` | The reservations would expire before the step that can't be undone could finish, plus 30 seconds, so Weave undid the transaction before that step ran |
+| `WV-TXN-RUN-CANCELLED` | Someone canceled the run while the transaction was open, so Weave undid it first |
+| `WV-TXN-RUN-TIMED-OUT` | The run timed out while the transaction was open, so Weave undid it first |
+| `WV-TXN-RECONCILE-DENIED` | Reserved for a run that isn't allowed to resolve a transaction; no platform action answers with it yet |
 
 A run that grew too large to undo its transactions records its hold
 (`incident_opened` at `@transactions`) with evidence that omits the expected
