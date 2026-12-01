@@ -147,10 +147,11 @@ export interface TestDataHost {
 }
 /**
  * Why an entry lasts this session only: the platform couldn't check it yet
- * ("unchecked"), or it is an agent's data from a run on a draft kept on this
- * computer ("local"). Neither is written to this computer's copy.
+ * ("unchecked"), it is an agent's data from a run on a draft kept on this
+ * computer ("local"), or the account can't read runs, so the platform won't
+ * save it ("no-read"). None is written to this computer's copy.
  */
-export type SessionOnlyReason = "unchecked" | "local";
+export type SessionOnlyReason = "unchecked" | "local" | "no-read";
 export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
   | { ok: false; message: string; pointer?: string };
