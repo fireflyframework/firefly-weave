@@ -33,6 +33,7 @@ from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.catalog import FrozenDocument
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connectors.builtin_catalog import BuiltinPackageMetadata
+from firefly_weave.connectors.checks import check_input, check_output
 from firefly_weave.connectors.egress import EgressPolicy
 from firefly_weave.connectors.packages import ConnectorPackage
 from firefly_weave.contracts.connectors import ActionContext, BoundConnection, ConnectionTestResult, ConnectorFailure
@@ -47,7 +48,6 @@ from firefly_weave.contracts.whatsapp import (
     event_schemas,
     validate_connection,
 )
-from firefly_weave.operations.execution import execute_pure
 from firefly_weave.providers.whatsapp import WhatsAppVerifier
 
 
@@ -95,12 +95,14 @@ class WhatsAppConnector:
             else:
                 raise ValueError("Unsupported action")
             checked = partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)
-            if recipient not in profile.recipient_allowlist or bool(await execute_pure(checked)):
+            if recipient not in profile.recipient_allowlist or bool(await check_input(checked)):
                 raise ValueError("Invalid input")
             encoded = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
             url = f"{ORIGIN}/{profile.graph_version}/{profile.phone_number_id}/messages"
             if len(encoded) + len(url.encode()) > min(1048576, invocation.max_request_bytes):
                 raise ValueError("Request exceeds limit")
+        except ConnectorFailure:
+            raise
         except Exception:
             raise ConnectorFailure("WHATSAPP_INPUT", "not_started") from None
         if context.authorize is None:
@@ -157,7 +159,7 @@ class WhatsAppConnector:
                         raise ValueError("Invalid acceptance")
                     output: JsonObject = {"message_id": messages[0]["id"], "acceptance": "accepted"}
                     checked = partial(validate_payload, invocation.output_schema, output, invocation.schema_bundle)
-                    if await execute_pure(checked):
+                    if await check_output(checked):
                         raise ValueError("Invalid output")
                     return output
                 except Exception:

@@ -38,6 +38,7 @@ from firefly_weave.compiler.catalog import FrozenDocument, TaskCapability
 from firefly_weave.compiler.parser import parse_value
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connectors.builtin_catalog import BuiltinPackageMetadata
+from firefly_weave.connectors.checks import check_input, check_output
 from firefly_weave.connectors.egress import EgressPolicy
 from firefly_weave.connectors.http import _contains_credential
 from firefly_weave.connectors.http_logging import protected_http_diagnostics
@@ -55,7 +56,6 @@ from firefly_weave.contracts.connectors import (
 from firefly_weave.contracts.definitions import ConnectorDefinition
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.contracts.workers import ConnectorBinding
-from firefly_weave.operations.execution import execute_pure
 from firefly_weave.providers.telegram import (
     ORIGIN,
     TelegramConfig,
@@ -126,7 +126,7 @@ class TelegramConnector:
                 if (
                     invocation.config
                     or schema is None
-                    or await execute_pure(
+                    or await check_input(
                         lambda: bool(
                             validate_payload(schema, input, {})
                             or validate_payload(invocation.input_schema, input, invocation.schema_bundle)
@@ -230,7 +230,7 @@ class TelegramConnector:
                         "acceptance": "accepted",
                     }
                     checked = partial(validate_payload, invocation.output_schema, output, invocation.schema_bundle)
-                    if await execute_pure(checked):
+                    if await check_output(checked):
                         raise ConnectorFailure("TELEGRAM_OUTPUT")
                     return output
             except asyncio.CancelledError:

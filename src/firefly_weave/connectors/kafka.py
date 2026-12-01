@@ -27,10 +27,10 @@ from pyfly.container import service
 
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connectors.broker import BrokerConnectionConfig, BrokerPublishConfig
+from firefly_weave.connectors.checks import check_input
 from firefly_weave.connectors.kafka_transport import BrokerClients
 from firefly_weave.contracts.connectors import ActionContext, BoundConnection, ConnectionTestResult, ConnectorFailure
 from firefly_weave.contracts.values import JsonObject, JsonValue
-from firefly_weave.operations.execution import execute_pure
 
 
 @service
@@ -50,7 +50,7 @@ class KafkaConnector:
             value = rfc8785.dumps(input)
             if len(value) > min(1048576, invocation.max_request_bytes):
                 raise ConnectorFailure("BROKER_SIZE", "not_started")
-            if await execute_pure(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
+            if await check_input(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
                 raise ConnectorFailure("BROKER_INPUT", "not_started")
             # The worker must retain authority to record an ambiguous result after cleanup.
             remaining = min(

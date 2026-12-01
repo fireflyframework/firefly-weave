@@ -231,6 +231,7 @@ checks, a total deadline, and strict JSON and schema checks apply.
 | Result | Outcome |
 | --- | --- |
 | Invalid input, configuration, chat, or secret, or unavailable authority before sending | `not_started` |
+| Weave too busy to check the input; nothing was sent | `not_started`, `TRANSIENT` |
 | Proven connection failure before transmission | `not_started`, `TELEGRAM_UNAVAILABLE` |
 | Valid explicit 4xx rejection other than 408 | `failed`, `TELEGRAM_REJECTED` |
 | Valid 429 rejection | `failed`, `TELEGRAM_RATE_LIMIT` |
@@ -238,11 +239,13 @@ checks, a total deadline, and strict JSON and schema checks apply.
 | Cancellation after transmission may have started | Existing worker and operation-ledger cancellation and unknown-outcome handling |
 
 No action retries internally, follows a redirect, or invents an idempotency
-guarantee. A validated `retry_after` never causes a hidden sleep or resend; retry
-timing belongs to the operator or the workflow. The current failure contract
-contains only a fixed code and outcome, so it does not expose a structured retry
-delay. Do not replay unknown sends automatically: the external effect may already
-have happened. See [ResponseParameters](https://core.telegram.org/bots/api#responseparameters).
+guarantee. When Weave is too busy to check an accepted response, it checks the
+response again; it never sends the message again. A validated `retry_after`
+never causes a hidden sleep or resend; retry timing belongs to the operator or
+the workflow. The current failure contract contains only a fixed code and
+outcome, so it does not expose a structured retry delay. Do not replay unknown
+sends automatically: the external effect may already have happened. See
+[ResponseParameters](https://core.telegram.org/bots/api#responseparameters).
 
 **Diagnostics stay value-free.** Bot-token URL paths and raw provider descriptions
 never enter action output. Owned HTTPX and httpcore diagnostics are contained by a

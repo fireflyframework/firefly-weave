@@ -288,6 +288,10 @@ fails is `failed`, and a write is `unknown`: it may have taken effect.
 | `HTTP_PROFILE_OUTPUT` | The body is not JSON, an empty status carried a body, or the result fails the output schema |
 | `HTTP_PROFILE_SENSITIVE` | The response echoed a credential, so it was withheld |
 | `HTTP_PROFILE_FAILED` | Another failure after the request was sent |
+| `TRANSIENT` | Weave was too busy to check the run input; nothing was sent, so it is safe to try again. Always `not_started` |
+
+When Weave is too busy to check the response, it checks the response again; it
+never sends the request a second time.
 
 If admission fails, compare the auth kind, the secret slot names, and the allowed
 origins first. If a run is queued, check native executor release admission and

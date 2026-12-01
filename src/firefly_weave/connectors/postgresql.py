@@ -32,6 +32,7 @@ from pydantic import Field
 from pyfly.container import service
 
 from firefly_weave.compiler.schemas import validate_payload
+from firefly_weave.connectors.checks import check_input
 from firefly_weave.connectors.egress import EgressPolicy
 from firefly_weave.connectors.sql import SqlConfig, Statement, encode_result, mapped_value, parse_statement
 from firefly_weave.contracts.connectors import (
@@ -270,7 +271,7 @@ class PostgresConnector:
                 or not isinstance(parameters, dict)
                 or set(parameters) != set(plan.parameters)
                 or len(encode_result(input)) > min(1048576, invocation.max_request_bytes)
-                or await execute_pure(
+                or await check_input(
                     lambda: bool(
                         validate_payload(invocation.input_schema, input, invocation.schema_bundle)
                         or any(
