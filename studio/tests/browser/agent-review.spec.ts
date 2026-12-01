@@ -626,6 +626,12 @@ test("a review reassigned to someone else says so, and no answer is left to send
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
   await expect(detail).toContainText("Claimed by someone else.");
+  // Helper lines wrap without leaving a word alone on the last line.
+  expect(
+    await detail
+      .getByText("Claimed by someone else.", { exact: false })
+      .evaluate((line) => getComputedStyle(line).textWrapStyle),
+  ).toBe("pretty");
   expect(sent).toEqual([3]);
 });
 
