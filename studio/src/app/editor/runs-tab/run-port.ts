@@ -102,6 +102,8 @@ export interface RunDataPort {
   handled(key: string): HandledRecord | null;
   /** The run a call step started; null when none. */
   childRun(key: string): string | null;
+  /** The connection revision the run's activation bound to `slot`; null when it names none. */
+  connectionRevision(slot: string): string | null;
   /** "run 3f2a…" */
   label(): string;
   /** The version the run used ("1.2.0"); null when Studio couldn't read it. */

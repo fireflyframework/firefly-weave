@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // open it; it starts with triggers on an empty workflow, searches by the
 // words people use, and is driven entirely by the keyboard.
 import { expect, test, type Page } from "@playwright/test";
-import { stringify } from "yaml";
+import { parse, stringify } from "yaml";
 import { AddStepPanel } from "./add-step-po";
 import {
   CanvasPage,
@@ -28,7 +28,7 @@ import {
   openWorkflow,
 } from "./canvas-po";
 import { StepDetailsPage, withLanguageFeatures } from "./step-details-po";
-import { expectHitTarget, newWorkflow, showView } from "./support";
+import { expectHitTarget, newWorkflow, showView, sourceText } from "./support";
 
 const triggers = [
   "Manual form",
@@ -577,7 +577,20 @@ test.describe("Add a step inside a transaction", () => {
     await expect(panel.root).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(panel.root).toHaveCount(0);
-    expect(await canvas.rootSteps()).toEqual(["lookup", "move"]);
+    // The transaction still holds only its own step, and the root is as it was.
+    const source = parse(await sourceText(page)) as {
+      spec: { steps: { id: string; steps?: { id: string }[] }[] };
+    };
+    await canvas.ready();
+    expect(source.spec.steps.map((step) => step.id)).toEqual([
+      "lookup",
+      "move",
+    ]);
+    expect(
+      source.spec.steps
+        .find((step) => step.id === "move")
+        ?.steps?.map((step) => step.id),
+    ).toEqual(["hold"]);
 
     // Outside the transaction, the same entry adds an agent.
     await canvas.tileBody("lookup").focus();

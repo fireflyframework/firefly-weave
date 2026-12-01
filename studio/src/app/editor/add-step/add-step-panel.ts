@@ -45,6 +45,7 @@ import { keyPlatform } from "../state/canvas-commands";
 import { commandFor, eventCombo } from "../state/keymap";
 import type { AddStepHost, AddStepRequest } from "./add-step-host";
 import {
+  actionCatalogState,
   catalogScope,
   loadConnectors,
   loadLanguage,
@@ -260,12 +261,7 @@ export class AddStepPanel implements OnInit, DoCheck {
     );
   }
   private catalogState(): CatalogState {
-    const h = this.host();
-    if (!h.profile) return "offline";
-    if (!h.identity) return "loading";
-    if (!h.can("catalog.read")) return "forbidden";
-    if (h.catalogState === "error") return "error";
-    return h.catalogState === "ready" ? "ready" : "loading";
+    return actionCatalogState(this.host());
   }
   /** Triggers come first in search while the workflow has no trigger at all. */
   private triggersFirst(): boolean {

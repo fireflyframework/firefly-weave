@@ -28,6 +28,8 @@ import {
   DestroyRef,
   ElementRef,
   afterEveryRender,
+  afterNextRender,
+  Injector,
   computed,
   inject,
   input,
@@ -117,6 +119,16 @@ import {
   type RunSummary,
 } from "../../../operate/run-contracts";
 import { durationText, shortId } from "../../../format";
+import { platformConnections } from "../../connections/connections-api";
+import {
+  agentFailure,
+  readFailureFacts,
+  type AgentFailureView,
+  type FailureAction,
+  type FailureReads,
+} from "../../runs-tab/failure-codes";
+import { findStep } from "../step-walk";
+import type { FocusTarget } from "../step-details-service";
 
 /** Numbers each pane's answer, for its Show all button's aria-controls. */
 let answerSequence = 0;
@@ -359,9 +371,10 @@ import { SessionOnlyNotice } from "./session-only-notice";
             "
             (click)="openRun(real.runId)"
           >
+            <!-- Short of room, the words shorten, never the run's ID. -->
             <span class="pane-real-text"
-              >From {{ real.environmentName }} · run
-              <span class="pane-real-run">{{ short(real.runId) }}</span></span
+              >From {{ real.environmentName }} · run</span
+            >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
         } @else if (ran) {
@@ -580,6 +593,8 @@ import { SessionOnlyNotice } from "./session-only-notice";
         @defer (on immediate) {
           <weave-agent-log
             [feed]="agentLog"
+            [openTurn]="session().controller.agentLogTurn()"
+            (turnOpened)="session().controller.agentLogTurn.set(null)"
             (openRun)="openRun($event)"
             (openTasks)="openTasks()"
             (refused)="session().controller.run()?.refused()"
@@ -860,7 +875,38 @@ import { SessionOnlyNotice } from "./session-only-notice";
                 <p>{{ line }}</p>
               </div>
             }
-            @if (recorded.failed) {
+            @if (recorded.failed && agentFailure(); as banner) {
+              <!-- An AI agent that failed: what happened, why, the code,
+                   and the one action that opens where it is fixed. -->
+              <div
+                class="notice pane-run-notice pane-agent-failure"
+                data-tone="danger"
+              >
+                <weave-icon name="critical" [size]="16" />
+                <div>
+                  <p class="pane-agent-failure-lines pane-agent-title">
+                    {{ banner.title }}
+                  </p>
+                  @if (banner.detail) {
+                    <p class="pane-agent-failure-lines">{{ banner.detail }}</p>
+                  }
+                  <p class="pane-agent-failure-lines pane-agent-failure-code">
+                    {{ banner.code }}
+                  </p>
+                  @if (banner.action; as action) {
+                    <div class="pane-empty-actions">
+                      <button
+                        type="button"
+                        class="sm"
+                        (click)="openFailure(action.does)"
+                      >
+                        {{ action.label }}
+                      </button>
+                    </div>
+                  }
+                </div>
+              </div>
+            } @else if (recorded.failed) {
               @let callFailed = callFailure(recorded.runId);
               <div class="notice pane-run-notice" data-tone="danger">
                 <weave-icon name="critical" [size]="16" />
@@ -1172,6 +1218,7 @@ export class OutputPane {
   readonly radioKey = radioKey;
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
   constructor() {
     this.lifetime.onDestroy(() => this.viewsResized.disconnect());
     // Another step opened in step details: an open edit belonged to the previous one.
@@ -1601,6 +1648,117 @@ export class OutputPane {
           ? childLine(summary)
           : "",
     };
+  }
+  /** What each failed agent's banner read of its run, by account, environment, run and key; read once each. */
+  private readonly failureReads = signal<ReadonlyMap<string, FailureReads>>(
+    new Map(),
+  );
+  private readonly askedFailures = new Set<string>();
+  /**
+   * The banner of an AI agent the run stopped at here; null for another
+   * step, and for a code the agent banner doesn't cover. It reads the
+   * activation's agent log and the bound AI connection once, and says more
+   * when they arrive.
+   */
+  agentFailure(): AgentFailureView | null {
+    const { controller, target, host } = this.session();
+    const run = controller.run();
+    if (!run || !this.isAgent()) return null;
+    const key = controller.runKey(target);
+    const code = run.state(key) === "failed" ? run.failure(target) : null;
+    if (!code) return null;
+    const definition = run.workflow();
+    const step = definition
+      ? (findStep(definition.spec.steps, (s) => s.id === target) ?? null)
+      : null;
+    const id = `${host.stepDataScope ?? ""}|${host.profile?.environmentId ?? ""}|${run.runId}|${key}`;
+    const read = this.failureReads().get(id);
+    if (!read && !this.askedFailures.has(id)) {
+      this.askedFailures.add(id);
+      const slot = step?.["connection"];
+      void readFailureFacts(
+        asRunViewsApi(host.api),
+        platformConnections(host.api),
+        run.runId,
+        key,
+        typeof slot === "string" ? run.connectionRevision(slot) : null,
+      ).then((facts) =>
+        this.failureReads.update((kept) => new Map(kept).set(id, facts)),
+      );
+    }
+    return agentFailure({
+      code,
+      step,
+      log: read?.log ?? null,
+      model: read?.log?.model ?? null,
+      input: run.input(),
+      environment: host.environmentName ?? "",
+      connection: read?.connection ?? null,
+      manageConnections: host.can("connection.manage"),
+    });
+  }
+  /** A failure banner's action: the place in step details, the agent log, Operate or Connections. */
+  openFailure(does: FailureAction) {
+    const session = this.session();
+    const { host, target, controller } = session;
+    const fields = (path: string[]) =>
+      void host.openStepDetails(target, {
+        tab: "parameters",
+        focus: { kind: "path", path },
+      });
+    switch (does.kind) {
+      case "limits":
+        // With the default limits the Limits option isn't shown: it shows,
+        // as Add option › Limits shows it, read-only in the version that ran.
+        controller.addOption(target, "limits");
+        return fields(["limits", does.field]);
+      case "memory":
+        return this.reveal("memory.scope", {
+          kind: "path",
+          path: ["memory", "scope"],
+        });
+      case "model":
+        return this.reveal("model", {
+          kind: "field",
+          id: "model",
+          tab: "parameters",
+        });
+      case "log":
+        return this.choose("agentLog");
+      case "turn":
+        controller.agentLogTurn.set(does.turn);
+        return this.choose("agentLog");
+      case "operate": {
+        const run = controller.run();
+        if (run) this.openRun(run.runId);
+        return;
+      }
+      case "connection":
+        void host.openConnection?.(does.connection);
+        return;
+    }
+  }
+  /**
+   * Step details' Parameters on one field (`param`), brought into view. The
+   * fields of the version a run used are read-only and take no focus, so
+   * focus stays on the action and the field shows in the middle. Where
+   * Parameters isn't shown beside Output (a phone), step details show it
+   * first.
+   */
+  private reveal(param: string, focus: FocusTarget) {
+    const { host, target } = this.session();
+    const dialog =
+      this.element.nativeElement.closest<HTMLElement>('[role="dialog"]');
+    const field = () =>
+      dialog?.querySelector<HTMLElement>(
+        `.sd-tabpanel:not([hidden]) [data-param="${CSS.escape(param)}"]`,
+      );
+    const show = () =>
+      field()?.scrollIntoView({ block: "center", inline: "nearest" });
+    if (field()?.getClientRects().length) return show();
+    void host
+      .openStepDetails(target, { tab: "parameters", focus })
+      .then(() => afterNextRender(show, { injector: this.injector }));
   }
   /** A call step that failed in the run: its call failed, and If it fails stopped the workflow. */
   callFailure(runId: string) {

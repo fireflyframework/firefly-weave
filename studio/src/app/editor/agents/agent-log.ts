@@ -854,6 +854,10 @@ export class AgentLogPanel {
   readonly openTasks = output<void>();
   /** The platform refused: the run's data must go. */
   readonly refused = output<void>();
+  /** A turn to open, bring into view and focus once the log shows it (a failure's Open turn N). */
+  readonly openTurn = input<number | null>(null);
+  /** The asked-for turn is open, in view and focused. */
+  readonly turnOpened = output<void>();
 
   private readonly read = signal<Read>({ kind: "loading" });
   readonly picked = signal(0);
@@ -978,6 +982,27 @@ export class AgentLogPanel {
       const identity = this.identity();
       untracked(() => this.restart(identity));
     });
+    effect(() => {
+      const turn = this.openTurn();
+      if (turn === null || !this.view()?.turns.some((t) => t.turn === turn))
+        return;
+      untracked(() => this.showTurn(turn));
+    });
+  }
+  /** Opens `turn`, then brings its head into view and focuses it. */
+  private showTurn(turn: number): void {
+    this.toggled.set(new Map(this.toggled()).set(turn, true));
+    afterNextRender(
+      () => {
+        const head = this.root()?.nativeElement.querySelector<HTMLElement>(
+          `[data-turn="${turn}"] .al-turn-head`,
+        );
+        head?.scrollIntoView({ block: "nearest", behavior: "instant" });
+        head?.focus();
+        this.turnOpened.emit();
+      },
+      { injector: this.injector },
+    );
   }
 
   isOpen(turn: number): boolean {

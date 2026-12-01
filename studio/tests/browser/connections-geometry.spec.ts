@@ -187,6 +187,21 @@ for (const size of [
       await expect(tag).toBeVisible();
       await expect(tag).toHaveAccessibleName(new RegExp(RUN_ID));
       await expect(tag.locator("weave-icon")).toHaveCount(1);
+      // The run's 8-character ID shows whole at every width: where the pill
+      // is short of room, its words shorten, never the ID.
+      const id = tag.locator(".pane-real-run");
+      await expect(id).toHaveText(RUN_ID.slice(0, 8));
+      const whole = await id.evaluate((element) => {
+        // Nothing around it clips it: not its parent, not the pill.
+        const own = element.getBoundingClientRect();
+        const around = element.parentElement!.getBoundingClientRect();
+        const pill = element.closest("button")!.getBoundingClientRect();
+        return (
+          own.left >= Math.max(around.left, pill.left) - 1 &&
+          own.right <= Math.min(around.right, pill.right) + 1
+        );
+      });
+      expect(whole).toBe(true);
       expect(
         await tag
           .locator(".pane-real-run")
