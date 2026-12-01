@@ -19,7 +19,7 @@
 import json
 
 import pytest
-from test_agent_workflows import LOOKUP, agent, catalog, order_action, workflow
+from test_agent_workflows import CANCEL, LOOKUP, agent, catalog, order_action, workflow
 
 from firefly_weave.compiler.test_data import check_test_data
 from firefly_weave.contracts.studio_documents import StudioTestData
@@ -521,6 +521,15 @@ def test_a_simulation_names_the_tool_saved_turns_call_that_the_agent_doesnt_have
         ["/scripts/aiTurns/support"],
     )
     assert refused.message == "The saved turns of support call delete_everything, a tool the agent doesn't have"
+
+
+def test_a_simulation_shows_the_format_characters_of_a_saved_turns_tool_name():
+    document = workflow(agent(tools=[LOOKUP, CANCEL]), profile=RESULT_PROFILE)
+    turns = {"turns": [{"toolCalls": [{"name": "cancel​_order", "arguments": {}}]}]}
+
+    refused = refusal(document, catalog(), scripts={"aiTurns": {"support": turns}})
+
+    assert refused.message == "The saved turns of support call cancel\\u200b_order, a tool the agent doesn't have"
 
 
 def test_a_simulation_says_saved_turns_hold_what_the_agents_schemas_cant_check():

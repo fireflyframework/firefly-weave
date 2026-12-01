@@ -321,6 +321,12 @@ SPDX-License-Identifier: Apache-2.0
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border);
+  /* Model-written text never draws outside its row: marks stacked on a
+     character, or an enclosing mark, are cut at the row's edge. The padding
+     leaves room for the accents of ordinary text. An engine without
+     overflow: clip (Safari before 16) clips with hidden instead. */
+  overflow: hidden;
+  overflow: clip;
 }
 .review-argument:first-child {
   border-top: 0;

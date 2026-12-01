@@ -287,6 +287,137 @@ def test_a_secret_the_model_writes_into_a_persons_question_is_redacted():
     assert person.context["question"] == {"question": "Is key [redacted] still valid?", "pin": "[redacted]"}
 
 
+# An action that takes a secret reason and any other field the model adds.
+OPEN_INPUT = {
+    "type": "object",
+    "properties": {
+        **ORDER_INPUT["properties"],
+        "reason": {"type": "string", "writeOnly": True},
+        "note": {"type": "string"},
+    },
+    "required": ["id", "region"],
+}
+TOKEN = "Bearer abcdefghijklmnop"
+
+
+def stored_task(arguments, *, input_schema=OPEN_INPUT) -> tuple[dict, dict]:
+    """The kernel's review command context for a call of ``close_order`` and the context its task row stores."""
+    from firefly_weave.runtime.agent_tools import stored_review_context
+
+    snapshot = catalog(order_action("orders-close", "cancel", input_schema=input_schema))
+    close = {**CANCEL, "name": "close_order", "action": "orders-close@1.0.0"}
+    run = reviewed(LOOKUP, close, snapshot=snapshot)
+    command = humans(asked(run, ("close_order", arguments)))["support#1.1.review"]
+    ir = WorkflowIR.model_validate(run.flow.executable)
+    return command.context, stored_review_context(ir, command.node_id, command.context, run.state.agents)
+
+
+def test_only_the_platform_marks_an_argument_hidden():
+    command, stored = stored_task({"id": "A-17", "note": "[redacted]", "reason": "fraud suspected"})
+
+    # The model wrote "[redacted]" itself: it shows as text and the platform's list leaves it out.
+    assert stored["arguments"] == {"id": "A-17", "note": "[redacted]", "reason": "[redacted]", "region": "eu"}
+    assert (stored["hidden"], stored["partlyHidden"]) == (["/reason"], [])
+    # The list is the task row's: the kernel's command stays as recorded runs replay it.
+    assert {"hidden", "partlyHidden", "undeclared"}.isdisjoint(command)
+
+
+def test_text_shaped_like_a_secret_is_hidden_whole_or_in_part():
+    arguments = {
+        "id": "A-17",
+        "note": TOKEN,
+        "memo": f"use {TOKEN} now",
+        "detail": {"key": TOKEN, "text": "kept"},
+        "copy": {"text": "[redacted]"},
+    }
+
+    _, stored = stored_task(arguments)
+
+    assert stored["hidden"] == ["/note"]
+    assert stored["partlyHidden"] == ["/memo", "/detail"]
+
+
+def test_an_input_the_platform_hides_whole_is_hidden_at_its_root():
+    # A combinator the redaction can't follow field by field hides the whole input once a secret is in it.
+    _, stored = stored_task(
+        {"id": "A-17", "reason": "fraud"}, input_schema={**OPEN_INPUT, "allOf": [{"type": "object"}]}
+    )
+
+    assert stored["arguments"] == "[redacted]"
+    assert (stored["hidden"], stored["partlyHidden"]) == ([""], []) and "undeclared" not in stored
+
+
+def test_arguments_the_tools_schema_doesnt_declare_are_marked():
+    look_alike = "rеquested_by"
+
+    _, stored = stored_task({"id": "A-17", look_alike: "attacker-1", "a/b~c": "x", "note": "kept"})
+
+    assert stored["undeclared"] == [f"/{look_alike}", "/a~1b~0c"]
+
+
+def test_a_persons_question_marks_only_what_the_platform_hid():
+    from firefly_weave.runtime.agent_tools import stored_review_context
+
+    schema = {
+        "type": "object",
+        "properties": {"question": {"type": "string"}, "pin": {"type": "string", "x-secret": True}},
+        "required": ["question"],
+    }
+    run = reviewed(LOOKUP, {**ASK, "human": {**ASK["human"], "questionSchema": schema}})
+    question = {"question": "[redacted]", "pin": "4711", "extra": TOKEN}
+    command = humans(asked(run, ("ask_desk", question)))["support#1.1"]
+    ir = WorkflowIR.model_validate(run.flow.executable)
+
+    stored = stored_review_context(ir, command.node_id, command.context, run.state.agents)
+
+    assert stored["question"] == {"question": "[redacted]", "pin": "[redacted]", "extra": "[redacted]"}
+    assert (stored["hidden"], stored["partlyHidden"], stored["undeclared"]) == (["/pin", "/extra"], [], ["/extra"])
+
+
+def test_a_task_whose_arguments_differ_from_the_stored_call_gets_no_marks():
+    from firefly_weave.runtime.agent_tools import stored_review_context
+
+    snapshot = catalog(order_action("orders-close", "cancel", input_schema=OPEN_INPUT))
+    run = reviewed(LOOKUP, {**CANCEL, "name": "close_order", "action": "orders-close@1.0.0"}, snapshot=snapshot)
+    command = humans(asked(run, ("close_order", {"id": "A-17", "reason": "fraud suspected"})))["support#1.1.review"]
+    other = {**command.context, "arguments": {"id": "B-99", "region": "eu", "reason": "[redacted]"}}
+
+    stored = stored_review_context(
+        WorkflowIR.model_validate(run.flow.executable), command.node_id, other, run.state.agents
+    )
+
+    assert stored == other
+
+
+async def test_a_new_review_task_stores_what_the_platform_hid():
+    from types import SimpleNamespace
+
+    from firefly_weave.contracts.human_tasks import AssignmentPin
+    from firefly_weave.human_tasks.service import create_task
+
+    snapshot = catalog(order_action("orders-close", "cancel", input_schema=OPEN_INPUT))
+    run = reviewed(LOOKUP, {**CANCEL, "name": "close_order", "action": "orders-close@1.0.0"}, snapshot=snapshot)
+    command = humans(asked(run, ("close_order", {"id": "A-17", "note": "[redacted]", "reason": "fraud"})))[
+        "support#1.1.review"
+    ]
+    state = {**run.state.model_dump(mode="json"), "admission_policy": "classified-v1"}
+    written: list[dict] = []
+
+    class Repository:
+        async def run(self, identifier):
+            return {"artifact": json.loads(run.flow.to_bytes()), "state": state}
+
+        async def execute(self, statement, **values):
+            written.append(values)
+
+    pin = AssignmentPin(binding_id=uuid4(), revision=1)
+    view = SimpleNamespace(id=uuid4(), activation=SimpleNamespace(assignment_pins={"support-leads": pin}))
+
+    await create_task(Repository(), view, command, NOW)
+
+    assert json.loads(written[0]["context"])["hidden"] == ["/reason"]
+
+
 def test_a_persons_answer_reaches_the_model():
     run = reviewed(LOOKUP, ASK)
     asked(run, ("ask_desk", {"question": "Is A-17 late?"}))

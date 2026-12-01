@@ -644,6 +644,19 @@ const NO_ERRORS: Record<string, string> = {};
                     <weave-icon name="lock" [size]="16" />Set by the workflow
                   </dd>
                 }
+                <!-- Only the platform's lists set these marks, never the value's text. -->
+                @if (argument.partlyHidden) {
+                  <dd class="review-source review-fixed review-partly-hidden">
+                    <weave-icon name="lock" [size]="16" />Partly hidden by the
+                    platform
+                  </dd>
+                }
+                @if (argument.undeclared) {
+                  <dd class="review-source review-fixed review-undeclared">
+                    <weave-icon name="warning" [size]="16" />Not a field of this
+                    tool
+                  </dd>
+                }
               </div>
             }
           </dl>

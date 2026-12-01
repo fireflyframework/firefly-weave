@@ -50,6 +50,10 @@ const task = {
     fixed: ["requested_by", "token"],
     aiWritten: true,
     inputDigest: "f".repeat(64),
+    // The platform's own lists, added to the task's row: only they say what it hid.
+    hidden: ["/token"],
+    partlyHidden: [],
+    undeclared: [],
   },
 };
 
@@ -173,7 +177,12 @@ test("a review whose every argument the platform hid says so, and never 'exactly
   await page.setViewportSize({ width: 1440, height: 900 });
   const detail = await openReview(page, {
     ...task,
-    context: { ...task.context, arguments: "[redacted]", fixed: [] },
+    context: {
+      ...task.context,
+      arguments: "[redacted]",
+      fixed: [],
+      hidden: [""],
+    },
   });
   await expect(detail).toContainText(
     "The platform hid this call's arguments, so you can't see what it sends.",
@@ -185,6 +194,55 @@ test("a review whose every argument the platform hid says so, and never 'exactly
     "Approving runs update_record with arguments you can't see here.",
   );
   await expect(detail).not.toContainText("exactly these arguments");
+});
+
+test("only the platform's lists say what it hid or what the tool doesn't declare, and model text stays in its row", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const lookAlike = "r\u0435quested_by";
+  const detail = await openReview(page, {
+    ...task,
+    context: {
+      ...task.context,
+      arguments: {
+        // Marks stacked on one letter, above and below.
+        note: "x" + "\u030d".repeat(120) + "\u0329".repeat(120),
+        // The model wrote the platform's mark itself.
+        amount: "[redacted]",
+        [lookAlike]: "attacker-1",
+        requested_by: "sender-204",
+        detail: { key: "[redacted]", text: "kept" },
+        token: "[redacted]",
+      },
+      fixed: ["requested_by"],
+      hidden: ["/token"],
+      partlyHidden: ["/detail"],
+      undeclared: [`/${lookAlike}`],
+    },
+  });
+  const rows = detail.locator(".review-argument");
+  await expect(rows.locator(".review-value")).toHaveText([
+    "x\u030d\u030d" + "\\u030d".repeat(118) + "\\u0329".repeat(120),
+    "[redacted]",
+    "attacker-1",
+    "sender-204",
+    '{"key":"[redacted]","text":"kept"}',
+    "Hidden by the platform",
+  ]);
+  await expect(rows.nth(2)).toContainText("Not a field of this tool");
+  await expect(rows.nth(3)).toContainText("Set by the workflow");
+  await expect(rows.nth(3)).not.toContainText("Not a field of this tool");
+  await expect(rows.nth(4)).toContainText("Partly hidden by the platform");
+  await expect(detail.locator(".review-undeclared")).toHaveCount(1);
+  await expect(detail.locator(".review-partly-hidden")).toHaveCount(1);
+  // Whatever the model's text draws is cut at its own row's edge.
+  expect(
+    await rows.evaluateAll((all) =>
+      all.map((row) => getComputedStyle(row).overflow),
+    ),
+  ).toEqual(Array(6).fill("clip"));
+  await detail.screenshot({ path: testInfo.outputPath("review-marks.png") });
 });
 
 /** A question the agent asks through a person tool: call 3 of turn 1. */

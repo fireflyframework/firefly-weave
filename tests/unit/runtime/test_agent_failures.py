@@ -40,7 +40,7 @@ from firefly_weave.contracts.llm import LLMProfile
 from firefly_weave.operations.exports import transition_digest
 from firefly_weave.runtime.agent_tools import reconciled_schema
 from firefly_weave.runtime.kernel import error_policy
-from firefly_weave.runtime.models import ControlCommand, HumanTaskIntent, Transition
+from firefly_weave.runtime.models import ControlCommand, HumanTaskIntent, IncidentState, Transition
 from firefly_weave.runtime.recovery import side_effect
 from firefly_weave.runtime.step_failures import final_failure
 
@@ -402,6 +402,22 @@ def test_a_retry_of_a_stopped_agent_is_refused_and_its_incident_stays_open(stopp
     result = resolved(run, "support", "retry_safe", generation=0)
 
     assert (run.state.status, incidents(run)) == ("suspended", {("support", code)})
+    assert result.commands == [] and result.steps == []
+
+
+@pytest.mark.parametrize("key", ["@run", "ghost"], ids=["the-run", "no-step"])
+def test_a_retry_of_an_incident_at_a_key_that_is_no_step_is_refused(key):
+    # A refused event opens its incident where it was refused, which may be the run itself or a key the workflow
+    # doesn't have: a retry there has nothing to run again.
+    run = run_with()
+    run.send("started")
+    opened = {f"{key}:0": IncidentState(node_id=key, generation=0, code="WV-RUNTIME-EVENT")}
+    update = {"incidents": opened, "incident": "WV-RUNTIME-EVENT", "status": "suspended"}
+    run.state = run.state.model_copy(deep=True, update=update)
+
+    result = resolved(run, key, "retry_safe", generation=0)
+
+    assert (run.state.status, incidents(run)) == ("suspended", {(key, "WV-RUNTIME-EVENT")})
     assert result.commands == [] and result.steps == []
 
 

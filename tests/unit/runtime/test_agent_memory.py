@@ -435,9 +435,13 @@ def untyped_key_run(value, **changes) -> Run:
     return Run(document, value={**RUN_INPUT, "customerId": value})
 
 
-# Keys the step can't use: empty, one character over the limit, and values that aren't text.
+# Keys the step can't use: empty, blank or drawing nothing, one character over the limit, and values that aren't
+# text. A blank key would put every run whose input carries one into one shared conversation.
 UNUSABLE_KEYS = [
     pytest.param(lambda **changes: kernel_run("", **changes), "", id="empty"),
+    pytest.param(lambda **changes: kernel_run("   ", **changes), "", id="spaces"),
+    pytest.param(lambda **changes: kernel_run("\u200b", **changes), "", id="zero-width-space"),
+    pytest.param(lambda **changes: kernel_run(" \t\u3164\u2800\ufe0f\u00a0", **changes), "", id="nothing-that-draws"),
     pytest.param(lambda **changes: kernel_run("C" * 257, **changes), "C" * 257, id="257-characters"),
     pytest.param(lambda **changes: untyped_key_run(4777, **changes), "4777", id="a-number"),
     pytest.param(lambda **changes: untyped_key_run({"id": "C-4777"}, **changes), "C-4777", id="an-object"),
@@ -495,8 +499,12 @@ def test_a_retry_of_an_unusable_key_is_refused_and_its_incident_stays_open():
     assert result.commands == [] and result.steps == []
 
 
-@pytest.mark.parametrize("customer", ["C", "C" * 256], ids=["1-character", "256-characters"])
-def test_a_key_at_either_limit_still_loads_its_conversation(customer):
+@pytest.mark.parametrize(
+    "customer",
+    ["C", "C" * 256, " C ", "\u200bC", "\u0301"],
+    ids=["1-character", "256-characters", "spaces-around", "zero-width-before", "a-combining-mark"],
+)
+def test_a_key_at_either_limit_or_with_one_character_that_draws_still_loads_its_conversation(customer):
     run = kernel_run(customer)
 
     started = run.send("started")

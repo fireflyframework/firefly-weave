@@ -55,7 +55,7 @@ from firefly_weave.compiler.ir import (
 )
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.compiler.work import stop_if_abandoned
-from firefly_weave.contracts.agent_conversations import CONVERSATION_KEY_LENGTH, conversation_key_hash
+from firefly_weave.contracts.agent_conversations import conversation_key_hash, usable_conversation_key
 from firefly_weave.contracts.agent_turns import TurnOutput
 from firefly_weave.contracts.ai import AI_ERRORS
 from firefly_weave.contracts.definitions import ActionDefinition, ContractModel, WorkerImplementation, load_definition
@@ -1896,7 +1896,8 @@ def _advance_owned(
         on nothing."""
         if rules_2() and txns is not None and leftover(txns, current_state, prior):
             return True
-        if isinstance(nodes[node_of(prior.node_id)], AgentNode) and parse_agent_key(prior.node_id) is None:
+        # A refused event may open its incident at the run itself or at a key that is no step: nothing to run there.
+        if isinstance(nodes.get(node_of(prior.node_id)), AgentNode) and parse_agent_key(prior.node_id) is None:
             return prior.code == "WV-AGENT-BUDGET"
         return prior.node_id in current_state.active
 
@@ -1955,7 +1956,7 @@ def _advance_owned(
             key_value = mapping(
                 node, key, cast(JsonObject, cast(ContractModel, node.memory.key).model_dump(by_alias=True))
             )
-            if not isinstance(key_value, str) or not 1 <= len(key_value) <= CONVERSATION_KEY_LENGTH:
+            if not isinstance(key_value, str) or not usable_conversation_key(key_value):
                 # The code alone says why: the error and the incident never carry the key's value.
                 raise KernelError("WV-AGENT-CONVERSATION-KEY")
             conversation = conversation_key_hash(ir.metadata.name, key_value)

@@ -615,6 +615,49 @@ describe("text a model, a tool or a person wrote", () => {
   });
 });
 
+describe("combining marks a model stacks on one character", () => {
+  // Past two in a row, marks draw over the text around them: each one after
+  // the second is written as its escape. Two in a row, as in "ệ", stay.
+  const STACKED = "x" + "\u030d".repeat(120) + "\u0329".repeat(120);
+  const SHOWN = "x\u030d\u030d" + "\\u030d".repeat(118) + "\\u0329".repeat(120);
+  const RINGS = "a\u20dd\u20dd\u20dd\u20de";
+  const RINGS_SHOWN = "a\u20dd\u20dd\\u20dd\\u20de";
+  const log = platformLog(
+    agentLog({
+      turns: [
+        turn({
+          calls: [
+            call({
+              name: `lookup${RINGS}`,
+              arguments: {
+                available: true,
+                value: { note: STACKED },
+                omissions: [],
+              },
+            }),
+          ],
+          final: { available: true, value: STACKED, omissions: [] },
+        }),
+      ],
+    }),
+    { source: RUN },
+  );
+
+  it("escapes them in a final answer", () => {
+    expect(shown(log.turns[0].final)!.full).toBe(SHOWN);
+  });
+  it("escapes them in a call's name and arguments, enclosing marks included", () => {
+    const [shownCall] = log.turns[0].calls;
+    expect(shownCall.name).toBe(`lookup${RINGS_SHOWN}`);
+    expect(shown(shownCall.arguments)!.full).toBe(`{"note":"${SHOWN}"}`);
+  });
+  it("keeps two marks in a row and marks between letters", () => {
+    expect(shownProse("Vie\u0323\u0302t a\u0301b\u0301")).toBe(
+      "Vie\u0323\u0302t a\u0301b\u0301",
+    );
+  });
+});
+
 describe("emoji in a final answer", () => {
   const answer = (value: string) =>
     shown(
