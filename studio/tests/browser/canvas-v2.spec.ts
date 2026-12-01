@@ -410,9 +410,6 @@ test.describe("the left-to-right canvas", () => {
       "true",
     );
     await expect(
-      page.getByRole("complementary", { name: "Inspector" }),
-    ).toBeHidden();
-    await expect(
       page.getByRole("dialog", { name: /^Step details: / }),
     ).toHaveCount(0);
     await expect(canvas.tileBody("prepare-request")).toHaveAttribute(

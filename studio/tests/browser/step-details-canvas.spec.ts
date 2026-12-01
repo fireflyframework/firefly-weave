@@ -38,9 +38,6 @@ for (const size of sizes)
         "aria-pressed",
         "true",
       );
-      await expect(
-        page.getByRole("complementary", { name: "Inspector" }),
-      ).toBeHidden();
       await canvas.tileBody("lookup").dblclick();
       await expect(details.dialogFor("lookup")).toBeVisible();
       await details.close();

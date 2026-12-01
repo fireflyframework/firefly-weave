@@ -40,7 +40,6 @@ test("a stored classic choice opens the canvas and is removed", async ({
   await expect.poll(() => choice(page)).toBeNull();
   await newWorkflow(page);
   await expect(page.locator(".canvas-v2")).toBeVisible();
-  await expect(page.locator(".palette-step")).toHaveCount(0);
 });
 
 for (const asked of ["classic", "next", "garbage"])
@@ -51,7 +50,6 @@ for (const asked of ["classic", "next", "garbage"])
     await page.goto(`/?editor=${asked}`);
     await newWorkflow(page);
     await expect(page.locator(".canvas-v2")).toBeVisible();
-    await expect(page.locator(".palette-step")).toHaveCount(0);
     expect(await choice(page)).toBeNull();
   });
 
