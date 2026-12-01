@@ -33,12 +33,9 @@ import { callOf } from "../agents/agent-calls";
 import { showsNothing } from "../agents/agent-memory";
 import { escapeCharacters, shownText } from "../agents/agent-log-model";
 import type { ConnectionsApi } from "../connections/connections-api";
-import { AI_CONNECTOR } from "../ndv/kinds/ai-task-model";
+import { AI_CONNECTOR, OPENAI_ORIGIN } from "../ndv/kinds/ai-task-model";
 import { PLATFORM_FAILURES } from "../state/failure-codes";
 import { instanceStep } from "../state/instance-keys";
-
-/** OpenAI's own API, a hosted provider; any other address is a server someone runs. */
-const OPENAI_ORIGIN = "https://api.openai.com";
 
 /** What the banner reads of a run once: the activation's agent log and the AI connection it bound. */
 export interface FailureReads {

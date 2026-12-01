@@ -142,14 +142,3 @@ export const AGENT_SLOTS: readonly SubNodeSlotSpec[] = [
     entries: async () => [],
   },
 ];
-
-/** What every chip says, with the first tool problem's sentence on the Tools chip. */
-export function agentChips(
-  step: Step,
-  ctx: KindContext,
-): (SubNodeChip & { slot: string })[] {
-  return AGENT_SLOTS.map((slot) => ({
-    slot: slot.id,
-    ...slot.chip(step, ctx),
-  }));
-}

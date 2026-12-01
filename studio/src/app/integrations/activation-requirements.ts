@@ -47,6 +47,7 @@ import { ApiError, type StudioApi } from "../api";
 import { Icon } from "../icon";
 import type { Step } from "../model";
 import { allSteps } from "../editor/ndv/step-walk";
+import { listedNames } from "../editor/state/listed-names";
 
 /** A workflow connection slot (`spec.connections`). */
 export interface RequirementSlot {
@@ -550,17 +551,11 @@ export function onlyChoice(ids: string[]): string {
   return ids.length === 1 ? ids[0] : "";
 }
 
-/** "a", "a and b", "a, b and c". */
-const listed = (names: readonly string[]) =>
-  names.length < 2
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-
 /** What a name does for the agents: "Reviews update_record; answers ask_lead". */
 export function peopleDetail(use: AssignmentUse): string {
   const parts = [
-    use.reviews.length ? `reviews ${listed(use.reviews)}` : "",
-    use.answers.length ? `answers ${listed(use.answers)}` : "",
+    use.reviews.length ? `reviews ${listedNames(use.reviews)}` : "",
+    use.answers.length ? `answers ${listedNames(use.answers)}` : "",
   ].filter(Boolean);
   const words = parts.join("; ");
   return words.charAt(0).toUpperCase() + words.slice(1);
@@ -570,7 +565,7 @@ export function peopleDetail(use: AssignmentUse): string {
 const peopleWanted = (use: AssignmentUse) =>
   use.reviews.length
     ? `who receives the ${use.name} reviews`
-    : `who answers ${listed(use.answers)}`;
+    : `who answers ${listedNames(use.answers)}`;
 
 /** Why Activate waits for a name nobody was chosen for. */
 export function peopleMissing(use: AssignmentUse): string {
@@ -580,12 +575,6 @@ export function peopleMissing(use: AssignmentUse): string {
 /** At most this many names, then "and N more": a refused Activate moves focus to the first. */
 const NAMED = 3;
 
-/** "a", "a and b", "a, b and c", then "a, b, c and 2 more". */
-const namedList = (names: readonly string[]) =>
-  names.length > NAMED
-    ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more`
-    : listed(names);
-
 /**
  * Why Activate waits, naming every name nobody was chosen for: two by what
  * they need, three or more by their names (three at most, then how many
@@ -594,7 +583,10 @@ const namedList = (names: readonly string[]) =>
  */
 export function peopleWaiting(uses: readonly AssignmentUse[]): string | null {
   if (uses.length >= NAMED)
-    return `Choose people for ${namedList(uses.map((use) => use.name))}.`;
+    return `Choose people for ${listedNames(
+      uses.map((use) => use.name),
+      NAMED,
+    )}.`;
   if (uses.length < 2)
     return uses.length ? `Choose ${peopleWanted(uses[0]!)}.` : null;
   const [first, second] = uses as [AssignmentUse, AssignmentUse];
@@ -698,7 +690,7 @@ export const cantAssign = (
   environment: string,
   locked: readonly string[] = [],
 ) =>
-  `You can't assign people${locked.length ? ` to ${namedList(locked)}` : ""} in ${environment}. Ask an administrator.`;
+  `You can't assign people${locked.length ? ` to ${listedNames(locked, NAMED)}` : ""} in ${environment}. Ask an administrator.`;
 
 /** A plain label for an assignment binding in a picker. */
 export function assignmentLabel(binding: AssignmentBindingView): string {

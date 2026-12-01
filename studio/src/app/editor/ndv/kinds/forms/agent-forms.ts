@@ -265,7 +265,7 @@ function reviewFields(
 }
 
 /**
- * Why a reviewed tool is reviewed, in the words its lock shows (D57); an
+ * Why a reviewed tool is reviewed, in the words its lock shows; an
  * action Studio couldn't read is reviewed as the compiler fails closed, and
  * says so by the review setting the definition holds.
  */
@@ -288,8 +288,8 @@ function lockWords(basis: ReviewBasis, tool: Record_): string {
 }
 
 /**
- * The review part of a tool's details, by what its review rests on (D57,
- * D50). Nothing shows while Studio reads the action or workflow.
+ * The review part of a tool's details, by what its review rests on.
+ * Nothing shows while Studio reads the action or workflow.
  */
 function toolReview(
   step: Step,

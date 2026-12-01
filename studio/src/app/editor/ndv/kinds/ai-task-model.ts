@@ -294,8 +294,11 @@ export interface ConnectionModels {
   /** Who serves its models ("Ollama"), when Studio could tell. */
   providerName?: string;
 }
-/** OpenAI's own API; another address that speaks its API is "OpenAI compatible". */
-const OPENAI_ORIGIN = "https://api.openai.com";
+/**
+ * OpenAI's own API, a hosted provider; another address that speaks its API
+ * is "OpenAI compatible", a server someone runs.
+ */
+export const OPENAI_ORIGIN = "https://api.openai.com";
 /**
  * Who serves a connection's models, as Settings › AI models names it: Ollama
  * for an approved Ollama endpoint, OpenAI only at OpenAI's own address.

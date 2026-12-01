@@ -18,14 +18,11 @@ SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
-  AGENT_LIMITS,
+  AGENT_RULES,
   DEFAULT_INSTRUCTIONS,
   TURN_ACTION,
-  agentSetup,
-  chooseAgentModel,
   isAiStep,
   newAgentStep,
-  setLimit,
   setMemory,
   setMemoryWindow,
 } from "../src/app/editor/agents/agent-model";
@@ -38,6 +35,7 @@ import {
   stepsSharing,
   type ModelChoice,
 } from "../src/app/editor/ndv/kinds/ai-task-model";
+import { aiTaskSetup } from "../src/app/editor/ndv/kinds/ai-task-setup";
 import {
   applyChange,
   FormWriteError,
@@ -143,13 +141,13 @@ describe("a new AI agent", () => {
   });
   it("asks for a model until its settings exist", () => {
     const workflow = withAgent();
-    expect(agentSetup(workflow, stepOf(workflow))).toBe("Choose a model");
+    expect(aiTaskSetup(workflow, stepOf(workflow))).toBe("Choose a model");
     const chosen = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), qwen),
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
     );
-    expect(agentSetup(chosen, stepOf(chosen))).toBe("");
+    expect(aiTaskSetup(chosen, stepOf(chosen))).toBe("");
   });
   it("counts AI tasks and agents as AI steps, and nothing else", () => {
     expect(isAiStep(createStep("llm", "a"))).toBe(true);
@@ -161,7 +159,13 @@ describe("a new AI agent", () => {
 describe("choosing an agent's model", () => {
   it("writes its settings, the AI slot, its settings name, the slot and the turn action in one change set", () => {
     const workflow = withAgent();
-    const changes = chooseAgentModel(workflow, stepOf(workflow), qwen);
+    const changes = chooseModel(
+      workflow,
+      stepOf(workflow),
+      qwen,
+      undefined,
+      AGENT_RULES,
+    );
     expect(changes).toEqual([
       {
         scope: "workflow",
@@ -188,7 +192,7 @@ describe("choosing an agent's model", () => {
     workflow = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), qwen),
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
     );
     profiles(workflow)["assistant"]["options"] = {
       max_tokens: 512,
@@ -197,7 +201,7 @@ describe("choosing an agent's model", () => {
     workflow = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), gpt),
+      chooseModel(workflow, stepOf(workflow), gpt, undefined, AGENT_RULES),
     );
     expect(profiles(workflow)["assistant"]).toEqual({
       provider: "openai-responses",
@@ -224,7 +228,7 @@ describe("choosing an agent's model", () => {
     const after = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), qwen),
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
     );
     expect(stepOf(after)["profile"]).toBe("assistant");
     expect(profiles(after)["shared"]["model"]).toBe("old");
@@ -247,7 +251,7 @@ describe("choosing an agent's model", () => {
       const after = applied(
         workflow,
         "assistant",
-        chooseAgentModel(workflow, stepOf(workflow), qwen),
+        chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
       );
       expect(stepOf(after)["profile"]).toBe("assistant-2");
       expect(profiles(after)["assistant"]["model"]).toBe("old");
@@ -258,7 +262,13 @@ describe("choosing an agent's model", () => {
     workflow = applied(
       workflow,
       "first",
-      chooseAgentModel(workflow, stepOf(workflow, "first"), qwen),
+      chooseModel(
+        workflow,
+        stepOf(workflow, "first"),
+        qwen,
+        undefined,
+        AGENT_RULES,
+      ),
     );
     workflow.spec.steps.push({
       ...newAgentStep("second", workflow),
@@ -312,7 +322,7 @@ describe("choosing an agent's model", () => {
     const after = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), qwen),
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
     );
     expect(stepOf(after)["profile"]).toBe("assistant");
     expect(profiles(after)["assistant"]["model"]).toBe("qwen3:4b");
@@ -322,7 +332,7 @@ describe("choosing an agent's model", () => {
     workflow = applied(
       workflow,
       "assistant",
-      chooseAgentModel(workflow, stepOf(workflow), qwen),
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
     );
     workflow.spec.steps.push({
       ...createStep("llm", "summarize"),
@@ -346,7 +356,9 @@ describe("choosing an agent's model", () => {
         ]),
       );
     });
-    expect(() => chooseAgentModel(workflow, stepOf(workflow), qwen)).toThrow(
+    expect(() =>
+      chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
+    ).toThrow(
       new FormWriteError(
         "A workflow holds at most 32 sets of AI settings. Share the settings of another AI step instead.",
       ),
@@ -473,49 +485,6 @@ describe("an agent's memory", () => {
   });
 });
 
-describe("an agent's limits", () => {
-  it("writes one limit and keeps the others, filling a missing limits object with the defaults", () => {
-    const step = newAgentStep("assistant");
-    delete step["limits"];
-    expect(setLimit(step, "maxIterations", 10)).toEqual([
-      {
-        scope: "step",
-        path: ["limits"],
-        value: { ...AGENT_LIMITS, maxIterations: 10 },
-      },
-    ]);
-  });
-  it.each([
-    ["maxIterations", 0, "Choose 1 to 32 turns."],
-    ["maxIterations", 33, "Choose 1 to 32 turns."],
-    ["maxToolCalls", -1, "Choose 0 to 64 tool calls."],
-    ["maxToolCalls", 65, "Choose 0 to 64 tool calls."],
-    ["parallelToolCalls", 9, "Choose 1 to 8 calls at once."],
-    ["maxTotalTokens", 2_000_001, "Choose 1 to 2,000,000 tokens."],
-    ["timeoutSeconds", 604_801, "Choose 1 second to 7 days."],
-    ["timeoutSeconds", 1.5, "Choose 1 second to 7 days."],
-    ["onToolError", "retry", "Choose what a tool's failure does."],
-  ] as const)("refuses %s %s", (field, value, message) => {
-    expect(() => setLimit(newAgentStep("assistant"), field, value)).toThrow(
-      new FormWriteError(message),
-    );
-  });
-  it.each([
-    ["maxIterations", 32],
-    ["maxToolCalls", 0],
-    ["parallelToolCalls", 1],
-    ["maxTotalTokens", 2_000_000],
-    ["timeoutSeconds", 604_800],
-    ["onToolError", "incident"],
-  ] as const)("accepts %s at its bound %s", (field, value) => {
-    expect(
-      setLimit(newAgentStep("assistant"), field, value)[0].value,
-    ).toMatchObject({
-      [field]: value,
-    });
-  });
-});
-
 describe.skipIf(!pythonAvailable())(
   "the agent Studio writes, read by the platform",
   () => {
@@ -532,7 +501,7 @@ describe.skipIf(!pythonAvailable())(
       workflow = applied(
         workflow,
         "assistant",
-        chooseAgentModel(workflow, stepOf(workflow), qwen),
+        chooseModel(workflow, stepOf(workflow), qwen, undefined, AGENT_RULES),
       );
       workflow = applied(
         workflow,
@@ -542,11 +511,10 @@ describe.skipIf(!pythonAvailable())(
           key: { ref: "/input/sender" },
         }),
       );
-      workflow = applied(
-        workflow,
-        "assistant",
-        setLimit(stepOf(workflow), "maxIterations", 4),
-      );
+      // The Turns field's write.
+      workflow = applied(workflow, "assistant", [
+        { scope: "step", path: ["limits", "maxIterations"], value: 4 },
+      ]);
       workflow.spec.output = { ref: "/steps/assistant/output/result" };
       const output = execFileSync(
         python,

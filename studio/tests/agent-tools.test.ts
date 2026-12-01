@@ -20,17 +20,18 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  chooseAgentModel,
+  AGENT_RULES,
   newAgentStep,
   setMemory,
 } from "../src/app/editor/agents/agent-model";
 import {
   defaultApproval,
   modelParameters,
-  needsReview,
   newTool,
   parameterBytes,
   renameTool,
+  reviewBasis,
+  reviewedOn,
   setApproval,
   setFixed,
   setReview,
@@ -39,8 +40,11 @@ import {
   toolsSize,
   wireJson,
   type ToolCatalog,
+  type ToolRead,
   type ToolTarget,
 } from "../src/app/editor/agents/agent-tools";
+import { chooseModel } from "../src/app/editor/ndv/kinds/ai-task-model";
+import type { Record_ } from "../src/app/editor/ndv/kinds/ai-task-setup";
 import type { Json } from "../src/app/forms/core/json";
 import {
   applyChange,
@@ -178,20 +182,25 @@ describe("which tools a person reviews, as the platform decides", () => {
       expect(defaultApproval(target, sideEffect as never)).toBe(approval);
     },
   );
+  const reads: ToolRead = {
+    state: "read",
+    document: { spec: { sideEffect: "read_only" } },
+  };
+  const unknown: ToolRead = { state: "read", document: null };
+  const reviewed = (tool: Record_, read: ToolRead) =>
+    reviewedOn(tool, reviewBasis(tool, read));
   it("an explicit approval wins over the default", () => {
-    expect(
-      needsReview({ action: "a@1.0.0", approval: "required" }, "read_only"),
-    ).toBe(true);
-    expect(needsReview({ action: "a@1.0.0" }, "read_only")).toBe(false);
-    expect(needsReview({ action: "a@1.0.0" }, null)).toBe(true);
-    expect(needsReview({ workflow: "w@1.0.0" }, null)).toBe(true);
-    expect(needsReview({ human: {} }, null)).toBe(false);
-  });
-  it("reviews a tool that names no target, or several", () => {
-    expect(needsReview({ name: "x" }, "read_only")).toBe(true);
-    expect(needsReview({ action: "a@1.0.0", human: {} }, "read_only")).toBe(
+    expect(reviewed({ action: "a@1.0.0", approval: "required" }, reads)).toBe(
       true,
     );
+    expect(reviewed({ action: "a@1.0.0" }, reads)).toBe(false);
+    expect(reviewed({ action: "a@1.0.0" }, unknown)).toBe(true);
+    expect(reviewed({ workflow: "w@1.0.0" }, unknown)).toBe(true);
+    expect(reviewed({ human: {} }, unknown)).toBe(false);
+  });
+  it("reviews a tool that names no target, or several", () => {
+    expect(reviewed({ name: "x" }, reads)).toBe(true);
+    expect(reviewed({ action: "a@1.0.0", human: {} }, reads)).toBe(true);
   });
 });
 
@@ -504,7 +513,7 @@ describe("editing a tool", () => {
       setApproval(agentOf(workflow), 0, true),
     );
     expect(toolsOf(workflow)[0]["approval"]).toBe("required");
-    expect(needsReview(toolsOf(workflow)[0], "read_only")).toBe(true);
+    expect(reviewedOn(toolsOf(workflow)[0], "reads")).toBe(true);
     workflow = applied(
       workflow,
       "assistant",
@@ -545,13 +554,19 @@ function journeyAgent(): Workflow {
   workflow = applied(
     workflow,
     "assistant",
-    chooseAgentModel(workflow, agentOf(workflow), {
-      connectionId: "c-ollama",
-      revisionId: "r-ollama",
-      connection: "ollama-local",
-      provider: "openai-chat",
-      model: "qwen3:4b-instruct-2507-q4_K_M",
-    }),
+    chooseModel(
+      workflow,
+      agentOf(workflow),
+      {
+        connectionId: "c-ollama",
+        revisionId: "r-ollama",
+        connection: "ollama-local",
+        provider: "openai-chat",
+        model: "qwen3:4b-instruct-2507-q4_K_M",
+      },
+      undefined,
+      AGENT_RULES,
+    ),
   );
   workflow = add(workflow, "action:records.look-up@1.0.0");
   workflow = applied(

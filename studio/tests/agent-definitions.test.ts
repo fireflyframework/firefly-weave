@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // step and key for key, and Studio reads each one: its chips and its summary.
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { agentChips } from "../src/app/editor/agents/agent-chips";
+import { AGENT_SLOTS } from "../src/app/editor/agents/agent-chips";
 import { agentKind } from "../src/app/editor/ndv/kinds/agent";
 import type { KindContext } from "../src/app/editor/ndv/registry";
 import { AGENT_DEFINITIONS, workflowWith } from "./agent-definitions";
@@ -52,8 +52,12 @@ describe("the definition set", () => {
         workflowContract: () => null,
       };
       expect(agentKind.summary(step, ctx), name).toBe("qwen3:4b");
+      const chips = AGENT_SLOTS.map((slot) => ({
+        slot: slot.id,
+        ...slot.chip(step, ctx),
+      }));
       expect(
-        agentChips(step, ctx).map((chip) => chip.slot),
+        chips.map((chip) => chip.slot),
         name,
       ).toEqual(["model", "memory", "tools", "output"]);
     }

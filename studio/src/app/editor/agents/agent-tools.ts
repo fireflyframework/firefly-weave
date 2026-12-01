@@ -28,6 +28,7 @@ import { isRecord, type Record_ } from "../ndv/kinds/ai-task-setup";
 import { FormWriteError, type FormChange } from "../ndv/params/value-io";
 import type { Expression, KindContext } from "../ndv/registry";
 import type { SideEffect } from "../state/execution";
+import { listedNames } from "../state/listed-names";
 import { MAX_TOOLS } from "./agent-model";
 
 export type ToolTargetKind = "action" | "workflow" | "human";
@@ -86,18 +87,6 @@ export function toolTarget(tool: Record_): ToolTargetKind | null {
     (field) => field in tool,
   );
   return named.length === 1 ? named[0] : null;
-}
-
-/** Whether each call of the tool waits for a person: its own approval, else the default. */
-export function needsReview(
-  tool: Record_,
-  sideEffect: SideEffect | null,
-): boolean {
-  const explicit = tool["approval"];
-  if (explicit === "auto" || explicit === "required")
-    return explicit === "required";
-  const target = toolTarget(tool);
-  return !target || defaultApproval(target, sideEffect) === "required";
 }
 
 /** What Studio knows of each tool's action or workflow. */
@@ -764,23 +753,6 @@ export function setAgentReview(
   ];
 }
 
-/** What a tool's side effect is, from its published action; null when unknown. */
-export function toolEffect(
-  tool: Record_,
-  actionDocument: (uses: string) => Json | null,
-): SideEffect | null {
-  if (toolTarget(tool) !== "action" || typeof tool["action"] !== "string")
-    return null;
-  const effect = specOf(actionDocument(tool["action"]))?.["sideEffect"];
-  return typeof effect === "string" ? (effect as SideEffect) : null;
-}
-
-const listed = (names: readonly string[]): string =>
-  names.length > 3
-    ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
-    : names.length > 1
-      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
-      : (names[0] ?? "");
 /**
  * What a change of the agent's reviewers changes, under Who reviews: the
  * tools that use them now, then each tool that keeps its own reviewers or
@@ -807,7 +779,7 @@ export function reviewersStatus(step: Step, reader: ToolReader): string | null {
     else changed.push(name);
   }
   const head = changed.length
-    ? `This changes ${changed.length} tool${changed.length === 1 ? "" : "s"}: ${listed(changed)}.`
+    ? `This changes ${changed.length} tool${changed.length === 1 ? "" : "s"}: ${listedNames(changed, 3)}.`
     : "No tool needs a review now, so this changes none. Tools you add later use it.";
   const rest =
     kept.length > 3
