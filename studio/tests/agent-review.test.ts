@@ -95,6 +95,40 @@ describe("the review card", () => {
       "Change the status of a record. The call waits for you.",
     );
   });
+  it("leads a workflow tool's review with the workflow it runs, else with the tool's description", () => {
+    const notify = (changes: Record<string, unknown>) =>
+      reviewOf(
+        review({
+          sideEffect: "workflow",
+          tool: "notify_team",
+          description: "Tell the team about a change.",
+          ...changes,
+        }),
+      )!.lead;
+    expect(notify({ workflow: "notify-team@1.2.0" })).toBe(
+      "Runs the workflow notify-team 1.2.0. The call waits for you.",
+    );
+    // A platform older than the field, or a value that isn't a name@version, leaves the description.
+    for (const workflow of [
+      undefined,
+      12,
+      "",
+      "notify-team",
+      "@1.2.0",
+      "notify-team@",
+    ])
+      expect(notify({ workflow })).toBe(
+        "Tell the team about a change. The call waits for you.",
+      );
+  });
+  it("shows the workflow's name and version as text", () => {
+    const lead = reviewOf(
+      review({ sideEffect: "workflow", workflow: "notify‮team@1.2.0​" }),
+    )!.lead;
+    expect(lead).toBe(
+      "Runs the workflow notify\\u202eteam 1.2.0\\u200b. The call waits for you.",
+    );
+  });
   it("shows the arguments as the model wrote them, and the workflow's fixed ones", () => {
     expect(reviewOf(review())!.arguments).toEqual([
       { name: "record_id", value: "REF-1029", fixed: false, hidden: false },
