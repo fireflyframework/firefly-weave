@@ -33,7 +33,82 @@ WEAVE_VERSION_REASON = (
     "the digest of what each version resolves to."
 )
 
+FORMATTED_SQL = "python.lang.security.audit.formatted-sql-query.formatted-sql-query"
+RAW_SQL = "python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query"
+
+# Both rules flag any f-string passed to execute(). In these two migrations the f-string holds a table name from the
+# fixed tuple the loop itself iterates over, and a row level security condition built from constants. Each context is
+# the whole loop, tuple included, so a table name from anywhere else, or any other edit to the loop, makes its
+# findings new again.
+FIXED_TABLE_NAMES_REASON = (
+    "A migration statement whose f-string holds only a table name from the fixed tuple of its own loop and a policy "
+    "condition built from constants; no value comes from input. Security review, 2026-12-01: accepted as a false "
+    "positive."
+)
+ACCESS_TENANT_POLICIES = (
+    '    for table in ("tenants", "projects", "environments", "role_bindings"):\n'
+    '        tenant = "id" if table == "tenants" else "tenant_id"\n'
+    "        context = f\"{tenant} = nullif(current_setting('weave.tenant_id',true),'')::uuid\"\n"
+    '        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")\n'
+    '        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")\n'
+    '        op.execute(f"CREATE POLICY tenant_scope ON {table} USING ({context}) WITH CHECK ({context})")\n'
+)
+ACCESS_TENANT_STATEMENTS = (
+    'op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")',
+    'op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")',
+    'op.execute(f"CREATE POLICY tenant_scope ON {table} USING ({context}) WITH CHECK ({context})")',
+)
+DEFINITIONS_TENANT_POLICIES = (
+    "    for table in (\n"
+    '        "definition_versions",\n'
+    '        "definition_sources",\n'
+    '        "definition_retirements",\n'
+    '        "draft_revisions",\n'
+    '        "activation_revisions",\n'
+    '        "mutation_idempotency",\n'
+    "    ):\n"
+    "        condition = \"tenant_id=nullif(current_setting('weave.tenant_id',true),'')::uuid\"\n"
+    '        op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")\n'
+    '        op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")\n'
+    '        op.execute(f"CREATE POLICY tenant_scope ON {table} USING ({condition}) WITH CHECK ({condition})")\n'
+    '        op.execute(f"GRANT SELECT,INSERT ON {table} TO weave_app")\n'
+)
+DEFINITIONS_TENANT_STATEMENTS = (
+    'op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")',
+    'op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")',
+    'op.execute(f"CREATE POLICY tenant_scope ON {table} USING ({condition}) WITH CHECK ({condition})")',
+    'op.execute(f"GRANT SELECT,INSERT ON {table} TO weave_app")',
+)
+
 REVIEWED_DISPOSITIONS = (
+    {
+        "rule": FORMATTED_SQL,
+        "path": "migrations/versions/0001_access.py",
+        "context": ACCESS_TENANT_POLICIES,
+        "expressions": ACCESS_TENANT_STATEMENTS,
+        "reason": FIXED_TABLE_NAMES_REASON,
+    },
+    {
+        "rule": RAW_SQL,
+        "path": "migrations/versions/0001_access.py",
+        "context": ACCESS_TENANT_POLICIES,
+        "expressions": ACCESS_TENANT_STATEMENTS,
+        "reason": FIXED_TABLE_NAMES_REASON,
+    },
+    {
+        "rule": FORMATTED_SQL,
+        "path": "migrations/versions/0004_definitions.py",
+        "context": DEFINITIONS_TENANT_POLICIES,
+        "expressions": DEFINITIONS_TENANT_STATEMENTS,
+        "reason": FIXED_TABLE_NAMES_REASON,
+    },
+    {
+        "rule": RAW_SQL,
+        "path": "migrations/versions/0004_definitions.py",
+        "context": DEFINITIONS_TENANT_POLICIES,
+        "expressions": DEFINITIONS_TENANT_STATEMENTS,
+        "reason": FIXED_TABLE_NAMES_REASON,
+    },
     {
         "rule": MUTABLE_ACTION_TAG,
         "path": "examples/definitions/customer-onboarding.workflow.yaml",
