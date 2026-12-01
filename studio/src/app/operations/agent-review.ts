@@ -359,7 +359,7 @@ export function approvalLine(card: AgentReviewCard): string {
     return `Approving runs ${card.tool} with exactly these arguments.`;
   return card.listed
     ? `Approving runs ${card.tool} with these arguments, including the parts you can't see.`
-    : `Approving runs ${card.tool} with these arguments.`;
+    : `Approving runs ${card.tool} with these arguments, including any parts the platform hid.`;
 }
 
 /**

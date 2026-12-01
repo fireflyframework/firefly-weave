@@ -236,7 +236,7 @@ describe("the review card", () => {
       }),
     )!;
     expect(approvalLine(card)).toBe(
-      "Approving runs update_record with these arguments.",
+      "Approving runs update_record with these arguments, including any parts the platform hid.",
     );
     expect(
       answerWords(
