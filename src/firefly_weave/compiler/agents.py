@@ -41,7 +41,11 @@ from firefly_weave.compiler.schemas import TotalLimit
 from firefly_weave.compiler.secret_marks import Mark, MarkReader, carries_secret, expression_mark
 from firefly_weave.compiler.source_map import pointer_child
 from firefly_weave.compiler.typecheck import TypeCheckLimit, check_compatibility
-from firefly_weave.contracts.agent_conversations import CONVERSATION_KEY_LENGTH, DEFAULT_CONVERSATION_TTL_SECONDS
+from firefly_weave.contracts.agent_conversations import (
+    CONVERSATION_KEY_LENGTH,
+    DEFAULT_CONVERSATION_TTL_SECONDS,
+    usable_conversation_key,
+)
 from firefly_weave.contracts.agent_turns import (
     MAX_TURN_TEXT,
     TRANSCRIPT_BYTES,
@@ -106,6 +110,7 @@ MESSAGES: Final[dict[str, str]] = {
 CONVERSATION_KEY_SCHEMA: Final[JsonObject] = {"type": "string", "minLength": 1, "maxLength": CONVERSATION_KEY_LENGTH}
 CONVERSATION_MESSAGES: Final[dict[str, str]] = {
     "key": f"A conversation's key must be text of 1 to {CONVERSATION_KEY_LENGTH} characters.",
+    "blank": "A conversation's key must show at least one character; this one is blank or draws nothing.",
     "loop": ("Items of this loop run at the same time, so two of them with one key remember in the order they finish."),
 }
 
@@ -455,7 +460,8 @@ def _memory(
 
 
 def _conversation_key(checks: AgentChecks, key: JsonObject, path: str, visible: dict[str, JsonObject]) -> None:
-    """A conversation's key reads as a string of 1 to 256 characters, never a secret; it is hashed, never sent."""
+    """A conversation's key reads as a string of 1 to 256 characters, never a secret; it is hashed, never sent. A fixed
+    key must show at least one character, as the kernel requires of every key."""
     inferred = checks.expression(key, path, visible)
     try:
         mismatch = check_compatibility(inferred, CONVERSATION_KEY_SCHEMA, checks.bundle, limits=checks.schema_limits)
@@ -464,6 +470,11 @@ def _conversation_key(checks: AgentChecks, key: JsonObject, path: str, visible: 
         mismatch = None
     if mismatch == "incompatible":
         checks.issue("AGENT_MEMORY", path, message=CONVERSATION_MESSAGES["key"])
+    else:
+        literal = key.get("literal")
+        # The kernel refuses a key that shows nothing at every run, so a fixed one is refused here, before it publishes.
+        if isinstance(literal, str) and not usable_conversation_key(literal):
+            checks.issue("AGENT_MEMORY", path, message=CONVERSATION_MESSAGES["blank"])
     secret_input(checks, key, inferred, path, visible)
     if any(loop.concurrency > 1 for loop in checks.loops):
         checks.issue("AGENT_MEMORY", path, severity="warning", message=CONVERSATION_MESSAGES["loop"])

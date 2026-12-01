@@ -30,6 +30,7 @@ import {
   type AgentLog,
 } from "../agents/agent-log-api";
 import { callOf } from "../agents/agent-calls";
+import { showsNothing } from "../agents/agent-memory";
 import { escapeCharacters, shownText } from "../agents/agent-log-model";
 import type { ConnectionsApi } from "../connections/connections-api";
 import { AI_CONNECTOR } from "../ndv/kinds/ai-task-model";
@@ -174,11 +175,11 @@ function lastCall(
       if (call.status === status) return { call, turn: turn.turn };
   return null;
 }
-/** The input field a conversation key reads (`/input/sender_id`), and whether the run's input had it empty. */
+/** The input field a conversation key reads (`/input/sender_id`), and whether the run's input had it empty, or blank: text that shows nothing. */
 function keyField(
   step: Step | null,
   input: unknown,
-): { name: string; empty: boolean } | null {
+): { name: string; empty: boolean; blank: boolean } | null {
   const memory = step?.["memory"];
   const key = isRecord(memory) ? memory["key"] : undefined;
   const ref = isRecord(key) ? key["ref"] : undefined;
@@ -187,7 +188,12 @@ function keyField(
   if (!path) return null;
   const name = path[1].replace(/~1/g, "/").replace(/~0/g, "~");
   const value = isRecord(input) ? input[name] : undefined;
-  return { name, empty: value === undefined || value === null || value === "" };
+  const empty = value === undefined || value === null || value === "";
+  return {
+    name,
+    empty,
+    blank: !empty && typeof value === "string" && showsNothing(value),
+  };
 }
 const sentences = (...parts: string[]) => parts.filter(Boolean).join(" ");
 const platformWords = (code: string) =>
@@ -279,8 +285,12 @@ export function agentFailure(
       const field = keyField(step, facts.input);
       return view(
         sentences(
-          field?.empty ? `${shownText(field.name)} was empty.` : "",
-          "The key must be text of 1 to 256 characters.",
+          field?.empty
+            ? `${shownText(field.name)} was empty.`
+            : field?.blank
+              ? `${shownText(field.name)} was blank.`
+              : "",
+          "The key must be text of 1 to 256 characters, and at least one must show.",
         ),
         OPEN_MEMORY,
         "The conversation's key can't be used.",

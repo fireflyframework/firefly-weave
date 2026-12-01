@@ -54,7 +54,16 @@ const EMPTY = "Choose what identifies the conversation, such as a sender's ID.";
 
 describe("an agent's conversation key", () => {
   it("is blocked while it has no expression, or literal empty or blank text", () => {
-    for (const key of [undefined, { literal: "" }, { literal: "   " }]) {
+    // Trimming keeps a zero-width space and the Braille blank, yet the
+    // platform refuses a key of only those at every run.
+    for (const key of [
+      undefined,
+      { literal: "" },
+      { literal: "   " },
+      { literal: "\u200b" },
+      { literal: "\u2800" },
+      { literal: "\t\u3000\ufe0f" },
+    ]) {
       const { workflow, step } = keyed(key);
       expect(memoryKeyNote(workflow, step), JSON.stringify(key)).toEqual({
         blocked: EMPTY,

@@ -134,7 +134,8 @@ feature.
   `WV-AGENT-CONVERSATION-KEY` at run time, which fails the agent before it loads anything). At run time, at least
   one of its characters must draw: a key of only spaces, separators, control or format characters, or characters
   that draw nothing (such as a zero-width space) is refused with `WV-AGENT-CONVERSATION-KEY`, since every run with
-  such a key would share one conversation. It can't read a value marked secret
+  such a key would share one conversation. A fixed key (`literal`) like that is refused when the workflow compiles,
+  with `WV-COMP-AGENT_MEMORY`. It can't read a value marked secret
   (`WV-COMP-AI_SECRET_INPUT`). The platform never stores or sends the key: it keeps the SHA-256 of the workflow's
   name, a zero byte and the key's value. The hash is pseudonymous, not anonymous: anyone who can guess a key can
   compute its hash.
