@@ -134,7 +134,7 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
   await expect(review.getByRole("alert")).toHaveCount(0);
   await expect(apply).toBeEnabled();
   await expect(review.getByRole("status")).toHaveText(
-    "Apart from the model to choose, the proposal passed local validation.",
+    "The proposal passed local validation. Choose its model after you apply it.",
   );
   await apply.click();
 

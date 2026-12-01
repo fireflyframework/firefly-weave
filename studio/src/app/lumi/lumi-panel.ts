@@ -33,6 +33,7 @@ import {
   LumiConversation,
   fixRequest,
   problemLabel,
+  passedWords,
   proposalProblems,
   unchangedDraft,
   withModelPlaceholders,
@@ -128,13 +129,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                 }
               </ul>
             }
-            @if (item.validated === item.source && item.setup?.length) {
-              <p role="status">
-                Apart from the model to choose, the proposal passed local
-                validation.
-              </p>
-            } @else if (item.validated === item.source) {
-              <p role="status">The proposal passed local validation.</p>
+            @if (item.validated === item.source) {
+              <p role="status">{{ passedWords(item.setup?.length ?? 0) }}</p>
             } @else if (item.diagnostics) {
               <p class="notice" data-tone="warning" role="note">
                 The platform found {{ problemLabel(item) }} in this proposal.
@@ -374,6 +370,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class LumiPanel implements DoCheck {
   @Input({ required: true }) host!: App;
   readonly problemLabel = problemLabel;
+  readonly passedWords = passedWords;
   private cdr = inject(ChangeDetectorRef);
   private element = inject<ElementRef<HTMLElement>>(ElementRef);
   private keepFocus() {
