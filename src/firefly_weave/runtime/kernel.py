@@ -1943,8 +1943,10 @@ def _advance_owned(
             key_value = mapping(
                 node, key, cast(JsonObject, cast(ContractModel, node.memory.key).model_dump(by_alias=True))
             )
-            validate(ir, {"type": "string", "minLength": 1, "maxLength": CONVERSATION_KEY_LENGTH}, key_value)
-            conversation = conversation_key_hash(ir.metadata.name, cast(str, key_value))
+            if not isinstance(key_value, str) or not 1 <= len(key_value) <= CONVERSATION_KEY_LENGTH:
+                # The code alone says why: the error and the incident never carry the key's value.
+                raise KernelError("WV-AGENT-CONVERSATION-KEY")
+            conversation = conversation_key_hash(ir.metadata.name, key_value)
         values = ActivationValues(
             instructions=text(node.instructions),
             prompt=text(node.prompt),
