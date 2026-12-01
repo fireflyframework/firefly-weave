@@ -135,7 +135,7 @@ import {
   type AnswerOpening,
   type AnswerPlace,
 } from "../agents/agent-answers";
-import { TestDataService } from "../state/test-data-service";
+import { MADE_FROM_RUN, TestDataService } from "../state/test-data-service";
 import { checkInputsOf } from "../state/test-data-inputs";
 import {
   failureOf,
@@ -258,13 +258,22 @@ import {
 } from "./settings/on-error";
 
 /** The run a value came from, as test data names it: a step test's, or a run's copied from the Runs tab. */
-export interface RunOrigin {
+export interface RunMark {
   source: "test-call" | "run";
   runId: string;
   runEnvironmentId: string;
 }
+/**
+ * An output Execute made from a run's data (`fromRun`): it names no one
+ * run, so an edit of it can't be kept as test data.
+ */
+export interface MadeFromRun {
+  source: "made-from-run";
+}
+/** Where an output on show came from: a run, or an execution that carried a run's data. */
+export type RunOrigin = RunMark | MadeFromRun;
 /** The run a test data entry holds; null for one made up, typed or simulated. */
-function runOf(entry: unknown): RunOrigin | null {
+function runOf(entry: unknown): RunMark | null {
   if (!entry || typeof entry !== "object") return null;
   const { source, runId, runEnvironmentId } = entry as Record<string, unknown>;
   return (source === "test-call" || source === "run") &&
@@ -1189,7 +1198,7 @@ export class StepDetailsController {
     this.host.closeToast?.(kept.undo);
   }
   /** The step test whose result the step shows, as test data names its run; null when it shows none. */
-  private testCallRun(target: string): RunOrigin | null {
+  private testCallRun(target: string): RunMark | null {
     const real = this.realResult(target);
     return real && this.pickedStepData(target)?.source === "test-call"
       ? {
@@ -1206,7 +1215,8 @@ export class StepDetailsController {
    * keeps the run and its source, edited or not, and the platform reads it
    * back only for people who may read that run. Run data is a step test's
    * result, a pin kept from a run (Pin output, Debug from run), or an AI
-   * task's answer kept from one, which Execute step replays.
+   * task's answer kept from one, which Execute step replays. A result
+   * Execute made with a run's data names no run: "made-from-run".
    */
   shownRun(target: string, phase: Phase | null = null): RunOrigin | null {
     if (phase) {
@@ -1222,8 +1232,12 @@ export class StepDetailsController {
             ?.entry,
         );
       case "simulated":
-        return this.answerSection(target) === "aiTurns"
-          ? runOf(this.scriptOf(this.pinKey(target)))
+        if (this.answerSection(target) === "aiTurns")
+          return runOf(this.scriptOf(this.pinKey(target)));
+        // The item's result, else the step's: either one made from a run's data counts.
+        return this.lastResult(this.pinKey(target))?.fromRun ||
+          this.lastResult(target)?.fromRun
+          ? { source: "made-from-run" }
           : null;
       default:
         return null;
@@ -1232,7 +1246,9 @@ export class StepDetailsController {
   /**
    * Pins a value set by hand (Edit output, Set test output): with the run it
    * started from and its source, as Pin output keeps a run's output, else as
-   * made by hand. Null when pinned, else why not.
+   * made by hand. Null when pinned, else why not. One started from an output
+   * Execute made with a run's data is refused: it names no run, so kept by
+   * hand it would reach people who may not read that run.
    */
   pinByHand(
     target: string,
@@ -1240,6 +1256,7 @@ export class StepDetailsController {
     from: RunOrigin | null,
   ): Promise<string | null> {
     if (!from) return this.pin(target, value, "manual");
+    if (from.source === "made-from-run") return Promise.resolve(MADE_FROM_RUN);
     const { source, ...provenance } = from;
     return this.pin(target, value, source, provenance);
   }

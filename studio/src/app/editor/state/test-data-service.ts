@@ -187,6 +187,13 @@ export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
   | { ok: false; message: string; pointer?: string };
 
+/**
+ * Why an output Execute made from a run's data can't be kept as edited by
+ * hand: it names no one run, so the platform couldn't keep it only for
+ * people who may read that run.
+ */
+export const MADE_FROM_RUN =
+  "This output was made from a run's data, so Studio can't keep an edited copy of it as test data.";
 const UNREADABLE =
   "Studio couldn't read the test data kept for this workflow, so it starts empty.";
 const REFUSED_RUN_DATA =
