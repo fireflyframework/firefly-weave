@@ -351,11 +351,11 @@ These rules belong to the v1 adapter; v2 shares the same destination policy, and
 - **Connections.** Each request has its own connection pool. DNS resolves once to
   validated addresses; the actual peer is checked before anything is written, and
   TLS verifies the original hostname. A destination refused before anything is
-  written fails with `HTTP_DESTINATION` and outcome `not_started`; a refusal after
-  the request, or an earlier redirect, may have reached it stays `unknown`.
-  Ambient proxies are ignored
-  (`trust_env=False`). There is no option to disable TLS checks; the image's CA
-  store is used.
+  written fails with `HTTP_DESTINATION` and outcome `not_started`. A refusal after
+  the request was written, or after an earlier redirect was answered, stays
+  `unknown`: the request may have reached the destination. Ambient proxies are
+  ignored (`trust_env=False`). TLS checks can't be turned off; Weave uses the
+  image's CA store.
 - **Size and time.** Only identity content encoding is accepted. Retained
   responses are capped, transport reads are at most 16 KiB, and initial headers at
   most 32 KiB. The task deadline covers provider, DNS, and network work.

@@ -34,8 +34,9 @@ SPDX-License-Identifier: Apache-2.0
   `unknown`.
 - The HTTP connector reports a destination that its destination policy refuses
   before the request is written as `HTTP_DESTINATION` with the outcome
-  `not_started`, instead of `unknown`. A refusal after the request, or an
-  earlier redirect, may have reached the destination stays `unknown`.
+  `not_started`, instead of `unknown`. A refusal after the request was written,
+  or after an earlier redirect was answered, stays `unknown`: the request may
+  have reached the destination.
 
 ## 0.1.0a20
 
