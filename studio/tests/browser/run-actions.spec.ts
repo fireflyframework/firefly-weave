@@ -253,7 +253,10 @@ const retryRun = async (page: Page, detail: Locator) => {
     .click();
 };
 const denied = (r: Route) =>
-  r.fulfill({ status: 403, json: { code: "WV-DENIED", message: "Denied" } });
+  r.fulfill({
+    status: 403,
+    json: { code: "WV-FORBIDDEN", message: "Access denied" },
+  });
 const signalReceipt = {
   id: "b1111111-1111-4111-8111-111111111111",
   request_hash: "h",
@@ -552,7 +555,7 @@ for (const viewport of [
       await expect(banner).toContainText(
         "You need run.cancel in this environment.",
       );
-      await expect(banner).toContainText("Support code: WV-DENIED");
+      await expect(banner).toContainText("Support code: WV-FORBIDDEN");
       if (covered)
         await expect(page.locator(".toast")).toContainText(
           "Run 5e6f7a8b was not canceled. You need run.cancel in this environment.",
@@ -569,7 +572,7 @@ for (const viewport of [
       await expect(banner).toContainText(
         "You need run.signal in this environment.",
       );
-      await expect(banner).toContainText("Support code: WV-DENIED");
+      await expect(banner).toContainText("Support code: WV-FORBIDDEN");
       if (covered)
         await expect(page.locator(".toast")).toContainText(
           "Run 5e6f7a8b did not get the signal. You need run.signal in this environment.",
@@ -588,7 +591,7 @@ for (const viewport of [
       await expect(alert).toContainText(
         "You need run.retry in this environment.",
       );
-      await expect(alert).toContainText("Support code: WV-DENIED");
+      await expect(alert).toContainText("Support code: WV-FORBIDDEN");
     });
 
     test("a refused Export history names the access it needs and keeps the code", async ({
@@ -601,7 +604,7 @@ for (const viewport of [
       await expect(banner).toContainText(
         "You need run.read in this environment.",
       );
-      await expect(banner).toContainText("Support code: WV-DENIED");
+      await expect(banner).toContainText("Support code: WV-FORBIDDEN");
       if (covered)
         await expect(page.locator(".toast")).toContainText(
           "The history of run 5e6f7a8b was not exported.",
@@ -918,7 +921,7 @@ test.describe("another run opened while a command is on its way", () => {
     await expect(notice).toContainText(
       "You need run.cancel in this environment.",
     );
-    await expect(notice).toContainText("Support code: WV-DENIED");
+    await expect(notice).toContainText("Support code: WV-FORBIDDEN");
     await stillTheOtherRun(page, detail);
   });
 
@@ -953,19 +956,14 @@ test.describe("another run opened while a command is on its way", () => {
       answer: (r) =>
         r.fulfill({
           status: 409,
-          json: {
-            code: "WV-RUNTIME-SIGNAL",
-            message: "The run is not waiting for this signal",
-          },
+          json: { code: "WV-SIGNAL-TERMINAL", message: "Run is terminal" },
         }),
     });
     await answerArrives();
     const notice = page.getByText("Run 5e6f7a8b did not get the signal.");
     await expect(notice).toBeVisible();
-    await expect(notice).toContainText(
-      "The run is not waiting for this signal",
-    );
-    await expect(notice).toContainText("Support code: WV-RUNTIME-SIGNAL");
+    await expect(notice).toContainText("Run is terminal");
+    await expect(notice).toContainText("Support code: WV-SIGNAL-TERMINAL");
     await expect(detail.locator(".run-meta")).toContainText("order-9");
     await expect(page.locator(".error-banner")).toHaveCount(0);
   });

@@ -294,13 +294,13 @@ describe("approvals inbox", () => {
     expect(inbox.truncated).toBe(true);
     const failing = new ApprovalsInbox(async () => {
       throw Object.assign(new Error("Denied"), {
-        plain: { message: "Denied", code: "WV-DENIED", status: 403 },
+        plain: { message: "Denied", code: "WV-FORBIDDEN", status: 403 },
       });
     });
     await expect(failing.load("env", now)).rejects.toThrow("Denied");
     expect(failing.error).toEqual({
       message: "Denied",
-      code: "WV-DENIED",
+      code: "WV-FORBIDDEN",
       status: 403,
     });
     expect(failing.loaded).toBe(false);

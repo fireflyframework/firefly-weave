@@ -130,10 +130,10 @@ describe("run commands", () => {
     const refusal = (status: number, code: string, message: string) =>
       Object.assign(new Error(message), { plain: { status, code, message } });
     expect(
-      explainRefusal(refusal(403, "WV-DENIED", "Denied"), "run.cancel"),
+      explainRefusal(refusal(403, "WV-FORBIDDEN", "Denied"), "run.cancel"),
     ).toEqual({
       status: 403,
-      code: "WV-DENIED",
+      code: "WV-FORBIDDEN",
       message: "You need run.cancel in this environment. Denied",
     });
     // Any other refusal keeps the platform's own words.
@@ -336,14 +336,14 @@ describe("a command's answer belongs to the run it was sent for", () => {
     const s = shell();
     const sending = s.actions.cancel();
     await s.settle();
-    s.refuse(refused(403, "WV-DENIED", "Denied"));
+    s.refuse(refused(403, "WV-FORBIDDEN", "Denied"));
     await sending;
     expect(s.calls.notices).toEqual([]);
     expect(s.calls.failures).toEqual([
       {
         plain: {
           status: 403,
-          code: "WV-DENIED",
+          code: "WV-FORBIDDEN",
           message: "You need run.cancel in this environment. Denied",
         },
       },
@@ -447,11 +447,11 @@ describe("a command's answer belongs to the run it was sent for", () => {
       input: {},
     });
     await s.settle();
-    s.refuse(refused(403, "WV-DENIED", "Denied"));
+    s.refuse(refused(403, "WV-FORBIDDEN", "Denied"));
     await sending;
     expect(s.actions.retry?.failure).toEqual({
       status: 403,
-      code: "WV-DENIED",
+      code: "WV-FORBIDDEN",
       message: "You need run.retry in this environment. Denied",
     });
     expect(s.calls.notices).toEqual([]);

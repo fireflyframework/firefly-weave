@@ -388,7 +388,10 @@ test("without connection access, an administrator gets the request and command",
   });
   await page.route("**/environments/development/connections", (r) => {
     capture.creates.push(r.request());
-    return r.fulfill({ status: 403, json: { code: "WV-DENIED" } });
+    return r.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    });
   });
   const dialog = await openForm(page);
   await expect(dialog).toContainText("An administrator creates the connection");
@@ -520,7 +523,10 @@ test("a refused create shows the administrator request right away", async ({
   const capture = await platform(page);
   await page.route("**/environments/development/connections", (r) => {
     capture.creates.push(r.request());
-    return r.fulfill({ status: 403, json: { code: "WV-DENIED" } });
+    return r.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    });
   });
   const dialog = await openForm(page);
   await fillOauth(dialog);

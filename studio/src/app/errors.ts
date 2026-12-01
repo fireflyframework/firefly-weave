@@ -49,7 +49,7 @@ const byCode: Record<string, string> = {
     "The platform connection changed while this request was running. Try again.",
   "WV-REVISION":
     "Someone else changed this item. Reload it to see the latest version, then try again.",
-  "WV-DENIED":
+  "WV-FORBIDDEN":
     "Your account does not have permission for this action in the current workspace. Ask an administrator for access.",
   "WV-CONNECTION":
     "The connection bindings do not match what this workflow needs. Review each connection slot.",

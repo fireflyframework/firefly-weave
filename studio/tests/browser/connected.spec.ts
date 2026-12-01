@@ -199,7 +199,10 @@ test("task claim/form/decision uses actual revision and preserves revoked form",
       decision: "approve",
       data: { note: "Reviewed receipt" },
     });
-    return r.fulfill({ status: 403, json: { code: "WV-DENIED" } });
+    return r.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    });
   });
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   // Deciding asks once, inline, before anything is sent.

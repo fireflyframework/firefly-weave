@@ -339,7 +339,7 @@ describe("server diagnostics", () => {
     expect(connectionProblems({ code: "WV-CONNECTION" })).toEqual([]);
   });
   it("explains failures in this form's context", () => {
-    expect(connectionFailureCopy(403, "WV-DENIED", "create")).toContain(
+    expect(connectionFailureCopy(403, "WV-FORBIDDEN", "create")).toContain(
       "Hand the request below to an administrator",
     );
     expect(connectionFailureCopy(422, "WV-CONNECTION", "create")).toContain(

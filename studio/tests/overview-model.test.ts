@@ -676,6 +676,8 @@ describe("Overview run statistics", () => {
     expect(statisticsMissing({ status: 503, code: "WV-UNAVAILABLE" })).toBe(
       false,
     );
-    expect(statisticsMissing({ status: 403, code: "WV-DENIED" })).toBe(false);
+    expect(statisticsMissing({ status: 403, code: "WV-FORBIDDEN" })).toBe(
+      false,
+    );
   });
 });

@@ -63,7 +63,7 @@ describe("reading a list in pages", () => {
 
   it("fails when a page fails", async () => {
     const refused = {
-      plain: { message: "No", code: "WV-DENIED", status: 403 },
+      plain: { message: "No", code: "WV-FORBIDDEN", status: 403 },
     };
     await expect(readPages(() => Promise.reject(refused), 2)).rejects.toBe(
       refused,
@@ -75,7 +75,7 @@ describe("a list that could not be read", () => {
   it("shows the access state for a refusal", () => {
     const plain = {
       message: "You don't have permission.",
-      code: "WV-DENIED",
+      code: "WV-FORBIDDEN",
       status: 403,
     };
     expect(listFailure({ plain })).toEqual({ error: plain, forbidden: true });

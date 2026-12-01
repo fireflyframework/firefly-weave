@@ -790,7 +790,7 @@ for (const viewport of [
       await page.route(`${environment}/workers/${stale}`, (r) =>
         r.fulfill({
           status: 403,
-          json: { code: "WV-DENIED", message: "Denied" },
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
         }),
       );
       await page.goto(`/operate/workers/${stale}`);
@@ -869,7 +869,7 @@ for (const viewport of [
         refuse
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fallback(),
       );
@@ -891,7 +891,7 @@ for (const viewport of [
         return cursor
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fulfill({
               json: { items: [worker(online)], next_cursor: "more" },
@@ -1270,7 +1270,7 @@ test.describe("platform filters, where workers run, and retiring", () => {
         : attempt === 2
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-FORBIDDEN", message: "Not allowed" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fulfill({ json: { matched: 3, revoked: 3, worker_ids: [] } });
     });
@@ -1282,7 +1282,9 @@ test.describe("platform filters, where workers run, and retiring", () => {
       "Studio didn't get an answer",
     );
     await dialog.getByRole("button", { name: "Send again" }).click();
-    await expect(dialog.getByRole("alert")).toContainText("Not allowed");
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Your account does not have permission for this action",
+    );
     expect(keys[1]).toBe(keys[0]);
     await dialog.getByRole("button", { name: "Retire 3 workers" }).click();
     await expect(dialog.getByRole("status")).toHaveText("Revoked 3 workers.");

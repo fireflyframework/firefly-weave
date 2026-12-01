@@ -101,6 +101,8 @@ spec:
     literal: {}
 `;
 const binding404 = { code: "WV-NOT-FOUND", message: "Not found" };
+/** The platform's refusal when a grant is missing (src/firefly_weave/api/errors.py). */
+const forbidden = { code: "WV-FORBIDDEN", message: "Access denied" };
 
 export interface Platform {
   releases?: number;
@@ -199,7 +201,7 @@ export async function platform(page: Page, options: Platform = {}) {
   );
   await page.route("**/environments/development/worker-releases?*", (r) =>
     options.releases
-      ? r.fulfill({ status: options.releases, json: { code: "WV-DENIED" } })
+      ? r.fulfill({ status: options.releases, json: forbidden })
       : r.fulfill({
           json: {
             items: [
@@ -266,7 +268,7 @@ export async function platform(page: Page, options: Platform = {}) {
   );
   await page.route("**/environments/development/human-assignments", (r) =>
     options.assignments
-      ? r.fulfill({ status: options.assignments, json: { code: "WV-DENIED" } })
+      ? r.fulfill({ status: options.assignments, json: forbidden })
       : r.fulfill({
           json: {
             items: [

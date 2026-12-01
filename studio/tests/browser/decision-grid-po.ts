@@ -471,7 +471,7 @@ export async function tablePlatform(
       first = false;
       return route.fulfill({
         status: options.publishStatus,
-        json: { code: "WV-DENIED", message: "Not allowed" },
+        json: { code: "WV-FORBIDDEN", message: "Access denied" },
       });
     }
     if (

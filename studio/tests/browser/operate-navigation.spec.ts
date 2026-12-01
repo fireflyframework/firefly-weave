@@ -70,7 +70,10 @@ async function navLabels(page: Page) {
 }
 
 const denied = (r: Route) =>
-  r.fulfill({ status: 403, json: { code: "WV-DENIED", message: "Denied" } });
+  r.fulfill({
+    status: 403,
+    json: { code: "WV-FORBIDDEN", message: "Access denied" },
+  });
 
 async function runRoutes(page: Page) {
   await page.route(`${environment}/run-summaries?*`, (r) =>
