@@ -15,82 +15,34 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
+// Add a step offers the API action builder among the actions: working on
+// this computer, choosing it opens the builder. Published actions and the
+// way to reach them are in add-step-apps.spec.ts.
 import { test, expect } from "@playwright/test";
-import {
-  withClassicDesigner,
-  connected,
-  offline,
-  newWorkflow,
-} from "./support";
-import { openPaletteIntegrations } from "./integrations-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
+import { openNewWorkflow } from "./canvas-po";
+import { AddStepPanel } from "./add-step-po";
 
 for (const width of [1440, 390]) {
-  test.describe(`Action palette at ${width}`, () => {
+  test.describe(`Add a step's API actions at ${width}`, () => {
     test.use({ viewport: { width, height: 800 } });
-    test("local authoring separates reuse from creating an API action", async ({
+    test("working locally, New API action says what it makes and opens the builder", async ({
       page,
     }) => {
-      await offline(page);
-      await newWorkflow(page);
-      const palette = await openPaletteIntegrations(page);
-      await expect(
-        palette.getByRole("heading", { name: "Use an existing action" }),
-      ).toBeVisible();
-      await expect(
-        palette.getByRole("heading", { name: "Create an API action" }),
-      ).toBeVisible();
-      const help = palette.locator(".palette-create details");
-      const summary = help.locator("summary");
-      await summary.focus();
-      await summary.press("Enter");
-      await expect(help).toContainText(
-        "configure and save an action file on this computer",
+      const canvas = await openNewWorkflow(page);
+      await canvas.insertTarget("Add first step").click();
+      const panel = new AddStepPanel(page);
+      await expect(panel.search).toBeFocused();
+      await panel.search.fill("New API action");
+      const entry = panel.option("New API action");
+      await expect(entry).toContainText(
+        "Describe a request or import OpenAPI, to reuse it in other workflows",
       );
-      await summary.press("Escape");
-      await expect(help).not.toHaveAttribute("open", "");
-      await expect(summary).toBeFocused();
-      await page.screenshot({
-        path: test.info().outputPath(`palette-local-${width}.png`),
-      });
-      await palette
-        .getByRole("button", { name: "New API action", exact: true })
-        .click();
+      await expect(entry).not.toHaveAttribute("aria-disabled", "true");
+      await entry.click();
+      await expect(panel.root).toHaveCount(0);
       await expect(
         page.getByRole("dialog", { name: "New API action" }),
       ).toBeVisible();
-    });
-    test("reuse offers the existing platform connection flow", async ({
-      page,
-    }) => {
-      await offline(page);
-      await newWorkflow(page);
-      const palette = await openPaletteIntegrations(page);
-      await palette
-        .getByRole("button", { name: "Connect to a platform", exact: true })
-        .click();
-      await expect(page.locator("#wizard-heading")).toHaveText(
-        "Connect to a platform",
-      );
-      await expect(page.getByLabel("Server address")).toBeVisible();
-    });
-    test("published actions remain directly insertable", async ({ page }) => {
-      await connected(page);
-      await newWorkflow(page);
-      const palette = await openPaletteIntegrations(page);
-      await expect(
-        palette.getByRole("button", {
-          name: "Connect to a platform",
-          exact: true,
-        }),
-      ).toHaveCount(0);
-      await palette.locator('[data-uses="sql.lookup@1.0.0"]').click();
-      await expect(page.locator('[data-step="call-action-1"]')).toContainText(
-        "sql.lookup@1.0.0",
-      );
     });
   });
 }
