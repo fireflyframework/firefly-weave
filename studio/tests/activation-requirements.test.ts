@@ -36,6 +36,7 @@ import {
   assignmentCandidates,
   assignmentLabel,
   assignmentPreselect,
+  cantAssign,
   connectorKey,
   connectorReleaseCandidates,
   connectorVersionFor,
@@ -631,13 +632,73 @@ describe("a person who can't list assignment bindings", () => {
         ],
       }),
     );
-    // The notice above the rows says why nobody can be chosen for leads.
+    // The notice above the rows says why nobody can be chosen for leads,
+    // naming it, since the other rows still take a binding ID.
     expect(assignmentRows(picker)).toEqual([
       ["auditors", false, typed],
       ["leads", true, ""],
       ["reviewers", false, typed],
     ]);
-    expect(picker.missing()).toBe(
+    const named =
+      "You can't assign people to leads in development. Ask an administrator.";
+    expect(picker.missing()).toBe(named);
+    expect(picker.cantAssignNotice()).toBe(named);
+  });
+  it("names no row when every People row is locked", async () => {
+    // The agent's tools use every name the version needs, human tasks' too.
+    const picker = await opened(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "auditors" },
+          }),
+          tool("ask_reviewer", {
+            target: "human",
+            human: {
+              assignment: "reviewers",
+              questionSchema: {},
+              formSchema: {},
+            },
+          }),
+        ],
+      }),
+    );
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", true, ""],
+      ["reviewers", true, ""],
+    ]);
+    const every =
+      "You can't assign people in development. Ask an administrator.";
+    expect(picker.missing()).toBe(every);
+    expect(picker.cantAssignNotice()).toBe(every);
+  });
+});
+
+describe("why nobody can be chosen for some People rows", () => {
+  it("names the locked rows, three at most, then how many more", () => {
+    expect(cantAssign("development", ["leads", "auditors"])).toBe(
+      "You can't assign people to leads and auditors in development. Ask an administrator.",
+    );
+    expect(cantAssign("development", ["helpers", "leads", "auditors"])).toBe(
+      "You can't assign people to helpers, leads and auditors in development. Ask an administrator.",
+    );
+    expect(
+      cantAssign("development", [
+        "helpers",
+        "leads",
+        "auditors",
+        "owners",
+        "managers",
+      ]),
+    ).toBe(
+      "You can't assign people to helpers, leads, auditors and 2 more in development. Ask an administrator.",
+    );
+  });
+  it("names no row when none is given", () => {
+    expect(cantAssign("development")).toBe(
       "You can't assign people in development. Ask an administrator.",
     );
   });

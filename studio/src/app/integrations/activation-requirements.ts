@@ -37,6 +37,7 @@ import {
   Injector,
   OnInit,
   afterNextRender,
+  computed,
   inject,
   input,
   output,
@@ -579,6 +580,12 @@ export function peopleMissing(use: AssignmentUse): string {
 /** At most this many names, then "and N more": a refused Activate moves focus to the first. */
 const NAMED = 3;
 
+/** "a", "a and b", "a, b and c", then "a, b, c and 2 more". */
+const namedList = (names: readonly string[]) =>
+  names.length > NAMED
+    ? `${names.slice(0, NAMED).join(", ")} and ${names.length - NAMED} more`
+    : listed(names);
+
 /**
  * Why Activate waits, naming every name nobody was chosen for: two by what
  * they need, three or more by their names (three at most, then how many
@@ -586,13 +593,8 @@ const NAMED = 3;
  * first already lists tools with "and", so the reader sees where it ends.
  */
 export function peopleWaiting(uses: readonly AssignmentUse[]): string | null {
-  if (uses.length > NAMED)
-    return `Choose people for ${uses
-      .slice(0, NAMED)
-      .map((use) => use.name)
-      .join(", ")} and ${uses.length - NAMED} more.`;
-  if (uses.length === NAMED)
-    return `Choose people for ${listed(uses.map((use) => use.name))}.`;
+  if (uses.length >= NAMED)
+    return `Choose people for ${namedList(uses.map((use) => use.name))}.`;
   if (uses.length < 2)
     return uses.length ? `Choose ${peopleWanted(uses[0]!)}.` : null;
   const [first, second] = uses as [AssignmentUse, AssignmentUse];
@@ -687,9 +689,16 @@ export function onlyReviewer(
     : null;
 }
 
-/** Why the People rows can't be chosen: the person can't list the assignment bindings here. */
-export const cantAssign = (environment: string) =>
-  `You can't assign people in ${environment}. Ask an administrator.`;
+/**
+ * Why People rows can't be chosen: the person can't list the assignment
+ * bindings here. Given the locked rows' names (when other rows still take a
+ * typed binding ID), it names them, three at most, then how many more.
+ */
+export const cantAssign = (
+  environment: string,
+  locked: readonly string[] = [],
+) =>
+  `You can't assign people${locked.length ? ` to ${namedList(locked)}` : ""} in ${environment}. Ask an administrator.`;
 
 /** A plain label for an assignment binding in a picker. */
 export function assignmentLabel(binding: AssignmentBindingView): string {
@@ -889,7 +898,7 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
               tabindex="-1"
             >
               <weave-icon name="warning" [size]="16" /><span>{{
-                cantAssign(environment())
+                cantAssignNotice()
               }}</span>
             </p>
           }
@@ -1047,7 +1056,6 @@ export class ActivationPinsPicker implements OnInit {
   definition = input<unknown>(null);
   /** The environment as a sentence names it ("development"). */
   environment = input("this environment");
-  readonly cantAssign = cantAssign;
   /** Any pin changed, so the host can clear its problem message. */
   changed = output<void>();
   /**
@@ -1120,6 +1128,18 @@ export class ActivationPinsPicker implements OnInit {
   anyLocked() {
     return this.rows().some((row) => row.locked);
   }
+  /**
+   * Why nobody can be chosen for the locked People rows. When other rows
+   * still take a typed binding ID, it names only the locked ones.
+   */
+  readonly cantAssignNotice = computed(() => {
+    const rows = this.rows().filter((row) => row.kind === "assignment");
+    const locked = rows.filter((row) => row.locked).map((row) => row.label);
+    return cantAssign(
+      this.environment(),
+      locked.length < rows.length ? locked : [],
+    );
+  });
   /** The chosen binding leaves the person activating as the only reviewer; null otherwise. */
   onlyYou(row: PinRow): string | null {
     return onlyReviewer(
@@ -1137,7 +1157,7 @@ export class ActivationPinsPicker implements OnInit {
   }
   /** Why Activate waits: people nobody can choose here, or every name an agent's tools use with nobody chosen; null otherwise. */
   missing(): string | null {
-    if (this.cantChoose()) return cantAssign(this.environment());
+    if (this.cantChoose()) return this.cantAssignNotice();
     return peopleWaiting(
       this.rows().flatMap((row) =>
         row.people && !row.value.trim() ? [row.people] : [],

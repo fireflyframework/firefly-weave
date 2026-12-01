@@ -1974,7 +1974,10 @@ Studio never chooses those people for you: **Activate version** waits with
 - **Not allowed.** When your account can't list assignment bindings, the
   agent's rows still name who is needed, under "You can't assign people in
   local. Ask an administrator." **Activate version** waits with that
-  sentence. A human task's row still takes a binding ID that you type.
+  sentence. A human task's row still takes a binding ID that you type, so
+  when the version also has human tasks, the sentence names only the agent's
+  rows: "You can't assign people to helpers and leads in local. Ask an
+  administrator." With four or more, it names three and says how many more.
 
 A call that needs a review waits in the reviewer's **My tasks**. The card
 leads with what the call does to data:
