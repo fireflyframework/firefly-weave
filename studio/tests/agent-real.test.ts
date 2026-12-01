@@ -567,6 +567,16 @@ describe("the platform's refusals of an AI agent's test", () => {
       refresh: false,
     });
   });
+  it("names first a tool Refresh tools can fix, in the platform's order of names", () => {
+    expect(
+      agentToolRefusal({ ask_lead: "person", update_record: "changes_data" }),
+    ).toEqual({
+      title:
+        "The platform didn't run this test: update_record changes data there. 1 more tool can't run here either.",
+      detail: "Its published version changed since Studio read it.",
+      refresh: true,
+    });
+  });
   it("says a tool's action version isn't there when the platform found none", () => {
     expect(agentToolRefusal({ look_up_record: "unresolved" })).toEqual({
       title:
