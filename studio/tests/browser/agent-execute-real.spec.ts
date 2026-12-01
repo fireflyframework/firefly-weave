@@ -24,6 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 // returned.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stringify } from "yaml";
+import type { AgentLog } from "../../src/app/editor/agents/agent-log-api";
 import { agentLog, call, turn } from "../agent-log-fixture";
 import {
   HTTP,
@@ -165,6 +166,8 @@ const LOG = agentLog({
 
 interface Options {
   tools?: ReturnType<typeof tool>[];
+  /** The agent log the run's read answers with; LOG by default. */
+  log?: AgentLog;
   sideEffect?: string;
   capabilities?: string[];
   script?: Partial<StepTestScript>;
@@ -209,7 +212,9 @@ async function openAgent(page: Page, options: Options = {}) {
   const logReads: string[] = [];
   await page.route(`**/environments/*/runs/${RUN_ID}/agents/**`, (route) => {
     logReads.push(new URL(route.request().url()).pathname);
-    return route.fulfill({ json: { items: [LOG], next_cursor: null } });
+    return route.fulfill({
+      json: { items: [options.log ?? LOG], next_cursor: null },
+    });
   });
   const steps = await routeStepTests(page, {
     starts: [
@@ -352,9 +357,9 @@ const NO_RUN_READ = [
   "compile",
   "step.test",
 ];
-/** What Keep the answer only does for a person who can't read runs in Production. */
+/** The notice for a person who can't read runs in Production, leading into Keep the answer only. */
 const NO_READ_OFFER =
-  "Keep the answer only keeps it until you close or reload Studio, since Studio can't save it as test data without permission to read runs in Production.";
+  "You need permission to read runs in Production to keep this test's 2 turns. Without it, you can keep the answer only until you close or reload Studio.";
 const question = (page: Page) =>
   page.getByRole("alertdialog", { name: "Execute assistant in Production?" });
 /** Whether the whole of `locator` is inside the window. */
@@ -423,7 +428,7 @@ test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no
       .join(" | "),
   );
   expect(described).toMatch(
-    /^This calls large-1.*\| The model decides.*\| People who can read.*\| The agent gets 6 turns.*\| A test starts/,
+    /^This calls large-1.*\| The model may call 1 tool: look_up_record\. \| The model decides.*\| People who can read.*\| The agent gets 6 turns.*\| A test starts/,
   );
   // A second press sends once.
   const run = asked.getByRole("button", { name: "Execute in Production" });
@@ -450,9 +455,11 @@ test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no
   // The result: the run it came from, how far it went, the answer.
   const pane = await showOutput(details);
   const pill = pane.getByRole("button", {
-    name: `Open run ${RUN_ID.slice(0, 8)}`,
+    name: `From Production · run ${RUN_ID.slice(0, 8)}`,
+    exact: true,
   });
   await expect(pill).toHaveText(`From Production · run ${RUN_ID.slice(0, 8)}`);
+  await expect(pill).toHaveAccessibleDescription("Opens this run in Operate.");
   await expect(pane.locator(".pane-usage")).toHaveText(
     "2 turns · 1 tool call · 1,073 in · 81 out tokens · 4.1 s",
   );
@@ -738,7 +745,9 @@ test("the platform's refusal of a draft it couldn't check shows its sentence, an
             code: "WV-STEPTEST-DRAFT",
             message: unchecked,
             result: {
-              diagnostics: [{ path: "/spec/steps/0", code: "UNKNOWN_TOOL" }],
+              diagnostics: [
+                { path: "/spec/steps/0", code: "AGENT_TOOL_TARGET" },
+              ],
             },
           },
         },
@@ -865,7 +874,9 @@ test("without permission to read runs, the run can't be opened and Keep the answ
   await expect(pane.locator(".pane-real-tag")).toHaveText(
     `From Production · run ${RUN_ID.slice(0, 8)}`,
   );
-  await expect(pane.getByRole("button", { name: /^Open run/ })).toHaveCount(0);
+  await expect(
+    pane.getByRole("button", { name: /^From Production/ }),
+  ).toHaveCount(0);
   await expect(pane).toContainText(
     "You need permission to read runs in Production to keep this test's 2 turns.",
   );
@@ -928,7 +939,7 @@ test("without permission to read runs, the answer kept only lasts this session, 
     "This answer stays only until you close or reload Studio.",
   );
   await expect(notice).toContainText(
-    "Without permission to read runs, Studio can't save it as test data.",
+    "Without permission to read runs in Production, Studio can't save it as test data.",
   );
   await page.screenshot({
     path: testInfo.outputPath("no-read-kept-1440.png"),
@@ -1003,6 +1014,55 @@ test("when Keep leaves out a turn whose arguments look like a key, its toast's A
   await expect(turns.nth(0)).toContainText("Final answer");
 });
 
+test("Add turn 1 puts the turn Keep left out before the turn it kept, not after it", async ({
+  page,
+}) => {
+  // Three turns: turn 1 is left out, turn 2 is kept, turn 3 answers.
+  const log = agentLog({
+    node_id: "assistant",
+    instance_key: "",
+    turns: [
+      turn({ calls: [call({ name: "look_up_record" })] }),
+      turn({ turn: 2, calls: [call({ name: "find_records" })] }),
+      turn({
+        turn: 3,
+        final: { available: true, value: CANARY.answer, omissions: [] },
+      }),
+    ],
+  });
+  const { details } = await openAgent(page, {
+    tools: [tool("look_up_record"), tool("find_records")],
+    log,
+    script: {
+      views: [
+        succeeded(
+          { ...OUTPUT, turns: 3 },
+          { side_effect: "non_idempotent", duration_ms: 4100 },
+        ),
+      ],
+    },
+  });
+  await keyShapedTurnOne(page);
+  const pane = await runOnce(page, details);
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  const kept = page.locator(".toast").filter({
+    hasText: "Kept the answer and 2 of 3 turns as test data.",
+  });
+  await kept.getByRole("button", { name: "Add turn 1" }).click();
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  const turns = answer.getByRole("region", { name: /^Turn \d+$/ });
+  await expect(turns).toHaveCount(3);
+  // The added turn comes first, focused to fill in; the kept turn follows it.
+  await expect(turns.nth(0)).toContainText("look_up_record");
+  await expect(turns.nth(1)).toContainText("find_records");
+  await expect(turns.nth(2)).toContainText("Final answer");
+  expect(
+    await turns
+      .nth(0)
+      .evaluate((turn) => turn.contains(document.activeElement)),
+  ).toBe(true);
+});
+
 test("another account signing in forgets the real result, and no browser storage holds it", async ({
   page,
 }) => {
@@ -1059,6 +1119,10 @@ for (const size of [
     });
     await expect(list).toBeVisible();
     await expect(asked).toContainText("9 tools");
+    // The description reads three tools by name, then how many more.
+    await expect(asked).toHaveAccessibleDescription(
+      / The model may call 9 tools: look_up_record, find_records, list_owners and 6 more\. /,
+    );
     expect(
       await list.evaluate((e) => e.scrollHeight > e.clientHeight + 1),
     ).toBe(true);
@@ -1144,7 +1208,7 @@ for (const size of [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
 ]) {
-  test(`at ${size.width} px Keep's toast with Add turn 1 fits the window, and Add turn 1 is reached by keyboard`, async ({
+  test(`at ${size.width} px Keep's toast with Add turn 1 fits the window, and Enter on Add turn 1 opens Test answer`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize(size);
@@ -1176,6 +1240,8 @@ for (const size of [
     await page.screenshot({
       path: testInfo.outputPath(`keep-add-turn-${size.width}.png`),
     });
+    // Pressed with Enter once focused. Tab can't reach a toast's actions
+    // while step details is open yet: its Tab trap wraps inside the dialog.
     await add.focus();
     await page.keyboard.press("Enter");
     const answer = details.dialog.locator("weave-agent-answer-editor");
@@ -1207,7 +1273,7 @@ for (const size of [
     await notice.getByRole("button", { name: "Keep the answer only" }).click();
     const lines = pane.locator(".session-only-notice");
     await expect(lines).toContainText(
-      "Without permission to read runs, Studio can't save it as test data.",
+      "Without permission to read runs in Production, Studio can't save it as test data.",
     );
     await lines.scrollIntoViewIfNeeded();
     expect(await inView(page, lines)).toBe(true);

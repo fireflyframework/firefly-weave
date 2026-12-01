@@ -51,13 +51,25 @@ describe("the words for test data that lasts this session only", () => {
     ]);
   });
 
-  it("says an answer kept without permission to read runs can't be saved as test data", () => {
+  it("says an answer kept without permission to read runs can't be saved as test data, and in which environment", () => {
+    expect(sessionOnlyNotice("answer", "no-read", "development")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "Without permission to read runs in development, Studio can't save it as test data.",
+    ]);
+    // An environment Studio can't name yet leaves the name out, never a guess.
     expect(sessionOnlyNotice("answer", "no-read")).toEqual([
       "This answer stays only until you close or reload Studio.",
       "Without permission to read runs, Studio can't save it as test data.",
     ]);
-    expect(noReadOffer("Production")).toBe(
-      "Keep the answer only keeps it until you close or reload Studio, since Studio can't save it as test data without permission to read runs in Production.",
+  });
+
+  it("says which permission keeps the turns and leads into Keep the answer only", () => {
+    expect(noReadOffer("development", "2 turns", true)).toBe(
+      "You need permission to read runs in development to keep this test's 2 turns. Without it, you can keep the answer only until you close or reload Studio.",
+    );
+    // Where Keep the answer only isn't offered, the first sentence stands alone.
+    expect(noReadOffer("development", "1 turn", false)).toBe(
+      "You need permission to read runs in development to keep this test's 1 turn.",
     );
   });
 

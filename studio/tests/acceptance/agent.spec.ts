@@ -304,7 +304,7 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
     await question.getByRole("button", { name: "Execute in local" }).click();
     const output = await showOutput(stepDetails(page));
     // The result's pill names the run it came from and opens it.
-    const pill = output.getByRole("button", { name: /^Open run / });
+    const pill = output.getByRole("button", { name: /^From local · run / });
     await expect(pill).toBeVisible({ timeout: AGENT_SECONDS });
     await expect(pill).toHaveText(/^From local · run /);
     await expect(output).toContainText("shipped");

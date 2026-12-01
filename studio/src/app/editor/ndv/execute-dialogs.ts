@@ -76,6 +76,23 @@ export type ExecuteQuestion =
     };
 let sequence = 0;
 
+/**
+ * The tools the model may call, in one line for the question's description:
+ * three by name, then how many more; null without tools, as with the list.
+ */
+export function toolsLine(tools: readonly { name: string }[]): string | null {
+  if (!tools.length) return null;
+  const names = tools.map((tool) => tool.name);
+  const listed =
+    names.length > 3
+      ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
+      : names.length > 1
+        ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
+        : names[0];
+  const count = tools.length.toLocaleString("en-US");
+  return `The model may call ${count} ${tools.length === 1 ? "tool" : "tools"}: ${listed}.`;
+}
+
 @Component({
   selector: "weave-execute-dialog",
   standalone: true,
@@ -387,6 +404,12 @@ let sequence = 0;
           }
         </p>
         @if (ask.tools.length) {
+          <!-- The description reads the tools in one line, here in reading order. -->
+          <p
+            class="sr-only"
+            [id]="messageId + '-tools'"
+            [textContent]="toolsLine(ask.tools)"
+          ></p>
           <div class="agent-tools-head">
             <h3 [id]="toolsId">Tools the model may call</h3>
             @if (many) {
@@ -542,13 +565,14 @@ export class ExecuteDialog implements AfterViewInit {
   readonly titleId = `execute-dialog-title-${++sequence}`;
   readonly messageId = `execute-dialog-message-${sequence}`;
   readonly toolsId = `execute-dialog-tools-${sequence}`;
+  readonly toolsLine = toolsLine;
   /** Every sentence of an agent's question, read in order; the message elsewhere. */
   describedBy(asked: ExecuteQuestion): string {
     if (asked.kind !== "agent") return this.messageId;
     const id = this.messageId;
     return [
       id,
-      ...(asked.question.tools.length ? [`${id}-sending`] : []),
+      ...(asked.question.tools.length ? [`${id}-tools`, `${id}-sending`] : []),
       `${id}-readers`,
       `${id}-limits`,
       `${id}-memory`,

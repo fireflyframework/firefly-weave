@@ -34,6 +34,7 @@ import {
   rememberConnections,
   withoutAsking,
 } from "../src/app/editor/ndv/kinds/ai-task-model";
+import { toolsLine } from "../src/app/editor/ndv/execute-dialogs";
 import { refusalWords } from "../src/app/editor/ndv/real-words";
 import {
   ndvRegistry,
@@ -434,6 +435,42 @@ describe("the question before an AI agent runs", () => {
     expect(request(agent({ tools: [] }))).toMatchObject({
       question: { tools: [] },
     });
+  });
+  it("describes the tools in one line for screen readers, three by name and then how many more", () => {
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(toolsLine(named("look_up_record"))).toBe(
+      "The model may call 1 tool: look_up_record.",
+    );
+    expect(toolsLine(named("look_up_record", "update_record"))).toBe(
+      "The model may call 2 tools: look_up_record and update_record.",
+    );
+    expect(
+      toolsLine(named("look_up_record", "update_record", "notify_team")),
+    ).toBe(
+      "The model may call 3 tools: look_up_record, update_record and notify_team.",
+    );
+    expect(
+      toolsLine(
+        named(
+          "look_up_record",
+          "update_record",
+          "notify_team",
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f",
+        ),
+      ),
+    ).toBe(
+      "The model may call 9 tools: look_up_record, update_record, notify_team and 6 more.",
+    );
+    expect(toolsLine(named("a", "b", "c", "d"))).toBe(
+      "The model may call 4 tools: a, b, c and 1 more.",
+    );
+    // No tools: no line, as with the list.
+    expect(toolsLine([])).toBeNull();
   });
 });
 

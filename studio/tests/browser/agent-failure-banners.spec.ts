@@ -111,7 +111,8 @@ function heldRun(): RunFixture {
 async function openFailure(
   page: Page,
   run: RunFixture,
-  log: AgentLog,
+  /** The agent log, or "refused": the platform refuses to read it. */
+  log: AgentLog | "refused",
   capabilities: string[] = [...allCapabilities, "compile"],
   /** More routes, after the platform's own. */
   routes: () => Promise<void> = async () => undefined,
@@ -127,7 +128,16 @@ async function openFailure(
         route.fulfill({ json: { id: base(), document: WORKFLOW } }),
       );
       await page.route("**/environments/*/runs/*/agents/**", (route) =>
-        route.fulfill({ json: logPage([log]) }),
+        log === "refused"
+          ? route.fulfill({
+              status: 403,
+              json: {
+                status: 403,
+                code: "WV-FORBIDDEN",
+                message: "This account can't read this run.",
+              },
+            })
+          : route.fulfill({ json: logPage([log]) }),
       );
       await page.route("**/environments/*/bindable-connections?*", (route) =>
         route.fulfill({
@@ -308,6 +318,20 @@ test.describe("an AI agent that failed in a run", () => {
       "Nobody knows whether it finished. Someone must resolve it in Operate.",
       "WV-TASK-AMBIGUOUS",
     ]);
+    await banner.getByRole("button", { name: "Open in Operate" }).click();
+    await expect(page).toHaveURL(new RegExp(`/runs/${LOG_RUN}$`));
+  });
+
+  test("a call that may have changed data names the agent while its log can't be read, and Open in Operate opens the run there", async ({
+    page,
+  }) => {
+    const { banner } = await openFailure(page, heldRun(), "refused");
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "One of assistant's tool calls may have changed data.",
+      "Nobody knows whether it finished. Someone must resolve it in Operate.",
+      "WV-TASK-AMBIGUOUS",
+    ]);
+    // Its way out is the same as when the log names the call.
     await banner.getByRole("button", { name: "Open in Operate" }).click();
     await expect(page).toHaveURL(new RegExp(`/runs/${LOG_RUN}$`));
   });

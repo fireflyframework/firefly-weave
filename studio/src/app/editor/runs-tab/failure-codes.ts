@@ -29,10 +29,12 @@ import {
   type AgentCall,
   type AgentLog,
 } from "../agents/agent-log-api";
+import { callOf } from "../agents/agent-calls";
 import { escapeCharacters, shownText } from "../agents/agent-log-model";
 import type { ConnectionsApi } from "../connections/connections-api";
 import { AI_CONNECTOR } from "../ndv/kinds/ai-task-model";
 import { PLATFORM_FAILURES } from "../state/failure-codes";
+import { instanceStep } from "../state/instance-keys";
 
 /** OpenAI's own API, a hosted provider; any other address is a server someone runs. */
 const OPENAI_ORIGIN = "https://api.openai.com";
@@ -287,14 +289,18 @@ export function agentFailure(
     case "WV-TASK-AMBIGUOUS": {
       // The call the incident is on: with calls side by side, more than one
       // may still be running.
-      const held = facts.held
-        ? calls(log).find((call) => call.instance_key === facts.held)
-        : undefined;
-      if (!held) return null;
+      if (!facts.held) return null;
+      const held = calls(log).find((call) => call.instance_key === facts.held);
+      // Until the agent log names the call (it can't be read, or doesn't
+      // hold it yet), the agent's step stands in for it: the incident is
+      // there either way.
+      const agent = instanceStep(callOf(facts.held)?.agent ?? facts.held);
       return view(
         "Nobody knows whether it finished. Someone must resolve it in Operate.",
         { label: "Open in Operate", does: { kind: "operate" } },
-        `${callName(held)} may have changed data.`,
+        held
+          ? `${callName(held)} may have changed data.`
+          : `One of ${agent}'s tool calls may have changed data.`,
       );
     }
     case "LLM_NO_TOOL_SUPPORT":

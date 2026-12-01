@@ -26,10 +26,13 @@ const UNTIL = "until you close or reload Studio";
 /**
  * The notice's two lines, for one output, one input, a plain AI task's
  * answer (shown, or kept but not the output shown), or an agent's turns.
+ * Without permission to read runs, `environment` names where, so the person
+ * knows which permission to ask for; left out while Studio can't name it.
  */
 export function sessionOnlyNotice(
   what: "output" | "input" | "answer" | "kept answer" | "turns",
   reason: SessionOnlyReason,
+  environment?: string | null,
 ): [string, string] {
   const first =
     what === "turns"
@@ -42,18 +45,26 @@ export function sessionOnlyNotice(
     reason === "local"
       ? "Data from a run isn't kept on this computer."
       : reason === "no-read"
-        ? `Without permission to read runs, Studio can't save ${it} as test data.`
+        ? `Without permission to read runs${environment ? ` in ${environment}` : ""}, Studio can't save ${it} as test data.`
         : `The platform couldn't check ${it}, and data from a run isn't kept on this computer.`;
   return [first, second];
 }
 
 /**
- * Under the notice that the person can't read runs: what Keep the answer
- * only does for them, since the platform saves data from a run only for
- * people who may read that run.
+ * The notice that the person can't read runs, so can't keep a test's turns
+ * (`turns`: "2 turns"); with `offer`, what Keep the answer only, the button
+ * right under it, keeps instead, since the platform saves data from a run
+ * only for people who may read that run.
  */
-export function noReadOffer(environment: string): string {
-  return `Keep the answer only keeps it ${UNTIL}, since Studio can't save it as test data without permission to read runs in ${environment}.`;
+export function noReadOffer(
+  environment: string,
+  turns: string,
+  offer: boolean,
+): string {
+  const need = `You need permission to read runs in ${environment} to keep this test's ${turns}.`;
+  return offer
+    ? `${need} Without it, you can keep the answer only ${UNTIL}.`
+    : need;
 }
 
 /** The toast after an agent's answer and its turns are kept for this session only. */
