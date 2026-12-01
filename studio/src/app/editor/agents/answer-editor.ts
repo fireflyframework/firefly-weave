@@ -72,7 +72,9 @@ type Field = AnswerPlace["field"];
   imports: [Icon, RowMenu, Select, SessionOnlyNotice],
   template: `@let turns = draft().turns;
     <header class="sd-pane-head answer-head">
-      <h3 class="sd-pane-title" [id]="ids + '-title'">Test answer</h3>
+      <h3 class="sd-pane-title" [id]="ids + '-title'" tabindex="-1">
+        Test answer
+      </h3>
       <span class="answer-of">of {{ stepId() }}</span>
       <span class="answer-scope">{{ scope() }}</span>
     </header>
@@ -811,6 +813,9 @@ export class AgentAnswerEditor {
     );
     this.draft.set(draft);
     this.initial = JSON.stringify(draft);
+    // The notice says what Keep's toast said for the same run: it closes.
+    for (const notice of this.copied())
+      if (notice.kept) controller.keptNoticeShown(notice.runId);
     const at = opening.at;
     if (at?.field === "sample") return this.generate();
     if (at?.field === "insert") return this.insertAt(at.turn);
@@ -892,8 +897,13 @@ export class AgentAnswerEditor {
   addBack(place: number): void {
     this.insertAt(place);
   }
+  /** The notice goes; focus moves on to the first turn, or to the heading when there's none. */
   dismissCopied(agents: readonly string[]): void {
     this.session().controller.testData.dismissCopyNotes(agents);
+    if (this.draft().turns.length) return this.focusTurn(0, true);
+    (this.element.nativeElement as HTMLElement)
+      .querySelector<HTMLElement>(".answer-head .sd-pane-title")
+      ?.focus();
   }
   /** The kept turns' notice when closing or reloading Studio loses them (one place for these words). */
   sessionOnly(): readonly [string, string] | null {

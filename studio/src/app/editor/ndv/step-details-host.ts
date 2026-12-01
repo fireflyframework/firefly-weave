@@ -107,6 +107,8 @@ export interface StepDetailsHost {
     /** A second action, shown before `action`: what to do next beside Undo. */
     also?: ToastAction,
   ): void;
+  /** Closes the toast that offers `action`, if it still shows. */
+  closeToast?(action: ToastAction): void;
   /** Runs a model edit: marks the workflow changed, or shows the failure. */
   perform(edit: () => void): void;
   /** Records what publishing learned (a version is published) in the last undo step, without unsaving the workflow; false when refused. */

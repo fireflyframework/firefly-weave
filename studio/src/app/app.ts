@@ -1572,6 +1572,13 @@ export class App implements CanvasHost {
     this.toasts.show({ text, detail, action, tone, items, also });
     this.cdr.markForCheck();
   }
+  /** Closes the toast that offers `action`, if it still shows. */
+  closeToast(action: ToastAction) {
+    const toast = this.toasts.current();
+    if (!toast || (toast.action !== action && toast.also !== action)) return;
+    this.toasts.dismiss(toast.id);
+    this.cdr.markForCheck();
+  }
   async initialize() {
     try {
       const s = await this.api.pair();
