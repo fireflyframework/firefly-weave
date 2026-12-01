@@ -567,15 +567,35 @@ server, let every run that uses a language feature finish, or cancel it.
 
 ## Language manifest compatibility
 
-The language manifest (`language.read`, `weave remote language`, and the
-Python SDK's `language()`) gains a `step_fields` list and the feature names
-`flow.transaction` and `flow.eventTrigger`. Clients read the manifest strictly,
-so **upgrade CLIs and SDKs together with the server**:
+The releases from 0.1.0a15 to 0.1.0a20 added nine language features, and the
+language version did not change. Before you upgrade, note what that means for
+your workflows and clients:
+
+- **Your workflow documents need no change.** They keep
+  `apiVersion: weave/v1alpha1`, the manifest stays
+  `weave/language-manifest-v1`, and a workflow that uses no new construct keeps
+  its IR version and executable digest.
+  [Language versions and features](../contracts.md#language-versions-and-features)
+  lists the release that first ran each feature.
+- **A platform without a feature refuses the workflows that need it.** It
+  answers `WV-IR-UNSUPPORTED` with `result.missing_features` when you publish,
+  import, or activate such a workflow, or a compile diagnostic when its
+  compiler doesn't know the construct yet. Keep the workflow as a draft until
+  that platform is upgraded. A run in progress that needs the feature waits, as
+  [Runs that need a newer server](#runs-that-need-a-newer-server) explains.
+- **Upgrade the server, and every CLI and SDK with it.** The language manifest
+  (`language.read`, `weave remote language`, and the Python SDK's `language()`)
+  and the capabilities response gain feature names, and the manifest gains a
+  `step_fields` list. Clients read both strictly.
+
+How clients and servers of different releases read each other:
 
 - **Older clients, new server.** An earlier CLI or SDK refuses this server's
-  manifest because of the new list and feature names.
+  manifest because of the new list and feature names, so upgrade it as soon
+  as the server is upgraded.
 - **New clients, older server.** This CLI or SDK reads an earlier server's
-  manifest; a server without the list reports no step fields.
+  manifest; a server without the list reports no step fields. You can upgrade
+  clients before the server.
 
 Studio reads `step_fields` as optional and works with both. Worker payloads
 are unaffected: a failure's `effect` and a claim's `worker` are left out unless
