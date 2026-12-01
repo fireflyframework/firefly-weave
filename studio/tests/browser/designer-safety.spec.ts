@@ -247,8 +247,11 @@ for (const viewport of [
         "not valid!",
       );
       await designer.inspectorField("Error code").fill("corrected-error");
+      // The designer's live check may have sent the applied source already:
+      // read the body this Validate sends, not one that came before it.
+      const before = bodies.length;
       await press(page, toolbar(page, "Validate"));
-      await expect.poll(() => bodies.length).toBeGreaterThan(0);
+      await expect.poll(() => bodies.length).toBeGreaterThan(before);
       expect(bodies.at(-1)!.source).toContain("corrected-error");
     });
 
