@@ -2839,6 +2839,14 @@ details.disclosure[open] > summary::before {
 .sheet-modal {
   z-index: 17 !important;
 }
+/* Add a tool opens over step details, which sit at 17: the sheet and its
+   scrim rise above them, so step details dim behind the panel. */
+body:has(.sheet-modal.over-step-details) > .sheet-scrim {
+  z-index: 18;
+}
+.sheet-modal.over-step-details {
+  z-index: 19 !important;
+}
 @keyframes scrim-in {
   from {
     opacity: 0;

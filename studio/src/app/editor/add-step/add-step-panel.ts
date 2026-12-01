@@ -89,6 +89,8 @@ export class AddStepPanel implements OnInit, DoCheck {
   private readonly injector = inject(Injector);
   readonly platform = keyPlatform();
   readonly sheetWhen = sheetWhen;
+  /** A media query that always matches: a modal sheet at every width. */
+  readonly sheetAlways = "all";
   readonly prefix = `add-step-${++sequence}`;
   /** The step kinds are registered: entries can use their names. */
   ready = false;
@@ -286,6 +288,13 @@ export class AddStepPanel implements OnInit, DoCheck {
   activeId(view: Shown): string | null {
     const entry = view.options[this.state.active];
     return entry ? this.optionId(entry) : null;
+  }
+  /**
+   * Add a tool opens from step details and covers them: a modal sheet at
+   * every width, with focus kept inside and step details dimmed behind it.
+   */
+  overStepDetails(): boolean {
+    return !!this.host().addStep?.tools;
   }
   searchLabel(): string {
     if (this.host().addStep?.tools) return "Search actions and workflows";

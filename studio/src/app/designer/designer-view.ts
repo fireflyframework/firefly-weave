@@ -1494,7 +1494,9 @@ const SPLIT_MIN_WIDTH = 1024;
           />
         }
       }
-      @if (h.editorNext && h.addStep && h.tab !== "Source") {
+      @if (
+        h.editorNext && h.addStep && !h.addStep.tools && h.tab !== "Source"
+      ) {
         @defer (on immediate) {
           <weave-add-step-panel [host]="h" />
         } @error {
@@ -1580,6 +1582,15 @@ const SPLIT_MIN_WIDTH = 1024;
     </section>
     @if (h.stepDetailsOn()) {
       <weave-step-details-mount [host]="h" [canvas]="canvas()" />
+    }
+    <!-- Add a tool opens over step details: beside them, not in the editor
+         grid they make inert while open. -->
+    @if (h.editorNext && h.addStep?.tools && h.tab !== "Source") {
+      @defer (on immediate) {
+        <weave-add-step-panel [host]="h" />
+      } @error {
+        <weave-add-step-failed [host]="h" />
+      }
     }
     <!-- Publish… stopped at a transaction: its problems, each with its fix. -->
     @if (unsafe()(); as summary) {
