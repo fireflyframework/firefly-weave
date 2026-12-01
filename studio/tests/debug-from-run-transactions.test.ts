@@ -513,6 +513,7 @@ describe("Debug in editor from the Runs tab", () => {
         kept.push(next);
         return { ok: true, previous: next, version: 1, refused: [] };
       },
+      keepCopyNotes: () => undefined,
     } as unknown as TestDataService;
     const host: DebugHost = {
       profile: { environmentId: ENV },

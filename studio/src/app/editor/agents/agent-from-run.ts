@@ -45,12 +45,18 @@ export interface AgentCopy {
   aiTurns: Record<string, AiTurnsEntry>;
   /** Each copied call's result, under its key in the copied turns. */
   pins: Record<string, PinEntry>;
-  /** Sentences for what the log showed and Studio didn't copy, in order. */
-  notes: string[];
+  /** What the log showed and Studio didn't copy, in the order it found it. */
+  notes: AgentNote[];
   /** Each copied call by its pin's key: its tool and its turn in the run. */
   calls: Record<string, { tool: string; turn: number }>;
   /** Each agent's copied turns, by place: the turn in the run each one was. */
   turns: Record<string, number[]>;
+}
+/** One line of what Debug in editor left out of an agent: its turn in the run, or null for the whole run. */
+export interface AgentNote {
+  agent: string;
+  turn: number | null;
+  text: string;
 }
 /** An entry the host's check refused for text shaped like a key or a token: its pointer, and an agent's turns. */
 export interface ShapedRefusal {
@@ -89,14 +95,15 @@ export function agentDataFromLogs(
     calls: {},
     turns: {},
   };
-  const note = (text: string) => {
-    if (!copy.notes.includes(text)) copy.notes.push(text);
+  const note = (agent: string, turn: number | null, text: string) => {
+    if (!copy.notes.some((item) => item.text === text))
+      copy.notes.push({ agent, turn, text });
   };
   for (const log of logs) {
     const step = agents.get(log.node_id);
     if (!step || log.status !== "succeeded") continue;
     if (log.memory.scope === "conversation" && log.memory.loaded > 0)
-      note(MEMORY);
+      note(log.instance_key || log.node_id, null, MEMORY);
     const one = activation(log, step, provenance, now, note);
     if (!one) continue;
     const key = log.instance_key || log.node_id;
@@ -113,7 +120,7 @@ function activation(
   step: Step,
   provenance: RunProvenance,
   now: string,
-  note: (text: string) => void,
+  note: (agent: string, turn: number | null, text: string) => void,
 ) {
   const key = log.instance_key || log.node_id;
   const tools = new Map(toolsOf(step).map((tool) => [tool["name"], tool]));
@@ -124,6 +131,8 @@ function activation(
   const answer = log.turns.find((turn) => turn.final);
   if (!answer || !usable(answer.final)) {
     note(
+      key,
+      null,
       `${key} · Nothing was kept: the platform left its answer out (${reasonOf(answer?.final ?? null)}).`,
     );
     return null;
@@ -136,7 +145,11 @@ function activation(
       .find(([, why]) => why);
     if (!turn.calls.length) continue;
     if (unfit) {
-      note(`${unfit[0].name}, turn ${turn.turn} · Left out: ${unfit[1]}.`);
+      note(
+        key,
+        turn.turn,
+        `${unfit[0].name}, turn ${turn.turn} · Left out: ${unfit[1]}.`,
+      );
       continue;
     }
     const place = turns.length + 1;
@@ -150,6 +163,8 @@ function activation(
     turn.calls.forEach((call, index) => {
       if (!usable(call.output)) {
         note(
+          key,
+          turn.turn,
           `${call.name}'s result isn't copied: the platform left it out (${reasonOf(call.output)}).`,
         );
         return;
@@ -229,22 +244,25 @@ export function withoutAgentTurns(
 const unescape = (key: string) => key.replace(/~1/g, "/").replace(/~0/g, "~");
 
 /**
- * What Debug in editor says it left out of the run's agents: the log's own
- * notes, then each turn and result the host's check refused.
+ * What Debug in editor left out of the run's agents, one line each: the
+ * log's own notes and each turn and result the host's check refused; what
+ * holds for a whole activation first, then by turn.
  */
-export function agentLeftOutText(
+export function agentLeftOut(
   copy: AgentCopy,
   shaped: readonly ShapedRefusal[],
-): string {
+): AgentNote[] {
   const lines = [...copy.notes];
   for (const { pointer, turns } of shaped) {
     const [, section, ...rest] = pointer.split("/");
     const key = unescape(rest.join("/"));
     if (section === "pins" && copy.calls[key]) {
       const { tool, turn } = copy.calls[key];
-      lines.push(
-        `${tool}, turn ${turn} · Left out: this result holds ${LOOKS}.`,
-      );
+      lines.push({
+        agent: callOf(key)?.agent ?? key,
+        turn,
+        text: `${tool}, turn ${turn} · Left out: this result holds ${LOOKS}.`,
+      });
       continue;
     }
     if (section !== "aiTurns" || !copy.aiTurns[key]) continue;
@@ -252,20 +270,41 @@ export function agentLeftOutText(
     const answer =
       !turns || turns.some((index) => "final" in (saved[index] ?? {}));
     if (answer) {
-      lines.push(
-        `${key} · Nothing was kept. Left out: this answer holds ${LOOKS}.`,
-      );
+      lines.push({
+        agent: key,
+        turn: null,
+        text: `${key} · Nothing was kept. Left out: this answer holds ${LOOKS}.`,
+      });
       continue;
     }
     for (const index of turns) {
       const names = (saved[index]?.["toolCalls"] as { name: string }[]) ?? [];
       const tools = [...new Set(names.map((call) => call.name))].join(", ");
-      lines.push(
-        `${tools}, turn ${copy.turns[key]?.[index] ?? index + 1} · Left out: these arguments hold ${LOOKS}.`,
-      );
+      const turn = copy.turns[key]?.[index] ?? index + 1;
+      lines.push({
+        agent: key,
+        turn,
+        text: `${tools}, turn ${turn} · Left out: these arguments hold ${LOOKS}.`,
+      });
     }
   }
-  return lines.join(" ");
+  // Sorted, not grouped by how each was found: whole activations, then turns.
+  return lines
+    .map((line, place) => ({ line, place }))
+    .sort(
+      (a, b) => (a.line.turn ?? 0) - (b.line.turn ?? 0) || a.place - b.place,
+    )
+    .map(({ line }) => line);
+}
+
+/** The same lines as one paragraph. */
+export function agentLeftOutText(
+  copy: AgentCopy,
+  shaped: readonly ShapedRefusal[],
+): string {
+  return agentLeftOut(copy, shaped)
+    .map((line) => line.text)
+    .join(" ");
 }
 
 /** Whether a pointer is one of the copied agents' entries or calls' pins, which `agentLeftOutText` names. */

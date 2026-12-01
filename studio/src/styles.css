@@ -2658,6 +2658,12 @@ input[type="file"][hidden] {
   display: block;
   color: var(--muted);
 }
+/* What a copy left out: one line each, in the detail's quieter ink. */
+.toast-items {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  color: var(--muted);
+}
 .toast button.toast-action-box {
   align-self: center;
   border: 1px solid var(--border);

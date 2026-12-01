@@ -123,7 +123,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               </ul>
             }
             @if (item.setup?.length && item.validated === item.source) {
-              <ul class="notice" data-tone="warning" role="note">
+              <ul class="notice lumi-setup" data-tone="warning" role="note">
                 @for (line of item.setup; track $index) {
                   <li>{{ line }}</li>
                 }
@@ -143,9 +143,10 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               </p>
             }
             <div class="action-row">
+              <!-- aria-disabled, not disabled: focus stays on it while it validates. -->
               <button
                 type="button"
-                [disabled]="validating"
+                [attr.aria-disabled]="validating ? 'true' : null"
                 (click)="validateProposal()"
               >
                 {{ validating ? "Validating…" : "Validate proposal" }}
@@ -320,6 +321,14 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       }
       .lumi-conversation h3 {
         margin: 0 0 8px;
+      }
+      /* Markers inside the notice's box; one step needs none. */
+      .lumi-setup {
+        padding-inline-start: 32px;
+      }
+      .lumi-setup:has(> li:only-child) {
+        list-style: none;
+        padding-inline-start: var(--space-4);
       }
       .lumi-text,
       pre {
@@ -591,10 +600,9 @@ export class LumiPanel implements DoCheck {
   }
   async validateProposal() {
     const item = this.review;
-    if (!item) return;
+    if (!item || this.validating) return;
     const generation = this.conversation.generation;
     const source = item.source;
-    this.keepFocus();
     this.validating = true;
     try {
       const expected = {

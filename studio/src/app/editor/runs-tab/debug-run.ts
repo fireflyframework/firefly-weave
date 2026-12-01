@@ -29,10 +29,11 @@ import { shortId } from "../../format";
 import type { StructuredCanvasAdapter, Workflow } from "../../model";
 import {
   agentDataFromLogs,
-  agentLeftOutText,
+  agentLeftOut,
   agentPointer,
   withoutAgentTurns,
   type AgentCopy,
+  type AgentNote,
 } from "../agents/agent-from-run";
 import { readAgentLog, type AgentLog } from "../agents/agent-log-api";
 import { allSteps } from "../ndv/step-walk";
@@ -52,6 +53,7 @@ import { runPrints } from "../state/test-data-tools";
 import type { ToastAction } from "../../toast";
 import { splitPhase } from "../transactions/phase-keys";
 import {
+  leftOutItems,
   leftOutText,
   mergeQuestion,
   mergedTestData,
@@ -81,6 +83,8 @@ export interface DebugHost {
     action?: ToastAction,
     tone?: "neutral" | "danger",
     detail?: string,
+    /** Lines under the detail, one item each. */
+    items?: readonly string[],
   ): void;
   selectTab(tab: string): Promise<boolean>;
   executeIn(
@@ -246,23 +250,21 @@ export class DebugRun {
       !!built.agents &&
       item.code === PATTERN &&
       agentPointer(built.agents, item.pointer);
-    const left = [
-      leftOutText(
-        built.leftOut,
-        kept.refused.filter((item) => !shaped(item)),
-      ),
-      built.agents
-        ? agentLeftOutText(
-            built.agents,
-            kept.refused.filter(shaped).map((item) => ({
-              pointer: item.pointer,
-              turns: item.turns ?? null,
-            })),
-          )
-        : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const left = leftOutText(
+      built.leftOut,
+      kept.refused.filter((item) => !shaped(item)),
+    );
+    // One line each, for the toast and for Test answer after it.
+    const lines = built.agents
+      ? agentLeftOut(
+          built.agents,
+          kept.refused.filter(shaped).map((item) => ({
+            pointer: item.pointer,
+            turns: item.turns ?? null,
+          })),
+        )
+      : [];
+    service.keepCopyNotes(chosen.id, lines);
     // Said once Execute has answered, with where it stopped; Undo puts the
     // test data back as it was.
     const say = (stop: string) =>
@@ -277,6 +279,7 @@ export class DebugRun {
         },
         "neutral",
         [stop, left].filter(Boolean).join(" ") || undefined,
+        leftOutItems(lines.map((line) => line.text)),
       );
     await host.selectTab("Designer");
     if (!holds()) return { kind: "stale" };
@@ -359,7 +362,7 @@ export async function readAgentLogs(
   facts: readonly StepFact[],
   draft: Workflow,
   stopKey: string | null,
-): Promise<{ logs: AgentLog[]; notes: string[] }> {
+): Promise<{ logs: AgentLog[]; notes: AgentNote[] }> {
   const agents = new Set(
     allSteps(draft.spec.steps)
       .filter((step) => (step.kind as string) === "agent")
@@ -379,7 +382,7 @@ export async function readAgentLogs(
     wanted.get(fact.node_id)!.add(key);
   }
   const logs: AgentLog[] = [];
-  const notes: string[] = [];
+  const notes: AgentNote[] = [];
   for (const [node, keys] of wanted) {
     let cursor: string | undefined;
     // A page holds 20 activations: never more pages than the run has of them, and one more.
@@ -396,9 +399,11 @@ export async function readAgentLogs(
           );
           if ("unfit" in item) {
             if (keys.has(item.instance_key))
-              notes.push(
-                `${item.instance_key}'s turns aren't copied: the platform sent a record this version of Studio doesn't read.`,
-              );
+              notes.push({
+                agent: item.instance_key,
+                turn: null,
+                text: `${item.instance_key}'s turns aren't copied: the platform sent a record this version of Studio doesn't read.`,
+              });
             continue;
           }
           if (keys.has(item.instance_key || item.node_id)) logs.push(item);
@@ -409,15 +414,20 @@ export async function readAgentLogs(
       }
       for (const key of keys)
         if (!found.has(key))
-          notes.push(
-            `${key}'s turns aren't copied: Studio didn't find it in the first ${read.toLocaleString("en-US")} activations of the agent log.`,
-          );
+          notes.push({
+            agent: key,
+            turn: null,
+            text: `${key}'s turns aren't copied: Studio didn't find it in the first ${read.toLocaleString("en-US")} activations of the agent log.`,
+          });
     } catch (error) {
-      notes.push(
-        error instanceof ApiError && error.status === 403
-          ? `${node}'s turns aren't copied: you need permission to read runs to see its agent log.`
-          : `${node}'s turns aren't copied: Studio couldn't read its agent log.`,
-      );
+      notes.push({
+        agent: node,
+        turn: null,
+        text:
+          error instanceof ApiError && error.status === 403
+            ? `${node}'s turns aren't copied: you need permission to read runs to see its agent log.`
+            : `${node}'s turns aren't copied: Studio couldn't read its agent log.`,
+      });
     }
   }
   return { logs, notes };

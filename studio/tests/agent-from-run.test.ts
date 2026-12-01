@@ -22,6 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   agentDataFromLogs,
+  agentLeftOut,
   agentLeftOutText,
   withoutAgentTurns,
 } from "../src/app/editor/agents/agent-from-run";
@@ -276,5 +277,52 @@ describe("what the host's check finds shaped like a key or a token", () => {
     ).toBe(
       "look_up_record, turn 2 · Left out: this result holds text that looks like a key or a token.",
     );
+  });
+});
+
+describe("the list of what Debug in editor left out of an agent", () => {
+  it("puts what holds for the whole run first, then each turn in order", () => {
+    const copied = copy({
+      memory: {
+        scope: "conversation",
+        loaded: 2,
+        conversation: { key_hash: "a".repeat(64), version: 3, expired: false },
+      },
+      turns: [
+        turn({ calls: [lookUp("assistant#1.1")] }),
+        turn({
+          turn: 2,
+          calls: [
+            call({
+              instance_key: "assistant#2.1",
+              name: "find_record",
+              target: null,
+              status: "refused",
+              output: null,
+            }),
+          ],
+        }),
+        answered(),
+      ],
+    });
+    expect(
+      agentLeftOut(copied, [{ pointer: "/pins/assistant#1.1", turns: null }]),
+    ).toEqual([
+      {
+        agent: "assistant",
+        turn: null,
+        text: "Messages from earlier conversations aren't copied.",
+      },
+      {
+        agent: "assistant",
+        turn: 1,
+        text: "look_up_record, turn 1 · Left out: this result holds text that looks like a key or a token.",
+      },
+      {
+        agent: "assistant",
+        turn: 2,
+        text: "find_record, turn 2 · Left out: the call didn't succeed in the run.",
+      },
+    ]);
   });
 });

@@ -598,3 +598,10 @@ export function leftOutText(
   if (!items.length) return "";
   return `Left out ${items.length} ${items.length === 1 ? "value" : "values"}: ${items.join(", ")}.`;
 }
+
+/** The left-out lines a toast shows: at most `limit`, then "and N more". */
+export function leftOutItems(lines: readonly string[], limit = 3): string[] {
+  return lines.length > limit
+    ? [...lines.slice(0, limit), `and ${lines.length - limit} more`]
+    : [...lines];
+}

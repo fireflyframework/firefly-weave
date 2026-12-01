@@ -124,13 +124,30 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
     exact: true,
   });
   await expect(apply).toBeDisabled();
-  await panel
-    .getByRole("button", { name: "Validate proposal", exact: true })
-    .click();
+  // By keyboard: focus stays on the button while it validates and after.
+  const validate = panel.getByRole("button", { name: /^Validat/ });
+  await validate.focus();
+  await page.keyboard.press("Enter");
+  await expect(review.getByRole("status")).toBeVisible();
+  await expect(validate).toBeFocused();
   // The agent's only problem is its missing model: Studio asks for it, and Apply goes ahead.
   await expect(review.getByRole("note")).toHaveText(
     "assistant: Choose a model",
   );
+  // One step: no list marker, and the text keeps the notice's own padding.
+  const setup = await review.getByRole("note").evaluate((list) => {
+    const style = getComputedStyle(list);
+    const item = list.querySelector("li")!.getBoundingClientRect();
+    return {
+      marker: style.listStyleType,
+      text: Math.round(item.left - list.getBoundingClientRect().left),
+      inset: Math.round(
+        parseFloat(style.borderLeftWidth) + parseFloat(style.paddingRight),
+      ),
+    };
+  });
+  expect(setup.marker).toBe("none");
+  expect(setup.text).toBe(setup.inset);
   await expect(review.getByRole("alert")).toHaveCount(0);
   await expect(apply).toBeEnabled();
   await expect(review.getByRole("status")).toHaveText(
