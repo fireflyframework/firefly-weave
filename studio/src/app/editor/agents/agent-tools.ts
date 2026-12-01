@@ -88,18 +88,6 @@ export function toolTarget(tool: Record_): ToolTargetKind | null {
   return named.length === 1 ? named[0] : null;
 }
 
-/** Whether each call of the tool waits for a person: its own approval, else the default. */
-export function needsReview(
-  tool: Record_,
-  sideEffect: SideEffect | null,
-): boolean {
-  const explicit = tool["approval"];
-  if (explicit === "auto" || explicit === "required")
-    return explicit === "required";
-  const target = toolTarget(tool);
-  return !target || defaultApproval(target, sideEffect) === "required";
-}
-
 /** What Studio knows of each tool's action or workflow. */
 export type ToolReader = (tool: Record_) => ToolRead;
 const READ_NOTHING: ToolRead = { state: "read", document: null };
@@ -762,17 +750,6 @@ export function setAgentReview(
         : undefined,
     },
   ];
-}
-
-/** What a tool's side effect is, from its published action; null when unknown. */
-export function toolEffect(
-  tool: Record_,
-  actionDocument: (uses: string) => Json | null,
-): SideEffect | null {
-  if (toolTarget(tool) !== "action" || typeof tool["action"] !== "string")
-    return null;
-  const effect = specOf(actionDocument(tool["action"]))?.["sideEffect"];
-  return typeof effect === "string" ? (effect as SideEffect) : null;
 }
 
 const listed = (names: readonly string[]): string =>

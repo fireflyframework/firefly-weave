@@ -17,20 +17,14 @@ SPDX-License-Identifier: Apache-2.0
 */
 // The calls of an AI agent's saved turns. A tool's result belongs to its
 // call, so it is pinned under the call's key (`support#1.1`: turn 1, call 1),
-// stamped with the call's own fingerprints, and out of date on the call's
-// row, never on the agent's tile. Editing the turns renumbers the calls, so
-// the same change moves or drops their pins and review answers: one Undo
-// takes back both. DOM-free.
-import type { Step } from "../../model";
-import type { Json, StaleReason } from "../ndv/registry";
-import {
-  fingerprint,
-  staleReason,
-  type StepFingerprints,
-} from "../state/fingerprints";
+// stamped with the call's own fingerprints; it never marks the agent's tile
+// out of date. Editing the turns renumbers the calls, so the same change
+// moves or drops their pins and review answers: one Undo takes back both.
+// DOM-free.
+import type { Json } from "../ndv/registry";
+import { fingerprint, type StepFingerprints } from "../state/fingerprints";
 import { instanceStep } from "../state/instance-keys";
 import type { AiTurnsEntry, StudioTestData } from "../state/test-data";
-import { toolsOf } from "./agent-slots";
 import { toolTarget } from "./agent-tools";
 
 type Record_ = Record<string, unknown>;
@@ -108,26 +102,6 @@ export function savedCall(data: StudioTestData, at: CallAt): SavedCall | null {
   return isRecord(found) && typeof found["name"] === "string"
     ? { name: found["name"], arguments: (found["arguments"] ?? null) as Json }
     : null;
-}
-
-/**
- * Whether the pin of one call of `step` is out of date, and why: its tool's
- * settings first, then its target, then the saved call. A call the saved
- * turns no longer hold, or whose tool is gone, reads as changed settings.
- * Null when the key holds no call pin.
- */
-export function callPinStale(
-  data: StudioTestData,
-  step: Step,
-  key: string,
-): StaleReason | null {
-  const at = callOf(key);
-  const pin = data.pins?.[key];
-  if (!at || !pin) return null;
-  const saved = savedCall(data, at);
-  const tool =
-    saved && toolsOf(step).find((item) => item["name"] === saved.name);
-  return staleReason(pin, tool && saved ? callPrints(tool, saved) : undefined);
 }
 
 /** One edit of an agent's saved turns; places count from 0. */

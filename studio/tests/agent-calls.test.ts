@@ -21,7 +21,6 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   callOf,
-  callPinStale,
   callPrints,
   editTurns,
 } from "../src/app/editor/agents/agent-calls";
@@ -117,55 +116,6 @@ describe("a call's fingerprints", () => {
   it("read the saved call's name and arguments as what it reads", () => {
     expect(prints(LOOKUP, call("lookup_order", "A-18")).upstream).not.toBe(
       prints(LOOKUP).upstream,
-    );
-  });
-});
-
-describe("whether a call's pin is out of date", () => {
-  const turns: AiTurnsEntry = {
-    turns: [{ toolCalls: [call("lookup_order", "A-17")] }, { final: "Done." }],
-  };
-  const stamped = (saved = call("lookup_order", "A-17")): PinEntry => {
-    const now = callPrints(LOOKUP, saved);
-    return {
-      output: { status: "shipped" },
-      source: "manual",
-      pinnedAt: NOW,
-      configHash: now.config,
-      contractHash: now.contract,
-      upstreamHash: now.upstream,
-    };
-  };
-  const data = (pin: PinEntry, entry = turns): StudioTestData => ({
-    schemaVersion: 1,
-    kind: "weave.studio/testData",
-    updatedAt: NOW,
-    aiTurns: { support: entry },
-    pins: { "support#1.1": pin },
-  });
-
-  it("is current while the call and its tool are as when it was pinned", () => {
-    expect(callPinStale(data(stamped()), AGENT, "support#1.1")).toBeNull();
-  });
-
-  it("reads what changed: the tool's settings first, then what the saved call sends", () => {
-    const renamed = { ...AGENT, tools: [{ ...LOOKUP, connection: "x" }, ASK] };
-    expect(callPinStale(data(stamped()), renamed as Step, "support#1.1")).toBe(
-      "settings",
-    );
-    expect(
-      callPinStale(
-        data(stamped(call("lookup_order", "A-99"))),
-        AGENT,
-        "support#1.1",
-      ),
-    ).toBe("upstream");
-  });
-
-  it("is out of date when the saved turns no longer hold its call", () => {
-    const short: AiTurnsEntry = { turns: [{ final: "Done." }] };
-    expect(callPinStale(data(stamped(), short), AGENT, "support#1.1")).toBe(
-      "settings",
     );
   });
 });

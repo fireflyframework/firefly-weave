@@ -15,27 +15,16 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The AI agent in the draft: a new agent, its model, its memory and its
-// limits, each as the changes of one undo step. Defaults are written as the
-// platform's canonical form writes them, so an agent Studio adds opens and
-// saves unchanged. The model choice is the AI task's own, by parameter: the
-// turn action, settings shared only between agents, and settings an agent can
-// run (no reasoning pattern, at most 8 requests). Nothing here talks to the
-// platform.
+// The AI agent in the draft: a new agent and its memory, each as the changes
+// of one undo step, and the rules its model choice follows. Defaults are
+// written as the platform's canonical form writes them, so an agent Studio
+// adds opens and saves unchanged. The model choice is the AI task's own, by
+// parameter: the turn action, settings shared only between agents, and
+// settings an agent can run (no reasoning pattern, at most 8 requests).
+// Nothing here talks to the platform.
 import type { Step, Workflow } from "../../model";
-import {
-  chooseModel,
-  type AiKindRules,
-  type BoundTo,
-  type ModelChoice,
-} from "../ndv/kinds/ai-task-model";
-import {
-  SETUP,
-  isRecord,
-  profileOf,
-  profilesOf,
-  type Record_,
-} from "../ndv/kinds/ai-task-setup";
+import type { AiKindRules } from "../ndv/kinds/ai-task-model";
+import { isRecord, profilesOf, type Record_ } from "../ndv/kinds/ai-task-setup";
 import { FormWriteError, type FormChange } from "../ndv/params/value-io";
 import type { Expression } from "../ndv/registry";
 
@@ -69,7 +58,6 @@ export const AGENT_LIMITS = {
   timeoutSeconds: 900,
   onToolError: "return_to_model",
 } as const;
-export type LimitField = keyof typeof AGENT_LIMITS;
 
 /** A model choice for an agent: the turn action, and settings it can run that no AI task shares. */
 export const AGENT_RULES: AiKindRules = {
@@ -141,23 +129,6 @@ export function newAgentStep(id: string, workflow?: Workflow): Step {
   };
 }
 
-/** What an agent still needs on the canvas: a model, until its settings exist. */
-export function agentSetup(workflow: Workflow, step: Step): string {
-  return (step.kind as string) === "agent" && !profileOf(workflow, step)
-    ? SETUP
-    : "";
-}
-
-/** The changes one model choice makes for an agent, as one undo step. */
-export function chooseAgentModel(
-  workflow: Workflow,
-  step: Step,
-  choice: ModelChoice,
-  boundTo: BoundTo = () => null,
-): FormChange[] {
-  return chooseModel(workflow, step, choice, boundTo, AGENT_RULES);
-}
-
 // ------------------------------------------------------------ memory
 
 /** What an agent remembers: its own turns, the run's exchanges under a name, or a conversation across runs. */
@@ -178,6 +149,10 @@ const memoryOf = (step: Step): Record_ =>
 /** How long the platform keeps a conversation: 1 hour to 365 days. */
 const MIN_TTL_SECONDS = 3_600;
 const MAX_TTL_SECONDS = 31_536_000;
+const whole = (value: unknown, low: number, high: number): boolean =>
+  Number.isInteger(value) &&
+  (value as number) >= low &&
+  (value as number) <= high;
 
 /**
  * The memory settings for a scope, keeping the messages to keep, the context
@@ -224,43 +199,4 @@ export function setMemoryWindow(step: Step, window: number): FormChange[] {
   for (const key of ["scope", "key", "window", "ttlSeconds", "contextTokens"])
     if (key in value) ordered[key] = value[key];
   return [{ scope: "step", path: ["memory"], value: ordered as never }];
-}
-
-// ------------------------------------------------------------ limits
-
-const whole = (value: unknown, low: number, high: number): boolean =>
-  Number.isInteger(value) &&
-  (value as number) >= low &&
-  (value as number) <= high;
-const LIMIT_RULES: Record<LimitField, [(value: unknown) => boolean, string]> = {
-  maxIterations: [(v) => whole(v, 1, 32), "Choose 1 to 32 turns."],
-  maxToolCalls: [(v) => whole(v, 0, 64), "Choose 0 to 64 tool calls."],
-  parallelToolCalls: [(v) => whole(v, 1, 8), "Choose 1 to 8 calls at once."],
-  maxTotalTokens: [
-    (v) => whole(v, 1, 2_000_000),
-    "Choose 1 to 2,000,000 tokens.",
-  ],
-  timeoutSeconds: [(v) => whole(v, 1, 604_800), "Choose 1 second to 7 days."],
-  onToolError: [
-    (v) => v === "return_to_model" || v === "incident",
-    "Choose what a tool's failure does.",
-  ],
-};
-
-/** One limit, within the platform's bounds; the limits the step lacks are written with their defaults. */
-export function setLimit(
-  step: Step,
-  field: LimitField,
-  value: number | string,
-): FormChange[] {
-  const [valid, message] = LIMIT_RULES[field];
-  if (!valid(value)) throw new FormWriteError(message);
-  const current = isRecord(step["limits"]) ? step["limits"] : {};
-  return [
-    {
-      scope: "step",
-      path: ["limits"],
-      value: { ...AGENT_LIMITS, ...current, [field]: value } as never,
-    },
-  ];
 }

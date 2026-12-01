@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // line under it after a run. The kind is built unregistered: these tests
 // register it in a registry of their own.
 import { describe, expect, it } from "vitest";
-import { agentChips, AGENT_SLOTS } from "../src/app/editor/agents/agent-chips";
+import { AGENT_SLOTS } from "../src/app/editor/agents/agent-chips";
 import { agentRunLine } from "../src/app/editor/agents/agent-run-line";
 import { newAgentStep } from "../src/app/editor/agents/agent-model";
 import { chipDetail } from "../src/app/editor/canvas/layout-ltr";
@@ -63,6 +63,9 @@ const withModel = (step: Step, workflow: Workflow, outputSchema?: Json) => {
     },
   };
 };
+/** Every chip under the tile, as the canvas reads them from the agent's slots. */
+const agentChips = (step: Step, ctx: KindContext) =>
+  AGENT_SLOTS.map((slot) => ({ slot: slot.id, ...slot.chip(step, ctx) }));
 const chipTexts = (step: Step, ctx: KindContext) =>
   Object.fromEntries(
     agentChips(step, ctx).map((chip) => [chip.slot, [chip.text, chip.state]]),
