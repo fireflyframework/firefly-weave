@@ -465,7 +465,7 @@ export class LumiPanel implements DoCheck {
     if (this.host.view === "clusters")
       return this.host.lumiOperationAttachments;
     const items: {
-      kind: "draft" | "run" | "simulation";
+      kind: "draft" | "run";
       id: string;
       label: string;
     }[] = [];
@@ -481,13 +481,6 @@ export class LumiPanel implements DoCheck {
         : "";
     if (uuid.test(run))
       items.push({ kind: "run", id: run, label: "Include selected run" });
-    const simulation = this.host.simulationSession?.id;
-    if (simulation && uuid.test(simulation))
-      items.push({
-        kind: "simulation",
-        id: simulation,
-        label: "Include current simulation",
-      });
     return items;
   }
   toggleAttachment(key: string, checked: boolean) {

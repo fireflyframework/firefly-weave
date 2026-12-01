@@ -496,8 +496,7 @@ hr {
 }
 pre,
 code,
-textarea.source-editor,
-textarea.step-editor {
+textarea.source-editor {
   font-family: var(--font-mono);
 }
 pre {
@@ -898,30 +897,6 @@ pre {
   font-weight: 400;
   color: var(--muted);
 }
-.resource-name {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-.resource-name > span:last-child {
-  min-width: 0;
-}
-.resource-name strong {
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  display: block;
-  text-overflow: ellipsis;
-}
-.resource-name small {
-  font: var(--type-caption);
-  font-weight: 400;
-  display: block;
-  color: var(--muted);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .resource-icon {
   display: flex;
   align-items: center;
@@ -933,10 +908,6 @@ pre {
   border-radius: 8px;
   color: var(--muted);
   flex: none;
-}
-.record-ref {
-  font-size: 12px;
-  color: var(--muted);
 }
 .resource-layout {
   display: grid;
@@ -1009,30 +980,8 @@ pre {
   font-size: 12px;
   color: var(--muted);
 }
-.unplaced {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 12px;
-  background: var(--warning-bg);
-  border-top: 1px solid var(--warning-bd);
-  color: var(--warning-ink);
-  font-size: 12px;
-}
-.unplaced button {
-  font-size: 12px;
-  min-height: var(--control-sm);
-}
 .grow {
   flex: 1;
-}
-.schema-property-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
 }
 button.diagnostic-target:hover {
   background: var(--hover);
@@ -1453,23 +1402,6 @@ div.dialog-message ul + p {
   width: 100%;
   margin-top: 6px;
 }
-.binding-pair {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
-  gap: 6px;
-  margin: 6px 0;
-}
-.activation-advanced {
-  margin-top: 20px;
-  font-size: 12px;
-}
-.activation-advanced summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.activation-advanced h4 {
-  margin: 14px 0 6px;
-}
 .dialog-status {
   font-size: 12px;
   color: var(--muted);
@@ -1602,7 +1534,6 @@ div.dialog-message ul + p {
   .resource-layout.has-detail .resource-row {
     grid-template-columns: minmax(150px, 1fr) 90px 20px;
   }
-  .resource-layout.has-detail .record-ref,
   .resource-layout.has-detail .table-head span:nth-child(3) {
     display: none;
   }
@@ -1631,7 +1562,6 @@ div.dialog-message ul + p {
   .resource-row {
     grid-template-columns: minmax(140px, 1fr) 100px 20px;
   }
-  .record-ref,
   .table-head span:nth-child(3) {
     display: none;
   }
@@ -1714,15 +1644,9 @@ div.dialog-message ul + p {
   .resource-row > .status-pill {
     display: none;
   }
-  .resource-name {
-    gap: 10px;
-  }
   .resource-icon {
     width: 32px;
     height: 32px;
-  }
-  .resource-name strong {
-    font-size: 13px;
   }
   .settings-card {
     padding: 18px;
@@ -1801,23 +1725,6 @@ div.dialog-message ul + p {
   display: block;
   width: 100%;
   height: 100%;
-}
-.graph-flow .graph-node {
-  left: 0;
-  top: 0;
-}
-.task-context {
-  background: var(--sunken);
-  border: 1px solid var(--line);
-  padding: 16px;
-  border-radius: 6px;
-  margin: 20px 0;
-}
-.task-context h3 {
-  margin-bottom: 8px;
-}
-.task-context pre {
-  margin: 0;
 }
 .task-metadata {
   grid-template-columns: 90px minmax(0, 1fr);
@@ -1908,11 +1815,6 @@ div.dialog-message ul + p {
   gap: 8px;
   font-size: 12px;
 }
-.mail-state {
-  font-size: 12px;
-  color: var(--muted);
-  white-space: nowrap;
-}
 .mail-meta {
   font-size: 12px;
   color: var(--muted);
@@ -1981,10 +1883,6 @@ div.dialog-message ul + p {
   margin: 0;
   min-width: 0;
 }
-.pane-resizer:hover,
-.pane-resizer:focus-visible {
-  background: var(--accent-glow);
-}
 .list-toolbar select {
   font-size: 13px;
   max-width: 220px;
@@ -1996,12 +1894,6 @@ div.dialog-message ul + p {
 .record-detail summary {
   cursor: pointer;
   font-weight: 600;
-}
-.task-audit {
-  font-size: 12px;
-  padding: 14px;
-  background: var(--sunken);
-  border-radius: 6px;
 }
 .boundary-node {
   pointer-events: none;
@@ -2023,23 +1915,6 @@ div.dialog-message ul + p {
   border-style: double;
   border-width: 4px;
   background: var(--sunken);
-}
-.branch-row {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin: 8px 0;
-}
-.branch-row input {
-  min-width: 0;
-}
-.branch-row button {
-  flex: none;
-  padding: 6px;
-}
-.branch-management h3 {
-  font-size: 14px;
-  margin-top: 20px;
 }
 .expression-argument {
   border-left: 2px solid var(--line);
@@ -2098,114 +1973,6 @@ div.dialog-message ul + p {
 }
 .table-scroll {
   overflow: auto;
-}
-.integration-contract {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--sunken);
-  padding: 14px;
-  margin: 4px 0 8px;
-  min-width: 0;
-}
-.integration-contract h3 {
-  margin: 0 0 10px;
-}
-.integration-contract h4 {
-  font-size: 12px;
-  color: var(--text);
-  margin: 18px 0 8px;
-  text-transform: none;
-}
-.integration-contract label {
-  margin-bottom: 10px;
-}
-.integration-contract pre {
-  font-size: 12px;
-  overflow: auto;
-  max-height: 180px;
-}
-.integration-contract code {
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.integration-contract details {
-  font-size: 12px;
-  margin: 10px 0;
-}
-.integration-contract summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-.integration-state {
-  font-size: 12px;
-  padding: 10px 12px;
-  border-radius: 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  margin: 0 0 10px;
-}
-.integration-state p {
-  margin: 0 0 8px;
-}
-.integration-state p:last-child {
-  margin-bottom: 0;
-}
-.integration-state.error-state {
-  border-color: var(--danger-bd);
-  background: var(--danger-bg);
-  color: var(--danger-ink);
-}
-.integration-requirements {
-  grid-template-columns: 82px minmax(0, 1fr);
-  gap: 6px 10px;
-  font-size: 12px;
-  margin: 0 0 8px;
-}
-.integration-requirements code {
-  display: block;
-  margin-top: 2px;
-}
-.integration-issues {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--warning-bd);
-  border-radius: 6px;
-  background: var(--warning-bg);
-  color: var(--warning-ink);
-  font-size: 12px;
-}
-.integration-issues ul {
-  margin: 6px 0 0;
-  padding-left: 18px;
-}
-.integration-issues li {
-  margin: 3px 0;
-  overflow-wrap: anywhere;
-}
-.action-input-fields {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.output-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.output-actions button {
-  font-size: 12px;
-  white-space: normal;
-  text-align: left;
-}
-.add-slot {
-  margin: 4px 0 6px;
-}
-.add-slot-fields {
-  padding: 10px 0 0;
-}
-.add-slot-fields label {
-  margin-bottom: 10px;
 }
 .text-link {
   border: 0;
@@ -2454,20 +2221,6 @@ input[type="file"][hidden] {
 .start-node > button:hover {
   background: var(--hover);
 }
-/* Durations: an amount and a unit. */
-.duration-field {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-}
-.duration-field input {
-  flex: 1 1 64px;
-  min-width: 0;
-}
-.duration-field select {
-  flex: 0 1 auto;
-  min-width: 0;
-}
 /* Quick integrations and templates: Home, "New ▾", the inspector entry. */
 .home-view {
   flex: 1;
@@ -2499,13 +2252,6 @@ input[type="file"][hidden] {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
   border-left: 1px solid var(--line);
-}
-.integration-create button {
-  gap: 6px;
-}
-.integration-create weave-icon {
-  width: 16px;
-  height: 16px;
 }
 @media (max-width: 1000px) {
   .home-templates {
@@ -2744,23 +2490,6 @@ dialog,
   display: flex;
   flex-direction: column;
 }
-.dialog.size-confirm {
-  width: min(480px, 100vw - 32px);
-}
-.dialog.size-form {
-  width: min(640px, 100vw - 32px);
-}
-.dialog.size-builder {
-  width: min(880px, 100vw - 32px);
-}
-.dialog-header {
-  padding: var(--space-5) var(--space-6) var(--space-3);
-  font: var(--type-title-sm);
-}
-.dialog-body {
-  padding: 0 var(--space-6) var(--space-5);
-  overflow: auto;
-}
 .dialog-footer {
   position: sticky;
   bottom: 0;
@@ -2854,7 +2583,7 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 }
 
 /* The live thread: where the work is now, on a workflow graph. The run detail
-   graph and the simulation apply these classes. */
+   graph applies these classes. */
 .is-live .node-body,
 .run-node.is-live {
   border: 2px solid var(--live);
@@ -2883,7 +2612,6 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 }
 @media (forced-colors: active) {
   :is(.pill, .status-pill, .state-chip, .dashboard-status),
-  .node-status,
   .insertion-target,
   .is-live .node-body {
     border: 1px solid CanvasText;
@@ -2894,9 +2622,9 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 }
 
 /* ------------------------------------------------------------------ designer
-   Identity and views above one command row, then the
-   palette, the canvas and the inspector (or the docked simulation), then a
-   36 px diagnostics strip. The canvas gets every pixel the chrome gives back. */
+   Identity and views above one command row, then the canvas (or Source, the
+   outline or the runs), then a 36 px diagnostics strip. The canvas gets every
+   pixel the chrome gives back. */
 /* Keep command groups aligned independently of workflow identity. */
 .editor-bar {
   display: grid;
@@ -2950,6 +2678,21 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 .editor-identity .version-badge {
   flex: none;
 }
+/* On the name's line, as tall as the name: the line stays 24 px, so the
+   view tabs line up with the name and the bar keeps to 100 px. Touch and
+   phones keep the 44 px target. */
+.editor-identity .workflow-settings-button {
+  width: var(--target-min);
+  min-height: var(--target-min);
+  height: var(--target-min);
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .editor-identity .workflow-settings-button {
+    width: var(--control-touch);
+    min-height: var(--control-touch);
+    height: var(--control-touch);
+  }
+}
 /* Lifecycle status stays readable when the toolbar wraps. */
 .editor-identity .status-chip {
   flex: none;
@@ -2968,6 +2711,8 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 .editor-views {
   display: inline-flex;
   flex: none;
+  /* Level with the workflow's name, not centered on the name and progress. */
+  align-self: start;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -3077,14 +2822,10 @@ weave-row-menu.editor-view-switcher
   > button[role="menuitemradio"] {
   min-height: var(--control-touch);
 }
-.toolbar-help,
-.palette-help,
-.inspector-help {
+.toolbar-help {
   flex: none;
 }
-.toolbar-help > summary,
-.palette-help > summary,
-.inspector-help > summary {
+.toolbar-help > summary {
   display: grid;
   place-items: center;
   width: 24px;
@@ -3096,9 +2837,7 @@ weave-row-menu.editor-view-switcher
   cursor: pointer;
   list-style: none;
 }
-.toolbar-help > summary::-webkit-details-marker,
-.palette-help > summary::-webkit-details-marker,
-.inspector-help > summary::-webkit-details-marker {
+.toolbar-help > summary::-webkit-details-marker {
   display: none;
 }
 .toolbar-help-content {
@@ -3117,53 +2856,13 @@ weave-row-menu.editor-view-switcher
 .toolbar-help-content p {
   margin: 0 0 8px;
 }
-.palette-heading-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.palette-heading-row h2 {
-  margin: 0;
-}
-.palette-help[open] {
-  flex: 1;
-}
-.integration-create {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 12px 0;
-}
-.inspector-help[open] {
-  flex-basis: 100%;
-}
-.editor-toolbar .inspector-toggle[aria-pressed="true"] {
-  background: var(--selected);
-  border-color: var(--border-hover);
-  color: var(--text);
-}
 /* Busy or blocked commands stay focusable; they look unavailable. */
 .editor-toolbar button[aria-disabled="true"],
-.canvas-tools button[aria-disabled="true"],
-.inspector-lead button[aria-disabled="true"] {
+.canvas-tools button[aria-disabled="true"] {
   background: var(--disabled-bg);
   color: var(--disabled-ink);
   border-color: transparent;
   cursor: not-allowed;
-}
-.lifecycle-note {
-  margin: 0;
-  max-width: 230px;
-  font: var(--type-caption);
-  color: var(--muted);
-}
-.lifecycle-note .text-link {
-  font: inherit;
-  font-weight: 600;
-  padding: 0;
 }
 .insert-popover-button {
   display: none;
@@ -3248,125 +2947,13 @@ weave-row-menu.editor-view-switcher
   padding: 12px 16px;
   position: relative;
 }
-.editor-grid.side-open {
-  grid-template-columns: var(--palette-w) minmax(0, 1fr) var(--inspector-w);
-}
 /* Source view: the text gets the whole width. */
 .editor-grid.source-mode {
   grid-template-columns: minmax(0, 1fr);
 }
-.editor-grid.source-mode .palette,
-.editor-grid.source-mode .inspector,
-.editor-grid.source-mode .sim-panel {
-  display: none !important;
-}
 /* Dialogs that a panel opens never take a grid cell. */
 .editor-grid weave-modal {
   display: contents;
-}
-.palette,
-.inspector {
-  position: relative;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  min-width: 0;
-}
-.palette {
-  overflow: auto;
-  padding: 16px 12px;
-}
-.palette-header {
-  position: sticky;
-  top: -16px;
-  z-index: 2;
-  margin: -16px -12px 12px;
-  padding: 16px 12px 12px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-}
-.palette-header .pane-help {
-  margin-bottom: 12px;
-}
-.palette h2 {
-  font: var(--type-title-sm);
-  margin: 0 0 12px;
-}
-.palette .search-field {
-  width: 100%;
-}
-.pane-help {
-  font: var(--type-small);
-  color: var(--muted);
-  margin: 10px 0 12px;
-}
-.palette-group + .palette-group {
-  margin-top: 12px;
-}
-.palette-heading {
-  font: 600 12px/16px var(--font-sans);
-  color: var(--muted);
-  margin: 0 0 4px;
-}
-.palette-step {
-  position: relative;
-  width: 100%;
-  min-height: 40px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  padding: 4px 6px;
-  justify-content: flex-start;
-  gap: 8px;
-  margin: 0;
-  text-align: left;
-  cursor: grab;
-  font: var(--type-body);
-  font-weight: 500;
-}
-.palette-step:hover:not(:disabled) {
-  background: var(--hover);
-  border-color: var(--line);
-}
-.palette-step .step-icon {
-  width: 28px;
-  height: 28px;
-}
-.palette-label {
-  flex: 1;
-  min-width: 0;
-  white-space: normal;
-}
-.drag-grip {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  display: inline-flex;
-  color: var(--border-hover);
-}
-.palette-step:not(:hover) .drag-grip {
-  visibility: hidden;
-}
-.palette > .pane-resizer,
-.inspector > .pane-resizer {
-  position: absolute;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 8px;
-  margin: 0;
-  min-height: 0;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  background: transparent;
-  cursor: col-resize;
-  z-index: 4;
-  touch-action: none;
-}
-.inspector > .pane-resizer.left {
-  right: auto;
-  left: 0;
 }
 .canvas-panel {
   display: flex;
@@ -3392,25 +2979,6 @@ weave-row-menu.editor-view-switcher
     padding-bottom: var(--run-log-sheet);
   }
 }
-/* Simulating: the workflow can't change until the simulation stops. */
-.editing-paused {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 6px 12px;
-  background: var(--warning-bg);
-  border-bottom: 1px solid var(--warning-bd);
-  color: var(--warning-ink);
-  font: var(--type-small);
-  font-weight: 600;
-}
-.editing-paused button {
-  margin-left: auto;
-}
-/* The palette waits too: dimmed, and inert so nothing reaches it. */
-.palette[inert] > :not(.pane-resizer) {
-  opacity: 1;
-}
 .canvas {
   flex: 1;
   min-height: 0;
@@ -3425,32 +2993,6 @@ weave-row-menu.editor-view-switcher
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
-.canvas-context {
-  position: absolute;
-  left: 12px;
-  top: 12px;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  pointer-events: none;
-}
-.canvas-chip {
-  font: var(--type-caption);
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface) 95%, transparent);
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text);
-}
-.canvas-chip.info {
-  color: var(--info-ink);
-  background: var(--info-bg);
-  border-color: var(--info-bd);
-}
 .edges {
   position: absolute;
   pointer-events: none;
@@ -3460,22 +3002,10 @@ weave-row-menu.editor-view-switcher
   stroke: var(--flow-line);
   stroke-width: 2;
 }
-.edges .edge-arrow {
-  fill: var(--flow-line);
-}
-/* The live thread: the path the simulated run took is drawn in --live. */
+/* The live thread: the path the run took is drawn in --live. */
 .edges .edge.edge-taken {
   stroke: var(--live);
   stroke-width: 2.5;
-}
-.edges .edge-arrow.taken {
-  fill: var(--live);
-}
-.graph-node {
-  position: absolute;
-  width: 240px;
-  height: 72px;
-  pointer-events: auto;
 }
 .node-body {
   position: relative;
@@ -3499,62 +3029,7 @@ weave-row-menu.editor-view-switcher
   min-width: 0;
   flex: 1;
 }
-/* Titles stay at least 12 screen pixels at any zoom the canvas allows. */
-.node-title {
-  display: block;
-  font: 600 max(14px, calc(12px / var(--zoom, 1))) / 1.2 var(--font-sans);
-  color: var(--text);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.node-summary {
-  display: block;
-  font: 400 max(12px, calc(10px / var(--zoom, 1))) / 1.25 var(--font-sans);
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.graph-node.selected .node-body {
-  border: 2px solid var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-glow);
-}
 /* Problems on the canvas: a border and a chip that names them. */
-.graph-node.has-error .node-body {
-  border: 2px solid var(--danger);
-}
-.graph-node.has-warning .node-body {
-  border: 2px solid var(--warning);
-}
-.graph-node.incomplete .node-body {
-  border: 2px dashed var(--warning);
-}
-.node-chip {
-  position: absolute;
-  left: 10px;
-  bottom: -12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  min-height: 22px;
-  padding: 0 8px 0 6px;
-  border-radius: var(--radius-pill);
-  font: 600 12px/16px var(--font-sans);
-  white-space: nowrap;
-  pointer-events: auto;
-  z-index: 1;
-  border: 1px solid var(--warning-bd);
-  background: var(--warning-bg);
-  color: var(--warning-ink);
-}
-.node-chip[data-tone="error"] {
-  border-color: var(--danger-bd);
-  background: var(--danger-bg);
-  color: var(--danger-ink);
-}
 .node-badge {
   position: absolute;
   top: -8px;
@@ -3567,33 +3042,6 @@ weave-row-menu.editor-view-switcher
   background: var(--success);
   color: var(--on-accent);
   border: 2px solid var(--surface);
-}
-.graph-node.is-done .node-body {
-  border-color: var(--node-border);
-}
-.graph-node.sim-breakpoint .node-body {
-  border-left: 4px solid var(--danger);
-}
-/* Ports show only while a step is being moved. */
-.port {
-  position: absolute;
-  width: 11px;
-  height: 11px;
-  border: 2px solid var(--flow-line);
-  background: var(--surface);
-  border-radius: 50%;
-  left: 98px;
-  pointer-events: none;
-}
-.input-port {
-  top: -6px;
-}
-.output-port {
-  bottom: -6px;
-}
-.port.connecting {
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-glow);
 }
 /* A branch's first step carries the branch's name: its condition,
    "Otherwise" or the parallel branch's name. */
@@ -3643,92 +3091,14 @@ weave-row-menu.editor-view-switcher
 }
 .insertion-target:hover,
 .insertion-target:focus-visible,
-.insertion-target.drop-active,
 .insertion-target[aria-expanded="true"] {
   background: var(--accent);
   color: var(--on-accent);
 }
 .insertion-target:hover weave-icon,
 .insertion-target:focus-visible weave-icon,
-.insertion-target.drop-active weave-icon,
 .insertion-target[aria-expanded="true"] weave-icon {
   opacity: 1;
-}
-/* An empty branch is a dashed card that inserts its first step. */
-/* An empty branch: its name on top, "+ Add a step" under it, so a
-   condition summary keeps its 28 characters. */
-.insertion-target.branch-placeholder {
-  width: 208px;
-  height: max(48px, calc(24px / var(--zoom, 1)));
-  min-height: 48px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 0;
-  padding: 0 12px;
-  border: 2px dashed var(--border-hover);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--text);
-  font: 400 12px/16px var(--font-sans);
-}
-.insertion-target.branch-placeholder::before {
-  display: none;
-}
-.insertion-target.branch-placeholder:hover,
-.insertion-target.branch-placeholder:focus-visible,
-.insertion-target.branch-placeholder.drop-active {
-  background: var(--selected);
-  border-color: var(--accent);
-  color: var(--text);
-}
-.insertion-target.branch-placeholder weave-icon {
-  opacity: 1;
-}
-.placeholder-branch {
-  font-weight: 700;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.placeholder-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--muted);
-  font-weight: 600;
-  white-space: nowrap;
-}
-/* The first step of a new workflow: a ghost card between Start and End. */
-.canvas-empty {
-  position: absolute;
-  width: 208px;
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  padding: 12px;
-  border: 2px dashed var(--border-hover);
-  border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
-  pointer-events: auto;
-  z-index: 1;
-}
-.canvas-empty .first-step {
-  width: 100%;
-  justify-content: center;
-  gap: 6px;
-  border-color: var(--field-border);
-  color: var(--text);
-  background: var(--surface);
-}
-.canvas-empty .first-step:hover {
-  background: var(--selected);
-}
-.canvas-empty .text-link {
-  font: var(--type-small);
 }
 /* Keyboard focus on the canvas keeps a 2 px ring on screen at any zoom:
    the width grows as the zoom shrinks, rounded up to whole pixels because
@@ -3745,80 +3115,16 @@ weave-row-menu.editor-view-switcher
   outline-width: round(up, calc(2px / var(--zoom, 1)), 1px);
   outline-offset: round(up, calc(2px / var(--zoom, 1)), 1px);
 }
-/* Simulating: no "+" to add steps until the simulation stops. */
-.canvas.simulating .insertion-target,
-.canvas.simulating .canvas-empty {
-  display: none;
-}
 /* Overview keeps names, lane labels and problem indicators available. */
 .canvas.overview {
   background-image: none;
 }
-.canvas.overview .node-summary,
-.canvas.overview .branch-label,
-.canvas.overview .canvas-empty {
+.canvas.overview .branch-label {
   display: none;
-}
-.canvas.overview .node-title {
-  font-size: max(14px, calc(10px / max(var(--zoom, 1), 0.4)));
-  line-height: 1.05;
 }
 .canvas.overview .node-body {
   padding: 4px 8px;
   gap: 5px;
-}
-.canvas.overview .node-chip {
-  width: calc(8px / max(var(--zoom, 1), 0.4));
-  height: calc(8px / max(var(--zoom, 1), 0.4));
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 50%;
-  background: var(--warning-ink);
-}
-.canvas.overview .has-error .node-chip {
-  background: var(--danger-ink);
-}
-.canvas.overview .node-chip weave-icon,
-.canvas.overview .node-chip-text {
-  display: none;
-}
-.node-actions {
-  position: absolute !important;
-  right: 2px;
-  top: 2px;
-  opacity: 0;
-}
-.graph-node:hover .node-actions,
-.graph-node:focus-within .node-actions,
-.node-actions.menu-open {
-  opacity: 1;
-}
-.node-actions .row-menu-toggle {
-  background: var(--surface);
-}
-.answer-branch-prompt {
-  position: absolute;
-  top: 88px;
-  width: 240px;
-  height: 48px;
-  border: 1px dashed var(--border-hover);
-  background: var(--surface);
-  color: var(--muted);
-  font: var(--type-caption);
-  white-space: normal;
-  padding: 4px 8px;
-  gap: 6px;
-}
-.graph-node.dragging {
-  z-index: 3;
-  pointer-events: none;
-  opacity: 0.7;
-}
-.insertion-target.drop-hover {
-  outline: 3px solid var(--accent);
-  outline-offset: 4px;
 }
 .canvas-tools {
   position: absolute;
@@ -3860,26 +3166,6 @@ weave-row-menu.editor-view-switcher
 .canvas-tools > .toolbar-divider {
   min-width: 1px;
 }
-/* A quiet chip, so steps that pass under it never collide with its text. */
-.canvas-key-help {
-  position: absolute;
-  bottom: 16px;
-  left: 12px;
-  z-index: 3;
-  margin: 0;
-  padding: 2px 8px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--canvas) 92%, transparent);
-  font: var(--type-caption);
-  color: var(--muted);
-  pointer-events: none;
-}
-/* Beside the view tools only where both fit; "?" lists the keys anyway. */
-@container canvas (max-width: 760px) {
-  .canvas-key-help {
-    display: none;
-  }
-}
 /* A narrow canvas keeps the view tools on one line: Fit all and Tidy layout
    show their icons, and keep their names for assistive technology. */
 @container canvas (max-width: 400px) {
@@ -3911,238 +3197,6 @@ weave-row-menu.editor-view-switcher
   .canvas-tools > .toolbar-divider {
     margin: 0;
   }
-}
-/* The inspector keeps its header and action bar fixed and scrolls only its
-   body, so Apply changes stays reachable at every height. */
-.inspector {
-  display: none;
-  flex-direction: column;
-  padding: 0;
-  overflow: hidden;
-}
-.inspector.visible {
-  display: flex;
-}
-.inspector-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 16px 10px;
-  flex: none;
-  border-bottom: 1px solid var(--line);
-}
-.inspector-header h2 {
-  font: var(--type-title-sm);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.inspector-header .inspector-settings {
-  margin-left: auto;
-  font: var(--type-small);
-}
-.inspector-close {
-  display: none !important;
-}
-.inspector-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 12px 16px 16px;
-  container: inspector / inline-size;
-}
-/* The profile dialog spans the window rather than the inspector's container. */
-.inspector-body:has(weave-llm-inspector weave-modal) {
-  container-type: normal;
-}
-weave-llm-inspector .modal-panel.wide {
-  width: min(760px, 100%);
-}
-.inspector label {
-  margin-bottom: 12px;
-}
-.inspector input,
-.inspector select,
-.inspector textarea {
-  min-height: var(--control-sm);
-  font-size: 13px;
-}
-/* A long label wraps inside the inspector instead of pushing it sideways. */
-.inspector-body button:not(.icon-button) {
-  max-width: 100%;
-  white-space: normal;
-}
-.rename-step {
-  margin-bottom: 12px;
-}
-.rename-step label {
-  margin-bottom: 6px;
-}
-.rename-step input {
-  width: 100%;
-}
-.rename-step .hint,
-.rename-step .field-error {
-  margin: 6px 0 0;
-}
-.inspector-lead {
-  margin: 0 0 12px;
-}
-/* Sections fold; their titles stay at the top while the body scrolls. */
-.inspector-section {
-  border-top: 1px solid var(--line);
-}
-/* An action's sections share one contract box, with no card of its own:
-   just the line that starts it. */
-.integration-contract.action-sections {
-  border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-  padding: 0;
-  margin: 0;
-}
-.action-sections > .inspector-section:first-child {
-  border-top: 0;
-}
-.integration-contract.action-sections > details.inspector-section {
-  font-size: inherit;
-  margin: 0;
-}
-.section-step {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: none;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  font: var(--type-caption);
-  color: var(--muted);
-}
-.action-details,
-.slot-management {
-  margin: 12px 0;
-  padding: 10px 0;
-  border-top: 1px solid var(--line);
-}
-.action-details > summary,
-.slot-management > summary,
-.human-deadlines > summary {
-  cursor: pointer;
-  font: var(--type-label);
-  color: var(--text);
-}
-.action-details > summary,
-.slot-management > summary {
-  margin-bottom: 8px;
-}
-.human-deadlines[open] > summary {
-  margin-bottom: 12px;
-}
-.human-deadlines > summary .hint {
-  margin-left: 8px;
-  font-weight: 400;
-}
-.section-body {
-  min-width: 0;
-}
-.section-body h4 {
-  font: var(--type-label);
-  color: var(--text);
-  margin: 16px 0 8px;
-}
-.inspector-section > summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 -16px;
-  padding: 10px 16px;
-  background: var(--surface);
-  font: var(--type-title-sm);
-  font-size: 14px;
-  color: var(--text);
-  cursor: pointer;
-  list-style: none;
-}
-.inspector-section > summary::-webkit-details-marker {
-  display: none;
-}
-.inspector-section > summary::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform var(--dur-fast) var(--ease);
-  margin: 0 4px 0 2px;
-}
-.inspector-section[open] > summary::before {
-  transform: rotate(45deg);
-}
-.inspector-section > summary:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-.inspector-section > :not(summary) {
-  margin-bottom: 12px;
-}
-.property-mode {
-  margin-top: 12px;
-}
-.inspector textarea.step-editor {
-  field-sizing: content;
-  max-height: 70vh;
-  min-height: 220px;
-  font: var(--type-mono);
-}
-.inspector-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
-  background: var(--surface);
-}
-.inspector-actions .apply-state {
-  margin-right: auto;
-}
-.branch-case {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 6px;
-  align-items: baseline;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font: var(--type-small);
-}
-.branch-row .icon-button {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-}
-.inspector .hint {
-  line-height: 16px;
-}
-.unplaced {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--warning-bg);
-  border-top: 1px solid var(--warning-bd);
-  color: var(--warning-ink);
-  font: var(--type-small);
-}
-.unplaced button {
-  min-height: var(--control-sm);
 }
 /* Diagnostics: one 36 px status line; the rows open on request. */
 .diagnostics {
@@ -4383,6 +3437,15 @@ kbd {
 .designer-loading {
   padding: 24px;
 }
+.designer-load-failed {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  max-width: 60ch;
+}
+.designer-load-failed p {
+  margin: 0;
+}
 /* The nav rail in the designer gives the canvas its room. */
 .shell.in-designer.collapsed {
   grid-template-columns: 64px minmax(0, 1fr);
@@ -4398,36 +3461,12 @@ kbd {
 }
 /* Below 1366 px the local note keeps only its link; the reason stays in the
    tooltip and for screen readers. */
-@media (max-width: 1366px) {
-  .lifecycle-note .lifecycle-reason {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .lifecycle-note {
-    max-width: none;
-    white-space: nowrap;
-  }
-}
 @media (max-width: 1280px) {
   .editor-grid {
     --palette-w: 176px;
   }
   .editor-identity h1 {
     max-width: 150px;
-  }
-  .palette > .pane-resizer,
-  .inspector > .pane-resizer {
-    display: none;
-  }
-  /* The close button's hit area reaches into the header padding so its icon
-     lines up with the content edge and a long step name stays on one line. */
-  .inspector-close {
-    display: flex !important;
-    margin-right: calc(-1 * var(--space-2));
   }
 }
 /* Narrower windows: the bar wraps its commands onto a second row. */
@@ -4441,27 +3480,8 @@ kbd {
   }
 }
 @media (max-width: 1024px) {
-  .editor-grid,
-  .editor-grid.side-open {
+  .editor-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-  /* 768 to 1024: the inspector is a column beside the canvas. */
-  .editor-grid.side-open {
-    grid-template-columns: minmax(0, 1fr) var(--inspector-w);
-  }
-  .palette {
-    display: none;
-    position: absolute;
-    left: 16px;
-    top: 12px;
-    bottom: 12px;
-    width: 220px;
-    z-index: 9;
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-2);
-  }
-  .palette.popover-visible {
-    display: block;
   }
   .insert-popover-button {
     display: inline-flex;
@@ -4498,49 +3518,12 @@ kbd {
     border-left: 0;
     padding-left: 0;
   }
-  .lifecycle-note {
-    flex-basis: 100%;
-    max-width: none;
-    order: 9;
-    white-space: normal;
-  }
-  .lifecycle-note .lifecycle-reason {
-    position: static;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-    white-space: normal;
-  }
   .editor-toolbar .toolbar-group > button:not(.icon-button) {
     padding: 0 10px;
   }
-  .editor-grid,
-  .editor-grid.side-open {
+  .editor-grid {
     grid-template-columns: minmax(0, 1fr);
     padding: 8px 12px 12px;
-  }
-  .palette {
-    left: 12px;
-    bottom: 12px;
-  }
-  /* Phones: the inspector is a full-height side sheet. */
-  .inspector {
-    position: fixed;
-    top: 60px;
-    left: auto;
-    right: 0;
-    bottom: 0;
-    width: min(400px, calc(100vw - 52px));
-    border-radius: 0;
-    z-index: 15;
-    box-shadow: var(--shadow-2);
-  }
-  .canvas-key-help {
-    display: none;
-  }
-  .canvas-tools .tools-wide {
-    display: none;
   }
   .source-heading {
     flex-wrap: wrap;
@@ -4582,60 +3565,13 @@ kbd {
     min-height: 280px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .inspector-section > summary::before {
-    transition: none;
-  }
-}
 @media (forced-colors: active) {
-  .node-chip,
-  .branch-label,
-  .graph-node.has-error .node-body {
+  .branch-label {
     border: 1px solid CanvasText;
   }
 }
 
 /* Sibling paths share a split and a join; the enclosing border never catches clicks. */
-.lane-group {
-  position: absolute;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  pointer-events: none;
-}
-.lane-header {
-  position: absolute;
-  padding: 4px 8px;
-  color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font: 600 max(12px, calc(11px / max(var(--zoom, 1), 0.4))) / 1.2
-    var(--font-sans);
-  overflow-wrap: anywhere;
-  text-align: left;
-  z-index: 1;
-  pointer-events: auto;
-}
-.lane-terminal {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  background: var(--text);
-  border: 2px solid var(--surface);
-  border-radius: var(--radius-pill);
-  pointer-events: none;
-}
-.lane-add-label {
-  position: absolute;
-  left: calc(100% + 6px);
-  white-space: nowrap;
-  color: var(--text);
-  background: var(--surface);
-  font: var(--type-caption);
-  padding: 2px 4px;
-  border-radius: var(--radius-xs);
-  pointer-events: none;
-}
 .workflow-progress {
   display: flex;
   flex: none;
@@ -4654,10 +3590,6 @@ kbd {
 .workflow-progress [aria-current="step"] {
   color: var(--text);
   font-weight: 700;
-}
-.canvas.tiny-overview .insertion-target,
-.canvas.tiny-overview .answer-branch-prompt {
-  display: none;
 }
 .contract-gap-list {
   margin: 0;
@@ -4747,12 +3679,4 @@ kbd {
 }
 .editor-grid.no-palette {
   grid-template-columns: minmax(0, 1fr);
-}
-.editor-grid.no-palette.side-open {
-  grid-template-columns: minmax(0, 1fr) var(--inspector-w);
-}
-@media (max-width: 767px) {
-  .editor-grid.no-palette.side-open {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }

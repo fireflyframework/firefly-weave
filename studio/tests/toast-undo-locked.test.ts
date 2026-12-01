@@ -15,8 +15,9 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// A toast's Undo while a simulation runs: nothing changed since the toast,
-// editing is paused, so it says that instead of "the workflow changed since".
+// A toast's Undo on the Runs tab: nothing changed since the toast, but the
+// tab shows runs that happened, so it says to go back to editing instead of
+// "the workflow changed since".
 import "@angular/compiler";
 import { afterAll, describe, expect, it, vi } from "vitest";
 vi.hoisted(() =>
@@ -31,7 +32,7 @@ import { StructuredCanvasAdapter } from "../src/app/model";
 import type { ToastAction } from "../src/app/toast";
 afterAll(() => vi.unstubAllGlobals());
 
-const PAUSED = "Editing is paused while the simulation runs.";
+const PAUSED = "Go back to editing to change the workflow.";
 
 function fixture() {
   const app = Object.create(App.prototype) as App;
@@ -63,8 +64,8 @@ function fixture() {
   return { app, model, kept: kept.id, removed: removed.id, toasts };
 }
 
-describe("a toast's Undo while a simulation runs", () => {
-  it("says editing is paused, and undoes nothing", async () => {
+describe("a toast's Undo on the Runs tab", () => {
+  it("says to go back to editing, and undoes nothing", async () => {
     const { app, model, kept, removed, toasts } = fixture();
     expect(
       await (
@@ -75,8 +76,8 @@ describe("a toast's Undo while a simulation runs", () => {
     expect(deleted.text).toBe(`Deleted ${removed}.`);
     const ids = () => model.definition.spec.steps.map((step) => step.id);
     expect(ids()).toEqual([kept]);
-    // A simulation starts while the toast is still up.
-    Object.assign(app, { debugSession: { id: "session", revision: 1 } });
+    // The Runs tab opens while the toast is still up.
+    Object.assign(app, { tab: "Runs" });
     expect(app.editingLocked).toBe(true);
     await deleted.action!.run();
     expect(toasts.slice(1).map((toast) => toast.text)).toEqual([PAUSED]);
@@ -85,7 +86,7 @@ describe("a toast's Undo while a simulation runs", () => {
   });
   it("tells its callers it was paused, not that the workflow changed", async () => {
     const { app, toasts } = fixture();
-    Object.assign(app, { debugSession: { id: "session", revision: 1 } });
+    Object.assign(app, { tab: "Runs" });
     expect(await app.undoIfUnchanged(() => true)).toBe("locked");
     expect(toasts.map((toast) => toast.text)).toEqual([PAUSED]);
   });

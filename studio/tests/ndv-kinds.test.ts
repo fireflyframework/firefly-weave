@@ -37,7 +37,6 @@ import {
   type Step,
   type Workflow,
 } from "../src/app/model";
-import { propertyFields } from "../src/app/property-grid";
 
 beforeAll(() => loadKindRegistrations());
 
@@ -61,10 +60,51 @@ const context = (
   tableContract: (uses) => contracts[uses] ?? null,
   workflowContract: () => null,
 });
-const classicFields = (step: Step) =>
-  propertyFields(step)
-    .filter((f) => f.kind === "expression")
-    .map((f) => ({ path: f.path, label: f.label }));
+/** The expression fields Studio edits for each kind's new step (route: two cases; fan: three branches). */
+const EXPRESSION_FIELDS: Record<
+  string,
+  { path: (string | number)[]; label: string }[]
+> = {
+  action: [{ path: ["with"], label: "Input" }],
+  decisionTable: [{ path: ["with"], label: "Table input" }],
+  llm: [
+    { path: ["prompt"], label: "Prompt" },
+    { path: ["context"], label: "Context" },
+  ],
+  transform: [{ path: ["value"], label: "Value" }],
+  switch: [
+    { path: ["cases", 0, "when"], label: "Case 1 condition" },
+    { path: ["cases", 0, "output"], label: "Case 1 output" },
+    { path: ["default", "output"], label: "Otherwise output" },
+  ],
+  parallel: [
+    { path: ["branches", "first", "output"], label: "first output" },
+    { path: ["branches", "second", "output"], label: "second output" },
+  ],
+  wait: [],
+  signal: [],
+  humanTask: [
+    { path: ["title"], label: "Title" },
+    { path: ["context"], label: "Context" },
+  ],
+  fail: [],
+  forEach: [
+    { path: ["items"], label: "Items" },
+    { path: ["body", "output"], label: "Result per item" },
+  ],
+  route3: [
+    { path: ["cases", 0, "when"], label: "Case 1 condition" },
+    { path: ["cases", 0, "output"], label: "Case 1 output" },
+    { path: ["cases", 1, "when"], label: "Case 2 condition" },
+    { path: ["cases", 1, "output"], label: "Case 2 output" },
+    { path: ["default", "output"], label: "Otherwise output" },
+  ],
+  fan3: [
+    { path: ["branches", "first", "output"], label: "first output" },
+    { path: ["branches", "second", "output"], label: "second output" },
+    { path: ["branches", "third", "output"], label: "third output" },
+  ],
+};
 const registryFields = (step: Step) =>
   descriptor(step.kind)
     .fields(step)
@@ -87,7 +127,7 @@ describe("built-in step kinds", () => {
     }
   });
 
-  it("lists every expression field the classic editor edits", () => {
+  it("lists every expression field of each kind", () => {
     const route = createStep("switch", "route");
     (route["cases"] as unknown[]).push({ steps: [], output: { literal: {} } });
     const fan = createStep("parallel", "fan");
@@ -95,8 +135,12 @@ describe("built-in step kinds", () => {
       steps: [],
       output: { literal: {} },
     };
-    for (const step of [...kinds.map((k) => createStep(k, "s")), route, fan])
-      expect(registryFields(step), step.kind).toEqual(classicFields(step));
+    for (const kind of kinds)
+      expect(registryFields(createStep(kind, "s")), kind).toEqual(
+        EXPRESSION_FIELDS[kind],
+      );
+    expect(registryFields(route)).toEqual(EXPRESSION_FIELDS["route3"]);
+    expect(registryFields(fan)).toEqual(EXPRESSION_FIELDS["fan3"]);
   });
 
   it("gives each kind its role, panel category, icon and test data needs", () => {

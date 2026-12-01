@@ -268,9 +268,6 @@ SPDX-License-Identifier: Apache-2.0
     color: var(--muted);
   }
 }
-.preferences-card {
-  max-width: 720px;
-}
 .preference-switch {
   font: var(--type-body);
   font-weight: 600;

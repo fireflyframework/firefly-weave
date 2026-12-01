@@ -379,7 +379,7 @@ SPDX-License-Identifier: Apache-2.0
                     : 'Local authoring'
                 "
                 (createWorkflow)="newWorkflow()"
-                [pairsCanvas]="editorNext"
+                [pairsCanvas]="true"
                 (importWorkflow)="importWorkflow($event)"
                 (importWithCanvas)="
                   importWorkflow(
@@ -409,9 +409,21 @@ SPDX-License-Identifier: Apache-2.0
           @defer (when testDataReady()) {
             <weave-designer [host]="this" />
           } @placeholder {
-            <p class="connecting-status designer-loading" role="status">
-              <span class="loading-spinner small"></span>Opening the designer…
-            </p>
+            @if (testDataFailed()) {
+              <div class="designer-loading designer-load-failed" role="alert">
+                <p>
+                  Studio couldn't load what the editor needs. Check that Weave
+                  Studio is still running, then try again.
+                </p>
+                <button type="button" (click)="retryTestData()">
+                  Try again
+                </button>
+              </div>
+            } @else {
+              <p class="connecting-status designer-loading" role="status">
+                <span class="loading-spinner small"></span>Opening the designer…
+              </p>
+            }
           }
         } @else if (view === "connect" && wizard) {
           <section class="page-content connect-page">
@@ -637,19 +649,6 @@ SPDX-License-Identifier: Apache-2.0
             </button>
           </div>
         </weave-modal>
-      }
-      @if (picker && view === "designer") {
-        @defer (on immediate) {
-          <weave-step-picker
-            [anchor]="picker.anchor"
-            [label]="picker.target.label"
-            [actions]="pickerActions"
-            [actionsLoading]="!!profile && catalogState === 'loading'"
-            [actionsNote]="pickerActionsNote"
-            (choose)="insertFromPicker($event)"
-            (dismiss)="picker = null"
-          />
-        }
       }
       @if (apiBuilder || connectionDialog || showTemplates) {
         @defer (on immediate) {

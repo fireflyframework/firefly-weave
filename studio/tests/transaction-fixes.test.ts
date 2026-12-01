@@ -367,9 +367,7 @@ function editor(name: Name) {
       opened.push([target, request]);
       return true;
     },
-    openDiagnostic: async (at: unknown) => void opened.push(["open", at]),
     openWorkflow: (uses: string) => void workflows.push(uses),
-    editorNext: true,
   };
   return { model, host, opened, workflows, toasts, undos };
 }
@@ -736,14 +734,6 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
     };
     await runProblemFix(made.host as never, fix!, location!);
     expect(made.opened).toEqual([]);
-  });
-
-  it("shows the step in the classic editor, which has no How it's undone", async () => {
-    const made = editor("undeclared");
-    const { fix, location } = row("undeclared", "TXN_UNDECLARED");
-    made.host.editorNext = false;
-    await runProblemFix(made.host as never, fix!, location!);
-    expect(made.opened).toEqual([["open", location]]);
   });
 
   it("makes no change to a workflow that changed since its check, and says why", async () => {

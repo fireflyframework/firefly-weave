@@ -23,7 +23,6 @@ import { COMMON_ACTIONS } from "../src/app/editor/ndv/owned/common-actions";
 import { insertOwnedStep } from "../src/app/editor/ndv/owned/insert-owned";
 import {
   draftNote,
-  exportNote,
   publishOwnedFirst,
   versionChangedOwned,
   type OwnedCommandHost,
@@ -102,14 +101,6 @@ beforeAll(async () => {
 });
 
 describe("Publish…, Simulate and Save to file for a workflow's own actions", () => {
-  it("says what Save to file leaves out", () => {
-    const { model } = shell();
-    expect(exportNote(model)).toBe(
-      "These files don't keep the settings of 2 actions of this workflow's Call an API, email or file steps yet. Publish the workflow to keep them in the project.",
-    );
-    model.canvas = markPublished(model, API);
-    expect(exportNote(model)).toContain("of 1 action of");
-  });
   it("says what Save draft keeps only while the draft is open", () => {
     const { model } = shell();
     expect(draftNote(model)).toBe(
@@ -223,20 +214,6 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
       "Simulating this workflow publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace.",
     );
     expect(denied.ownedPublish()).toBeNull();
-  });
-  it("says to turn on the new editor, whose dialog publishes the actions, when it is off", async () => {
-    const off = shell({
-      editorNext: false,
-      stepDetails: { ownedPublish: signal(null), mounted: 0 },
-    });
-    expect(await publishOwnedFirst(off.host, "publish", off.check)).toEqual({
-      result: "stopped",
-      published: 0,
-    });
-    expect(off.host.error).toBe(
-      "Turn on Use the new editor in Settings › Preferences to publish the actions of this workflow's Call an API, email and file steps.",
-    );
-    expect(off.checks).toEqual([""]);
   });
   it("says why when no designer can show the dialog, or one is open already", async () => {
     const hidden = shell();
