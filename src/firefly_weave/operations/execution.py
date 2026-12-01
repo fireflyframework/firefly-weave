@@ -481,7 +481,9 @@ async def execute_pure[Result](call: Callable[[], Result], *, control: bool = Fa
         finally:
             left.set()
             if timed is not None and timed.seconds is not None:
-                timed.seconds -= loop.time() - began
+                # A limit that ran out ends the request's time. The clock can't tell: the loop runs a timer once its
+                # deadline is less than its resolution away, and rounding can make the time spent read short.
+                timed.seconds = 0 if limit.expired() else timed.seconds - (loop.time() - began)
     finally:
         if inherited is None:
             lease.close()

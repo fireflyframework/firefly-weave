@@ -247,12 +247,14 @@ for (const viewport of [
         "not valid!",
       );
       await designer.inspectorField("Error code").fill("corrected-error");
-      // The designer's live check may have sent the applied source already:
-      // read the body this Validate sends, not one that came before it.
+      // The designer's live check may have sent the applied source already,
+      // and may send the unedited one after the press: wait for the last body
+      // sent since the press to hold the corrected edit.
       const before = bodies.length;
       await press(page, toolbar(page, "Validate"));
-      await expect.poll(() => bodies.length).toBeGreaterThan(before);
-      expect(bodies.at(-1)!.source).toContain("corrected-error");
+      await expect
+        .poll(() => bodies.slice(before).at(-1)?.source ?? "")
+        .toContain("corrected-error");
     });
 
     test("Save and Publish refuse a visible invalid edit in a saved draft", async ({
