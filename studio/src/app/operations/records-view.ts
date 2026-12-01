@@ -1161,7 +1161,7 @@ export class RecordsView {
    * one task never changes another's.
    */
   private readonly answers = signal<
-    ReadonlyMap<string, { state: AnswerState; pressed: string }>
+    ReadonlyMap<string, { state: AnswerState; pressed: string; sent?: unknown }>
   >(new Map());
   private selectedId(): string {
     return this.text(this.host().selectedRecord?.["id"]);
@@ -1171,6 +1171,10 @@ export class RecordsView {
   }
   private pressedFor(id: string): string {
     return this.answers().get(id)?.pressed ?? "";
+  }
+  /** A question's last answer sent, to tell when the platform recorded an earlier one. */
+  private sentFor(id: string): unknown {
+    return this.answers().get(id)?.sent;
   }
   /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
   answering(): boolean {
@@ -1208,6 +1212,7 @@ export class RecordsView {
       new Map(answers).set(task, {
         state,
         pressed: pressed ?? answers.get(task)?.pressed ?? "",
+        sent: answers.get(task)?.sent,
       }),
     );
     this.cdr.markForCheck();
@@ -1263,7 +1268,16 @@ export class RecordsView {
       this.cdr.markForCheck();
       return;
     }
-    this.setAnswer(id, { kind: "sending" }, decision);
+    // A question's answer is its form: kept to compare with what the platform records.
+    this.answers.update((answers) =>
+      new Map(answers).set(id, {
+        state: { kind: "sending" },
+        pressed: decision,
+        sent:
+          card?.kind === "question" ? structuredClone(h.taskData) : undefined,
+      }),
+    );
+    this.cdr.markForCheck();
     try {
       const result = await h.api.mutate<Record<string, unknown>>(
         `${h.api.environment}/human-tasks/${encodeURIComponent(id)}/complete`,
@@ -1273,7 +1287,12 @@ export class RecordsView {
       this.keep(result);
       this.setAnswer(
         id,
-        readAnswer(result, h.identity?.principal_id, decision),
+        readAnswer(
+          result,
+          h.identity?.principal_id,
+          decision,
+          this.sentFor(id),
+        ),
       );
     } catch (e) {
       // A 409 changed nothing: the task is over or moved on, so read it and
@@ -1304,6 +1323,7 @@ export class RecordsView {
           h.identity?.principal_id,
           this.pressedFor(id),
           reason,
+          this.sentFor(id),
         ),
       );
     } catch {
@@ -1322,7 +1342,12 @@ export class RecordsView {
       this.keep(task);
       this.setAnswer(
         id,
-        readAnswer(task, h.identity?.principal_id, this.pressedFor(id)),
+        readAnswer(
+          task,
+          h.identity?.principal_id,
+          this.pressedFor(id),
+          this.sentFor(id),
+        ),
         undefined,
         focus,
       );

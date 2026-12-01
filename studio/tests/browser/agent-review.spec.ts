@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 // My tasks: the review of an AI agent's call. What the call does to data
 // comes first, in words; everything the model wrote is plain text.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { allCapabilities, connected } from "./support";
+import { allCapabilities, connected, selectChoice } from "./support";
 
 const task = {
   id: "task-1",
@@ -185,6 +185,27 @@ test("a review whose every argument the platform hid says so, and never 'exactly
   );
   await expect(detail).not.toContainText("exactly these arguments");
 });
+
+/** A question the agent asks through a person tool: call 3 of turn 1. */
+const question = {
+  ...task,
+  instance_key: "assistant#1.3",
+  title: "Answer ask_lead for assistant",
+  decisions: ["submit"],
+  form_schema: {
+    type: "object",
+    required: ["decision"],
+    properties: {
+      decision: { type: "string", enum: ["close", "keep open"] },
+      reason: { type: "string" },
+    },
+  },
+  context: {
+    question: { question: "Close REF-1029 now?" },
+    tool: "ask_lead",
+    aiWritten: true,
+  },
+};
 
 /** The review, claimed by the signed-in person ("human"), and the platform's answers to it. */
 async function answering(
@@ -476,25 +497,6 @@ test("a question's answer starts empty and asks to choose one before it is sent"
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const question = {
-    ...task,
-    instance_key: "assistant#1.3",
-    title: "Answer ask_lead for assistant",
-    decisions: ["submit"],
-    form_schema: {
-      type: "object",
-      required: ["decision"],
-      properties: {
-        decision: { type: "string", enum: ["close", "keep open"] },
-        reason: { type: "string" },
-      },
-    },
-    context: {
-      question: { question: "Close REF-1029 now?" },
-      tool: "ask_lead",
-      aiWritten: true,
-    },
-  };
   let sent = 0;
   await page.route("**/human-tasks/task-1/complete", (route) => {
     sent++;
@@ -509,4 +511,76 @@ test("a question's answer starts empty and asks to choose one before it is sent"
   await detail.getByRole("button", { name: "Send answer" }).click();
   await expect(choice).toHaveAccessibleDescription("Choose an answer.");
   expect(sent).toBe(0);
+});
+
+test("an answer to a question that arrives says the agent reads it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const answered = (choice: string) => ({
+    ...question,
+    status: "completed",
+    revision: 4,
+    decision_actor_id: "human",
+    output: { decision: "submit", data: { decision: choice } },
+  });
+  const detail = await openReview(page, question);
+  await page.route("**/human-tasks/task-1/complete", (route) =>
+    route.fulfill({ json: answered("close") }),
+  );
+  await selectChoice(detail.getByRole("combobox", { name: "Decision" }), {
+    label: "close",
+  });
+  await detail.getByRole("button", { name: "Send answer" }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("Answered ask_lead.");
+  await expect(status).toContainText("The agent reads your answer.");
+  await expect(status).not.toContainText("Your first answer was used.");
+});
+
+test("a question's first answer that lands late is the one shown", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await openReview(page, question);
+  let sent = 0;
+  let reads = 0;
+  await page.route("**/human-tasks/task-1", (route) =>
+    route.fulfill({
+      json:
+        reads++ === 0
+          ? question
+          : {
+              ...question,
+              status: "completed",
+              revision: 4,
+              decision_actor_id: "human",
+              output: { decision: "submit", data: { decision: "close" } },
+            },
+    }),
+  );
+  await page.route("**/human-tasks/task-1/complete", (route) =>
+    sent++ === 0
+      ? route.abort("timedout")
+      : route.fulfill({
+          status: 409,
+          json: {
+            code: "WV-HUMAN-TASK-TERMINAL",
+            message: "Task or run is terminal",
+          },
+        }),
+  );
+  const choice = detail.getByRole("combobox", { name: "Decision" });
+  const send = detail.getByRole("button", { name: "Send answer" });
+  const status = detail.locator(".review-answer");
+  await selectChoice(choice, { label: "close" });
+  await send.click();
+  await expect(status).toContainText(
+    "This question is still waiting for an answer.",
+  );
+  await selectChoice(choice, { label: "keep open" });
+  await send.click();
+  await expect(status).toContainText("Answered ask_lead.");
+  await expect(status).toContainText("Your first answer was used.");
+  expect(sent).toBe(2);
 });

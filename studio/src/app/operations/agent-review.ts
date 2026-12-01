@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 // the tool, then the arguments the model wrote, each as plain text. Internal
 // values (the input's digest) never show.
 import { escapeCharacters, shownText } from "../editor/agents/agent-log-model";
+import { canonicalJson } from "../forms/core/json";
 import type { Schema } from "../task-schema";
 
 /** What a call does to data, as the card and the list say it. */
@@ -198,6 +199,8 @@ export function readAnswer(
   task: unknown,
   me: unknown,
   pressed: string,
+  /** A question's last answer sent: the first answer was used when the recorded one differs. */
+  sent?: unknown,
 ): AnswerState {
   const record = isRecord(task) ? task : {};
   switch (record["status"]) {
@@ -206,7 +209,11 @@ export function readAnswer(
       const output = isRecord(record["output"]) ? record["output"] : {};
       const decision =
         typeof output["decision"] === "string" ? output["decision"] : pressed;
-      return { kind: "sent", decision, first: decision !== pressed };
+      const first =
+        decision !== pressed ||
+        (sent !== undefined &&
+          canonicalJson(output["data"] ?? null) !== canonicalJson(sent));
+      return { kind: "sent", decision, first };
     }
     case "expired":
       return { kind: "expired" };
@@ -227,8 +234,9 @@ export function answerAfterRefusal(
   me: unknown,
   pressed: string,
   reason: string,
+  sent?: unknown,
 ): AnswerState {
-  const found = readAnswer(task, me, pressed);
+  const found = readAnswer(task, me, pressed, sent);
   return found.kind === "waiting" ? { kind: "refused", reason } : found;
 }
 
@@ -270,8 +278,13 @@ export function answerWords(
             "Your answer is kept. Send it again.",
           ];
     case "sent": {
-      if (!review) return [];
       const first = state.first ? ["Your first answer was used."] : [];
+      if (!review)
+        return [
+          `Answered ${card.tool}.`,
+          "The agent reads your answer.",
+          ...first,
+        ];
       if (state.decision === "reject")
         return [
           `Rejected ${card.tool}.`,
@@ -290,23 +303,25 @@ export function answerWords(
       ];
     }
     case "other":
-      return review
-        ? [
-            "Someone else already answered this review.",
-            "Your answer wasn't used.",
-          ]
-        : [];
+      return [
+        `Someone else already answered this ${review ? "review" : "question"}.`,
+        "Your answer wasn't used.",
+      ];
     case "expired":
       return review
         ? [
             "This review expired.",
             "The agent was told that nobody reviewed the call.",
           ]
-        : [];
+        : [
+            "This question expired.",
+            "The agent was told that nobody answered.",
+          ];
     case "ended":
-      return review
-        ? ["The run ended.", "There is nothing left to review."]
-        : [];
+      return [
+        "The run ended.",
+        `There is nothing left to ${review ? "review" : "answer"}.`,
+      ];
     case "refused":
       return [
         "Couldn't send your answer.",

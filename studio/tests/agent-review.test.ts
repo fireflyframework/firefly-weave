@@ -388,6 +388,60 @@ describe("answering a review", () => {
   });
 });
 
+describe("answering a question", () => {
+  const question = reviewOf(
+    { question: { question: "Close it?" }, tool: "ask_lead", aiWritten: true },
+    "assistant#1.3",
+  )!;
+  it("says the answer was sent and the agent reads it", () => {
+    expect(
+      answerWords(
+        { kind: "sent", decision: "submit", first: false },
+        question,
+        "",
+      ),
+    ).toEqual(["Answered ask_lead.", "The agent reads your answer."]);
+    expect(
+      answerWords(
+        { kind: "sent", decision: "submit", first: true },
+        question,
+        "",
+      ),
+    ).toEqual([
+      "Answered ask_lead.",
+      "The agent reads your answer.",
+      "Your first answer was used.",
+    ]);
+  });
+  it("says someone else answered, that it expired, or that the run ended", () => {
+    expect(answerWords({ kind: "other" }, question, "")).toEqual([
+      "Someone else already answered this question.",
+      "Your answer wasn't used.",
+    ]);
+    expect(answerWords({ kind: "expired" }, question, "")).toEqual([
+      "This question expired.",
+      "The agent was told that nobody answered.",
+    ]);
+    expect(answerWords({ kind: "ended" }, question, "")).toEqual([
+      "The run ended.",
+      "There is nothing left to answer.",
+    ]);
+  });
+  it("reads that the first answer was used when the recorded one differs from the last sent", () => {
+    const answered = {
+      status: "completed",
+      decision_actor_id: "me",
+      output: { decision: "submit", data: { decision: "close" } },
+    };
+    expect(
+      readAnswer(answered, "me", "submit", { decision: "keep open" }),
+    ).toEqual({ kind: "sent", decision: "submit", first: true });
+    expect(readAnswer(answered, "me", "submit", { decision: "close" })).toEqual(
+      { kind: "sent", decision: "submit", first: false },
+    );
+  });
+});
+
 describe("after the platform refused an answer (409)", () => {
   // The platform changed nothing, so Studio reads the task and says what it finds.
   const waiting = { id: "task-1", status: "claimed", revision: 5 };
