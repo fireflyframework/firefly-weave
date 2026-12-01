@@ -438,12 +438,19 @@ export function layoutLtr(workflow: Workflow, options: LtrOptions): LtrLayout {
       : LTR.slot + LTR.edge;
   const laneHeight = (steps: readonly Step[]): number =>
     Math.max(LTR.lane, ...steps.map(height));
-  /** A frame's width: its steps 64 in from each side, never under its header's minimum. */
+  /** How far a frame's steps sit in from each side: farther when an agent's chips are next to it. */
+  const sideOf = (step: Step): number => {
+    const body = bodyOf(step);
+    return body.length && (agent(body[0]) || agent(body[body.length - 1]))
+      ? FRAME.agentSide
+      : FRAME.side;
+  };
+  /** A frame's width: its steps in from each side, never under its header's minimum. */
   const frameWidth = (step: Step): number => {
     const body = bodyOf(step);
     return Math.max(
       isTransaction(step) ? FRAME.transactionWidth : FRAME.minWidth,
-      2 * FRAME.side + (body.length ? laneWidth(body) - LTR.edge : LTR.slot),
+      2 * sideOf(step) + (body.length ? laneWidth(body) - LTR.edge : LTR.slot),
     );
   };
   function advance(step: Step): number {
@@ -1073,7 +1080,7 @@ export function layoutLtr(workflow: Workflow, options: LtrOptions): LtrLayout {
       order: order++,
       labelY: bottom + LTR.labelGap,
     });
-    const left = x + FRAME.side;
+    const left = x + sideOf(step);
     const right = x + width;
     const entry = { x, y };
     /** Its steps' way out: its right side, or the Success output on it. */

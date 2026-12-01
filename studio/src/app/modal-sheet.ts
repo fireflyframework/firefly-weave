@@ -61,6 +61,9 @@ export const keepUsable = [
   '[role="status"]',
   '[role="alert"]',
   ".modal-backdrop",
+  // A modal sheet's dimming layer: a press on it closes that sheet, also
+  // when the sheet opened over step details.
+  ".sheet-scrim",
   ".toast-region",
   ".formula-suggestions",
   "weave-modal",

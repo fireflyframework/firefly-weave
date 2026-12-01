@@ -672,6 +672,27 @@ export class StepDetails {
       target?.focus({ preventScroll: true });
     });
   }
+  /** Test answer's empty state offers Execute in the environment while it can run: the menu entry's label. */
+  answerRealLabel(): string | null {
+    const item = this.realItem();
+    return item && !item.disabled ? item.label : null;
+  }
+  /**
+   * Execute in the environment from Test answer's empty state: the editor
+   * closes so Output shows the run, and focus waits on Output's pencil, so
+   * the question gives it back there when it closes.
+   */
+  executeFromAnswer(): void {
+    this.controller().answering.set(null);
+    setTimeout(() => {
+      this.dialog()
+        .nativeElement.querySelector<HTMLElement>(
+          "#sd-region-output .pane-edit",
+        )
+        ?.focus({ preventScroll: true });
+      void this.executeReal();
+    });
+  }
   private readonly panes = viewChild<ElementRef<HTMLElement>>("panes");
   private total = 0;
   private dragging: {
@@ -1685,7 +1706,7 @@ export class StepDetails {
     const issues = this.blockingIssues([id]);
     const gate = executeGate(issues, [id], false);
     if (gate.kind === "fix") {
-      this.question.set({ ...gate, issues: gate.issues as ExecuteIssue[] });
+      this.ask({ ...gate, issues: gate.issues as ExecuteIssue[] });
       return;
     }
     const slot = this.missingSlot();
@@ -1729,7 +1750,7 @@ export class StepDetails {
         body: request.body,
         ack: effectToAcknowledge(request.body, effect),
       };
-      this.question.set({
+      this.ask({
         kind: "real",
         title: `Execute ${id} in ${env}?`,
         stepId: id,
@@ -1751,7 +1772,7 @@ export class StepDetails {
     const env = port.environment.name;
     const stepId = this.target();
     this.realPending = { body, ack: effectToAcknowledge(body, null) };
-    this.question.set({
+    this.ask({
       kind: "agent",
       title: `Execute ${stepId} in ${env}?`,
       stepId,
@@ -1835,7 +1856,7 @@ export class StepDetails {
         if (again && "question" in again && again.question)
           return this.askAgent(again.body, again.question);
         this.realPending = { body, ack: refusal.sideEffect };
-        this.question.set({
+        this.ask({
           kind: "real",
           title: `Execute ${id} in ${env}?`,
           stepId: id,
@@ -1850,7 +1871,7 @@ export class StepDetails {
           return;
         }
         this.realPending = { body, ack };
-        this.question.set({
+        this.ask({
           kind: "release",
           title: "Choose a release",
           stepId: id,
@@ -1947,7 +1968,7 @@ export class StepDetails {
         !!(controller.pinOfTarget(item ?? id) ?? controller.pinOfTarget(id)),
     );
     if (gate.kind === "fix") {
-      this.question.set({ ...gate, issues: gate.issues as ExecuteIssue[] });
+      this.ask({ ...gate, issues: gate.issues as ExecuteIssue[] });
       return;
     }
     // Inside an error path its step won't take: simulate that step's failure first.
@@ -1975,7 +1996,7 @@ export class StepDetails {
       return;
     }
     if (gate.kind === "unpin") {
-      this.question.set({ ...gate, stepId: id });
+      this.ask({ ...gate, stepId: id });
       return;
     }
     await this.executeNow(target);
@@ -2205,7 +2226,27 @@ export class StepDetails {
     // Cancel sends nothing.
     this.realPending = null;
     this.question.set(null);
-    setTimeout(() => this.focusExecute());
+    // Esc and Cancel give focus back to what opened the question (More ways
+    // to execute), else to Execute step.
+    const opener = this.questionOpener;
+    this.questionOpener = null;
+    setTimeout(() =>
+      opener?.isConnected && visible(opener)
+        ? opener.focus({ preventScroll: true })
+        : this.focusExecute(),
+    );
+  }
+  /** What had focus in step details when the question opened. */
+  private questionOpener: HTMLElement | null = null;
+  /** Opens a question, remembering what opened it. */
+  private ask(question: ExecuteQuestion) {
+    const active = document.activeElement;
+    this.questionOpener =
+      active instanceof HTMLElement &&
+      this.dialog().nativeElement.contains(active)
+        ? active
+        : null;
+    this.question.set(question);
   }
   private focusExecute() {
     this.dialog()

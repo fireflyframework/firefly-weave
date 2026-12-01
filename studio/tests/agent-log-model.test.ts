@@ -191,7 +191,7 @@ describe("a turn in words", () => {
             ...(index === 12
               ? {
                   status: "failed",
-                  error: { code: "HTTP_TIMEOUT" },
+                  error: { code: "HTTP_DEADLINE" },
                   output: null,
                 }
               : {}),
@@ -225,7 +225,7 @@ describe("a call in words", () => {
     ["running", {}, "Running", null],
     ["review", {}, "Waiting for a review", "info"],
     ["succeeded", {}, "Succeeded", "success"],
-    ["failed", { error: { code: "HTTP_TIMEOUT" } }, "Failed", "danger"],
+    ["failed", { error: { code: "HTTP_DEADLINE" } }, "Failed", "danger"],
     ["refused", { error: { code: "UNKNOWN_TOOL" } }, "Refused", "warning"],
     [
       "rejected",
@@ -276,9 +276,9 @@ describe("a call in words", () => {
       }).notes,
     ).toEqual([{ label: "Comment", text: "Ask the sender to confirm first." }]);
     expect(
-      one({ status: "failed", output: null, error: { code: "HTTP_TIMEOUT" } })
+      one({ status: "failed", output: null, error: { code: "HTTP_DEADLINE" } })
         .notes,
-    ).toEqual([{ label: "Error", text: "HTTP_TIMEOUT" }]);
+    ).toEqual([{ label: "Error", text: "HTTP_DEADLINE" }]);
   });
 
   it("says a person answered, a review approved, and how long a call took", () => {

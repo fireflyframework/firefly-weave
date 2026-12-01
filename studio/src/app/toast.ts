@@ -42,14 +42,17 @@ export interface ToastOptions {
   /** Lines under the detail, one list item each. */
   items?: readonly string[];
   action?: ToastAction;
+  /** A second action, shown before `action`: what to do next beside Undo. */
+  also?: ToastAction;
   tone?: "neutral" | "danger";
 }
 export interface Toast
-  extends Required<Omit<ToastOptions, "action" | "detail" | "items">> {
+  extends Required<Omit<ToastOptions, "action" | "also" | "detail" | "items">> {
   id: number;
   detail?: string;
   items?: readonly string[];
   action?: ToastAction;
+  also?: ToastAction;
 }
 
 /** The bars at the top of a phone sheet of step details (see ToastHost.measure). */
@@ -84,6 +87,7 @@ export class ToastService {
       detail: options.detail,
       ...(options.items?.length ? { items: options.items } : {}),
       action: options.action,
+      ...(options.also ? { also: options.also } : {}),
       tone: options.tone ?? "neutral",
     });
     this.holds.clear();
@@ -95,12 +99,13 @@ export class ToastService {
     this.holds.clear();
     this.current.set(null);
   }
-  /** Runs the toast's action, then closes it. */
-  act() {
+  /** Runs the toast's action, or its second one, then closes it. */
+  act(which: "action" | "also" = "action") {
     const toast = this.current();
-    if (!toast?.action) return;
+    const action = toast?.[which];
+    if (!toast || !action) return;
     this.dismiss(toast.id);
-    toast.action.run();
+    action.run();
   }
   hold(reason: "hover" | "focus") {
     this.holds.add(reason);
@@ -190,6 +195,15 @@ export class ToastService {
           >
         } @else {
           <span class="toast-text">{{ toast.text }}</span>
+        }
+        @if (toast.also; as also) {
+          <button
+            type="button"
+            [class.toast-action-box]="!!toast.detail || !!toast.items"
+            (click)="toasts.act('also')"
+          >
+            {{ also.label }}
+          </button>
         }
         @if (toast.action; as action) {
           <button

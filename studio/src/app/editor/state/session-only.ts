@@ -37,11 +37,23 @@ export function sessionOnlyNotice(
       : what === "kept answer"
         ? `The kept answer stays only ${UNTIL}.`
         : `This ${what} stays only ${UNTIL}.`;
+  const it = what === "turns" ? "them" : "it";
   const second =
     reason === "local"
       ? "Data from a run isn't kept on this computer."
-      : `The platform couldn't check ${what === "turns" ? "them" : "it"}, and data from a run isn't kept on this computer.`;
+      : reason === "no-read"
+        ? `Without permission to read runs, Studio can't save ${it} as test data.`
+        : `The platform couldn't check ${it}, and data from a run isn't kept on this computer.`;
   return [first, second];
+}
+
+/**
+ * Under the notice that the person can't read runs: what Keep the answer
+ * only does for them, since the platform saves data from a run only for
+ * people who may read that run.
+ */
+export function noReadOffer(environment: string): string {
+  return `Keep the answer only keeps it ${UNTIL}, since Studio can't save it as test data without permission to read runs in ${environment}.`;
 }
 
 /** The toast after an agent's answer and its turns are kept for this session only. */

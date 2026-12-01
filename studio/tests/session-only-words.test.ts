@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import {
   keptUntilClosed,
+  noReadOffer,
   readFailedNotice,
   reloadLoses,
   sessionEndedWords,
@@ -48,6 +49,16 @@ describe("the words for test data that lasts this session only", () => {
       "These turns stay only until you close or reload Studio.",
       "Data from a run isn't kept on this computer.",
     ]);
+  });
+
+  it("says an answer kept without permission to read runs can't be saved as test data", () => {
+    expect(sessionOnlyNotice("answer", "no-read")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "Without permission to read runs, Studio can't save it as test data.",
+    ]);
+    expect(noReadOffer("Production")).toBe(
+      "Keep the answer only keeps it until you close or reload Studio, since Studio can't save it as test data without permission to read runs in Production.",
+    );
   });
 
   it("counts the kept turns, one in the singular", () => {

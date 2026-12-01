@@ -177,6 +177,9 @@ describe("keeping an AI agent's real run as test data", () => {
       ...provenance,
     });
   });
+  it("offers no turn to add back when every turn was kept", async () => {
+    expect(await keep(setup())).toMatchObject({ kind: "kept", addTurn: null });
+  });
   it("Undo puts the test data back as it was", async () => {
     const made = setup();
     const outcome = await keep(made);
@@ -200,6 +203,8 @@ describe("keeping an AI agent's real run as test data", () => {
       items: [
         "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.",
       ],
+      // Add turn 1 puts a turn back at the start, before the answer kept.
+      addTurn: 0,
     });
     expect(made.testData.data().aiTurns?.["assistant"]?.turns).toEqual([
       { final: "REF-1029 is open." },
@@ -237,8 +242,19 @@ describe("keeping an AI agent's real run as test data", () => {
     });
     expect(await keep(made)).toEqual({
       kind: "refused",
-      message: "Couldn't read the agent log.",
+      message: "Couldn't read the agent log, so nothing was kept.",
     });
+  });
+  it("says nothing was kept when the agent log has no turns for the step", async () => {
+    for (const items of [
+      [],
+      [agentLog({ node_id: "other", instance_key: "" })],
+    ])
+      expect(await keep(setup({ log: { items, next_cursor: null } }))).toEqual({
+        kind: "refused",
+        message:
+          "The agent log has no turns for this step, so nothing was kept.",
+      });
   });
   it("keeps nothing when what it was asked for changed while it read", async () => {
     const made = setup();

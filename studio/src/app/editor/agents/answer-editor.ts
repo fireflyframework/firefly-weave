@@ -112,8 +112,15 @@ type Field = AnswerPlace["field"];
           <span class="pane-empty-icon" aria-hidden="true"
             ><weave-icon name="agent" [size]="16"
           /></span>
+          @let real = offerReal();
           <h4>No test answer yet</h4>
-          <p>Say what the model does, turn by turn.</p>
+          <p>
+            {{
+              real
+                ? "Say what the model does, turn by turn, or run it once for real."
+                : "Say what the model does, turn by turn."
+            }}
+          </p>
           <div class="pane-empty-actions">
             <button type="button" class="sm answer-add-first" (click)="add()">
               <weave-icon name="plus" [size]="16" />Add a turn
@@ -121,6 +128,12 @@ type Field = AnswerPlace["field"];
             <button type="button" class="sm" (click)="generate()">
               <weave-icon name="refresh" [size]="16" />Generate a sample
             </button>
+            @if (real) {
+              <!-- The same question as the Execute menu's entry asks. -->
+              <button type="button" class="sm" (click)="executeReal.emit()">
+                <weave-icon name="execute" [size]="16" />{{ real }}
+              </button>
+            }
           </div>
         </div>
       }
@@ -699,8 +712,12 @@ type Field = AnswerPlace["field"];
 export class AgentAnswerEditor {
   readonly session = input.required<FormSession>();
   readonly opening = input.required<AnswerOpening>();
+  /** "Execute in development" while the agent can run once for real; null otherwise. */
+  readonly realLabel = input<string | null>(null);
   /** The editor closed: true after Save test answer kept the answer. */
   readonly closed = output<boolean>();
+  /** Execute in the environment, chosen from the empty state: step details close the editor and ask. */
+  readonly executeReal = output<void>();
 
   readonly ids = `agent-answer-${++sequence}`;
   readonly endsEarlyText = ENDS_EARLY;
@@ -904,6 +921,10 @@ export class AgentAnswerEditor {
         (field) => !!this.problemAt(turn, call, field),
       ),
     );
+  }
+  /** The empty state's Execute in the environment; null while unsaved changes would go with the editor. */
+  offerReal(): string | null {
+    return this.editDirty() ? null : this.realLabel();
   }
   /** "Add turn 3" when the turns end without a final answer; null when they don't. */
   endsEarly(): number | null {

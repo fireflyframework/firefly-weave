@@ -280,6 +280,40 @@ test.describe("Add a tool at 1440 × 900", () => {
   });
 });
 
+// From 768 to 1099 px step details cover the page, so a press on them lands
+// on the panel's dimming layer, which must take it.
+for (const { width, touch } of [
+  { width: 800, touch: false },
+  { width: 1024, touch: true },
+])
+  test.describe(`Add a tool at ${width} px${touch ? " with touch" : ""}`, () => {
+    test.use({ viewport: { width, height: 900 }, hasTouch: touch });
+
+    test("a press on the dimmed step details lands on the scrim, closes the panel and puts focus back on Add a tool", async ({
+      page,
+    }) => {
+      const details = await openOffline(page);
+      if (touch) await addATool(details).tap();
+      else await addATool(details).click();
+      const panel = toolPanel(page);
+      await expect(search(panel)).toBeFocused();
+      const at = { x: 200, y: 450 };
+      // An inert layer takes no press, so the browser hits what is under it.
+      expect(
+        await page.evaluate(
+          ({ x, y }) =>
+            !!document.elementFromPoint(x, y)?.matches(".sheet-scrim"),
+          at,
+        ),
+      ).toBe(true);
+      if (touch) await page.touchscreen.tap(at.x, at.y);
+      else await page.mouse.click(at.x, at.y);
+      await expect(panel).toHaveCount(0);
+      await expect(addATool(details)).toBeFocused();
+      await expect(details.dialogFor("assistant")).toBeVisible();
+    });
+  });
+
 for (const size of [
   { width: 600, height: 900 },
   { width: 360, height: 640 },
