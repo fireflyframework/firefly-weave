@@ -285,12 +285,11 @@ export function agentFailure(
       const field = keyField(step, facts.input);
       return view(
         sentences(
-          field?.empty
-            ? `${shownText(field.name)} was empty.`
-            : field?.blank
-              ? `${shownText(field.name)} was blank.`
-              : "",
-          "The key must be text of 1 to 256 characters, and at least one must show.",
+          // Empty or showing nothing, the value reads as blank.
+          field?.empty || field?.blank
+            ? `${shownText(field.name)} was blank.`
+            : "",
+          "The key must be text of 1 to 256 characters, with at least one you can see.",
         ),
         OPEN_MEMORY,
         "The conversation's key can't be used.",
