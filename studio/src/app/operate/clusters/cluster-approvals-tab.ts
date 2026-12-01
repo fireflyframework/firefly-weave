@@ -53,6 +53,8 @@ interface RowClock {
   label: string;
 }
 
+let approvalsSequence = 0;
+
 @Component({
   selector: "weave-cluster-approvals-tab",
   standalone: true,
@@ -62,6 +64,8 @@ interface RowClock {
   template: `
     <section class="operations-panel">
       <h2>Approvals</h2>
+      <!-- Why Approve plan is unavailable, for screen readers. -->
+      <span class="sr-only" [id]="fourEyesId">{{ fourEyesCopy }}</span>
       <p class="hint">
         Changes waiting for an approval, the soonest to approve first. Approving
         signs the exact plan; applying checks the approval and the target again.
@@ -193,9 +197,7 @@ interface RowClock {
                           class="primary sm"
                           [attr.aria-label]="'Approve plan ' + record.title"
                           [attr.title]="blocked ? fourEyesCopy : null"
-                          [attr.aria-description]="
-                            blocked ? fourEyesCopy : null
-                          "
+                          [attr.aria-describedby]="blocked ? fourEyesId : null"
                           [disabled]="store.mutating || blocked"
                           (click)="page.approveChange(record)"
                         >
@@ -251,6 +253,7 @@ interface RowClock {
 export class ClusterApprovalsTab extends ClusterSection implements OnDestroy {
   private cdr = inject(ChangeDetectorRef);
   readonly fourEyesCopy = FOUR_EYES_COPY;
+  readonly fourEyesId = `approvals-four-eyes-${++approvalsSequence}`;
   // The countdowns tick between loads, on the very second each row's end
   // falls on, so "Expired" shows the moment a plan ends.
   private timer = setTimeout(() => this.tick(), 0);

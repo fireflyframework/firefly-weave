@@ -57,6 +57,7 @@ import {
 } from "./tool-list";
 import type { FormChange } from "../ndv/params/value-io";
 
+let retrySequence = 0;
 const KIND_ICON: Record<string, string> = {
   action: "action",
   workflow: "callWorkflow",
@@ -339,11 +340,14 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                         class="link agent-tool-retry"
                         data-focus-path="tools/retry"
                         [attr.aria-disabled]="read.retrying || null"
-                        [attr.aria-description]="read.again"
+                        [attr.aria-describedby]="retryHintId"
                         (click)="retry(open)"
                       >
                         Try again
                       </button>
+                      <span class="sr-only" [id]="retryHintId">{{
+                        read.again
+                      }}</span>
                       @if (read.retrying) {
                         <span class="agent-tool-read-note">{{
                           read.reading
@@ -827,6 +831,8 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
   `,
 })
 export class AgentToolsField {
+  /** Try again's description: what it reads. */
+  readonly retryHintId = `agent-tools-retry-${++retrySequence}`;
   session = input.required<FormSession>();
   spec = input.required<ParamSpec>();
   readOnly = input<string | null>(null);
