@@ -166,6 +166,13 @@ export interface CopyNote {
   place?: number;
   text: string;
 }
+/** What the latest copy from a run that wrote an agent's turns left out of it. */
+export interface CopiedNotes {
+  runId: string;
+  /** Kept as test data from a step test, rather than copied from a run. */
+  kept?: true;
+  notes: readonly CopyNote[];
+}
 export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
   | { ok: false; message: string; pointer?: string };
@@ -290,7 +297,7 @@ export class TestDataService {
         ? this.current
         : null;
     this.carried = null;
-    this.copyNotes.set(null);
+    this.copyNotes.set({});
     await this.flush();
     const opening = ++this.opened;
     const key = await this.keyOf(place);
@@ -390,7 +397,7 @@ export class TestDataService {
     for (const key of [this.key, this.waitingKey])
       if (key && this.where.kind === "connected") this.forgotten.add(key);
     this.opened++;
-    this.copyNotes.set(null);
+    this.copyNotes.set({});
     this.deleted.clear();
     this.sampleIds.clear();
     this.where = { kind: "memory" };
@@ -597,47 +604,69 @@ export class TestDataService {
     );
   }
   /**
-   * What the latest copy from a run (Debug in editor, Copy to editor, or
-   * Keep as test data, `kept`) left out, line by line, after its toast has
-   * gone: names, turns and places only, never a value. Memory only; it goes
-   * when another draft opens, on sign-out, when dismissed, and on the
-   * copy's own Undo (Debug in editor and Keep clear it then).
+   * What copies from runs (Debug in editor, Copy to editor, or Keep as test
+   * data, `kept`) left out, by agent, each from the latest copy that wrote
+   * the agent's turns, line by line, after its toast has gone: names, turns
+   * and places only, never a value. Memory only; it goes when another draft
+   * opens, on sign-out, when dismissed, and on the copy's own Undo.
    */
-  readonly copyNotes = signal<{
-    runId: string;
-    kept?: true;
-    notes: readonly CopyNote[];
-  } | null>(null);
+  readonly copyNotes = signal<Readonly<Record<string, CopiedNotes>>>({});
+  /**
+   * A copy's lines replace what earlier copies left out of the agents it
+   * wrote: `agents` when it wrote only theirs (Keep as test data), else
+   * every agent's, as a copy of a whole run replaces the test data.
+   */
   keepCopyNotes(
     runId: string,
     notes: readonly CopyNote[],
-    options: { kept?: boolean } = {},
+    options: { kept?: boolean; agents?: readonly string[] } = {},
   ): void {
-    this.copyNotes.set(
-      notes.length
-        ? { runId, ...(options.kept ? { kept: true as const } : {}), notes }
-        : null,
-    );
+    const wrote = options.agents;
+    const next: Record<string, CopiedNotes> = wrote
+      ? Object.fromEntries(
+          Object.entries(this.copyNotes()).filter(
+            ([agent]) => !wrote.includes(agent),
+          ),
+        )
+      : {};
+    for (const note of notes)
+      next[note.agent] = {
+        runId,
+        ...(options.kept ? { kept: true as const } : {}),
+        notes: [...(next[note.agent]?.notes ?? []), note],
+      };
+    this.copyNotes.set(next);
   }
   /**
    * An agent's turns were saved again: the places its lines name may have
    * moved, so its turns are no longer offered back; the lines stay.
    */
   turnsSavedAgain(agent: string): void {
-    this.copyNotes.update(
-      (kept) =>
-        kept && {
-          ...kept,
-          notes: kept.notes.map((note) =>
-            note.agent === agent && note.place !== undefined
-              ? { agent: note.agent, turn: note.turn, text: note.text }
-              : note,
-          ),
-        },
-    );
+    const kept = this.copyNotes()[agent];
+    if (!kept) return;
+    this.copyNotes.set({
+      ...this.copyNotes(),
+      [agent]: {
+        ...kept,
+        notes: kept.notes.map((note) =>
+          note.place !== undefined
+            ? { agent: note.agent, turn: note.turn, text: note.text }
+            : note,
+        ),
+      },
+    });
   }
-  dismissCopyNotes(): void {
-    this.copyNotes.set(null);
+  /** Takes away what was left out of `agents`, or of every agent. */
+  dismissCopyNotes(agents?: readonly string[]): void {
+    this.copyNotes.set(
+      agents
+        ? Object.fromEntries(
+            Object.entries(this.copyNotes()).filter(
+              ([agent]) => !agents.includes(agent),
+            ),
+          )
+        : {},
+    );
   }
   restore(previous: StudioTestData, ifVersion: number): boolean {
     if (this.version() !== ifVersion) return false;

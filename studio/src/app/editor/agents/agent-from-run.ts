@@ -30,7 +30,7 @@ import type { Step, Workflow } from "../../model";
 import type { Json } from "../ndv/registry";
 import { allSteps } from "../ndv/step-walk";
 import { instanceStep } from "../state/instance-keys";
-import type { CopyNote } from "../state/test-data-service";
+import type { CopiedNotes, CopyNote } from "../state/test-data-service";
 import type {
   AiTurnsEntry,
   PinEntry,
@@ -343,4 +343,50 @@ export function answerLeftOut(
         ? note.text
         : `${note.agent}: ${note.text}`,
     );
+}
+
+/** One notice in Test answer: what one copy from a run left out of the answer's agents. */
+export interface AnswerNotice {
+  runId: string;
+  /** Kept as test data from a step test, rather than copied from a run. */
+  kept: boolean;
+  /** The agents whose lines it shows, which its Dismiss takes away. */
+  agents: string[];
+  lines: string[];
+  /**
+   * The first place among the copied turns where a turn of the answer's
+   * own agent left out for its arguments goes back; null when none.
+   */
+  place: number | null;
+}
+
+/**
+ * The notices one Test answer shows, a copy each: every agent's lines come
+ * from the latest copy that wrote its turns, so the lines of a step and of
+ * its items can come from different runs.
+ */
+export function answerNotices(
+  copies: Readonly<Record<string, CopiedNotes>>,
+  stepId: string,
+  key: string,
+): AnswerNotice[] {
+  const notices: AnswerNotice[] = [];
+  for (const [agent, copy] of Object.entries(copies)) {
+    const lines = answerLeftOut(copy.notes, stepId, key);
+    if (!lines.length) continue;
+    const kept = !!copy.kept;
+    let notice = notices.find(
+      (one) => one.runId === copy.runId && one.kept === kept,
+    );
+    if (!notice) {
+      notice = { runId: copy.runId, kept, agents: [], lines: [], place: null };
+      notices.push(notice);
+    }
+    notice.agents.push(agent);
+    notice.lines.push(...lines);
+    for (const note of copy.notes)
+      if (note.agent === key && note.place !== undefined)
+        notice.place = Math.min(notice.place ?? note.place, note.place);
+  }
+  return notices;
 }
