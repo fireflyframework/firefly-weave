@@ -264,6 +264,66 @@ export function agentReview(task: unknown): AgentReviewCard | null {
   };
 }
 
+/** "1 argument" or "2 arguments". */
+const argumentsWord = (count: number) =>
+  `${count} argument${count === 1 ? "" : "s"}`;
+/** "part of 1 argument", "parts of 2 arguments". */
+const partsOf = (count: number) =>
+  `${count === 1 ? "part" : "parts"} of ${argumentsWord(count)}`;
+/** After a count of hidden arguments: "part of another", "parts of 2 others". */
+const partsOfOthers = (count: number) =>
+  count === 1 ? "part of another" : `parts of ${count} others`;
+/** The sentence when the platform hid the whole input. */
+const ALL_HIDDEN =
+  "The platform hid this call's arguments, so you can't see what it sends.";
+
+/** How many arguments the platform hid, wholly or in part, as its lists say. */
+function hiddenCounts(card: AgentReviewCard) {
+  return {
+    hidden: card.arguments.filter((item) => item.hidden).length,
+    partly: card.arguments.filter((item) => item.partlyHidden).length,
+  };
+}
+
+/**
+ * The one warning line under the arguments' header, so a flagged row never
+ * hides below a long value: what the tool doesn't declare, then what the
+ * platform hid, one sentence each. It counts the rows' marks, which only the
+ * platform's lists set, so a task older than the lists says nothing. ""
+ * when nothing is flagged.
+ */
+export function reviewWarning(card: AgentReviewCard): string {
+  const undeclared = card.arguments.filter((item) => item.undeclared).length;
+  const { hidden, partly } = hiddenCounts(card);
+  const lines: string[] = [];
+  if (undeclared)
+    lines.push(
+      undeclared === 1
+        ? "1 argument isn't a field of this tool."
+        : `${undeclared} arguments aren't fields of this tool.`,
+    );
+  if (card.allHidden) lines.push(ALL_HIDDEN);
+  else if (hidden && partly)
+    lines.push(
+      `The platform hid ${argumentsWord(hidden)} and ${partsOfOthers(partly)}.`,
+    );
+  else if (hidden) lines.push(`The platform hid ${argumentsWord(hidden)}.`);
+  else if (partly) lines.push(`The platform hid ${partsOf(partly)}.`);
+  return lines.join(" ");
+}
+
+/** Whether every argument shows whole: only then do they run "exactly" as shown. */
+const allShown = (card: AgentReviewCard) => {
+  const { hidden, partly } = hiddenCounts(card);
+  return !card.allHidden && !hidden && !partly;
+};
+
+/** A long value's button: its length in characters, as a person counts them. */
+export function showAllLabel(value: string): string {
+  const characters = new Intl.NumberFormat("en-US").format([...value].length);
+  return `Show all ${characters} characters`;
+}
+
 /** Whether an answer reached an end the platform won't change. */
 export function answerSettled(state: AnswerState | null): boolean {
   return (
@@ -280,11 +340,13 @@ export function leadFor(
   return answerSettled(state) ? card.description : card.lead;
 }
 
-/** What approving runs: never "exactly these arguments" when none of them show. */
+/** What approving runs: "exactly these arguments" only when every one shows whole. */
 export function approvalLine(card: AgentReviewCard): string {
-  return card.allHidden
-    ? `Approving runs ${card.tool} with arguments you can't see here.`
-    : `Approving runs ${card.tool} with exactly these arguments.`;
+  if (card.allHidden)
+    return `Approving runs ${card.tool} with arguments you can't see here.`;
+  return allShown(card)
+    ? `Approving runs ${card.tool} with exactly these arguments.`
+    : `Approving runs ${card.tool} with these arguments, including the parts you can't see.`;
 }
 
 /**
@@ -429,10 +491,10 @@ export function answerWords(
         ];
       return [
         `Approved ${card.tool}.`,
-        // Never "exactly these arguments" when none of them showed.
-        ...(card.allHidden
-          ? []
-          : ["The call runs with exactly these arguments."]),
+        // Never "exactly these arguments" when any part of them didn't show.
+        ...(allShown(card)
+          ? ["The call runs with exactly these arguments."]
+          : []),
         ...first,
       ];
     }

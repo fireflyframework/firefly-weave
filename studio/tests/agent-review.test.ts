@@ -25,6 +25,8 @@ import {
   leadFor,
   missingAnswers,
   reviewFormSchema,
+  reviewWarning,
+  showAllLabel,
   effectWords,
   answerAfterExpiry,
   answerAfterRefusal,
@@ -201,8 +203,25 @@ describe("the review card", () => {
       }),
     ]);
     expect(card.allHidden).toBe(false);
+    // Never "exactly these arguments" when a value doesn't show.
     expect(approvalLine(card)).toBe(
+      "Approving runs update_record with these arguments, including the parts you can't see.",
+    );
+  });
+  it("says approving runs exactly these arguments only when every one shows whole", () => {
+    expect(approvalLine(reviewOf(review())!)).toBe(
       "Approving runs update_record with exactly these arguments.",
+    );
+    const partly = reviewOf(
+      review({
+        arguments: { detail: { key: "[redacted]" } },
+        fixed: [],
+        hidden: [],
+        partlyHidden: ["/detail"],
+      }),
+    )!;
+    expect(approvalLine(partly)).toBe(
+      "Approving runs update_record with these arguments, including the parts you can't see.",
     );
   });
   it("says when the platform hid every argument, and what approving then runs", () => {
@@ -371,6 +390,104 @@ describe("the review card", () => {
   });
 });
 
+describe("the warning under the arguments' header", () => {
+  /** A card whose arguments a to f the platform's lists mark. */
+  const marked = (lists: Record<string, unknown>) =>
+    reviewOf(
+      review({
+        arguments: {
+          a: "[redacted]",
+          b: "[redacted]",
+          c: {},
+          d: "text",
+          e: {},
+          f: {},
+        },
+        fixed: [],
+        hidden: [],
+        partlyHidden: [],
+        undeclared: [],
+        ...lists,
+      }),
+    )!;
+  it("says how many arguments aren't fields of this tool", () => {
+    expect(reviewWarning(marked({ undeclared: ["/d"] }))).toBe(
+      "1 argument isn't a field of this tool.",
+    );
+    expect(reviewWarning(marked({ undeclared: ["/c", "/d"] }))).toBe(
+      "2 arguments aren't fields of this tool.",
+    );
+  });
+  it("says how many arguments the platform hid", () => {
+    expect(reviewWarning(marked({ hidden: ["/a"] }))).toBe(
+      "The platform hid 1 argument.",
+    );
+    expect(reviewWarning(marked({ hidden: ["/a", "/b"] }))).toBe(
+      "The platform hid 2 arguments.",
+    );
+  });
+  it("says how many arguments the platform hid part of", () => {
+    expect(reviewWarning(marked({ partlyHidden: ["/c"] }))).toBe(
+      "The platform hid part of 1 argument.",
+    );
+    expect(reviewWarning(marked({ partlyHidden: ["/c", "/e"] }))).toBe(
+      "The platform hid parts of 2 arguments.",
+    );
+  });
+  it("says both in one sentence, the parts of other arguments last", () => {
+    const both = (hidden: string[], partlyHidden: string[]) =>
+      reviewWarning(marked({ hidden, partlyHidden }));
+    expect(both(["/a"], ["/c"])).toBe(
+      "The platform hid 1 argument and part of another.",
+    );
+    expect(both(["/a", "/b"], ["/c", "/e", "/f"])).toBe(
+      "The platform hid 2 arguments and parts of 3 others.",
+    );
+    expect(both(["/a"], ["/c", "/e"])).toBe(
+      "The platform hid 1 argument and parts of 2 others.",
+    );
+    expect(both(["/a", "/b"], ["/c"])).toBe(
+      "The platform hid 2 arguments and part of another.",
+    );
+  });
+  it("says what the tool doesn't declare first, then what the platform hid", () => {
+    expect(
+      reviewWarning(
+        marked({ hidden: ["/a"], partlyHidden: ["/c"], undeclared: ["/d"] }),
+      ),
+    ).toBe(
+      "1 argument isn't a field of this tool. The platform hid 1 argument and part of another.",
+    );
+  });
+  it("says nothing for a task older than the platform's lists, whatever the model wrote", () => {
+    expect(
+      reviewWarning(
+        reviewOf(review({ arguments: { token: "[redacted]" }, fixed: [] }))!,
+      ),
+    ).toBe("");
+    expect(reviewWarning(marked({}))).toBe("");
+  });
+  it("says the whole input is hidden instead of counting it", () => {
+    expect(
+      reviewWarning(
+        reviewOf(review({ arguments: "[redacted]", fixed: [], hidden: [""] }))!,
+      ),
+    ).toBe(
+      "The platform hid this call's arguments, so you can't see what it sends.",
+    );
+  });
+});
+
+describe("a long value's Show all button", () => {
+  it("counts the characters as a person reads them, with a thousands separator", () => {
+    expect(showAllLabel("\\u030d".repeat(240))).toBe(
+      "Show all 1,440 characters",
+    );
+    // An emoji outside the basic plane is one character, not two.
+    expect(showAllLabel("ok \u{1F600}")).toBe("Show all 4 characters");
+  });
+});
+
 describe("text the model wrote stays text", () => {
   it("escapes direction and invisible marks in names and nested values, and keeps markup as written", () => {
     const card = reviewOf({
@@ -481,6 +598,23 @@ describe("answering a review", () => {
       "Approved update_record.",
       "The call runs with exactly these arguments.",
     ]);
+  });
+  it("never says the call runs with exactly these arguments when part of one didn't show", () => {
+    const partly = reviewOf(
+      review({
+        arguments: { detail: { key: "[redacted]" }, status: "closed" },
+        fixed: [],
+        hidden: [],
+        partlyHidden: ["/detail"],
+      }),
+    )!;
+    expect(
+      answerWords(
+        { kind: "sent", decision: "approve", first: false },
+        partly,
+        "",
+      ),
+    ).toEqual(["Approved update_record."]);
   });
   it("says a rejection was sent, with or without a comment, and when the first answer was used", () => {
     expect(

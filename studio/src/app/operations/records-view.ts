@@ -24,11 +24,16 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
+  DestroyRef,
+  ElementRef,
   Injector,
   afterNextRender,
+  afterRenderEffect,
   inject,
   input,
+  linkedSignal,
   signal,
+  viewChild,
 } from "@angular/core";
 import { NgTemplateOutlet } from "@angular/common";
 import type { App, View } from "../app";
@@ -78,7 +83,9 @@ import {
   leadFor,
   missingAnswers,
   reviewFormSchema,
+  reviewWarning,
   readAnswer,
+  showAllLabel,
   type AnswerState,
 } from "./agent-review";
 import { ApiError } from "../api";
@@ -123,6 +130,97 @@ const icons: Record<ShownView, string> = {
 /** One object for "no errors", so the form's input doesn't change on every check. */
 const NO_ERRORS: Record<string, string> = {};
 
+let reviewValues = 0;
+
+/**
+ * One argument's value on an agent's review card: the text the model wrote,
+ * cut at six lines so a long value never pushes the rows after it, or the
+ * Approve button, screens away. "Show all N characters" shows the rest in
+ * place; it appears only when the text is cut, as measured at the card's
+ * current width.
+ */
+@Component({
+  selector: "dd[weaveReviewValue]",
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<!-- Text only, kept whole: no markup, link or extra space. -->
+    <div
+      #box
+      class="review-value"
+      [id]="id"
+      [class.review-hidden]="hiddenValue()"
+      [class.review-cut]="!expanded()"
+      [textContent]="text()"
+    ></div>
+    @if (cut() || expanded()) {
+      <button
+        type="button"
+        class="tertiary review-show-all"
+        [attr.aria-expanded]="expanded()"
+        [attr.aria-controls]="id"
+        (click)="expanded.set(!expanded())"
+      >
+        {{ expanded() ? "Show less" : label() }}
+      </button>
+    }`,
+  styles: `
+    .review-value {
+      white-space: pre-wrap;
+    }
+    .review-hidden {
+      color: var(--muted);
+    }
+    /* Six lines of the value, then the button. */
+    .review-cut {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 6;
+      line-clamp: 6;
+      overflow: hidden;
+    }
+    /* The button's text lines up with the value's. */
+    .review-show-all {
+      margin: var(--space-1) 0 0 -10px;
+    }
+  `,
+})
+export class ReviewValue {
+  /** The value as the card shows it: already plain, escaped text. */
+  readonly text = input.required<string>();
+  /** The platform hid the value: its words show in the muted ink. */
+  readonly hiddenValue = input(false);
+  readonly id = `review-value-${++reviewValues}`;
+  /** Shown whole; back to six lines when another task's value arrives. */
+  readonly expanded = linkedSignal(() => {
+    this.text();
+    return false;
+  });
+  /** The six lines leave part of the text out. */
+  readonly cut = signal(false);
+  private readonly box = viewChild.required<ElementRef<HTMLElement>>("box");
+
+  constructor() {
+    afterRenderEffect(() => {
+      this.text();
+      this.expanded();
+      this.measure();
+    });
+    // The card's width decides where the text is cut.
+    if (typeof ResizeObserver === "undefined") return;
+    const resizes = new ResizeObserver(() => this.measure());
+    afterNextRender(() => resizes.observe(this.box().nativeElement));
+    inject(DestroyRef).onDestroy(() => resizes.disconnect());
+  }
+  label() {
+    return showAllLabel(this.text());
+  }
+  private measure() {
+    if (this.expanded()) return;
+    const box = this.box().nativeElement;
+    this.cut.set(box.scrollHeight - box.clientHeight > 1);
+  }
+}
+
 @Component({
   selector: "weave-records-view",
   // A view of the shell's state: checked whenever the shell renders.
@@ -136,6 +234,7 @@ const NO_ERRORS: Record<string, string> = {};
     ConnectionDetail,
     NewMenu,
     NgTemplateOutlet,
+    ReviewValue,
   ],
   styleUrl: "./records-view.css",
   template: `@let h = host();
@@ -611,14 +710,6 @@ const NO_ERRORS: Record<string, string> = {};
         @if (leadFor(card, answerState()); as lead) {
           <p class="review-lead">{{ lead }}</p>
         }
-        @if (card.allHidden) {
-          <p class="notice review-all-hidden">
-            <weave-icon name="warning" [size]="16" /><span
-              >The platform hid this call's arguments, so you can't see what it
-              sends.</span
-            >
-          </p>
-        }
         <section class="review-arguments" aria-labelledby="review-arguments">
           <header>
             <h3 id="review-arguments">
@@ -629,15 +720,22 @@ const NO_ERRORS: Record<string, string> = {};
               model</span
             >
           </header>
+          <!-- What the platform's lists flag, before any long value. -->
+          @if (reviewWarning(card); as warning) {
+            <p class="review-warning">
+              <weave-icon name="warning" [size]="16" /><span>{{
+                warning
+              }}</span>
+            </p>
+          }
           <dl>
             @for (argument of card.arguments; track $index) {
               <div class="review-argument">
                 <dt>{{ argument.name }}</dt>
-                <!-- Text only, kept whole: no markup, link or extra space. -->
                 <dd
-                  class="review-value"
-                  [class.review-hidden]="argument.hidden"
-                  [textContent]="argument.value"
+                  weaveReviewValue
+                  [text]="argument.value"
+                  [hiddenValue]="argument.hidden"
                 ></dd>
                 @if (argument.fixed) {
                   <dd class="review-source review-fixed">
@@ -1190,6 +1288,7 @@ export class RecordsView {
     return contextFacts(this.host().selectedRecord?.["context"]);
   }
   readonly approvalLine = approvalLine;
+  readonly reviewWarning = reviewWarning;
   private cdr = inject(ChangeDetectorRef);
   private injector = inject(Injector);
   /**

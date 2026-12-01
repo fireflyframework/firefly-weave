@@ -151,8 +151,9 @@ for (const [width, height] of [
     // Internal values never show.
     await expect(detail).not.toContainText("f".repeat(16));
     await expect(detail).not.toContainText("Technical details");
+    // The platform hid the token: never "exactly these arguments".
     await expect(detail).toContainText(
-      "Approving runs update_record with exactly these arguments.",
+      "Approving runs update_record with these arguments, including the parts you can't see.",
     );
     // Nothing scrolls sideways at either width.
     expect(
@@ -244,6 +245,106 @@ test("only the platform's lists say what it hid or what the tool doesn't declare
   ).toEqual(Array(6).fill("clip"));
   await detail.screenshot({ path: testInfo.outputPath("review-marks.png") });
 });
+
+for (const [width, height] of [
+  [1440, 900],
+  [360, 640],
+] as const)
+  test(`a long value stays six lines and the flagged rows are named under the header (${width}x${height})`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width, height });
+    const lookAlike = "rеquested_by";
+    // Marks stacked on one letter: escaped, they make a value of 1,431 characters.
+    const note = "x" + "̍".repeat(120) + "̩".repeat(120);
+    const detail = await openReview(page, {
+      ...task,
+      context: {
+        ...task.context,
+        arguments: {
+          note,
+          [lookAlike]: "attacker-1",
+          requested_by: "sender-204",
+          detail: { key: "[redacted]", text: "kept" },
+          token: "[redacted]",
+        },
+        fixed: ["requested_by"],
+        hidden: ["/token"],
+        partlyHidden: ["/detail"],
+        undeclared: [`/${lookAlike}`],
+      },
+    });
+    // One line under the header, before the rows, from the platform's lists.
+    const warning = detail.locator(".review-arguments .review-warning");
+    await expect(warning).toHaveText(
+      "1 argument isn't a field of this tool. The platform hid 1 argument and part of another.",
+    );
+    expect(
+      await warning.evaluate(
+        (node) =>
+          node.previousElementSibling?.tagName === "HEADER" &&
+          node.nextElementSibling?.tagName === "DL",
+      ),
+    ).toBe(true);
+    // The flagged rows' notes are in the warning color, unlike a fixed value's.
+    const ink = (selector: string) =>
+      detail.locator(selector).evaluate((node) => getComputedStyle(node).color);
+    const warningInk = await warning.evaluate(
+      (node) => getComputedStyle(node).color,
+    );
+    expect(await ink(".review-undeclared")).toBe(warningInk);
+    expect(await ink(".review-partly-hidden")).toBe(warningInk);
+    expect(
+      await ink(".review-fixed:not(.review-undeclared, .review-partly-hidden)"),
+    ).not.toBe(warningInk);
+    // The long value shows six lines, with one button that shows it all.
+    const rows = detail.locator(".review-argument");
+    const value = rows.nth(0).locator(".review-value");
+    const lines = async () =>
+      value.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return node.clientHeight / parseFloat(style.lineHeight);
+      });
+    expect(await lines()).toBeCloseTo(6, 0);
+    const showAll = detail.getByRole("button", { name: /^Show all/ });
+    await expect(showAll).toHaveCount(1);
+    await expect(showAll).toHaveText("Show all 1,431 characters");
+    await expect(showAll).toHaveAttribute("aria-expanded", "false");
+    await expect(showAll).toHaveAttribute(
+      "aria-controls",
+      (await value.getAttribute("id"))!,
+    );
+    // The row stays short, so Approve is a short scroll away.
+    expect((await rows.nth(0).boundingBox())!.height).toBeLessThan(260);
+    await detail.screenshot({
+      path: testInfo.outputPath(`review-long-${width}.png`),
+    });
+    const approve = detail.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    await approve.scrollIntoViewIfNeeded();
+    await expect(approve).toBeInViewport();
+    // From the keyboard, it expands in place and every character shows.
+    await showAll.focus();
+    await page.keyboard.press("Enter");
+    const showLess = detail.getByRole("button", { name: "Show less" });
+    await expect(showLess).toBeFocused();
+    await expect(showLess).toHaveAttribute("aria-expanded", "true");
+    expect(await lines()).toBeGreaterThan(6);
+    expect(
+      await value.evaluate((node) => node.scrollHeight - node.clientHeight),
+    ).toBeLessThanOrEqual(1);
+    await expect(value).toHaveText(
+      "x̍̍" + "\\u030d".repeat(118) + "\\u0329".repeat(120),
+    );
+    await detail.screenshot({
+      path: testInfo.outputPath(`review-long-open-${width}.png`),
+    });
+    await page.keyboard.press("Space");
+    await expect(showAll).toHaveAttribute("aria-expanded", "false");
+    expect(await lines()).toBeCloseTo(6, 0);
+  });
 
 /** A question the agent asks through a person tool: call 3 of turn 1. */
 const question = {
@@ -466,7 +567,7 @@ test("a stale revision (409) is read again, and the next answer goes through", a
   expect(revisions).toEqual([3, 5]);
 });
 
-test("an approval that arrives says the call runs with exactly these arguments", async ({
+test("an approval that arrives says so, and never 'exactly these arguments' while the platform hid one", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -478,9 +579,7 @@ test("an approval that arrives says the call runs with exactly these arguments",
   await detail.getByRole("button", { name: "Approve", exact: true }).click();
   const status = detail.locator(".review-answer");
   await expect(status).toContainText("Approved update_record.");
-  await expect(status).toContainText(
-    "The call runs with exactly these arguments.",
-  );
+  await expect(status).not.toContainText("exactly these arguments");
   await expect(status).not.toContainText("Your first answer was used.");
   await expect(status.locator(".notice")).toBeFocused();
 });
