@@ -599,15 +599,23 @@ export class StepDetailsController {
   /** Keeps the trigger's Test event as the test input; null when kept, else why not. */
   private eventWrite: Promise<unknown> = Promise.resolve();
   private eventTicket = 0;
-  /** Typing writes in order, and only the latest value waiting is checked and kept. */
+  /**
+   * Typing writes in order, and only the latest value waiting is checked and
+   * kept. One that waited while the workflow, connection or account changed
+   * (a sign-out) belongs to the test data open when it was typed: it is
+   * refused, so its value, and its real IDs, never reach the next one's.
+   */
   setTestEvent(
     value: Json | undefined,
     source: "manual" | "schema" = "manual",
   ): Promise<string | null> {
     const ticket = ++this.eventTicket;
-    const run = this.eventWrite.then(() =>
-      ticket === this.eventTicket ? this.writeTestEvent(value, source) : null,
-    );
+    const owner = this.testEventOwner();
+    const run = this.eventWrite.then(() => {
+      if (ticket !== this.eventTicket) return null;
+      if (!owner()) return "The test data changed meanwhile. Try again.";
+      return this.writeTestEvent(value, source);
+    });
     this.eventWrite = run.catch(() => null);
     return run;
   }
