@@ -69,6 +69,12 @@ export interface AgentReviewCard {
   arguments: ReviewArgument[];
   /** The platform hid the whole input: nothing of what the call sends shows here. */
   allHidden: boolean;
+  /**
+   * The task carries the platform's lists of what it hid. Without them (an
+   * older task, or a stored call the platform couldn't match) the card can't
+   * tell what was hidden.
+   */
+  listed: boolean;
 }
 
 type Json = Record<string, unknown>;
@@ -242,6 +248,7 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       description: "",
       arguments: argumentsOf(context["question"], [], marks),
       allHidden: wholeHidden(context["question"], marks),
+      listed: marks !== null,
     };
   const description =
     typeof context["description"] === "string" ? context["description"] : "";
@@ -261,6 +268,7 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       marks,
     ),
     allHidden: wholeHidden(context["arguments"], marks),
+    listed: marks !== null,
   };
 }
 
@@ -312,10 +320,13 @@ export function reviewWarning(card: AgentReviewCard): string {
   return lines.join(" ");
 }
 
-/** Whether every argument shows whole: only then do they run "exactly" as shown. */
+/**
+ * Whether every argument shows whole: only then do they run "exactly" as
+ * shown. A task without the platform's lists never knows, so never.
+ */
 const allShown = (card: AgentReviewCard) => {
   const { hidden, partly } = hiddenCounts(card);
-  return !card.allHidden && !hidden && !partly;
+  return card.listed && !card.allHidden && !hidden && !partly;
 };
 
 /** A long value's button: its length in characters, as a person counts them. */
@@ -344,9 +355,11 @@ export function leadFor(
 export function approvalLine(card: AgentReviewCard): string {
   if (card.allHidden)
     return `Approving runs ${card.tool} with arguments you can't see here.`;
-  return allShown(card)
-    ? `Approving runs ${card.tool} with exactly these arguments.`
-    : `Approving runs ${card.tool} with these arguments, including the parts you can't see.`;
+  if (allShown(card))
+    return `Approving runs ${card.tool} with exactly these arguments.`;
+  return card.listed
+    ? `Approving runs ${card.tool} with these arguments, including the parts you can't see.`
+    : `Approving runs ${card.tool} with these arguments.`;
 }
 
 /**
