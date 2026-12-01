@@ -720,108 +720,150 @@ test("Choose an answer. stays with its own question", async ({ page }) => {
 
 // Every 409 the platform's human task service sends on an answer
 // (src/firefly_weave/human_tasks/service.py and the idempotency guard), with
-// what a read of the task then holds. Each must end in a real state, or in a
-// refusal that leaves a way out: Approve again, Claim task or Read it again.
+// what a read of the task then holds. Each must end in a real state with
+// nothing left to send, or in a refusal whose way out (Approve again, Claim
+// task, Read it again) is pressed here and leads to the recorded answer. A
+// task someone else has comes back when they release it, as the page says:
+// Refresh, Claim task and Approve lead on from there.
 // No refusal may leave the person with nothing to do.
+type WayOut = "approve" | "claim" | "read" | "released" | null;
 const conflicts: {
   code: string;
   message: string;
   read: Record<string, unknown> | null;
   ends: string;
+  way: WayOut;
 }[] = [
   {
     code: "WV-HUMAN-TASK-TERMINAL",
     message: "Task or run is terminal",
     read: decided("approve"),
     ends: "Approved update_record.",
+    way: null,
   },
   {
     code: "WV-HUMAN-TASK-TERMINAL",
     message: "Task or run is terminal",
     read: { ...task, status: "cancelled" },
     ends: "The run ended.",
+    way: null,
   },
   {
     code: "WV-HUMAN-TASK-TERMINAL",
     message: "Task or run is terminal",
     read: null,
     ends: "It couldn't read the task again either.",
+    way: "read",
   },
   {
     code: "WV-HUMAN-TASK-REVISION",
     message: "Task revision changed",
     read: { ...task, revision: 5 },
     ends: "The platform refused it: task revision changed.",
+    way: "approve",
   },
   {
     code: "WV-HUMAN-TASK-REVISION",
     message: "Task revision changed",
     read: { ...task, revision: 5, claimant_id: "lead-2" },
     ends: "Someone else has this review now.",
+    way: "released",
   },
   {
     code: "WV-HUMAN-TASK-EXPIRED",
     message: "Task expiry has elapsed",
     read: task,
     ends: "This review expired.",
+    way: null,
   },
   {
     code: "WV-HUMAN-TASK-EXPIRED",
     message: "Task or workflow deadline has elapsed",
     read: task,
     ends: "This review expired.",
+    way: null,
+  },
+  {
+    code: "WV-HUMAN-TASK-EXPIRED",
+    message: "Task or workflow deadline has elapsed",
+    read: { ...task, status: "cancelled", revision: 4 },
+    ends: "The run ended.",
+    way: null,
   },
   {
     code: "WV-HUMAN-TASK-OWNER",
     message: "Claim ownership is required",
     read: { ...task, revision: 4, status: "ready", claimant_id: null },
     ends: "The platform refused it: claim ownership is required.",
+    way: "claim",
   },
   {
     code: "WV-HUMAN-TASK-OWNER",
     message: "Claim ownership is required",
     read: { ...task, revision: 4, claimant_id: "lead-2" },
     ends: "Someone else has this review now.",
+    way: "released",
   },
   {
     code: "WV-IDEMPOTENCY-CONFLICT",
     message: "Idempotency key was used for another request",
     read: task,
     ends: "The platform refused it: idempotency key was used for another request.",
+    way: "approve",
   },
 ];
-for (const { code, message, read, ends } of conflicts)
-  test(`a 409 ${code} ("${message}") ends in "${ends}" with a way out`, async ({
+for (const { code, message, read, ends, way } of conflicts)
+  test(`a 409 ${code} ("${message}") ends in "${ends}"${way ? `, and ${way} leads on` : " with nothing left to send"}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // The first answer is refused; any later one is recorded.
+    const recorded = { ...decided("approve"), revision: 9 };
+    let answers = 0;
     const detail = await answering(
       page,
-      (route) => route.fulfill({ status: 409, json: { code, message } }),
-      [() => read],
+      (route) =>
+        answers++ === 0
+          ? route.fulfill({ status: 409, json: { code, message } })
+          : route.fulfill({ json: recorded }),
+      [
+        () => read,
+        () =>
+          way === "released"
+            ? { ...task, revision: 6, status: "ready", claimant_id: null }
+            : recorded,
+      ],
     );
-    await detail.getByRole("button", { name: "Approve", exact: true }).click();
-    const status = detail.locator(".review-answer");
-    await expect(status).toContainText(ends);
+    await page.route("**/human-tasks/task-1/claim", (route) =>
+      route.fulfill({
+        json: { ...task, revision: 8, status: "claimed", claimant_id: "human" },
+      }),
+    );
     const approve = detail.getByRole("button", {
       name: "Approve",
       exact: true,
     });
-    const refused = await status
-      .getByText("Couldn't send your answer.")
-      .isVisible();
-    const unread = await detail
-      .getByRole("button", { name: "Read it again" })
-      .isVisible();
-    if (refused) {
-      // A refusal leaves a way out: Approve again, or claim the task first.
-      const claim = detail.getByRole("button", { name: "Claim task" });
-      if ((await approve.count()) > 0)
-        await expect(approve).not.toHaveAttribute("aria-disabled");
-      else await expect(claim).toBeEnabled();
-    } else if (!unread)
+    await approve.click();
+    const status = detail.locator(".review-answer");
+    await expect(status).toContainText(ends);
+    if (way === null) {
       // A real end: nothing is left to send.
       await expect(approve).toHaveCount(0);
+      return;
+    }
+    // The way out is there and works: it leads to the recorded answer.
+    if (way === "read")
+      await detail.getByRole("button", { name: "Read it again" }).click();
+    else {
+      // The other person released it: the page reads it again.
+      if (way === "released")
+        await detail.getByRole("button", { name: "Refresh" }).click();
+      if (way === "claim" || way === "released")
+        await detail.getByRole("button", { name: "Claim task" }).click();
+      await expect(approve).not.toHaveAttribute("aria-disabled");
+      await approve.click();
+    }
+    await expect(status).toContainText("Approved update_record.");
   });
 
 test("a review that comes back after someone else had it can be answered again", async ({
