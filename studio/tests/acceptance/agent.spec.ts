@@ -72,6 +72,13 @@ const chip = (page: Page, slot: string): Locator =>
 const primary = (page: Page): Locator =>
   page.getByRole("group", { name: "Save and run" }).locator("button.primary");
 
+/** The Output pane of step details, brought into view where it is a tab of its own (narrow windows). */
+async function showOutput(details: Locator): Promise<Locator> {
+  const tab = details.getByRole("tab", { name: "Output", exact: true });
+  if (await tab.isVisible()) await tab.click();
+  return details.locator("weave-output-pane");
+}
+
 /** Opens the agent's step details from its tile. */
 async function openAgent(page: Page): Promise<void> {
   if (await stepDetails(page).isVisible()) return;
@@ -195,6 +202,25 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       .click();
     await expect(tools).toHaveCount(0);
     await expect(field(page, "tools")).toContainText("1 of 32");
+    // The tool's connection in local: without it, Execute in local (J4.4)
+    // says "Choose the connection … uses in local." and stays blocked.
+    await stepDetails(page).locator(".agent-tool-open").first().click();
+    const toolConnection = field(page, "tools.0.connection").getByRole(
+      "combobox",
+      { name: "Connection" },
+    );
+    await toolConnection.click();
+    await page
+      .getByRole("listbox", { name: "Connection options" })
+      .getByRole("option")
+      .filter({ hasText: new RegExp(`^${ORDERS_CONNECTION}`) })
+      .click();
+    await expect(toolConnection).toHaveValue(new RegExp(ORDERS_CONNECTION));
+    await stepDetails(page)
+      .getByRole("button", { name: "Tools", exact: true })
+      .first()
+      .click();
+    await expect(field(page, "tools")).toContainText("1 of 32");
 
     // Memory: remembered across runs, keyed by the customer.
     await field(page, "memory.scope")
@@ -259,11 +285,11 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
   await j.step("J4.4", async () => {
     await openAgent(page);
     await stepDetails(page)
-      .getByRole("button", { name: "More Execute options" })
+      .getByRole("button", { name: "More ways to execute" })
       .click();
     await page.getByRole("menuitem", { name: /^Execute in local/ }).click();
     // The question names what the test calls and who can read it.
-    const question = page.getByRole("dialog", {
+    const question = page.getByRole("alertdialog", {
       name: /^Execute assistant.* in local\?/,
     });
     await expect(question).toContainText(`This calls ${MODEL}`);
@@ -276,9 +302,11 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       "A test starts with an empty conversation and remembers nothing.",
     );
     await question.getByRole("button", { name: "Execute in local" }).click();
-    const output = stepDetails(page).locator(".pane-output");
-    const pill = output.getByRole("link", { name: /^From local · run / });
+    const output = await showOutput(stepDetails(page));
+    // The result's pill names the run it came from and opens it.
+    const pill = output.getByRole("button", { name: /^Open run / });
     await expect(pill).toBeVisible({ timeout: AGENT_SECONDS });
+    await expect(pill).toHaveText(/^From local · run /);
     await expect(output).toContainText("shipped");
     // The agent log shows the tool call.
     await output.getByRole("radio", { name: "Agent log" }).click();
@@ -286,10 +314,14 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
     await expect(
       log.locator("[data-call]").filter({ hasText: "lookup" }).first(),
     ).toContainText("Succeeded");
-    // Operate › the test run › Logs: the model's token counts.
+    // Operate › the test run › Logs: the model's token counts. The pill is
+    // in the output's header, which the agent log view replaces.
+    await output.getByRole("radio", { name: "Schema", exact: true }).click();
     await pill.click();
-    await page.getByRole("tab", { name: "Logs" }).click();
-    const usage = page.locator(".log-row").filter({ hasText: "AI.USAGE" });
+    const usage = page
+      .getByRole("region", { name: "Logs", exact: true })
+      .getByRole("row")
+      .filter({ hasText: "AI.USAGE" });
     await expect(usage.first()).toBeVisible({ timeout: 60_000 });
     await expect(usage.first()).toContainText(/input_tokens/);
     await expect(usage.first()).toContainText(/output_tokens/);
@@ -346,7 +378,7 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
     });
     await agentTile(page, ".runs-canvas").dblclick();
     await expect(details).toBeVisible();
-    const output = details.locator(".pane-output");
+    const output = await showOutput(details);
     await expect(output).toContainText("A-17");
     await output.getByRole("radio", { name: "Agent log" }).click();
     await expect(output.locator("weave-agent-log .al-memory")).toContainText(
