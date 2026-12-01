@@ -281,8 +281,13 @@ export class DebugRun {
         },
         "neutral",
         [stop, left].filter(Boolean).join(" ") || undefined,
-        // The toast says a line once, whichever agents it holds for.
-        leftOutItems([...new Set(lines.map((line) => line.text))]),
+        // The toast says a line once, whichever agents it holds for; below
+        // 600 px a longer list would cover half the screen.
+        leftOutItems(
+          [...new Set(lines.map((line) => line.text))],
+          typeof matchMedia === "function" &&
+            matchMedia("(max-width: 599px)").matches,
+        ),
       );
     await host.selectTab("Designer");
     if (!holds()) return { kind: "stale" };

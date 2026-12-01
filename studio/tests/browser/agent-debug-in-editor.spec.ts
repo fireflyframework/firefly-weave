@@ -245,9 +245,11 @@ const storage = (page: Page) =>
     return found.join("\n");
   });
 
-test("Copy to editor keeps an agent's turns and results, leaves out what looks like a key or a token, and stores none of the run", async ({
-  page,
-}) => {
+/**
+ * Opens the agent's run in its draft's Runs tab and presses Copy to editor:
+ * the agent log reads it made, and the test data the platform kept.
+ */
+async function copyAgentRun(page: Page) {
   const logReads: string[] = [];
   const { runs } = await openRunsTab(page, {
     runs: [agentRun()],
@@ -300,6 +302,26 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
   await expect(page.locator(".toast")).toContainText(
     "Test data now holds run 3e5d7a91's data.",
   );
+  return { logReads, kept };
+}
+
+/** Test answer's list of what the copy left out, opened from the agent's Output. */
+async function leftOutInTestAnswer(page: Page) {
+  const details = new StepDetailsPage(page);
+  await details.openWithKeyboard("assistant");
+  const pane = await outputPane(details);
+  await pane.getByRole("button", { name: "Edit test answer" }).click();
+  return details.dialog
+    .locator("weave-agent-answer-editor")
+    .getByRole("region", {
+      name: `Left out when copied from run ${RUN.slice(0, 8)}`,
+    });
+}
+
+test("Copy to editor keeps an agent's turns and results, leaves out what looks like a key or a token, and stores none of the run", async ({
+  page,
+}) => {
+  const { logReads, kept } = await copyAgentRun(page);
   // One line each: what holds for the whole run, then by turn.
   await expect(page.locator(".toast .toast-items li")).toHaveText(LEFT_OUT);
   // One read of the agent's log, by its step: a page holds its activations.
@@ -338,15 +360,26 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
     .locator(".toast")
     .getByRole("button", { name: "Dismiss notification" })
     .click();
-  const details = new StepDetailsPage(page);
-  await details.openWithKeyboard("assistant");
-  const pane = await outputPane(details);
-  await pane.getByRole("button", { name: "Edit test answer" }).click();
-  const answer = details.dialog.locator("weave-agent-answer-editor");
-  const leftOut = answer.getByRole("region", {
-    name: `Left out when copied from run ${RUN.slice(0, 8)}`,
-  });
+  const leftOut = await leftOutInTestAnswer(page);
   await expect(leftOut.locator("li")).toHaveText(LEFT_OUT);
   await leftOut.getByRole("button", { name: "Dismiss" }).click();
   await expect(leftOut).toHaveCount(0);
+});
+
+test("on a phone, the copy's toast names one left-out line and where the others are", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  await copyAgentRun(page);
+  const toast = page.locator(".toast");
+  await expect(toast.locator(".toast-items li")).toHaveText([
+    LEFT_OUT[0]!,
+    "and 2 more in Test answer",
+  ]);
+  // A short toast: the list once covered half the screen.
+  expect((await toast.boundingBox())!.height).toBeLessThan(640 / 3);
+  // Test answer holds every line.
+  await toast.getByRole("button", { name: "Dismiss notification" }).click();
+  const leftOut = await leftOutInTestAnswer(page);
+  await expect(leftOut.locator("li")).toHaveText(LEFT_OUT);
 });

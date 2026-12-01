@@ -589,9 +589,19 @@ export function leftOutText(
   return `Left out ${items.length} ${items.length === 1 ? "value" : "values"}: ${items.join(", ")}.`;
 }
 
-/** The left-out lines a toast shows: at most `limit`, then "and N more". */
-export function leftOutItems(lines: readonly string[], limit = 3): string[] {
+/**
+ * The left-out lines a toast shows: at most three, then "and N more". On a
+ * narrow screen, one, then where the rest are: Test answer keeps them all.
+ */
+export function leftOutItems(
+  lines: readonly string[],
+  narrow = false,
+): string[] {
+  const limit = narrow ? 1 : 3;
   return lines.length > limit
-    ? [...lines.slice(0, limit), `and ${lines.length - limit} more`]
+    ? [
+        ...lines.slice(0, limit),
+        `and ${lines.length - limit} more${narrow ? " in Test answer" : ""}`,
+      ]
     : [...lines];
 }

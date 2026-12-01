@@ -635,4 +635,16 @@ describe("the left-out lines a toast shows", () => {
     expect(leftOutItems(lines.slice(0, 3))).toEqual(["a.", "b.", "c."]);
     expect(leftOutItems([])).toEqual([]);
   });
+  it("shows one on a narrow screen, then how many more Test answer holds", () => {
+    const lines = ["a.", "b.", "c.", "d.", "e."];
+    expect(leftOutItems(lines, true)).toEqual([
+      "a.",
+      "and 4 more in Test answer",
+    ]);
+    expect(leftOutItems(lines.slice(0, 2), true)).toEqual([
+      "a.",
+      "and 1 more in Test answer",
+    ]);
+    expect(leftOutItems(lines.slice(0, 1), true)).toEqual(["a."]);
+  });
 });
