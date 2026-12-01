@@ -1162,7 +1162,10 @@ weave-canvas-view,
 .canvas-v2.chips-icon .sub-node-chip :is(.chip-value) {
   display: none;
 }
+/* The label's text is still a flex item at size 0: without the gap it adds
+   nothing, so the icon sits on the chip's center. */
 .canvas-v2.chips-icon .sub-node-chip .chip-label {
+  gap: 0;
   font-size: 0;
 }
 .canvas-v2.chips-icon .sub-node-chip :is(.chip-icon, .chip-alert) {

@@ -124,13 +124,14 @@ export function chipMove(
         (click)="opened.emit(chip.id)"
         (keydown)="key($event, i)"
       >
+        <!-- The chip's CSS sizes its icons at 14: a size input would set the
+             icon's box at 16 and leave the drawing off its center. -->
         <span class="chip-label" aria-hidden="true"
-          ><weave-icon class="chip-icon" [name]="chip.icon" [size]="16" />
+          ><weave-icon class="chip-icon" [name]="chip.icon" />
           @if (chip.state !== "ok") {
             <weave-icon
               class="chip-alert"
               [name]="chip.state === 'error' ? 'failCircle' : 'warning'"
-              [size]="16"
             />
           }
           {{ chip.label }}</span

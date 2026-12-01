@@ -1307,9 +1307,6 @@ for (const size of CHIP_SIZES)
     test("draw the icon alone centered on its chip from 60% to 84%", async ({
       page,
     }) => {
-      // Fails today: in icon mode the label keeps its 4 px gap after the
-      // icon, so the icon sits about 2 px left of the chip's center.
-      test.fail();
       const canvas = await openStoredWorkflow(page, {
         id: "agent-chips-centered",
         source: chipsSource,
