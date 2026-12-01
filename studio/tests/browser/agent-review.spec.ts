@@ -237,7 +237,7 @@ test("an answer that got no reply is read again, never sent again, and says the 
 
 test("when the task can't be read either, the buttons wait and Read it again finds the first answer", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   let sent = 0;
   const detail = await answering(
@@ -259,6 +259,17 @@ test("when the task can't be read either, the buttons wait and Read it again fin
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveAttribute("aria-disabled", "true");
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await status.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: testInfo.outputPath(`answer-unread-${width}.png`),
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await detail.getByRole("button", { name: "Read it again" }).click();
   // The platform recorded the first answer, an approval, not the last button pressed.
   await expect(status).toContainText("Approved update_record.");

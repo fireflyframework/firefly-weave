@@ -355,7 +355,7 @@ async function aiConnections(page: Page, modelsStatus = 200) {
 
 test("an AI step's connection says what activation would refuse, as advice", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const captured = await platform(page, { exportStatus: 404 });
   await aiConnections(page);
@@ -371,6 +371,17 @@ test("an AI step's connection says what activation would refuse, as advice", asy
   const provider =
     "assistant needs an Ollama connection. openai-dev is an OpenAI connection.";
   await expect(model).toHaveAccessibleDescription(provider);
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await model.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: testInfo.outputPath(`activation-provider-${width}.png`),
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   // Advice only: the platform decides, so Activate never waits for it.
   await expect(submit).not.toHaveAttribute("aria-disabled");
   await expect(model).toHaveValue(openaiRevision);
