@@ -1896,7 +1896,8 @@ def _advance_owned(
         on nothing."""
         if rules_2() and txns is not None and leftover(txns, current_state, prior):
             return True
-        if isinstance(nodes[node_of(prior.node_id)], AgentNode) and parse_agent_key(prior.node_id) is None:
+        # A refused event may open its incident at the run itself or at a key that is no step: nothing to run there.
+        if isinstance(nodes.get(node_of(prior.node_id)), AgentNode) and parse_agent_key(prior.node_id) is None:
             return prior.code == "WV-AGENT-BUDGET"
         return prior.node_id in current_state.active
 
