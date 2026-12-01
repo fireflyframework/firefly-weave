@@ -888,6 +888,14 @@ export class ParamField implements OnInit {
         : String(this.fixedValue() ?? "");
   }
   text(event: Event) {
+    if (
+      this.spec().identifier &&
+      this.identifierBefore?.field !== this.fieldIdentity()
+    )
+      this.identifierBefore = {
+        field: this.fieldIdentity(),
+        text: String(this.fixedValue() ?? ""),
+      };
     const appeared = this.session().typeText(
       this.spec(),
       (event.target as HTMLInputElement).value,
@@ -903,10 +911,23 @@ export class ParamField implements OnInit {
         { injector: this.injector },
       );
   }
-  /** Identifiers are typed freely and stored normalized when the field is left. */
+  /**
+   * The text an identifier box showed before the person typed in it, until
+   * the box is left; null when nothing was typed since it took focus.
+   */
+  private identifierBefore: { field: string; text: string } | null = null;
+  /**
+   * Identifiers are typed freely and stored normalized when the field is
+   * left. Only typed text is: a stored value that isn't an ID stays as it is
+   * until the person changes it, and validation names the problem.
+   */
   identifierLeft(event: Event) {
     const input = event.target as HTMLInputElement;
-    const normalized = normalizeIdentifier(input.value);
+    const before = this.identifierBefore;
+    this.identifierBefore = null;
+    const changed =
+      before?.field === this.fieldIdentity() && before.text !== input.value;
+    const normalized = changed ? normalizeIdentifier(input.value) : "";
     if (normalized && normalized !== input.value) {
       input.value = normalized;
       this.session().write(
