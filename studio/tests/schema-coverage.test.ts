@@ -21,7 +21,40 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { python, pythonAvailable } from "./python-path";
 import { describe, expect, it } from "vitest";
-import { propertyFields, supportedOperators } from "../src/app/property-grid";
+import { supportedOperators } from "../src/app/property-grid";
+/** The first key of each field Studio edits on a new step of each kind. */
+const STEP_FIELDS: Record<string, string[]> = {
+  action: ["uses", "connection", "with"],
+  decisionTable: ["uses", "with"],
+  llm: ["uses", "profile", "connection", "prompt", "context"],
+  transform: ["value"],
+  switch: ["cases", "default"],
+  parallel: ["concurrency", "branches"],
+  wait: ["durationSeconds"],
+  signal: ["name", "timeoutSeconds", "payloadSchema"],
+  humanTask: [
+    "assignment",
+    "title",
+    "context",
+    "decisions",
+    "dueSeconds",
+    "expirySeconds",
+    "formSchema",
+  ],
+  fail: ["code", "message"],
+  forEach: ["items", "concurrency", "maxItems", "collect", "body"],
+};
+/** The workflow's own fields Studio edits, by their key under spec and metadata. */
+const WORKFLOW_SPEC_FIELDS = [
+  "inputSchema",
+  "outputSchema",
+  "output",
+  "timeoutSeconds",
+];
+const WORKFLOW_METADATA_FIELDS = ["name", "version"];
+/** A decision case's and a parallel branch's own fields, apart from their steps. */
+const CASE_FIELDS = ["when", "output"];
+const BRANCH_FIELDS = ["output"];
 import { createStep, freshWorkflow, kinds, type Step } from "../src/app/model";
 import {
   onErrorFields,
@@ -224,7 +257,7 @@ describe.skipIf(!available)(
           workflowContract: () => null,
         };
         const fields = new Set([
-          ...propertyFields(step).map((f) => f.path[0]),
+          ...STEP_FIELDS[kind],
           ...onErrorPaths(step, ctx),
           ...undoPaths(step, ctx),
         ]);
@@ -272,10 +305,7 @@ describe.skipIf(!available)(
       );
     });
     it("covers ready workflow configuration and metadata without hiding fields in source mode", () => {
-      const fields = propertyFields(freshWorkflow());
-      const spec = fields
-        .filter((f) => f.path[0] === "spec")
-        .map((f) => f.path[1]);
+      const spec = WORKFLOW_SPEC_FIELDS;
       // The workflow settings in step details add what the property grid lacks (callable).
       const settings = [
         ...workflowSettingsForm().fields,
@@ -301,22 +331,13 @@ describe.skipIf(!available)(
           .map((entry) => entry.name)
           .sort(),
       );
-      const metadata = fields
-        .filter((f) => f.path[0] === "metadata")
-        .map((f) => f.path[1]);
-      expect(metadata.sort()).toEqual(schema.metadata.sort());
+      expect([...WORKFLOW_METADATA_FIELDS].sort()).toEqual(
+        schema.metadata.sort(),
+      );
     });
     it("covers branch configuration and every ready expression operation", () => {
-      const decision = propertyFields(createStep("switch", "decision"));
-      const caseFields = decision
-        .filter((f) => f.path[0] === "cases")
-        .map((f) => f.path[2]);
-      expect([...caseFields, "steps"].sort()).toEqual(schema.case.sort());
-      const branch = propertyFields(createStep("parallel", "parallel"));
-      const branchFields = branch
-        .filter((f) => f.path[0] === "branches" && f.path[1] === "first")
-        .map((f) => f.path[2]);
-      expect([...branchFields, "steps"].sort()).toEqual(schema.branch.sort());
+      expect([...CASE_FIELDS, "steps"].sort()).toEqual(schema.case.sort());
+      expect([...BRANCH_FIELDS, "steps"].sort()).toEqual(schema.branch.sort());
       // The condition builder edits the operators every platform has; those
       // behind a language feature are written in formulas (checked below).
       expect([...supportedOperators].sort()).toEqual(

@@ -27,7 +27,7 @@ import {
   workflowTemplates,
 } from "../src/app/templates/catalog";
 import { loadWorkflowTemplates } from "../src/app/templates/template-gallery";
-import { stepKindLabels } from "../src/app/designer/step-picker";
+import { stepKindLabels } from "../src/app/designer/step-kinds";
 
 const root = resolve(import.meta.dirname, "../..");
 const available = pythonAvailable();
