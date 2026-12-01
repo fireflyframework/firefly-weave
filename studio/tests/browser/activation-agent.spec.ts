@@ -604,10 +604,12 @@ async function signedInAs(page: Page, principal: string) {
       },
     }),
   );
+  // The reload can drop the body of an identity response the earlier load
+  // still had in flight; that one reads as empty, and the wait goes on.
   const signedIn = page.waitForResponse(
     async (response) =>
       response.url().endsWith("/studio/api/api/v1/identity") &&
-      (await response.text()).includes(principal),
+      (await response.text().catch(() => "")).includes(principal),
   );
   await page.reload();
   await signedIn;
