@@ -7191,7 +7191,7 @@ spec:
             ...(index === 12
               ? {
                   status: "failed",
-                  error: { code: "HTTP_TIMEOUT" },
+                  error: { code: "HTTP_DEADLINE" },
                   output: null,
                 }
               : {}),
