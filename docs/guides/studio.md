@@ -61,7 +61,7 @@ happens on the platform and keeps running after you close Studio.
 | Edit decision tables in a grid and try inputs offline | Studio's local host | [Decision tables in the grid](#decision-tables-in-the-grid) |
 | Call one workflow from another, and test both together | Studio's local host; a platform to call published workflows | [Call a workflow](#call-a-workflow) and [let other workflows call this one](#let-other-workflows-call-this-one) |
 | Let a step's failure continue the run or take an error path, and test it | Studio's local host; a connected platform that handles step errors | [Handle step errors](#handle-step-errors) |
-| Build an AI agent that calls tools, and test it without calling a model | Connected Studio; a platform with AI agents and an AI connection | [Add an AI agent](#add-an-ai-agent) |
+| Build an AI agent that calls tools, test it without calling a model, then run it once for real | Connected Studio; a platform with AI agents and an AI connection | [Add an AI agent](#add-an-ai-agent) |
 | Save and run workflows on your laptop | Studio plus a separate local Weave platform | [Start the platform](local-platform.md), then [connect Studio](#connect-to-a-platform) |
 | Work with your team's platform | Studio on your computer and the server address from your administrator | [Connect to a platform](#connect-to-a-platform) |
 | Call a REST API from a workflow without writing a connector | Connected Studio; an operator has prepared the built-in HTTP connector | [Call a REST API from a step](#call-a-rest-api-from-a-step) |
@@ -1507,7 +1507,7 @@ runtime. **Execute step** still simulates on this computer, and
   says where to find the run, with **Open in Operate**.
 
 **Real results.** The step's Output shows what it returned, tagged "From
-local · run 3f2a…" (select the tag to open the run in Operate), with the
+local · run 3f2a7d41" (select the tag to open the run in Operate), with the
 output as the platform classified it: an output it left out says why, such as
 "This output is classified as secret." A failed run says "send-invoice failed
 in local:" with the error's code and message. Files show as files, with name,
@@ -1795,10 +1795,95 @@ simulated run calls no model, so it counts no tokens. On an agent, you can't
 choose **Simulate a failure**: "Studio can't simulate this step's failure yet.
 Save more turns than its limit to see it fail."
 
-**Run it for real.** Studio doesn't run an AI agent for real from step details
-yet. The platform's step test does, through the API, as
-[Try an agent before you publish it](ai-workers.md#try-an-agent-before-you-publish-it)
-describes, with who can read the test run.
+To see how the model really uses its tools, run the agent once in an
+environment.
+
+#### Run the agent once in an environment
+
+**Execute in _environment_** runs the agent for real, as a test run of the
+saved draft. Studio sends the prompt and context worked out from the Input
+pane, the model answers, and the platform runs the tools it calls. Find it in
+the Execute step button's menu. While the agent can run, an empty **Test
+answer** offers it too: "Say what the model does, turn by turn, or run it once
+for real." Like every step test, it needs the step tester role and test calls
+turned on (see [Execute in local](#execute-in-local)). When Weave can't tell
+whether a model calls tools, **Model** says "Weave can't tell whether this
+model calls tools. Try it with Execute in local."
+
+A test can't wait for a person, so the agent runs only when every tool is a
+read-only action that nobody reviews. Until then the menu entry is off and
+says why:
+
+| Reason | What the entry says |
+| --- | --- |
+| A tool changes data, is a workflow, asks a person, or needs a review | "update_record changes data, so Studio doesn't run it from a step test. Simulate it, or use Execute workflow in local, where reviews are real." When more tools can't run, it adds "2 more tools can't run here either." |
+| No model | "Choose a model first." |
+| A tool's connection isn't chosen | "Choose the connection look_up_record uses in local." |
+| Studio is still reading a tool's action | "Studio is still reading what this agent's tools do. Try again in a moment." |
+
+When the prompt, the context, or a fixed field reads data that earlier steps
+haven't produced, Studio says "assistant-1 needs data from earlier steps.
+Execute previous steps first." with **Execute previous steps**.
+
+**Studio asks every time.** The question "Execute assistant-1 in local?"
+says, in this order:
+
+- What it calls: "This calls qwen3:4b on Ollama (ollama-local) and may incur
+  cost."
+- For an agent with tools, **Tools the model may call**, each with its
+  connection, or "Uses no connection" for a tool without one. From six tools
+  on, the list scrolls, with a count such as "9 tools" beside its heading.
+- For an agent with tools, "The model decides what to send. Read-only actions
+  may still send data to the systems they call."
+- "People who can read runs in local can open this test run, its prompt and
+  context, and its agent log."
+- The limits it runs with, such as "The agent gets 6 turns and a final answer,
+  at most 12 tool calls, and stops at about 60,000 tokens." Each is the lower
+  of the agent's limit and the test's: 6 turns, 12 tool calls, and 60,000
+  tokens, for at most 15 minutes. When the test's is lower, it adds "The
+  published agent keeps its own limits."
+- "A test starts with an empty conversation and remembers nothing."
+
+Focus starts on **Cancel**, which sends nothing. **Execute in local** starts
+the test.
+
+**While it runs**, Output shows **Cancel** under "Running the agent · 12 s"
+and "Its turns show in the agent log when it ends." When it ends early, Output
+offers **Open agent log** with "Canceled." for a test you canceled, or with
+"assistant-1 didn't finish in local within 900 s." for one that ran out of
+time.
+
+**When the platform refuses**, Output says why, such as "The platform didn't
+run this test: update_record changes data there. Its published version
+changed since Studio read it." **Refresh tools** reads the tools' actions
+again, and the menu entry then says why the agent can't run. A platform that
+doesn't run agent tests answers with its own sentence, and a later Execute
+replaces it.
+
+**The result.** Output tags the answer "From local · run 7d20b5c1"; select the
+tag to open the run in Operate. Under it, a line counts what the test used,
+such as "2 turns · 1 tool call · 1,073 in · 81 out tokens · 4.1 s"
+followed by the whole answer. **Agent log** shows the test run's turns, and
+its tag reads "From local" there. Like every real result, it stays in memory
+only.
+
+**Keep as test data**, the pin button, keeps the answer, the turns, and each
+call's result as the agent's test answer, so **Execute step** replays them:
+"Kept the answer and 2 turns as test data." with **Undo**. Studio checks them
+as it checks what **Debug in editor** copies, so a turn whose arguments hold
+text that looks like a key or a token is left out. The message then also
+offers **Add turn 1**, which opens Test answer with a new turn in its place;
+nothing changes until **Save test answer**. When you switch account,
+environment, or draft while Studio reads the test run, it keeps nothing.
+
+Keeping the turns reads the test run's agent log, so it needs permission to
+read runs. Without it, the tag isn't a link, and Output says "You need
+permission to read runs in local to keep this test's 2 turns." **Keep the
+answer only** keeps the answer alone, and only until you close or reload
+Studio, because the platform saves data from a run only for people who can
+read that run. The message says "Kept the answer until you close or reload
+Studio." Output and Test answer then say "This answer stays only until you
+close or reload Studio."
 
 #### Read the agent log
 
@@ -1810,6 +1895,8 @@ results, and the final answer.
 - **After Execute step**, the log reads **Simulated**, with turns and calls and
   no times or tokens. Each call reads **Test data**, or **Approved in test
   data** for a review.
+- **After Execute in local**, the log is the test run's, with each turn's
+  tokens and time, and reads "From local" at the top.
 - **On the Runs tab**, the log is the recorded run's, such as **Run
   9b1c4e2a**, with each turn's tokens and time. A call reads **Succeeded**,
   **Failed**, **Refused** with its reason (such as "No tool has this name."),
@@ -1825,6 +1912,34 @@ results, and the final answer.
 
 Studio keeps what it reads of a run's log in memory only. It goes when you
 choose another run, account or environment, or close the log.
+
+#### Find why an agent failed in a run
+
+When an agent failed in a run, its Output on the **Runs** tab shows a banner
+with what happened, why, the code, and one action that opens the place to fix
+it. For example:
+
+> The agent reached its limit of turns.
+> It made 6 turns without a final answer.
+> `WV-AGENT-ITERATIONS` **Open Limits**
+
+The reasons use what the run recorded: the limits of the version that ran, the
+agent log, the run's input, and the AI connection the activation used. When
+the run doesn't hold a value, the banner leaves that part out.
+
+| Failure | Action |
+| --- | --- |
+| The agent used all its turns (`WV-AGENT-ITERATIONS`) or its tokens (`WV-AGENT-BUDGET`) | **Open Limits**, which shows the limit it reached |
+| The agent ran out of time (`WV-AGENT-TIMEOUT`); the banner names any call that was waiting for a review | **Open agent log** |
+| A tool failed and **When a tool fails** is **The step fails** (`WV-AGENT-TOOL-FAILED`) | **Open turn 2**: the agent log, on the failed call's turn |
+| The conversation key can't be used (`WV-AGENT-CONVERSATION-KEY`); when the key reads an input field that was empty, the banner names the field | **Open Memory** |
+| A call that changes data may have applied (`WV-TASK-AMBIGUOUS`) | **Open in Operate**, where someone resolves it |
+| The model can't call tools, isn't on its connection, or isn't approved in the environment | **Open Model** |
+| The prompt doesn't fit the model's context | **Open Memory** |
+| Weave couldn't reach the model's server | **Open connection**, in Connections. Without permission to manage connections there is no button, and the banner says "Ask an administrator to check it." |
+
+On the Runs tab, step details show the version that ran, read-only: the action
+shows the field, and you change it in the draft.
 
 #### Agents in recorded runs
 
@@ -1845,6 +1960,21 @@ model of assistant"), the connection its tools use ("Tools look_up_record and
 update_record"), and a row for each name a tool's reviewers or person use.
 Studio never chooses those people for you: **Activate version** waits with
 "Choose who receives the leads reviews." until you do.
+
+- **A workflow tool.** The row names the version the tool calls, such as
+  notify-team 1.2.0, with "Called by assistant's tool notify_team. This
+  version keeps calling 1.2.0." and **Active here**. When that version isn't
+  active in the environment, **Activate version** waits, and the row says
+  "notify-team 1.2.0 isn't active in local. Activate it first."
+- **Only you.** When a tool's reviews have **Require a different reviewer**
+  and the binding you choose assigns only you, the row warns "You are the only
+  reviewer, so nobody can review the runs you start. Add another person." The
+  warning doesn't stop the activation. A binding with a group never warns,
+  because Studio can't see who is in the group.
+- **Not allowed.** When your account can't list assignment bindings, the
+  agent's rows still name who is needed, under "You can't assign people in
+  local. Ask an administrator." **Activate version** waits with that
+  sentence. A human task's row still takes a binding ID that you type.
 
 A call that needs a review waits in the reviewer's **My tasks**. The card
 leads with what the call does to data:

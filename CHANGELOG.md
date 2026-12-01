@@ -72,11 +72,25 @@ SPDX-License-Identifier: Apache-2.0
   **Approve reviews in simulated runs**. **Generate a sample** writes one turn
   per tool and a final answer. When the test answer doesn't cover a turn, a
   call, a review or a question, Execute stops there, with one action that
-  opens the row to fill in. Studio doesn't run an agent for real from step
-  details.
+  opens the row to fill in.
+- **Execute in *environment*** runs an AI agent once for real, as a test run,
+  when every tool is a read-only action that nobody reviews; until then the
+  menu entry says which tool keeps it from running. Studio asks every time,
+  naming the model, each tool with its connection, who can read the test run,
+  the limits the test runs with, and that it starts with an empty
+  conversation. The result names its run and counts turns, tool calls, tokens,
+  and time. An empty **Test answer** offers the same test.
+- **Keep as test data** on an agent's real result keeps the answer, the turns,
+  and each call's result as its test answer, and offers **Add turn N** for a
+  turn it left out. Without permission to read runs, **Keep the answer only**
+  keeps the answer until you close or reload Studio.
 - An agent's Output pane has an **Agent log** view: what the agent did, turn
-  by turn, after Execute step, and for a recorded run on the Runs tab, which
-  needs permission to read runs.
+  by turn, after Execute step, after a test run, and for a recorded run on the
+  Runs tab, which needs permission to read runs.
+- When an AI agent failed in a run, its Output on the Runs tab says what
+  happened, why, and the code, with one action that opens the place to fix
+  it, such as **Open Limits**, **Open turn 2**, **Open Memory**, **Open
+  Model**, or **Open connection**.
 - **Debug in editor** and **Copy to editor** copy an agent's turns and tool
   results from its agent log into its test answer, never the messages a run
   loaded from a conversation, and list what they left out. A value that looks
@@ -84,7 +98,11 @@ SPDX-License-Identifier: Apache-2.0
   a run or a test call with `WV-STUDIO-TESTDATA-PATTERN`.
 - The activation dialog names each agent's AI model, the connection its tools
   use, and the people its reviews and questions go to, and never chooses those
-  people for you.
+  people for you. It names the workflow version an agent's tool calls and
+  waits until that version is active, warns when you would be the only
+  reviewer of reviews that need a different person, and says "You can't
+  assign people in development. Ask an administrator." when your account
+  can't list assignment bindings.
 - My tasks shows an agent's call for review: what it does to data first, then
   the tool, the arguments the model wrote, and the ones the workflow fixed.
   **Approve** runs exactly those arguments, and **Reject** tells the agent,

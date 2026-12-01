@@ -475,8 +475,22 @@ turning it on writes `approval: required`, and nothing in step details turns
 that review off again.
 
 **Execute step** replays the agent's test answer and never calls the model or
-a tool. Step details don't run an agent for real. See
-[Add an AI agent](studio.md#add-an-ai-agent) for the whole path, and
+a tool.
+
+**Run it for real.** With Studio connected to an environment, **Execute in
+_environment_** runs the agent as a test run on the platform, when every tool
+is a read-only action that nobody reviews; otherwise the menu entry says
+which tool keeps it from running. Studio sends the instructions, the prompt,
+the context, and each tool's fixed fields, worked out from the data in the
+Input pane, with the connection of the model's slot and of every tool's slot.
+The test gets the agent's **Timeout**, at most 900 seconds, and its limits,
+at most 6 turns, 12 tool calls, and 60,000 tokens. It starts with an empty
+conversation. Studio asks every time, and **Keep as test data** keeps the
+answer and the turns as the test answer, as
+[Run the agent once in an environment](studio.md#run-the-agent-once-in-an-environment)
+describes.
+
+See [Add an AI agent](studio.md#add-an-ai-agent) for the whole path, and
 [AI agent steps](../reference/ai-agents.md) for what the platform does with
 each field.
 
@@ -718,7 +732,7 @@ Which steps can, and which ask first:
 | --- | --- | --- |
 | Call an action, Call an API | Yes | When the action changes data (its side effect is `non_idempotent` or `idempotency_key`) |
 | AI task | Yes | When its connection isn't marked **Local**: the question names the model and the cost (see [AI task](#ai-task)) |
-| AI agent | No: Execute step replays its test answer (see [AI agent](#ai-agent)) | — |
+| AI agent | When every tool is a read-only action that nobody reviews | Always: the question names the model, the tools and their connections, who can read the test run, and the limits (see [AI agent](#ai-agent)) |
 | Send email, Reply to an email | Yes | Always: they send mail |
 | Write, move or delete a file | Yes | Always: they change files |
 | List, read or download files | Yes | No: they only read |
