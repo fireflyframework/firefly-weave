@@ -74,6 +74,11 @@ export type KeepRunOutcome =
       /** What Undo puts back. */
       previous: StudioTestData;
       version: number;
+      /**
+       * Where the first turn left out for its arguments goes back among the
+       * kept turns: its Add turn N, with N one more; null when none was.
+       */
+      addTurn: number | null;
     }
   /** The person can't read runs there: only the answer can be kept. */
   | { kind: "no-read" }
@@ -175,11 +180,18 @@ export async function keepAgentTestRun(
       : count === total
         ? `Kept the answer and ${plural(count, "turn")} as test data.`
         : `Kept the answer and ${count} of ${plural(total, "turn")} as test data.`;
+  // The turns before the first one left out are all kept, so it goes back
+  // at its own place.
+  const own = shaped.find(
+    (item) => item.pointer === formatPointer(["aiTurns", stepId]),
+  );
+  const addTurn = saved && own?.turns?.length ? Math.min(...own.turns) : null;
   return {
     kind: "kept",
     text,
     items,
     previous: kept.previous,
     version: kept.version,
+    addTurn,
   };
 }

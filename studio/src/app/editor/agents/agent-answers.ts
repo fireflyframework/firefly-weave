@@ -418,6 +418,8 @@ export function addTurn(
   step: Step,
   tools: AnswerTools,
   kind: "calls" | "final" = "calls",
+  /** Where a calls turn goes: by default before the final answer, else at the end. */
+  place?: number,
 ): AnswerDraft {
   const first = toolsOf(step)[0];
   const ends = draft.turns[draft.turns.length - 1]?.kind === "final";
@@ -429,7 +431,8 @@ export function addTurn(
     kind: "calls",
     calls: [callOfTool(first, tools, false)],
   };
-  const at = ends ? draft.turns.length - 1 : draft.turns.length;
+  const end = ends ? draft.turns.length - 1 : draft.turns.length;
+  const at = place === undefined ? end : Math.max(0, Math.min(place, end));
   return {
     ...draft,
     turns: [...draft.turns.slice(0, at), turn, ...draft.turns.slice(at)],

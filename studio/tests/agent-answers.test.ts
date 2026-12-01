@@ -364,6 +364,22 @@ describe("Add a turn", () => {
     );
     expect(added.turns[1]).toEqual(finalTurn(""));
   });
+
+  it("puts a turn back where Keep left one out, before the turns kept after it", () => {
+    const kept = callTurn("look_up_record", '{ "record_id": "R-2" }', "{}");
+    const added = addTurn(
+      draft([kept, finalTurn("Done.")]),
+      AGENT,
+      TOOLS,
+      "calls",
+      0,
+    );
+    expect(added.turns).toEqual([
+      callTurn("look_up_record", '{ "record_id": "" }', ""),
+      kept,
+      finalTurn("Done."),
+    ]);
+  });
 });
 
 describe("remembered messages", () => {
