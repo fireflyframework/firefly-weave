@@ -28,6 +28,11 @@ SPDX-License-Identifier: Apache-2.0
 
 ### AI and connections
 
+- A retry of an incident whose step has nothing left to run (an AI agent that
+  never sent a turn or stopped for good, or a step whose input couldn't be
+  evaluated) is refused and the incident stays open, instead of leaving the run
+  waiting with nothing to run. At an AI agent's own key, the refusal says what
+  to do instead.
 - An AI agent whose conversation key is empty, too long or not text fails with
   `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE`. Replay
   of a 0.1.0a20 run whose agent hit an unusable key now reports
