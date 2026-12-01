@@ -23,7 +23,8 @@ SPDX-License-Identifier: Apache-2.0
 // An agent's tool panel says what the project's action list read answered.
 import type { StudioApi } from "../../api";
 import type { ToolPanelSource } from "../agents/tool-panel";
-import type { ConnectorInfo, LanguageTarget } from "./entries";
+import type { AddStepHost } from "./add-step-host";
+import type { CatalogState, ConnectorInfo, LanguageTarget } from "./entries";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
@@ -43,6 +44,25 @@ export function toolCatalogStatus(
   return status === "error" && catalogError?.status === 403
     ? "forbidden"
     : status;
+}
+
+/**
+ * What the panel's Actions part says of the project's published actions. A
+ * 403 from the action list is no access, as the tool panel says it: Try
+ * again can't succeed until someone gives the account access.
+ */
+export function actionCatalogState(
+  host: Pick<
+    AddStepHost,
+    "profile" | "identity" | "can" | "catalogState" | "catalogError"
+  >,
+): CatalogState {
+  if (!host.profile) return "offline";
+  if (!host.identity) return "loading";
+  if (!host.can("catalog.read") || host.catalogError?.status === 403)
+    return "forbidden";
+  if (host.catalogState === "error") return "error";
+  return host.catalogState === "ready" ? "ready" : "loading";
 }
 
 /** The panel's view of a language manifest; null when the value isn't one. */
