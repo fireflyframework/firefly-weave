@@ -390,9 +390,10 @@ function platformCall(call: AgentCall): LogCall {
   return {
     id: call.instance_key,
     // The platform's shown_name already escapes the model's tool name: a
-    // backslash as two, a control character as \u0007. Only the characters
-    // it leaves (invisible ones) are escaped here; shownText would double its
-    // backslashes, and a real BEL would read as text the model typed.
+    // backslash as two, a control or format character as \u0007. Here only
+    // what an older platform left (format characters) is escaped and stacked
+    // marks are capped; shownText would double its backslashes, and a real
+    // BEL would read as text the model typed.
     // Simulated names come from raw test data and keep shownText.
     name: escapeCharacters(call.name),
     icon,

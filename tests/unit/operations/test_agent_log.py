@@ -431,7 +431,7 @@ def test_a_model_written_tool_name_shows_escaped():
 
     [call] = run.log().turns[0].calls
 
-    assert call.name == "lookup\\u0007\\u000aorder" + "\\u0001" * 38
+    assert call.name == "look\\u200bup\\u0007\\u000aorder" + "\\u0001" * 37
     assert (call.status, call.error.code, call.target) == ("refused", "UNKNOWN_TOOL", None)
 
 
@@ -459,11 +459,22 @@ def test_shown_names_escape_characters_that_draw_nothing():
     }
     for character, escaped in hidden.items():
         assert shown_name(f"a{character}b") == f"a{escaped}b"
-    # Format characters are still left out, and characters that show stay as they are.
-    for character in ("​", "‮", "\U000e0041"):
-        assert shown_name(f"a{character}b") == "ab"
+    # Characters that show stay as they are.
     for character in ("̶", " ", "　"):
         assert shown_name(f"a{character}b") == f"a{character}b"
+
+
+def test_a_name_with_format_characters_never_shows_as_another_tools_name():
+    # Dropped, each of these would leave exactly "cancel_order", the name of a tool the agent has.
+    names = {
+        "cancel​_order": "cancel\\u200b_order",
+        "cancel_\xadorder": "cancel_\\u00adorder",
+        "cancel_order⁦": "cancel_order\\u2066",
+        "cancel_order‮": "cancel_order\\u202e",
+        "cancel_order\U000e0041": "cancel_order\\u{e0041}",
+    }
+    for name, shown in names.items():
+        assert shown_name(name) == shown
 
 
 def test_shown_names_escape_a_lone_surrogate_so_the_log_encodes():

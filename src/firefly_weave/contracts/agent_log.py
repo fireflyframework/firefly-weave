@@ -90,20 +90,18 @@ _DRAWS_NOTHING: Final = regex.compile(r"[\p{Default_Ignorable_Code_Point}\u2800]
 
 
 def shown_name(text: str) -> str:
-    """A model-written tool name as every surface shows it: format characters dropped; control characters, lone
+    """A model-written tool name as every surface shows it: control, format and direction characters, lone
     surrogates, line separators and characters that draw nothing written as ``\\uXXXX`` (``\\u{XXXXX}`` past
-    U+FFFF; a backslash as ``\\\\``), as Studio's agent log writes them; at most ``SHOWN_NAME_LENGTH`` characters,
-    never cut inside an escape."""
+    U+FFFF; a backslash as ``\\\\``), as Studio's ``escapeCharacters`` writes them, so a name never shows as another
+    tool's; at most ``SHOWN_NAME_LENGTH`` characters, never cut inside an escape."""
     shown: list[str] = []
     length = 0
     for character in text:
         category = unicodedata.category(character)
-        if category == "Cf":
-            continue
         point = ord(character)
         if character == "\\":
             piece = "\\\\"
-        elif category in {"Cc", "Cs", "Zl", "Zp"} or _DRAWS_NOTHING.match(character):
+        elif category in {"Cc", "Cf", "Cs", "Zl", "Zp"} or _DRAWS_NOTHING.match(character):
             piece = f"\\u{{{point:x}}}" if point > 0xFFFF else f"\\u{point:04x}"
         else:
             piece = character
