@@ -18,8 +18,15 @@ SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { python, pythonAvailable } from "./python-path";
-import { signal } from "@angular/core";
+import {
+  ChangeDetectorRef,
+  ElementRef,
+  Injector,
+  runInInjectionContext,
+  signal,
+} from "@angular/core";
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../src/app/api";
 import {
   ActivationPinsPicker,
   activationPins,
@@ -561,35 +568,78 @@ describe("the only reviewer of reviews that need someone else", () => {
 });
 
 describe("a person who can't list assignment bindings", () => {
-  const leads = { name: "leads", reviews: ["update_record"], answers: [] };
-  const picker = (source: "artifact" | "workflow") => {
-    const made = Object.create(
-      ActivationPinsPicker.prototype,
-    ) as ActivationPinsPicker;
-    made.environment = signal("development") as never;
-    made.source = signal(source);
-    made.rows = signal([
-      { kind: "assignment", key: "reviewers", value: "", locked: true },
-      {
-        kind: "assignment",
-        key: "leads",
-        people: leads,
-        value: "",
-        locked: true,
+  const typed =
+    "Your account can't list assignment bindings. Enter the binding ID a task manager gives you.";
+  /** The picker as the dialog opens it, on a platform that refuses the bindings list. */
+  const opened = async (published: unknown) => {
+    const picker = runInInjectionContext(
+      Injector.create({
+        providers: [
+          {
+            provide: ElementRef,
+            useValue: { nativeElement: { querySelector: () => null } },
+          },
+          { provide: ChangeDetectorRef, useValue: { markForCheck() {} } },
+        ],
+      }),
+      () => new ActivationPinsPicker(),
+    );
+    picker.api = (() => ({
+      project: "/projects/project",
+      environment: "/environments/development",
+      expectedPrincipal: null,
+      page: async () => ({ items: [], next_cursor: null }),
+      request: async (path: string) => {
+        if (path.endsWith("/export")) return published;
+        if (path.endsWith("/human-assignments"))
+          throw new ApiError(403, {
+            code: "WV-FORBIDDEN",
+            message: "Access denied",
+          });
+        throw new ApiError(404, { code: "WV-NOT-FOUND", message: "Not found" });
       },
-    ] as never);
-    return made;
+    })) as never;
+    picker.versionId = signal(version) as never;
+    picker.environment = signal("development") as never;
+    await picker.load();
+    return picker;
   };
-  it("makes Activate wait, saying they can't assign people here", () => {
-    expect(picker("artifact").missing()).toBe(
+  const assignmentRows = (picker: ActivationPinsPicker) =>
+    picker
+      .rows()
+      .filter((row) => row.kind === "assignment")
+      .map((row) => [row.key, !!row.locked, row.note]);
+  it("still takes a typed binding ID for a human task, and Activate doesn't wait", async () => {
+    // A deployer: release.activate, but no assignment.read.
+    const picker = await opened(exported);
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", false, typed],
+      ["reviewers", false, typed],
+    ]);
+    expect(picker.missing()).toBeNull();
+  });
+  it("locks only an agent's People rows, and Activate waits saying why", async () => {
+    const picker = await opened(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads" },
+          }),
+        ],
+      }),
+    );
+    // The notice above the rows says why nobody can be chosen for leads.
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", false, typed],
+      ["leads", true, ""],
+      ["reviewers", false, typed],
+    ]);
+    expect(picker.missing()).toBe(
       "You can't assign people in development. Ask an administrator.",
     );
-    // From the editor's names, the platform says what is missing.
-    const made = picker("workflow");
-    made.rows = signal([
-      { kind: "assignment", key: "reviewers", value: "", locked: true },
-    ] as never);
-    expect(made.missing()).toBeNull();
   });
 });
 

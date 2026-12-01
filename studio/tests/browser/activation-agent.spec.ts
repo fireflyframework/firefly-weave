@@ -29,6 +29,7 @@ import {
   platform,
   source,
   versionId,
+  type Platform,
 } from "./activation-po";
 
 const leadsBinding = "3f2a9b1c-0000-4000-8000-000000000004";
@@ -103,8 +104,8 @@ const agentSource = source
   );
 
 /** The version's export holds the agent; every name has exactly one binding. */
-async function withAgent(page: Page) {
-  const captured = await platform(page, { nodes: [agent] });
+async function withAgent(page: Page, options: Platform = {}) {
+  const captured = await platform(page, { nodes: [agent], ...options });
   await page.route("**/environments/development/human-assignments", (r) =>
     r.fulfill({
       json: {
@@ -526,7 +527,10 @@ test("a workflow an agent's tool calls that isn't active here holds Activate unt
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const captured = await platform(page, { steps: [callsTeam] });
+  const captured = await platform(page, {
+    steps: [callsTeam],
+    environmentName: "development",
+  });
   await teamPublished(page);
   // Its newest activation here is retired.
   activationsOf(page).items.push({ ...teamActivation, retired: true });
@@ -535,9 +539,9 @@ test("a workflow an agent's tool calls that isn't active here holds Activate unt
     .getByRole("list", { name: "Called workflows" })
     .getByRole("listitem");
   const problem = row.locator(".callee-problem");
-  // The environment by its name; these fixtures name only the workspace.
+  // The environment by its name, never the workspace line.
   await expect(problem).toHaveText(
-    /^notify-team 1\.2\.0 isn't active in (.* )?development\. Activate it first\.$/,
+    "notify-team 1.2.0 isn't active in development. Activate it first.",
   );
   await expect(row.locator("small")).toHaveText(
     "Called by assistant's tool notify_team. This version keeps calling 1.2.0.",
@@ -703,7 +707,7 @@ test("without permission to list assignment bindings, the People rows say so and
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const captured = await withAgent(page);
+  const captured = await withAgent(page, { environmentName: "development" });
   let allowed = false;
   await page.route("**/environments/development/human-assignments", (r) =>
     allowed
@@ -714,19 +718,21 @@ test("without permission to list assignment bindings, the People rows say so and
         }),
   );
   const dialog = await openActivation(page, captured.contracts);
-  // The environment by its name; these fixtures name only the workspace.
+  // The environment by its name, never the workspace line.
   const sentence =
-    /^You can't assign people in (.* )?development\. Ask an administrator\.$/;
+    "You can't assign people in development. Ask an administrator.";
   const notice = dialog.locator(".cant-assign");
   await expect(notice).toHaveText(sentence);
-  // Nothing to type a binding ID into, and the rows still name who is needed.
-  await expect(dialog.getByPlaceholder("Assignment binding ID")).toHaveCount(0);
-  await expect(dialog).not.toContainText("Enter the binding ID");
+  // An agent's People rows still name who is needed, with nothing to type into.
   await expect(dialog.locator(".binding-need")).toHaveText([
     "helpers Answers ask_helper",
     "leads Reviews update_record; answers ask_lead",
-    "reviewers Who receives these human tasks",
   ]);
+  // A human task's row still takes the binding ID a task manager gives.
+  await expect(dialog.getByPlaceholder("Assignment binding ID")).toHaveCount(1);
+  await expect(dialog.getByLabel(/^reviewers/)).toHaveAccessibleDescription(
+    "Your account can't list assignment bindings. Enter the binding ID a task manager gives you.",
+  );
   for (const [width, height] of [
     [1440, 900],
     [390, 844],

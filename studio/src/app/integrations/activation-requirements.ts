@@ -776,7 +776,7 @@ interface PinRow {
   people?: AssignmentUse;
   /** Assignment rows: the bindings offered, with the people each assigns. */
   bindings?: AssignmentBindingView[];
-  /** Assignment rows: the person can't list the bindings here, so nobody can be chosen. */
+  /** An agent's People row: the person can't list the bindings here, so nobody can be chosen. */
   locked?: true;
 }
 type Lookup<T> = { ok: true; value: T } | { ok: false; status: number };
@@ -1417,9 +1417,13 @@ export class ActivationPinsPicker implements OnInit {
           versionId: "",
           typeVersion: false,
           custom: false,
-          // Without permission the notice above the rows says why.
+          // Without permission, nobody can be chosen for an agent's People
+          // row and the notice above the rows says why; a human task's
+          // binding ID can still be typed.
           note: forbidden
-            ? ""
+            ? people
+              ? ""
+              : "Your account can't list assignment bindings. Enter the binding ID a task manager gives you."
             : !bindings.ok
               ? "Studio couldn't list assignment bindings. Enter the binding ID, or try again later."
               : value
@@ -1429,7 +1433,7 @@ export class ActivationPinsPicker implements OnInit {
                   : `No enabled assignment binding named ${name} exists here. A task manager creates one.`,
           ...(people ? { people } : {}),
           bindings: candidates,
-          ...(forbidden ? { locked: true as const } : {}),
+          ...(forbidden && people ? { locked: true as const } : {}),
         });
       }
       this.requirements = kept;
