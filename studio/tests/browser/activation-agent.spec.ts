@@ -718,9 +718,10 @@ test("without permission to list assignment bindings, the People rows say so and
         }),
   );
   const dialog = await openActivation(page, captured.contracts);
-  // The environment by its name, never the workspace line.
+  // The environment by its name, never the workspace line. A human task's row
+  // still takes a binding ID, so the notice names only the agent's rows.
   const sentence =
-    "You can't assign people in development. Ask an administrator.";
+    "You can't assign people to helpers and leads in development. Ask an administrator.";
   const notice = dialog.locator(".cant-assign");
   await expect(notice).toHaveText(sentence);
   // An agent's People rows still name who is needed, with nothing to type into.
