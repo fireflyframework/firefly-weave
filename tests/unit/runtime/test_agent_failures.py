@@ -421,6 +421,24 @@ def test_a_retry_of_an_incident_at_a_key_that_is_no_step_is_refused(key):
     assert result.commands == [] and result.steps == []
 
 
+@pytest.mark.parametrize("key", ["@run", "ghost"], ids=["the-run", "no-step"])
+def test_an_accepted_result_of_an_incident_at_a_key_that_is_no_step_is_refused(key):
+    # No step waits for a result at the run itself or at a key the workflow doesn't have: the resolution changes
+    # nothing and the incident stays open for one that fits.
+    run = run_with()
+    run.send("started")
+    opened = {f"{key}:0": IncidentState(node_id=key, generation=0, code="WV-RUNTIME-EVENT")}
+    update = {"incidents": opened, "incident": "WV-RUNTIME-EVENT", "status": "suspended"}
+    run.state = run.state.model_copy(deep=True, update=update)
+    before = run.state.model_dump(exclude={"accepted_sequence"})
+
+    result = resolved(run, key, "accept_reconciled_result", generation=0, output={"ok": True})
+
+    assert run.state.model_dump(exclude={"accepted_sequence"}) == before
+    assert (run.state.status, incidents(run)) == ("suspended", {(key, "WV-RUNTIME-EVENT")})
+    assert result.commands == [] and result.steps == []
+
+
 def budget_retry() -> Transition:
     run = run_with(maxTotalTokens=1000)
     run.send("started")

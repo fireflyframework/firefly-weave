@@ -87,24 +87,35 @@ def agent_log_key(value: object) -> str:
 
 # Characters that draw nothing (variation selectors, fillers, the Braille blank): text could hide between them.
 _DRAWS_NOTHING: Final = regex.compile(r"[\p{Default_Ignorable_Code_Point}\u2800]")
+# Combining marks kept on one character, as in "\u1ec7"; more stacked on it draw over the text around them.
+_KEPT_MARKS: Final = 2
 
 
 def shown_name(text: str) -> str:
     """A model-written tool name as every surface shows it: control, format and direction characters, lone
     surrogates, line separators and characters that draw nothing written as ``\\uXXXX`` (``\\u{XXXXX}`` past
     U+FFFF; a backslash as ``\\\\``), as Studio's ``escapeCharacters`` writes them, so a name never shows as another
-    tool's; at most ``SHOWN_NAME_LENGTH`` characters, never cut inside an escape."""
+    tool's; combining marks stacked on one character capped at two, the rest escaped, as Studio's ``capMarks`` does,
+    so they never draw over the text around the name; at most ``SHOWN_NAME_LENGTH`` characters, never cut inside an
+    escape."""
     shown: list[str] = []
     length = 0
+    marks = 0
     for character in text:
         category = unicodedata.category(character)
         point = ord(character)
+        escaped = f"\\u{{{point:x}}}" if point > 0xFFFF else f"\\u{point:04x}"
+        # A run of marks ends at any other character, and at one written as its escape for what it is: a mark that
+        # draws nothing, such as a variation selector, is escaped and counts as no mark.
         if character == "\\":
-            piece = "\\\\"
+            piece, marks = "\\\\", 0
         elif category in {"Cc", "Cf", "Cs", "Zl", "Zp"} or _DRAWS_NOTHING.match(character):
-            piece = f"\\u{{{point:x}}}" if point > 0xFFFF else f"\\u{point:04x}"
+            piece, marks = escaped, 0
+        elif category in {"Mn", "Me"}:
+            marks += 1
+            piece = character if marks <= _KEPT_MARKS else escaped
         else:
-            piece = character
+            piece, marks = character, 0
         if length + len(piece) > SHOWN_NAME_LENGTH:
             break
         shown.append(piece)
