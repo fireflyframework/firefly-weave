@@ -62,6 +62,8 @@ const review = (changes: Record<string, unknown> = {}) => ({
   inputDigest: "f".repeat(64),
   ...changes,
 });
+/** The platform's lists of what it hid, here nothing: a call that shows whole. */
+const nothingHidden = { hidden: [], partlyHidden: [], undeclared: [] };
 
 describe("the effect, in words", () => {
   it("says a call that is never retried changes data", () => {
@@ -209,7 +211,7 @@ describe("the review card", () => {
     );
   });
   it("says approving runs exactly these arguments only when every one shows whole", () => {
-    expect(approvalLine(reviewOf(review())!)).toBe(
+    expect(approvalLine(reviewOf(review(nothingHidden))!)).toBe(
       "Approving runs update_record with exactly these arguments.",
     );
     const partly = reviewOf(
@@ -223,6 +225,26 @@ describe("the review card", () => {
     expect(approvalLine(partly)).toBe(
       "Approving runs update_record with these arguments, including the parts you can't see.",
     );
+  });
+  it("never says exactly these arguments on a task without the platform's lists", () => {
+    // An older task, or one whose stored call the platform couldn't match,
+    // has no lists: the card can't tell what the platform hid.
+    const card = reviewOf(
+      review({
+        arguments: { token: "[redacted]", note: "hi [redacted]" },
+        fixed: [],
+      }),
+    )!;
+    expect(approvalLine(card)).toBe(
+      "Approving runs update_record with these arguments.",
+    );
+    expect(
+      answerWords(
+        { kind: "sent", decision: "approve", first: false },
+        card,
+        "",
+      ),
+    ).toEqual(["Approved update_record."]);
   });
   it("says when the platform hid every argument, and what approving then runs", () => {
     // The platform hides the whole input when it can't follow the schema field by field.
@@ -591,7 +613,7 @@ describe("answering a review", () => {
     expect(
       answerWords(
         { kind: "sent", decision: "approve", first: false },
-        card,
+        reviewOf(review(nothingHidden))!,
         "",
       ),
     ).toEqual([
