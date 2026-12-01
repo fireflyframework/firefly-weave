@@ -48,6 +48,9 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Studio, desktop app, and CLI
 
+- **Add a step** says when the account can't read the published actions,
+  without **Try again**, instead of reporting a failed read. Inside a
+  transaction, the **AI agent** entry says why it can't be added there.
 - Studio builds AI agents. **Add a step › AI › AI agent** draws a wide tile
   whose **Model**, **Memory**, **Tools**, and **Output** chips show what it
   holds and open that part of step details. Step details set the model (a

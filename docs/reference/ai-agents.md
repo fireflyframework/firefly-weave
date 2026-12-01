@@ -220,7 +220,7 @@ whole path.
 | The profile's `outputSchema` | **Output**, and the **Output** chip |
 | The profile's `options.max_tokens` and `options.temperature` | **Add option › Answer tokens per turn** and **Temperature** |
 | `onError`, `errorPath` | **Settings › On error** |
-| The agent log | The **Agent log** view of Output, for Execute step or a run on the Runs tab |
+| The agent log | The **Agent log** view of Output, for Execute step, a test run in an environment, or a run on the Runs tab |
 
 ## Agent log
 
