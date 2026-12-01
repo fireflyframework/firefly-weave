@@ -402,3 +402,78 @@ for (const size of [
       expect(measured.left).toBeGreaterThan(0);
     });
   });
+
+/** The least height the chosen run's canvas keeps, whatever sits above it. */
+const CANVAS_MIN = 240;
+for (const size of [
+  { tag: "600x500", width: 600, height: 500 },
+  { tag: "360x640", width: 360, height: 640 },
+  { tag: "1280x720-zoom200", width: 640, height: 360, scale: 2 },
+])
+  test.describe(`the chosen run when test data can't be read, at ${size.tag}`, () => {
+    test.use({
+      viewport: { width: size.width, height: size.height },
+      deviceScaleFactor: size.scale ?? 1,
+      contextOptions: { reducedMotion: "reduce" },
+    });
+
+    test("the canvas keeps a usable height under the notice and the run's header, which scroll instead", async ({
+      page,
+    }, testInfo) => {
+      const { runs } = await openRunsTab(page, {
+        // An answer that isn't a document: Studio reads it as a failed read.
+        before: () =>
+          page.route("**/projects/*/drafts/*/studio/*", (route) =>
+            route.request().method() === "GET"
+              ? route.fulfill({ json: { items: [], next_cursor: null } })
+              : route.fallback(),
+          ),
+      });
+      await expect(page.locator(".test-data-unread strong")).toHaveText(
+        "Studio couldn't read this draft's test data from the platform.",
+      );
+      await expect(runs.rows).toHaveCount(listedKinds.length + 1);
+      await runs.row(RUN_IDS.older).click();
+      await expect(runs.canvas.locator(".run-header")).toContainText(
+        `Run ${RUN_IDS.older.slice(0, 8)}`,
+      );
+      await expect(runs.canvas.locator(".run-banner")).toBeVisible();
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.screenshot({
+          path: testInfo.outputPath(`failed-read-${size.tag}-${scheme}.png`),
+        });
+      }
+      const area = runs.canvas.locator(".runs-canvas-area");
+      expect((await area.boundingBox())!.height).toBeGreaterThanOrEqual(
+        CANVAS_MIN,
+      );
+      // Scrolled to, the whole canvas shows at once, with the run drawn on it.
+      await area.scrollIntoViewIfNeeded();
+      const box = (await area.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height + 0.5);
+      await expect(
+        new CanvasPage(page).root.locator('[data-badge="done"]').first(),
+      ).toBeVisible();
+      // The run's column scrolls up and down only, as does the page.
+      expect(
+        await runs.canvas.evaluate(
+          (column) => column.scrollWidth - column.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.screenshot({
+          path: testInfo.outputPath(
+            `failed-read-${size.tag}-${scheme}-canvas.png`,
+          ),
+        });
+      }
+    });
+  });

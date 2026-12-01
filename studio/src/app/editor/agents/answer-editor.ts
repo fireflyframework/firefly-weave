@@ -58,7 +58,7 @@ import {
   type CallDraft,
   type TurnDraft,
 } from "./agent-answers";
-import { answerLeftOut } from "./agent-from-run";
+import { answerNotices } from "./agent-from-run";
 import { toolsOf } from "./agent-slots";
 import { reviewBasis, reviewedOn, toolReader, toolTarget } from "./agent-tools";
 
@@ -72,7 +72,9 @@ type Field = AnswerPlace["field"];
   imports: [Icon, RowMenu, Select, SessionOnlyNotice],
   template: `@let turns = draft().turns;
     <header class="sd-pane-head answer-head">
-      <h3 class="sd-pane-title" [id]="ids + '-title'">Test answer</h3>
+      <h3 class="sd-pane-title" [id]="ids + '-title'" tabindex="-1">
+        Test answer
+      </h3>
       <span class="answer-of">of {{ stepId() }}</span>
       <span class="answer-scope">{{ scope() }}</span>
     </header>
@@ -87,16 +89,20 @@ type Field = AnswerPlace["field"];
         <!-- Kept turns that closing or reloading Studio loses, above them. -->
         <weave-session-only-notice [lines]="lines" />
       }
-      @if (copied(); as left) {
-        <!-- What the latest copy from a run left out of this agent, after its toast. -->
+      @for (left of copied(); track left.heading; let c = $index) {
+        <!-- What the latest copy from a run left out of this agent, after its toast; a notice a copy. -->
         <section
           class="notice answer-copied"
           data-tone="neutral"
-          [attr.aria-labelledby]="ids + '-copied'"
+          [attr.aria-labelledby]="ids + '-copied' + c"
         >
           <div class="answer-copied-head">
-            <h4 [id]="ids + '-copied'">{{ left.heading }}</h4>
-            <button type="button" class="tertiary sm" (click)="dismissCopied()">
+            <h4 [id]="ids + '-copied' + c">{{ left.heading }}</h4>
+            <button
+              type="button"
+              class="tertiary sm"
+              (click)="dismissCopied(left.agents)"
+            >
               Dismiss
             </button>
           </div>
@@ -807,6 +813,9 @@ export class AgentAnswerEditor {
     );
     this.draft.set(draft);
     this.initial = JSON.stringify(draft);
+    // The notice says what Keep's toast said for the same run: it closes.
+    for (const notice of this.copied())
+      if (notice.kept) controller.keptNoticeShown(notice.runId);
     const at = opening.at;
     if (at?.field === "sample") return this.generate();
     if (at?.field === "insert") return this.insertAt(at.turn);
@@ -860,43 +869,41 @@ export class AgentAnswerEditor {
     this.tools().some((tool) => this.reviews(String(tool["name"] ?? ""))),
   );
   /**
-   * What the latest copy from a run (Debug in editor, Copy to editor, Keep
-   * as test data) left out of this answer's agent, with Add turn N for the
-   * first turn it left out for its arguments until a turn went back there
-   * here or the turns were saved again; null when nothing was left out.
+   * What the latest copies from runs (Debug in editor, Copy to editor, Keep
+   * as test data) left out of this answer's agent, a notice a copy, with Add
+   * turn N for the first turn its own copy left out for its arguments until
+   * a turn went back there here or the turns were saved again.
    */
-  copied(): {
-    heading: string;
-    lines: string[];
-    add: { place: number; label: string } | null;
-  } | null {
-    const kept = this.session().controller.testData.copyNotes();
-    const lines = answerLeftOut(kept?.notes ?? [], this.stepId(), this.key());
-    if (!kept || !lines.length) return null;
-    const places = kept.notes.flatMap((note) =>
-      note.agent === this.key() && note.place !== undefined ? [note.place] : [],
-    );
-    const place = places.length ? Math.min(...places) : null;
-    return {
-      heading: `Left out when ${kept.kept ? "kept" : "copied"} from run ${shortId(kept.runId)}`,
-      lines,
+  readonly copied = computed(() =>
+    answerNotices(
+      this.session().controller.testData.copyNotes(),
+      this.stepId(),
+      this.key(),
+    ).map((notice) => ({
+      ...notice,
+      heading: `Left out when ${notice.kept ? "kept" : "copied"} from run ${shortId(notice.runId)}`,
       add:
-        place === null || this.addedBack()
+        notice.place === null || this.addedBack()
           ? null
           : {
-              place,
-              label: `Add turn ${(place + 1).toLocaleString("en-US")}`,
+              place: notice.place,
+              label: `Add turn ${(notice.place + 1).toLocaleString("en-US")}`,
             },
-    };
-  }
+    })),
+  );
   /** Whether a turn left out went back in this opening (Add turn N here or in Keep's toast). */
   private readonly addedBack = signal(false);
   /** The notice's Add turn N: a calls turn at its place, focused to fill in. */
   addBack(place: number): void {
     this.insertAt(place);
   }
-  dismissCopied(): void {
-    this.session().controller.testData.dismissCopyNotes();
+  /** The notice goes; focus moves on to the first turn, or to the heading when there's none. */
+  dismissCopied(agents: readonly string[]): void {
+    this.session().controller.testData.dismissCopyNotes(agents);
+    if (this.draft().turns.length) return this.focusTurn(0, true);
+    (this.element.nativeElement as HTMLElement)
+      .querySelector<HTMLElement>(".answer-head .sd-pane-title")
+      ?.focus();
   }
   /** The kept turns' notice when closing or reloading Studio loses them (one place for these words). */
   sessionOnly(): readonly [string, string] | null {

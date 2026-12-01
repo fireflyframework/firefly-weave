@@ -83,6 +83,8 @@ const NARROW = "(max-width: 767px)";
   },
   styles: `
     :host {
+      /* The least height the chosen run's canvas keeps. */
+      --runs-canvas-min: 240px;
       display: grid;
       grid-template-columns: var(--runs-list-w, 320px) minmax(0, 1fr);
       flex: 1;
@@ -95,18 +97,21 @@ const NARROW = "(max-width: 767px)";
         --runs-list-w: 280px;
       }
     }
+    /* On a short screen, under the test data notice, the run's header
+       scrolls away and the canvas keeps its height. */
     .runs-canvas {
       position: relative;
       display: flex;
       flex-direction: column;
       min-width: 0;
       min-height: 0;
+      overflow-y: auto;
       background: var(--canvas);
     }
     .runs-canvas-area {
       position: relative;
-      flex: 1;
-      min-height: 0;
+      flex: 1 1 0;
+      min-height: var(--runs-canvas-min);
       display: flex;
       flex-direction: column;
     }

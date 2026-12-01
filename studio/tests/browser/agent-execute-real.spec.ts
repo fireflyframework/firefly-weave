@@ -1151,6 +1151,66 @@ for (const size of [
     expect(errors).toEqual([]);
   });
 
+for (const size of [
+  { width: 360, height: 640 },
+  { width: 768, height: 1024 },
+])
+  test(`at ${size.width} px, Test answer that names what Keep left out of the same run closes Keep's toast`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(size);
+    const { details } = await openAgent(page);
+    await keyShapedTurnOne(page);
+    const pane = await runOnce(page, details);
+    await pane.getByRole("button", { name: "Keep as test data" }).click();
+    const kept = page.locator(".toast").filter({
+      hasText: "Kept the answer and 1 of 2 turns as test data.",
+    });
+    await expect(kept).toBeVisible();
+    await pane.getByRole("button", { name: "Edit test answer" }).click();
+    const answer = details.dialog.locator("weave-agent-answer-editor");
+    const notice = answer.getByRole("region", {
+      name: `Left out when kept from run ${RUN_ID.slice(0, 8)}`,
+    });
+    await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
+    // The notice says what the toast said, with Add turn 1: the toast goes
+    // at once, long before its reading time, and covers nothing.
+    await expect(kept).toHaveCount(0, { timeout: 2000 });
+    for (const part of [
+      notice.locator("h4"),
+      notice.getByRole("button", { name: "Dismiss" }),
+      answer.getByRole("button", { name: "Save test answer" }),
+    ])
+      expect(await inView(page, part)).toBe(true);
+  });
+
+test("Dismiss on what Keep left out moves focus to the first turn's toggle", async ({
+  page,
+}) => {
+  const { answer, notice, turns } = await keptThenTestAnswer(page);
+  await expect(turns).toHaveCount(1);
+  // By keyboard: focus goes on to the first turn, not to the page.
+  await notice.getByRole("button", { name: "Dismiss" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  await expect(answer.locator(".answer-turn-toggle").first()).toBeFocused();
+});
+
+test("Dismiss on what Keep left out moves focus to Test answer's heading when there is no turn", async ({
+  page,
+}) => {
+  const { answer, notice, turns } = await keptThenTestAnswer(page);
+  await answer.getByRole("button", { name: "More actions for turn 1" }).click();
+  await page.getByRole("menuitem", { name: "Remove turn" }).click();
+  await expect(turns).toHaveCount(0);
+  await notice.getByRole("button", { name: "Dismiss" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(notice).toHaveCount(0);
+  await expect(
+    answer.getByRole("heading", { name: "Test answer", exact: true }),
+  ).toBeFocused();
+});
+
 test("once the turn Add turn 1 put back is saved, Test answer keeps the line and no longer offers the turn", async ({
   page,
 }) => {

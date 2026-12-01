@@ -25,6 +25,7 @@ import {
   agentLeftOut,
   agentLeftOutText,
   answerLeftOut,
+  answerNotices,
   withoutAgentTurns,
 } from "../src/app/editor/agents/agent-from-run";
 import { callPrints } from "../src/app/editor/agents/agent-calls";
@@ -457,5 +458,89 @@ describe("the left-out lines one Test answer shows", () => {
         "assistant",
       ),
     ).toEqual([`assistant[1]: ${text}`]);
+  });
+});
+
+describe("the notices one Test answer shows, a copy each", () => {
+  const KEPT = "7d20b5c1-0000-4000-8000-000000000001";
+  const COPIED = "3e5d7a91-0000-4000-8000-000000000002";
+  const own = {
+    agent: "assistant",
+    turn: 1,
+    place: 0,
+    text: "look_up_record, turn 1 · Left out.",
+  };
+  const item = (n: number) => ({
+    agent: `assistant[${n}]`,
+    turn: 2,
+    place: 1,
+    text: "look_up_record, turn 2 · Left out.",
+  });
+
+  it("gives each copy its own notice, named by its run, with Add turn only for the answer's own agent", () => {
+    expect(
+      answerNotices(
+        {
+          assistant: { runId: KEPT, kept: true, notes: [own] },
+          "assistant[1]": { runId: COPIED, notes: [item(1)] },
+        },
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual([
+      {
+        runId: KEPT,
+        kept: true,
+        agents: ["assistant"],
+        lines: [own.text],
+        place: 0,
+      },
+      {
+        runId: COPIED,
+        kept: false,
+        agents: ["assistant[1]"],
+        lines: [`assistant[1]: ${item(1).text}`],
+        place: null,
+      },
+    ]);
+  });
+
+  it("shows what one copy left out of several items in one notice", () => {
+    expect(
+      answerNotices(
+        {
+          "assistant[1]": { runId: COPIED, notes: [item(1)] },
+          "assistant[2]": { runId: COPIED, notes: [item(2)] },
+        },
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual([
+      {
+        runId: COPIED,
+        kept: false,
+        agents: ["assistant[1]", "assistant[2]"],
+        lines: [
+          `assistant[1]: ${item(1).text}`,
+          `assistant[2]: ${item(2).text}`,
+        ],
+        place: null,
+      },
+    ]);
+  });
+
+  it("shows nothing another agent's copy left out", () => {
+    expect(
+      answerNotices(
+        {
+          triage: {
+            runId: COPIED,
+            notes: [{ agent: "triage", turn: 1, text: "Left out." }],
+          },
+        },
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual([]);
   });
 });

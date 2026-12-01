@@ -362,8 +362,13 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
     .click();
   const leftOut = await leftOutInTestAnswer(page);
   await expect(leftOut.locator("li")).toHaveText(LEFT_OUT);
-  await leftOut.getByRole("button", { name: "Dismiss" }).click();
+  // By keyboard, Dismiss hands focus on to the first turn's toggle.
+  await leftOut.getByRole("button", { name: "Dismiss" }).focus();
+  await page.keyboard.press("Enter");
   await expect(leftOut).toHaveCount(0);
+  await expect(
+    page.locator("weave-agent-answer-editor .answer-turn-toggle").first(),
+  ).toBeFocused();
 });
 
 test("from 600 px up, the copy's toast names three left-out lines and where the others are", async ({
