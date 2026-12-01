@@ -100,6 +100,21 @@ describe("the review card", () => {
       "Change the status of a record. The call waits for you.",
     );
   });
+  it("keeps the workflow a finished review ran, without 'The call waits for you.'", () => {
+    const finished = reviewOf(
+      review({
+        sideEffect: "workflow",
+        tool: "notify_team",
+        description: "Tell the team about a change.",
+        workflow: "notify-team@1.2.0",
+      }),
+    )!;
+    expect(finished.description).toBe("Runs the workflow notify-team 1.2.0.");
+    expect(
+      reviewOf(review({ description: "Change the status of a record." }))!
+        .description,
+    ).toBe("Change the status of a record.");
+  });
   it("leads a workflow tool's review with the workflow it runs, else with the tool's description", () => {
     const notify = (changes: Record<string, unknown>) =>
       reviewOf(
