@@ -322,7 +322,10 @@ test("activation without connection permission accepts revision IDs", async ({
     ),
   });
   await page.route("**/environments/development/bindable-connections?*", (r) =>
-    r.fulfill({ status: 403, json: { code: "WV-DENIED" } }),
+    r.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    }),
   );
   await page.route("**/projects/project/workflows", (r) =>
     r.fulfill({
@@ -368,7 +371,10 @@ test("activation keeps its dialog open while it runs and shows failures inline",
     ),
   });
   await page.route("**/environments/development/bindable-connections?*", (r) =>
-    r.fulfill({ status: 403, json: { code: "WV-DENIED" } }),
+    r.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    }),
   );
   await page.route("**/projects/project/workflows", (r) =>
     r.fulfill({

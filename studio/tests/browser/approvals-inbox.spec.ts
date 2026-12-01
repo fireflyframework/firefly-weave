@@ -280,7 +280,7 @@ test.describe("expiry and failures", () => {
       .locator(".resource-row");
   const outage = {
     status: 500,
-    json: { code: "WV-OUTAGE", message: "The plan service is down" },
+    json: { code: "WV-INTERNAL", message: "Request failed" },
   };
 
   test("a countdown says Expired at the moment its plan ends", async ({
@@ -332,10 +332,8 @@ test.describe("expiry and failures", () => {
       return r.fulfill(outage);
     });
     await page.clock.runFor(16_000);
-    await expect(page.getByRole("alert")).toContainText(
-      "The plan service is down",
-    );
-    await expect(page.getByText("Support code: WV-OUTAGE")).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("Request failed");
+    await expect(page.getByText("Support code: WV-INTERNAL")).toBeVisible();
     // The tab shown failed: the page waits longer and "Updated" keeps its age.
     await page.clock.runFor(16_000);
     expect(reads).toBe(1);
@@ -411,12 +409,12 @@ test.describe("expiry and failures", () => {
     await page.route("**/deployment-targets?*", (r) =>
       r.fulfill({
         status: 500,
-        json: { code: "WV-OUTAGE", message: "The target service is down" },
+        json: { code: "WV-INTERNAL", message: "Request failed" },
       }),
     );
     await page.reload();
     await expect(page.getByRole("alert")).toContainText(
-      "Target and deployment names could not be loaded. The target service is down",
+      "Target and deployment names could not be loaded. Request failed",
     );
     await expect(waiting(page).first()).toContainText(
       `Target ${targetId.slice(0, 8)}`,
@@ -429,7 +427,7 @@ test.describe("expiry and failures", () => {
     await page.route("**/deployment-plans?*", (r) =>
       r.fulfill({
         status: 403,
-        json: { code: "WV-DENIED", message: "Denied" },
+        json: { code: "WV-FORBIDDEN", message: "Access denied" },
       }),
     );
     await page.reload();

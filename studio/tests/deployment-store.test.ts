@@ -100,7 +100,7 @@ describe("Operations scoped transport", () => {
           throw {
             plain: {
               message: "Denied here",
-              code: "WV-DENIED",
+              code: "WV-FORBIDDEN",
               status: 403,
             },
           };
@@ -110,7 +110,10 @@ describe("Operations scoped transport", () => {
     store.setScope("/same", true);
     await store.load("runners");
     expect(store.errors.runners).toBe("Denied here");
-    expect(store.errorInfo.runners).toEqual({ code: "WV-DENIED", status: 403 });
+    expect(store.errorInfo.runners).toEqual({
+      code: "WV-FORBIDDEN",
+      status: 403,
+    });
     expect(store.loaded("runners")).toBe(false);
     fail = false;
     const loading = store.load("runners");

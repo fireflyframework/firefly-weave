@@ -197,7 +197,8 @@ describe("the catalog lock", () => {
       fetched,
       advance,
     } = reader(
-      () => new ApiError(403, { code: "WV-DENIED", message: "denied" }),
+      () =>
+        new ApiError(403, { code: "WV-FORBIDDEN", message: "Access denied" }),
     );
     expect(await lock.read()).toEqual({ kind: "forbidden" });
     advance(10 * LOCK_RETRY_MAX_MS);

@@ -790,7 +790,7 @@ for (const viewport of [
       await page.route(`${environment}/workers/${stale}`, (r) =>
         r.fulfill({
           status: 403,
-          json: { code: "WV-DENIED", message: "Denied" },
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
         }),
       );
       await page.goto(`/operate/workers/${stale}`);
@@ -869,7 +869,7 @@ for (const viewport of [
         refuse
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fallback(),
       );
@@ -891,7 +891,7 @@ for (const viewport of [
         return cursor
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fulfill({
               json: { items: [worker(online)], next_cursor: "more" },
