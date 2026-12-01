@@ -326,6 +326,42 @@ describe("the list of what Debug in editor left out of an agent", () => {
       },
     ]);
   });
+
+  it("names where a turn left out for its arguments goes back among the copied turns, not its turn in the run", () => {
+    // Turn 1 can't be replayed, so the run's turn 2 is the first turn copied.
+    const copied = copy({
+      turns: [
+        turn({
+          calls: [
+            call({
+              instance_key: "assistant#1.1",
+              name: "find_record",
+              target: null,
+              status: "refused",
+              output: null,
+            }),
+          ],
+        }),
+        turn({ turn: 2, calls: [lookUp("assistant#2.1")] }),
+        answered(),
+      ],
+    });
+    expect(
+      agentLeftOut(copied, [{ pointer: "/aiTurns/assistant", turns: [0] }]),
+    ).toEqual([
+      {
+        agent: "assistant",
+        turn: 1,
+        text: "find_record, turn 1 · Left out: the call didn't succeed in the run.",
+      },
+      {
+        agent: "assistant",
+        turn: 2,
+        place: 0,
+        text: "look_up_record, turn 2 · Left out: these arguments hold text that looks like a key or a token.",
+      },
+    ]);
+  });
 });
 
 describe("the same left-out line for two agents", () => {

@@ -105,6 +105,14 @@ type Field = AnswerPlace["field"];
               <li>{{ line }}</li>
             }
           </ul>
+          @if (left.add; as add) {
+            <!-- The turn left out for its arguments goes back at its place, typed anew. -->
+            <div class="answer-copied-actions">
+              <button type="button" class="sm" (click)="addBack(add.place)">
+                {{ add.label }}
+              </button>
+            </div>
+          }
         </section>
       }
       @if (!turns.length) {
@@ -484,10 +492,17 @@ type Field = AnswerPlace["field"];
       margin: 0;
       font: var(--type-small);
       font-weight: 600;
+      /* On a phone the run id keeps its words, not a line of its own. */
+      text-wrap: balance;
     }
     .answer-copied ul {
       margin: var(--space-1) 0 0;
       padding-inline-start: var(--space-4);
+    }
+    .answer-copied-actions {
+      display: flex;
+      justify-content: flex-start;
+      margin-top: var(--space-2);
     }
     .answer-body {
       display: flex;
@@ -844,16 +859,41 @@ export class AgentAnswerEditor {
   readonly reviewed = computed(() =>
     this.tools().some((tool) => this.reviews(String(tool["name"] ?? ""))),
   );
-  /** What the latest copy from a run left out of this answer's agent; null when nothing was. */
-  copied(): { heading: string; lines: string[] } | null {
+  /**
+   * What the latest copy from a run (Debug in editor, Copy to editor, Keep
+   * as test data) left out of this answer's agent, with Add turn N for the
+   * first turn it left out for its arguments until a turn went back there
+   * here or the turns were saved again; null when nothing was left out.
+   */
+  copied(): {
+    heading: string;
+    lines: string[];
+    add: { place: number; label: string } | null;
+  } | null {
     const kept = this.session().controller.testData.copyNotes();
     const lines = answerLeftOut(kept?.notes ?? [], this.stepId(), this.key());
-    return kept && lines.length
-      ? {
-          heading: `Left out when copied from run ${shortId(kept.runId)}`,
-          lines,
-        }
-      : null;
+    if (!kept || !lines.length) return null;
+    const places = kept.notes.flatMap((note) =>
+      note.agent === this.key() && note.place !== undefined ? [note.place] : [],
+    );
+    const place = places.length ? Math.min(...places) : null;
+    return {
+      heading: `Left out when ${kept.kept ? "kept" : "copied"} from run ${shortId(kept.runId)}`,
+      lines,
+      add:
+        place === null || this.addedBack()
+          ? null
+          : {
+              place,
+              label: `Add turn ${(place + 1).toLocaleString("en-US")}`,
+            },
+    };
+  }
+  /** Whether a turn left out went back in this opening (Add turn N here or in Keep's toast). */
+  private readonly addedBack = signal(false);
+  /** The notice's Add turn N: a calls turn at its place, focused to fill in. */
+  addBack(place: number): void {
+    this.insertAt(place);
   }
   dismissCopied(): void {
     this.session().controller.testData.dismissCopyNotes();
@@ -1062,6 +1102,7 @@ export class AgentAnswerEditor {
    * test answer, and closing asks first.
    */
   private insertAt(place: number) {
+    this.addedBack.set(true);
     const draft = this.draft();
     const next = addTurn(draft, this.step()!, this.context(), "calls", place);
     const added = next.turns.find((turn) => !draft.turns.includes(turn));
@@ -1264,6 +1305,8 @@ export class AgentAnswerEditor {
     if (this.session() !== session) return false;
     if (outcome.ok) {
       this.initial = JSON.stringify(sent);
+      // The places a copy's lines name may have moved with the saved turns.
+      session.controller.testData.turnsSavedAgain(this.key());
       return true;
     }
     if (outcome.at) {
