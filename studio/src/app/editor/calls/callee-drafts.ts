@@ -50,6 +50,27 @@ function documentOf(saved: LocalSource): unknown {
   }
 }
 
+/** The draft on this computer `reference` names, unless the project publishes that version; null without one. */
+function draftOf(
+  drafts: Pick<LocalDrafts, "list" | "read"> | undefined,
+  reference: string,
+  published: (reference: string) => boolean,
+): LocalSource | null {
+  const named = split(reference);
+  const entry = named
+    ? (drafts?.list() ?? []).find(
+        (item) => item.name === named[0] && item.version === named[1],
+      )
+    : undefined;
+  const saved = entry && !published(reference) ? drafts?.read(entry.id) : null;
+  return saved
+    ? {
+        source: saved.source,
+        format: saved.format === "json" ? "json" : "yaml",
+      }
+    : null;
+}
+
 /**
  * `published` names the references the project publishes: the published
  * version wins over a draft with the same name and version, as in the list.
@@ -59,7 +80,6 @@ export function calledWorkflows(
   workflow: unknown,
   published: (reference: string) => boolean = () => false,
 ): CalledWorkflows {
-  const entries = drafts?.list() ?? [];
   const sources: Record<string, LocalSource> = {};
   const references: string[] = [];
   const queue = calledReferenceSites(workflow).map((site) => site.reference);
@@ -67,20 +87,9 @@ export function calledWorkflows(
     const reference = queue[next];
     if (references.includes(reference)) continue;
     references.push(reference);
-    const named = split(reference);
-    const entry =
-      named &&
-      entries.find(
-        (item) => item.name === named[0] && item.version === named[1],
-      );
-    const saved =
-      entry && !published(reference) ? drafts?.read(entry.id) : null;
-    if (!saved) continue;
     // A draft that doesn't parse still goes: the host says what's wrong with it.
-    const source: LocalSource = {
-      source: saved.source,
-      format: saved.format === "json" ? "json" : "yaml",
-    };
+    const source = draftOf(drafts, reference, published);
+    if (!source) continue;
     sources[reference] = source;
     queue.push(
       ...calledReferenceSites(documentOf(source)).map((site) => site.reference),
@@ -106,6 +115,44 @@ export function studioCallees(host: CalleesHost): CalledWorkflows {
   return calledWorkflows(host.localDrafts, host.model.definition, (reference) =>
     published.has(reference),
   );
+}
+
+/** Drafts read last, by their text: test data asks about a draft's steps often. */
+const readDrafts = new Map<string, unknown>();
+function readDraft(source: LocalSource): unknown {
+  const key = `${source.format}\n${source.source}`;
+  if (readDrafts.has(key)) return readDrafts.get(key);
+  if (readDrafts.size >= 8) readDrafts.clear();
+  const document = documentOf(source);
+  readDrafts.set(key, document);
+  return document;
+}
+
+/**
+ * The kind of a step inside the workflow `reference` names, as Studio runs
+ * it: the draft on this computer, else the project's published copy Studio
+ * has read. Undefined when Studio can't read that workflow, or it has no
+ * such step.
+ */
+export function calleeStepKind(
+  host: CalleesHost,
+  reference: string,
+  stepId: string,
+): string | undefined {
+  const published = publishedOf(host);
+  const draft = draftOf(host.localDrafts, reference, (named) =>
+    published.has(named),
+  );
+  const document = draft
+    ? readDraft(draft)
+    : published.get(reference)?.document;
+  const spec = isJsonObject(document) ? document["spec"] : null;
+  const steps = isJsonObject(spec) ? spec["steps"] : null;
+  if (!Array.isArray(steps)) return undefined;
+  const step = allSteps(steps as unknown as Step[]).find(
+    (item) => item.id === stepId,
+  );
+  return typeof step?.kind === "string" ? step.kind : undefined;
 }
 
 /**

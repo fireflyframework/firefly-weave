@@ -33,7 +33,9 @@ SPDX-License-Identifier: Apache-2.0
 // platform draft: it lives in memory until the platform has it, and comes
 // back from the platform (under its own check of who may read the run) when
 // the draft opens. A draft on this computer has no platform copy: its
-// agents' entries from a run last the session, its other entries stay.
+// agents' entries from a run last the session, and so does a called
+// workflow's test output from a run for an agent, or for a step of a workflow
+// Studio can't read; its other entries stay.
 import { signal } from "@angular/core";
 import type { StudioApi } from "../../api";
 import {
@@ -61,6 +63,7 @@ import {
 import { canonicalJson } from "../../forms/core/json";
 import type { CheckCode } from "./execution";
 import { readTestData } from "./test-data-read";
+import { instanceStep } from "./instance-keys";
 import type { Provenance, StudioDocument, StudioTestData } from "./test-data";
 
 const unescapePointer = (segment: string) =>
@@ -144,6 +147,13 @@ export interface TestDataHost {
   changed?(): void;
   /** Whether a step of the open workflow is an AI agent (its run data stays off a local draft's copy). */
   isAgent?(stepId: string): boolean;
+  /**
+   * Whether a step of a called workflow (`notify@1.0.0`) is an AI agent;
+   * undefined when Studio can't read that workflow. Test output from a run
+   * for one that is, or may be, stays off a local draft's copy, as an
+   * agent's own does. Without it, none of those is kept on this computer.
+   */
+  calleeIsAgent?(reference: string, stepId: string): boolean | undefined;
 }
 /**
  * Why an entry lasts this session only: the platform couldn't check it yet
@@ -917,12 +927,20 @@ export class TestDataService {
         next = withEntry(next, path, undefined);
     return next;
   }
-  /** Whether the entry at `pointer` is an agent step's own (not a called workflow's mock). */
+  /**
+   * Whether the entry at `pointer` is an AI agent's: an agent step's own, or
+   * the test output of a called workflow's step that is an agent or that
+   * Studio can't tell is not one.
+   */
   private agentRunEntry(pointer: string, entry: unknown): boolean {
-    const isAgent = this.host.isAgent;
     const at = locate(pointer);
-    if (!isAgent || !at || !("key" in at) || "reference" in at) return false;
-    return isAgent(ownerOf(at.key, entry));
+    if (!at || !("key" in at)) return false;
+    if ("reference" in at)
+      return (
+        this.host.calleeIsAgent?.(at.reference, instanceStep(at.key)) ?? true
+      );
+    const isAgent = this.host.isAgent;
+    return !!isAgent && isAgent(ownerOf(at.key, entry));
   }
   private write(): void {
     const key = this.key;

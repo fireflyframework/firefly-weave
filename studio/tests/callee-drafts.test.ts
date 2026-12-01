@@ -24,6 +24,7 @@ import type { StudioApi } from "../src/app/api";
 import {
   calledWorkflows,
   calleeDefinitions,
+  calleeStepKind,
   studioCallees,
   undoDefinitions,
   type CalleesHost,
@@ -241,5 +242,68 @@ describe("the workflows an execution sends right after a workflow opens", () => 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("what a step inside a called workflow is", () => {
+  /** A workflow whose `helper` is an AI agent inside a loop, after a lookup. */
+  const assisting = (name: string, version: string, helper: string) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name, version },
+    spec: {
+      steps: [
+        { id: "lookup", kind: "action", uses: "crm.lookup@1.0.0" },
+        {
+          id: "each",
+          kind: "forEach",
+          items: { literal: [] },
+          body: { steps: [{ id: "helper", kind: helper }] },
+        },
+      ],
+      output: { literal: {} },
+    },
+  });
+  const opened = (lock: unknown): CalleesHost => ({
+    profile: {
+      name: "acme",
+      baseUrl: "https://weave.example",
+      tenantId: "t",
+      projectId: "p",
+      environmentId: "e",
+    },
+    stepDataScope: "account-1",
+    api: {
+      project: "/studio/api/api/v1/tenants/t/projects/p",
+      request: async () => lock,
+    } as unknown as StudioApi,
+    can: () => true,
+    localDrafts: drafts(
+      { doc: assisting("assist", "0.1.0", "agent"), format: "yaml" },
+      { doc: assisting("support", "1.0.0", "agent"), format: "json" },
+    ),
+    model: { definition: calling("order-intake", "1.2.0") },
+  });
+
+  it("reads a draft here, nested steps included, and names nothing it can't read", () => {
+    const host = opened({ definitions: [] });
+    expect(calleeStepKind(host, "assist@0.1.0", "helper")).toBe("agent");
+    expect(calleeStepKind(host, "assist@0.1.0", "lookup")).toBe("action");
+    expect(calleeStepKind(host, "assist@0.1.0", "gone")).toBeUndefined();
+    expect(calleeStepKind(host, "assist@9.9.9", "helper")).toBeUndefined();
+    expect(calleeStepKind(host, "not a reference", "helper")).toBeUndefined();
+  });
+
+  it("reads the published copy over a draft of the same version, once Studio has it", async () => {
+    const host = opened({
+      definitions: [
+        {
+          document: assisting("support", "1.0.0", "action"),
+          digest: "0".repeat(64),
+        },
+      ],
+    });
+    await calleeDefinitions(host);
+    expect(calleeStepKind(host, "support@1.0.0", "helper")).toBe("action");
   });
 });
