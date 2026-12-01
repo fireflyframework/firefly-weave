@@ -22,7 +22,12 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, type Page } from "@playwright/test";
 import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
-import { acme, acmePlatform, platformHost } from "./platform-host";
+import {
+  acme,
+  acmePlatform,
+  platformHost,
+  type PlatformHost,
+} from "./platform-host";
 import { StepDetailsPage, yamlFile } from "./step-details-po";
 import { allCapabilities, routeTestDataCheck } from "./support";
 
@@ -134,6 +139,8 @@ export interface ConnectionsState {
     metadata: { name: string; version: string };
     [key: string]: unknown;
   };
+  /** Who the platform's check says is signed in, read at each check: an account switch changes it. */
+  person?: () => string;
 }
 export interface ConnectionsRecorder {
   bindable: string[];
@@ -204,7 +211,11 @@ export async function openConnected(
   page: Page,
   state: ConnectionsState,
   file?: ReturnType<typeof yamlFile>,
-): Promise<{ details: StepDetailsPage; recorder: ConnectionsRecorder }> {
+): Promise<{
+  details: StepDetailsPage;
+  recorder: ConnectionsRecorder;
+  host: PlatformHost;
+}> {
   await useNewEditor(page);
   const capabilities = state.capabilities ?? [
     ...allCapabilities,
@@ -216,7 +227,7 @@ export async function openConnected(
     spec: { ...crmLookup.spec, sideEffect: state.sideEffect ?? "read_only" },
   };
   const { name, version } = action.metadata;
-  await platformHost(page, {
+  const host = await platformHost(page, {
     platforms: [acmePlatform()],
     active: "Acme",
     test: (host) => ({
@@ -224,6 +235,9 @@ export async function openConnected(
         session: host.session(),
         identity: {
           ...host.identity(),
+          ...(state.person
+            ? { principal_id: `principal-${state.person()}` }
+            : {}),
           grants: host
             .identity()
             .grants.map((grant) => ({ ...grant, capabilities })),
@@ -266,7 +280,7 @@ export async function openConnected(
     const show = page.getByRole("button", { name: "Show canvas", exact: true });
     if (await show.isVisible()) await show.click();
   }
-  return { details, recorder };
+  return { details, recorder, host };
 }
 
 /** The Connection field's select in the open step details. */

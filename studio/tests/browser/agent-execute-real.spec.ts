@@ -33,7 +33,9 @@ import {
   openConnected,
 } from "./connections-po";
 import { executeButton, executeWorkflowIn } from "./execute-po";
+import { CanvasPage } from "./canvas-po";
 import { hasPython, localAuthoring } from "./local-authoring";
+import { signInWaiting } from "./platform-host";
 import { yamlFile, type StepDetailsPage } from "./step-details-po";
 import { allCapabilities } from "./support";
 import { showParameters } from "./step-geometry";
@@ -166,16 +168,19 @@ interface Options {
   sideEffect?: string;
   capabilities?: string[];
   script?: Partial<StepTestScript>;
+  /** Who the platform says is signed in, at each check. */
+  person?: () => string;
 }
 /**
  * Studio connected to Production with the agent open, its model and its
  * tool's connection chosen here, the step tests and the agent log answered.
  */
 async function openAgent(page: Page, options: Options = {}) {
-  const { details } = await openConnected(
+  const { details, host } = await openConnected(
     page,
     {
       bindable: { [PRODUCTION]: [AI, RECORDS] },
+      ...(options.person ? { person: options.person } : {}),
       ...(options.sideEffect ? { sideEffect: options.sideEffect } : {}),
       ...(options.capabilities
         ? { capabilities: options.capabilities }
@@ -224,7 +229,7 @@ async function openAgent(page: Page, options: Options = {}) {
     .click();
   for (const [index] of (options.tools ?? [tool("look_up_record")]).entries())
     await chooseToolConnection(page, details, index);
-  return { details, steps, logReads };
+  return { details, steps, logReads, host };
 }
 
 async function chooseToolConnection(
@@ -287,6 +292,25 @@ const everything = (page: Page) =>
       }
     return found.join("\n");
   });
+/**
+ * When this computer's copies of test data were last changed, by key; test
+ * data reaches browser storage about 800 ms after a change.
+ */
+const testDataStamps = (page: Page) =>
+  page.evaluate(() =>
+    JSON.stringify(
+      Object.keys(localStorage)
+        .filter((key) => /testData\./.test(key))
+        .sort()
+        .map((key) => {
+          try {
+            return [key, JSON.parse(localStorage.getItem(key)!)?.updatedAt];
+          } catch {
+            return [key, null];
+          }
+        }),
+    ),
+  );
 async function holdsNoCanary(page: Page, when: string) {
   const stored = await everything(page);
   for (const canary of Object.values(CANARY))
@@ -392,6 +416,7 @@ test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no
   await holdsNoCanary(page, "after a real test");
 
   // Keep as test data: the answer and both turns, from the agent log.
+  const beforeKeep = await testDataStamps(page);
   await pane.getByRole("button", { name: "Keep as test data" }).click();
   const kept = page
     .locator(".toast")
@@ -401,6 +426,8 @@ test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no
   expect(logReads).toEqual([
     expect.stringMatching(new RegExp(`/runs/${RUN_ID}/agents/assistant/log$`)),
   ]);
+  // Checked once the kept turns have reached browser storage.
+  await expect.poll(() => testDataStamps(page)).not.toBe(beforeKeep);
   await holdsNoCanary(page, "after keeping the turns");
 
   // Execute workflow replays the kept turns on the Studio host.
@@ -621,6 +648,7 @@ test("without permission to read runs, the run can't be opened and Keep the answ
     pane.getByRole("button", { name: "Keep as test data" }),
   ).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("no-read-1440.png") });
+  const beforeKeep = await testDataStamps(page);
   await pane.getByRole("button", { name: "Keep the answer only" }).click();
   const kept = page
     .locator(".toast")
@@ -629,6 +657,35 @@ test("without permission to read runs, the run can't be opened and Keep the answ
   await expect(kept.getByRole("button", { name: "Undo" })).toBeVisible();
   await expect(pane).not.toContainText("You need permission to read runs");
   expect(logReads).toEqual([]);
+  await expect.poll(() => testDataStamps(page)).not.toBe(beforeKeep);
+  await holdsNoCanary(page, "after keeping the answer only");
+});
+
+test("another account signing in forgets the real result, and no browser storage holds it", async ({
+  page,
+}) => {
+  let person = "jane";
+  const { details, host } = await openAgent(page, { person: () => person });
+  await (await executeIn(details, "Production")).click();
+  await question(page)
+    .getByRole("button", { name: "Execute in Production" })
+    .click();
+  const pane = await showOutput(details);
+  await expect(pane.locator(".pane-answer-text")).toHaveText(CANARY.answer);
+  await details.close();
+  // John signs in on the same platform while Home shows.
+  const finish = await signInWaiting(page, host, () =>
+    page.getByRole("button", { name: "Home", exact: true }).click(),
+  );
+  person = "john";
+  await finish();
+  await holdsNoCanary(page, "after another account signed in");
+  await page.getByRole("button", { name: /^Continue editing/ }).click();
+  await new CanvasPage(page).ready();
+  await details.open("assistant");
+  const after = await showOutput(details);
+  await expect(after.locator(".pane-real-tag")).toHaveCount(0);
+  await expect(after).not.toContainText(CANARY.answer);
 });
 
 for (const size of [
