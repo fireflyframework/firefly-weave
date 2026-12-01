@@ -37,8 +37,15 @@ from firefly_weave.sdk.task_log import task_log
 
 
 class EgressDenied(ValueError):
-    def __init__(self) -> None:
+    """The destination policy refused a request.
+
+    ``unsent`` says the transport refused before it wrote any of the request, so nothing reached the destination.
+    Without it, the refusal may have come after the request was written.
+    """
+
+    def __init__(self, *, unsent: bool = False) -> None:
         super().__init__("Destination is not permitted")
+        self.unsent = unsent
 
 
 def origin(url: str) -> tuple[str, str, int]:
@@ -124,12 +131,17 @@ class _CheckedStream(httpcore.AsyncNetworkStream):
         self.stream, self.policy, self.url, self.ip = stream, policy, url, ip
         self.headers = bytearray()
         self.headers_done = False
+        # Whether any of the request may have been written: a refusal before that sent nothing.
+        self.written = False
 
     def check(self) -> None:
         peer = self.stream.get_extra_info("server_addr")
-        if not peer or ipaddress.ip_address(peer[0]) != ipaddress.ip_address(self.ip):
-            raise EgressDenied()
-        self.policy.validate(self.url, (str(peer[0]),))
+        try:
+            if not peer or ipaddress.ip_address(peer[0]) != ipaddress.ip_address(self.ip):
+                raise EgressDenied()
+            self.policy.validate(self.url, (str(peer[0]),))
+        except EgressDenied:
+            raise EgressDenied(unsent=not self.written) from None
 
     async def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
         data = await self.stream.read(min(max_bytes, 16384), timeout)
@@ -147,6 +159,7 @@ class _CheckedStream(httpcore.AsyncNetworkStream):
 
     async def write(self, buffer: bytes, timeout: float | None = None) -> None:
         self.check()
+        self.written = True
         await self.stream.write(buffer, timeout)
 
     async def aclose(self) -> None:
@@ -182,12 +195,12 @@ class PinnedBackend(httpcore.AsyncNetworkBackend):
         local_address: str | None = None,
         socket_options: Iterable[Any] | None = None,
     ) -> httpcore.AsyncNetworkStream:
-        if (host, port) != origin(self.url)[1:]:
-            raise EgressDenied()
         # The resolver and this deadline run outside httpcore's own backend, which maps its errors to httpcore's; map
         # theirs the same way, so that a name that does not resolve or a connection that times out reads as one that
         # could not be made. A refusal by the policy is a ValueError and stays one. The original error stays the cause.
         try:
+            if (host, port) != origin(self.url)[1:]:
+                raise EgressDenied()
             async with asyncio.timeout(timeout):
                 addresses = await self.resolver(host, port)
                 self.policy.validate(self.url, addresses)
@@ -200,6 +213,9 @@ class PinnedBackend(httpcore.AsyncNetworkBackend):
                     await stream.aclose()
                     raise
                 return checked
+        except EgressDenied:
+            # Refused before the stream was handed over, so before any of the request was written.
+            raise EgressDenied(unsent=True) from None
         except TimeoutError as error:
             # Before OSError: TimeoutError is one, and asyncio.timeout raises it as the block above exits.
             raise httpcore.ConnectTimeout("Connecting to the destination timed out") from error

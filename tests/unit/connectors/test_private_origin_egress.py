@@ -47,15 +47,20 @@ def acme_policy():
 
 
 class Wire:
+    """Answers each request with the next response, or raises it when it is an exception."""
+
     def __init__(self, *responses):
         self.responses, self.calls = list(responses), []
 
     async def request_bounded(self, method, url, **kwargs):
         self.calls.append((method, url, kwargs["egress_policy"]))
-        return self.responses.pop(0)
+        answer = self.responses.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
-def v1_context(base, auth="none", seconds=10):
+def v1_context(base, auth="none", seconds=10, method="GET"):
     async def credentials(slot):
         return ResolvedSecret(value="token-value")
 
@@ -73,8 +78,8 @@ def v1_context(base, auth="none", seconds=10):
     )
     invocation = ConnectorInvocation(
         connection=connection,
-        config={"method": "GET", "path": "/items", "statuses": [200], "maxRedirects": 3},
-        action="read",
+        config={"method": method, "path": "/items", "statuses": [200], "maxRedirects": 3},
+        action="read" if method in {"GET", "HEAD"} else "write",
         input_schema={"type": "object"},
         output_schema={},
         max_request_bytes=1024,
@@ -179,6 +184,84 @@ async def test_mixed_answers_for_an_approved_origin_never_open_a_connection():
             egress_policy=HttpPolicy(origins=acme_policy()).egress("http-connector", (ACME,)),
             resolver=resolver,
         )
+
+
+async def answer_with_oversized_headers(received):
+    """A server on loopback that records each request, then answers with headers over the client's 32 KiB."""
+
+    async def handle(reader, writer):
+        received.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 200 OK\r\nX-Padding: " + b"a" * 40000 + b"\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    return await asyncio.start_server(handle, "127.0.0.1", 0)
+
+
+async def test_the_transport_says_a_refusal_at_connect_came_before_it_wrote_the_request():
+    async def outside_the_entry(host, port):
+        return ("10.9.9.9",)
+
+    with pytest.raises(EgressDenied) as refused:
+        await SecureHttpClient().request_bounded(
+            "POST",
+            ACME + "/orders",
+            max_response_bytes=100,
+            egress_policy=HttpPolicy(origins=acme_policy()).egress("http-connector", (ACME,)),
+            resolver=outside_the_entry,
+        )
+    assert refused.value.unsent is True
+
+
+async def test_the_transport_says_a_refusal_after_it_wrote_the_request_may_have_reached_the_destination():
+    received: list[bytes] = []
+    server = await answer_with_oversized_headers(received)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    try:
+        with pytest.raises(EgressDenied) as refused:
+            await SecureHttpClient().request_bounded(
+                "POST",
+                url + "/orders",
+                max_response_bytes=100,
+                egress_policy=HttpPolicy(("127.0.0.0/8",)).egress("http-connector", (url,)),
+            )
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert refused.value.unsent is False
+    assert len(received) == 1 and received[0].startswith(b"POST /orders HTTP/1.1")
+
+
+async def test_a_write_the_policy_refuses_when_it_connects_did_not_start():
+    async def outside_the_entry(host, port):
+        return ("10.9.9.9",)
+
+    class Client(SecureHttpClient):
+        async def request_bounded(self, method, url, **kwargs):
+            return await super().request_bounded(method, url, resolver=outside_the_entry, **kwargs)
+
+    with pytest.raises(ConnectorFailure) as failure:
+        await HttpConnector(Client(), HttpPolicy(origins=acme_policy())).execute({}, v1_context(ACME, method="POST"))
+    assert (failure.value.code, failure.value.outcome) == ("HTTP_DESTINATION", "not_started")
+
+
+@pytest.mark.parametrize(
+    "method, answers",
+    [
+        pytest.param(
+            "GET",
+            lambda: (httpx.Response(302, headers={"location": ACME + "/items?page=2"}), EgressDenied(unsent=True)),
+            id="redirect-refused-at-connect-after-the-first-request-was-answered",
+        ),
+        pytest.param("POST", lambda: (EgressDenied(unsent=False),), id="refused-after-the-request-was-written"),
+    ],
+)
+async def test_a_refusal_after_a_request_of_the_attempt_may_have_reached_the_destination_reads_unknown(method, answers):
+    wire = Wire(*answers())
+    with pytest.raises(ConnectorFailure) as failure:
+        await HttpConnector(wire, HttpPolicy()).execute({}, v1_context(ACME, method=method))
+    assert (failure.value.code, failure.value.outcome) == ("HTTP_DESTINATION", "unknown")
+    assert wire.responses == []
 
 
 async def test_a_destination_name_that_does_not_resolve_fails_a_connector_as_unavailable_before_it_started():

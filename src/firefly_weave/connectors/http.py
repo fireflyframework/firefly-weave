@@ -160,15 +160,21 @@ class HttpConnector:
                 redirects = config.max_redirects if self.policy.follows_redirects(url) else 0
                 for redirect in range(redirects + 1):
                     started = True
-                    response = await self.client.request_bounded(
-                        config.method,
-                        url,
-                        max_response_bytes=invocation.max_response_bytes,
-                        egress_policy=policy,
-                        content=body,
-                        headers=headers,
-                        timeout=timeout,
-                    )
+                    try:
+                        response = await self.client.request_bounded(
+                            config.method,
+                            url,
+                            max_response_bytes=invocation.max_response_bytes,
+                            egress_policy=policy,
+                            content=body,
+                            headers=headers,
+                            timeout=timeout,
+                        )
+                    except EgressDenied as denied:
+                        # Refused before this request was written: only an earlier hop, already answered, was sent.
+                        if denied.unsent:
+                            started = redirect > 0
+                        raise
                     if response.status_code in {301, 302, 303, 307, 308}:
                         # Unsafe methods never follow a redirect after an external write.
                         if config.method not in {"GET", "HEAD"} or redirect == redirects:
