@@ -625,7 +625,7 @@ SPDX-License-Identifier: Apache-2.0
         [items]="menuItems()"
       />
     }
-    @if (mode() !== null && spec.mapping === "both") {
+    @if (mode() !== null && spec.mapping === "both" && !spec.noModeSwitch) {
       <div
         class="param-mode"
         role="radiogroup"

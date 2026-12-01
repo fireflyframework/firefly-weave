@@ -189,8 +189,8 @@ const compiler: Record<string, Copy> = {
   },
   AGENT_TOOL_FIXED: {
     text: "This fixed value doesn't fit the tool: its field is gone, or the value has another type.",
-    // The field's menu holds Reset to default: an empty fixed field is the model's to set.
-    hint: "Choose another value, or choose Reset to default in the field's menu so the model sets it.",
+    // Each fixed field chooses The model decides or Fixed in the tool's details.
+    hint: "Choose another value, or set the field to The model decides.",
   },
   AGENT_UNREVIEWED_EFFECT: {
     text: "This tool changes data but is set to run without a review.",

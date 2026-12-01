@@ -194,7 +194,7 @@ describe("plain-language diagnostic copy", () => {
       ]);
       expect(copy("AGENT_TOOL_FIXED", `${tool}/fixed/object/id`)).toEqual([
         "This fixed value doesn't fit the tool: its field is gone, or the value has another type.",
-        "Choose another value, or choose Reset to default in the field's menu so the model sets it.",
+        "Choose another value, or set the field to The model decides.",
       ]);
       expect(copy("AGENT_UNREVIEWED_EFFECT", `${tool}/approval`)).toEqual([
         "This tool changes data but is set to run without a review.",

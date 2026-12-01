@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 // model's own settings. The model's settings live in the workflow
 // (`llmProfiles`), so the options that tune them wait until a model is
 // chosen. An agent has no Retry setting: the platform retries a turn itself.
+import { typeLabels } from "../../../../forms/core/type-labels";
 import type { Step } from "../../../../model";
 import { memoryKeyNote } from "../../../agents/agent-memory";
 import { readsSecret } from "../../../agents/agent-secrets";
@@ -429,12 +430,22 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
       });
       // The model sets every field that isn't fixed, so none is required
       // here; a value, nested ones too, is written into the tool's fixed
-      // object expression, which goes when its last field does.
+      // object expression, which goes when its last field does. Each field
+      // is named as the model knows it, with its type, and has no default:
+      // an empty field is the model's to set (The model decides).
       const fixedField = (child: ParamSpec): ParamSpec => {
         const nested = child.children;
+        const shown: ParamSpec = { ...child };
+        delete shown.default;
         return {
-          ...child,
+          ...shown,
+          label: String(child.path.at(-1)),
+          typeTag: [
+            typeLabels[FIXED_TYPE[child.type] ?? "any"],
+            ...(child.required ? ["Required"] : []),
+          ].join(" · "),
           required: false,
+          noModeSwitch: true,
           write: (step, value) =>
             setFixed(
               step,
@@ -501,6 +512,20 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
   specs.push(...toolReview(step, ctx, tool, index));
   return specs;
 }
+
+/** The type word of a tool's fixed field, as Studio's schemas name types. */
+const FIXED_TYPE: Partial<Record<ParamSpec["type"], string>> = {
+  text: "string",
+  multiline: "string",
+  number: "number",
+  boolean: "boolean",
+  select: "choice",
+  dateTime: "date-time",
+  fields: "object",
+  keyValue: "object",
+  list: "array",
+  fileRef: "file",
+};
 
 function toolsField(): ParamSpec {
   return {

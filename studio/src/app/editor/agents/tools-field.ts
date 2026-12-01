@@ -33,6 +33,7 @@ import {
   untracked,
 } from "@angular/core";
 import { Icon } from "../../icon";
+import { FIXED_CHOICES, FixedChoices, type FixedChoice } from "./fixed-choice";
 import type { FieldEntry } from "../ndv/params/form-model";
 import type { FormSession } from "../ndv/params/form-session";
 import { ParamField } from "../ndv/params/param-field";
@@ -60,6 +61,24 @@ const KIND_ICON: Record<string, string> = {
   workflow: "callWorkflow",
   human: "humanTask",
 };
+/** A fixed field's type icon, as the data panes draw a field's type. */
+const TYPE_ICON: Partial<Record<ParamSpec["type"], string>> = {
+  text: "typeText",
+  multiline: "typeText",
+  select: "typeText",
+  number: "typeNumber",
+  boolean: "typeBoolean",
+  dateTime: "typeDate",
+  fields: "typeObject",
+  keyValue: "typeObject",
+  list: "typeList",
+  fileRef: "typeFile",
+};
+const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
+  "fields",
+  "keyValue",
+  "list",
+]);
 
 @Component({
   selector: "weave-agent-tools",
@@ -178,11 +197,99 @@ const KIND_ICON: Record<string, string> = {
         >
           @let parts = details(open);
           @for (entry of parts.before; track session().fieldKey(entry)) {
-            <weave-param-field
-              [session]="session()"
-              [spec]="entry.spec"
-              [entry]="entry"
-            />
+            @if (entry.spec.id === "tools." + open + ".fixed") {
+              @let line = session().line(entry.spec, entry);
+              @let problem = line.kind === "error" || line.kind === "warning";
+              <div
+                class="agent-fixed"
+                role="group"
+                [attr.aria-labelledby]="'agent-fixed-' + open"
+                [attr.data-param]="entry.spec.id"
+                [attr.data-param-path]="pathKey(entry.spec)"
+              >
+                <p class="agent-fixed-intro">
+                  <span
+                    class="agent-fixed-title"
+                    [id]="'agent-fixed-' + open"
+                    >{{ entry.spec.label }}</span
+                  >
+                  @if (!problem) {
+                    <span class="agent-fixed-hint">{{ entry.spec.hint }}</span>
+                  }
+                </p>
+                <ul class="agent-fixed-list">
+                  @for (
+                    field of session().children(entry.spec).shown;
+                    track session().fieldKey(field)
+                  ) {
+                    @let picked = choiceOf(field.spec);
+                    @let locked = !!readOnly() || !!session().readOnly(field);
+                    <li class="agent-fixed-row">
+                      <div class="agent-fixed-head">
+                        <span class="agent-fixed-field">
+                          <span class="agent-fixed-tile" aria-hidden="true">
+                            <weave-icon [name]="typeIcon(field.spec)" />
+                          </span>
+                          <span class="agent-fixed-name">{{
+                            field.spec.label
+                          }}</span>
+                          <span class="agent-fixed-type">{{
+                            field.spec.typeTag
+                          }}</span>
+                        </span>
+                        <div
+                          class="agent-fixed-choice"
+                          role="radiogroup"
+                          [attr.aria-label]="field.spec.label"
+                          (keydown)="choiceKey($event, field.spec)"
+                        >
+                          @for (option of fixedChoices; track option.value) {
+                            <button
+                              type="button"
+                              role="radio"
+                              [attr.aria-checked]="picked === option.value"
+                              [attr.tabindex]="picked === option.value ? 0 : -1"
+                              [disabled]="locked"
+                              (click)="choose(field.spec, option.value, $event)"
+                            >
+                              {{ option.label }}
+                            </button>
+                          }
+                        </div>
+                      </div>
+                      @if (picked === "fixed") {
+                        <weave-param-field
+                          class="agent-fixed-value"
+                          [class.param-row-value]="!groupType(field.spec)"
+                          [session]="session()"
+                          [spec]="field.spec"
+                          [entry]="field"
+                          [row]="true"
+                        />
+                      }
+                    </li>
+                  }
+                </ul>
+                @if (problem) {
+                  <p
+                    class="param-line"
+                    role="alert"
+                    [attr.data-kind]="line.kind"
+                  >
+                    <weave-icon name="warning" [size]="16" /><span
+                      class="param-line-text"
+                      >{{ line.text }}</span
+                    >
+                  </p>
+                }
+              </div>
+            } @else {
+              <weave-param-field
+                [session]="session()"
+                [spec]="entry.spec"
+                [entry]="entry"
+              />
+            }
           }
           @if (readOf(open); as read) {
             @switch (read.view) {
@@ -506,7 +613,171 @@ const KIND_ICON: Record<string, string> = {
       flex: none;
       color: var(--muted);
     }
+    /* Fixed fields: one bordered list; each row names the field and its
+       type, with its choice at the right (28 inside a 34 control), and the
+       value under them while it is Fixed. */
+    .agent-fixed {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .agent-fixed-intro {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 8px;
+      margin: 0;
+    }
+    .agent-fixed-title {
+      font: var(--type-label);
+    }
+    .agent-fixed-hint {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .agent-fixed-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      border: 1px solid var(--field-border);
+      border-radius: var(--radius-sm);
+    }
+    .agent-fixed-row {
+      padding: 0 10px;
+    }
+    .agent-fixed-row + .agent-fixed-row {
+      border-top: 1px solid var(--field-border);
+    }
+    .agent-fixed-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 48px;
+    }
+    .agent-fixed-field {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      line-height: 20px;
+    }
+    .agent-fixed-tile {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--field-border);
+      border-radius: var(--radius-xs);
+      color: var(--muted);
+    }
+    .agent-fixed-tile weave-icon {
+      width: 14px;
+      height: 14px;
+    }
+    .agent-fixed-name {
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .agent-fixed-type {
+      flex: none;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .agent-fixed-choice {
+      flex: none;
+      position: relative;
+      isolation: isolate;
+      display: inline-flex;
+      padding: 0 3px;
+    }
+    .agent-fixed-choice::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border: 1px solid var(--field-border);
+      border-radius: var(--radius-sm);
+      background: var(--sunken);
+    }
+    /* Focus brings the whole row into view, 8 below the sticky back line:
+       the choice sits 8 below the row's top, its 1 px border and
+       (48 - 34) / 2. */
+    .agent-fixed-choice button {
+      scroll-margin-top: 8px;
+      position: relative;
+      z-index: 0;
+      min-height: 34px;
+      padding: 0 10px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: var(--type-caption);
+      cursor: pointer;
+    }
+    /* ::before is the 28 px face; ::after, the same box, the focus ring. */
+    .agent-fixed-choice button::before,
+    .agent-fixed-choice button::after {
+      content: "";
+      position: absolute;
+      inset: 3px 0;
+      z-index: -1;
+      border-radius: var(--radius-xs);
+    }
+    .agent-fixed-choice button:is(:hover, [aria-checked="true"]) {
+      color: var(--text);
+    }
+    .agent-fixed-choice button[aria-checked="true"]::before {
+      background: var(--hover);
+      box-shadow: inset 0 0 0 1px var(--border-hover);
+    }
+    .agent-fixed-choice button:disabled {
+      color: var(--disabled-ink);
+      cursor: default;
+    }
+    .agent-fixed-choice button:disabled[aria-checked="true"] {
+      color: var(--muted);
+    }
+    .agent-fixed-choice button:focus-visible {
+      outline: none;
+    }
+    .agent-fixed-choice button:focus-visible::after {
+      outline: 2px solid var(--focus);
+    }
+    .agent-fixed-value {
+      display: block;
+      padding-bottom: 10px;
+    }
+    /* Below a 480 px form the choice takes the row's width under the name,
+       in equal parts. */
+    @container (max-width: 479px) {
+      .agent-fixed-head {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 8px;
+        padding: 10px 0;
+      }
+      .agent-fixed-choice {
+        display: flex;
+      }
+      /* Under the name: the row's border, 10 of padding, the 20 px name
+         line and 8. */
+      .agent-fixed-choice button {
+        flex: 1 1 0;
+        min-width: 0;
+        scroll-margin-top: 39px;
+      }
+    }
     @media (pointer: coarse), (max-width: 767px) {
+      .agent-fixed-choice button {
+        min-height: 44px;
+      }
       .agent-tool-open {
         min-height: 56px;
       }
@@ -556,6 +827,75 @@ export class AgentToolsField {
   }
   iconOf(row: ToolListRow): string {
     return KIND_ICON[row.kind ?? ""] ?? "tools";
+  }
+  readonly fixedChoices = FIXED_CHOICES;
+  private choices: FixedChoices | null = null;
+  /** Who sets each fixed field, for this form: The model decides or Fixed. */
+  private fixedOf(): FixedChoices {
+    const session = this.session();
+    if (this.choices?.session !== session)
+      this.choices = new FixedChoices(session);
+    return this.choices;
+  }
+  choiceOf(spec: ParamSpec): FixedChoice {
+    return this.fixedOf().choice(spec);
+  }
+  /**
+   * A click, Space or Enter on a choice (`event`), or an arrow key (null).
+   * Fixed pressed moves focus to its value once it shows, unless focus has
+   * moved on meanwhile.
+   */
+  choose(spec: ParamSpec, choice: FixedChoice, event: Event | null): void {
+    if (this.readOnly() || !this.fixedOf().choose(spec, choice)) return;
+    if (choice !== "fixed" || !event) return;
+    const group = (event.currentTarget as HTMLElement).closest(
+      '[role="radiogroup"]',
+    );
+    const document = this.element.nativeElement.ownerDocument;
+    afterNextRender(
+      () => {
+        const active = document.activeElement;
+        if (active && active !== document.body && !group?.contains(active))
+          return;
+        this.element.nativeElement
+          .querySelector<HTMLElement>(
+            `.agent-fixed-value[data-param-path="${CSS.escape(this.pathKey(spec))}"]`,
+          )
+          ?.querySelector<HTMLElement>(
+            ".param-control :is(input, textarea, select, button, [contenteditable='true'], [role='textbox'], [role='combobox'])",
+          )
+          ?.focus();
+      },
+      { injector: this.injector },
+    );
+  }
+  /**
+   * ← ↑ and → ↓ move through a field's two choices and check the one
+   * reached; focus moves with them at once, as both are always there.
+   */
+  choiceKey(event: KeyboardEvent, spec: ParamSpec): void {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
+      event.key
+    ];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const at = FIXED_CHOICES.findIndex(
+      (option) => option.value === this.choiceOf(spec),
+    );
+    const next = (at + step + FIXED_CHOICES.length) % FIXED_CHOICES.length;
+    this.choose(spec, FIXED_CHOICES[next].value, null);
+    (event.currentTarget as HTMLElement)
+      .querySelectorAll<HTMLElement>('[role="radio"]')
+      [next]?.focus();
+  }
+  typeIcon(spec: ParamSpec): string {
+    return TYPE_ICON[spec.type] ?? "typeAny";
+  }
+  groupType(spec: ParamSpec): boolean {
+    return GROUP_TYPES.has(spec.type);
+  }
+  pathKey(spec: ParamSpec): string {
+    return JSON.stringify(spec.path);
   }
   /** What the row says, in the order it shows it. */
   rowLabel(row: ToolListRow): string {

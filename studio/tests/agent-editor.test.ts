@@ -22,6 +22,7 @@ import "@angular/compiler";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
+import { FixedChoices } from "../src/app/editor/agents/fixed-choice";
 import { FormSession } from "../src/app/editor/ndv/params/form-session";
 import type { ParamSpec } from "../src/app/editor/ndv/registry";
 import { ndvRegistry } from "../src/app/editor/ndv/registry";
@@ -47,7 +48,10 @@ const READ_ONLY_ACTION = {
     inputSchema: {
       type: "object",
       required: ["id"],
-      properties: { id: { type: "string" }, note: { type: "string" } },
+      properties: {
+        id: { type: "string" },
+        note: { type: "string", default: "none" },
+      },
     },
     connection: { connector: "weave-http@2.0.0", required: true },
   },
@@ -274,5 +278,101 @@ describe("an AI agent in the editor", () => {
       kind: "error",
       text: "Choose what identifies the conversation, such as a sender's ID.",
     });
+  });
+});
+
+describe("a tool's fixed field", () => {
+  const openTool = (fixed?: Record<string, unknown>) => {
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      tools: [
+        {
+          name: "look_up",
+          description: "Reads a record.",
+          action: "records.get@1.0.0",
+          connection: "records",
+          ...(fixed ? { fixed } : {}),
+        },
+      ],
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    return { ...f, choices: new FixedChoices(f.form) };
+  };
+  const toolOf = (f: ReturnType<typeof openTool>) =>
+    (f.step()["tools"] as Record<string, unknown>[])[0];
+
+  it("is named as the model knows it, with its type, and has no default or Fixed | Mapped switch", () => {
+    const f = openTool();
+    expect(f.spec("tools.0.fixed.id")).toMatchObject({
+      label: "id",
+      typeTag: "Text · Required",
+      required: false,
+      noModeSwitch: true,
+    });
+    expect(f.spec("tools.0.fixed.note").typeTag).toBe("Text");
+    // The action's default is the model's to use: an empty field shows none.
+    expect("default" in f.spec("tools.0.fixed.note")).toBe(false);
+  });
+  it("is the model's while empty, and Fixed alone leaves the workflow as it is", () => {
+    const f = openTool();
+    const id = f.spec("tools.0.fixed.id");
+    expect(f.choices.choice(id)).toBe("model");
+    const before = stringify(f.model.definition);
+    expect(f.choices.choose(id, "fixed")).toBe(true);
+    expect(f.choices.choice(id)).toBe("fixed");
+    expect(stringify(f.model.definition)).toBe(before);
+    // Another field stays the model's.
+    expect(f.choices.choice(f.spec("tools.0.fixed.note"))).toBe("model");
+    // A value typed in its box is the fixed value.
+    expect(f.form.write(id, { mode: "fixed", value: "r-1" })).toBe(true);
+    expect(toolOf(f)["fixed"]).toEqual({
+      object: { id: { literal: "r-1" } },
+    });
+  });
+  it("shows Fixed for a value the workflow holds, literal or mapped", () => {
+    const f = openTool({
+      object: {
+        id: { literal: "r-1" },
+        note: { ref: "/input/message" },
+      },
+    });
+    expect(f.choices.choice(f.spec("tools.0.fixed.id"))).toBe("fixed");
+    expect(f.choices.choice(f.spec("tools.0.fixed.note"))).toBe("fixed");
+  });
+  it("The model decides clears the value as one undo step and leaves the tool as it was before", () => {
+    const f = openTool();
+    const original = stringify(f.model.definition);
+    const id = f.spec("tools.0.fixed.id");
+    f.choices.choose(id, "fixed");
+    f.form.write(id, { mode: "fixed", value: "r-1" });
+    const withValue = stringify(f.model.definition);
+    expect(f.choices.choose(id, "model")).toBe(true);
+    expect(f.choices.choice(id)).toBe("model");
+    expect(toolOf(f)).not.toHaveProperty("fixed");
+    expect(stringify(f.model.definition)).toBe(original);
+    // One undo brings the value back, and Fixed with it.
+    f.model.undo();
+    expect(stringify(f.model.definition)).toBe(withValue);
+    expect(f.choices.choice(id)).toBe("fixed");
+  });
+  it("The model decides on an empty Fixed box changes nothing in the workflow", () => {
+    const f = openTool({ object: { note: { literal: "kept" } } });
+    const before = stringify(f.model.definition);
+    const id = f.spec("tools.0.fixed.id");
+    f.choices.choose(id, "fixed");
+    expect(f.choices.choose(id, "model")).toBe(true);
+    expect(f.choices.choice(id)).toBe("model");
+    expect(stringify(f.model.definition)).toBe(before);
+  });
+  it("changes nothing while the step can't be edited", () => {
+    const f = openTool({ object: { id: { literal: "r-1" } } });
+    (f.form.host as { editingLocked: boolean }).editingLocked = true;
+    const before = stringify(f.model.definition);
+    const id = f.spec("tools.0.fixed.id");
+    expect(f.choices.choose(id, "model")).toBe(false);
+    expect(f.choices.choice(id)).toBe("fixed");
+    expect(f.choices.choose(f.spec("tools.0.fixed.note"), "fixed")).toBe(false);
+    expect(f.choices.choice(f.spec("tools.0.fixed.note"))).toBe("model");
+    expect(stringify(f.model.definition)).toBe(before);
   });
 });

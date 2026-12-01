@@ -227,7 +227,9 @@ for (const size of SIZES)
               scroller!.getBoundingClientRect().top + scroller!.clientHeight,
               innerHeight,
             );
-            const field = el.closest(".param")!.getBoundingClientRect();
+            const field = el
+              .closest(".param, .agent-fixed-row")!
+              .getBoundingClientRect();
             return field.height > view - (bottom + 8);
           }, bottom);
           if (tall) {
@@ -236,8 +238,11 @@ for (const size of SIZES)
             continue;
           }
           const [fieldTop, field] = await target.evaluate((el) => {
-            const param = el.closest(".param")!;
-            const label = param.querySelector(".param-label")?.textContent;
+            // A fixed field's choice belongs to its row, named on it.
+            const param = el.closest(".param, .agent-fixed-row")!;
+            const label = param.querySelector(
+              ".param-label, .agent-fixed-name",
+            )?.textContent;
             return [
               param.getBoundingClientRect().top,
               `${label?.trim()} (${el.tagName.toLowerCase()} ${el.getAttribute("role") ?? ""} top ${Math.round(el.getBoundingClientRect().top)})`,
