@@ -147,21 +147,12 @@ for (const size of sizes)
       const again = await showOutput(details);
       await expect(again).toContainText("Pinned");
       await expect(again).toContainText("Ana");
-      // Kept on this computer: the pin, as test data from that run, and never
-      // the real result among the last results.
-      const kept = JSON.parse(await keptOnThisComputer(page)) as {
-        local: Record<string, string>;
-      };
-      const pins = Object.entries(kept.local).find(([key]) =>
-        key.includes(":testData."),
-      );
-      expect(JSON.parse(pins![1]).pins["crm-lookup"]).toMatchObject({
-        source: "test-call",
-        runId: RUN_ID,
-        runEnvironmentId: PRODUCTION,
-      });
-      for (const [key, text] of Object.entries(kept.local))
-        if (key.includes("weave.lastExecution."))
-          expect(text).not.toContain("Ana");
+      // The pin came back from the platform, which keeps data from a run:
+      // this computer's copy of a platform draft's test data never holds
+      // it, and the last results never hold the real result.
+      const kept = await keptOnThisComputer(page);
+      expect(kept).toContain(":testData.");
+      expect(kept).not.toContain(RUN_ID);
+      expect(kept).not.toContain("Ana");
     });
   });

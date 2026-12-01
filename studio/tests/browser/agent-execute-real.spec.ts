@@ -1099,10 +1099,20 @@ for (const size of [
     page,
   }, testInfo) => {
     await page.setViewportSize(size);
+    // The platform answers 404 for a draft's Studio document until one is
+    // saved, and the browser logs that answer; any other failed request and
+    // every error of the page's code fail the test.
     const errors: string[] = [];
     page.on("console", (message) => {
-      if (message.type() === "error")
-        errors.push(`${message.text()} ${message.location().url}`);
+      const url = message.location().url;
+      if (
+        message.type() === "error" &&
+        !(
+          message.text().startsWith("Failed to load resource") &&
+          /\/drafts\/[^/?]+\/studio\/[^/?]+(?:\?|$)/.test(url)
+        )
+      )
+        errors.push(`${message.text()} ${url}`);
     });
     const { answer, notice, turns } = await keptThenTestAnswer(page);
     await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
