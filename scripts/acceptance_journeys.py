@@ -85,6 +85,7 @@ CAPABILITIES = (
     "weave-ai-ollama",
     "agents",
     "agent-editor",
+    "agent-step-tests",
     "ai-acceptance",
     "agent-memory",
     # Operations
