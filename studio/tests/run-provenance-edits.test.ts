@@ -217,4 +217,17 @@ describe("edits of test data copied from a run", () => {
       ...FROM_RUN,
     });
   });
+
+  it("an edited simulated failure from a run stays the run's", async () => {
+    const { controller, testData } = copied();
+    await seed(testData);
+    expect(
+      await controller.setFailure("later", { code: "REFUSED", attempts: 2 }),
+    ).toEqual({ ok: true });
+    expect(testData.data().errors?.["later"]).toEqual({
+      code: "REFUSED",
+      attempts: 2,
+      ...FROM_RUN,
+    });
+  });
 });

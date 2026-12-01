@@ -1226,9 +1226,23 @@ export class StepDetailsController {
     replacing: string | null = null,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const service = this.testData;
+    // An edit of a failure copied from a run (the item's, the step's it
+    // shows, or the one it moves from) stays that run's data.
+    const errors = service.data().errors ?? {};
+    const origin = runProvenance(
+      errors[key] ??
+        (replacing !== null ? errors[replacing] : undefined) ??
+        errors[instanceStep(key)],
+    );
     const entry: ErrorEntry | null = failure && {
       ...failure,
-      source: "manual",
+      ...(origin?.source === "run"
+        ? {
+            source: "run",
+            runId: origin.runId,
+            runEnvironmentId: origin.runEnvironmentId,
+          }
+        : { source: "manual" }),
     };
     const now = new Date().toISOString();
     const written = withFailure(service.data(), key, entry, now);
