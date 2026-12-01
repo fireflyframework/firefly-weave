@@ -1063,6 +1063,129 @@ test("Add turn 1 puts the turn Keep left out before the turn it kept, not after 
   ).toBe(true);
 });
 
+/** The line Keep's toast and Test answer give turn 1, whose arguments look like a key. */
+const TURN_ONE_LEFT_OUT =
+  "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.";
+
+/** Keep as test data with turn 1 left out, its toast dismissed, then Test answer opened from Output. */
+async function keptThenTestAnswer(page: Page) {
+  const { details } = await openAgent(page);
+  await keyShapedTurnOne(page);
+  const pane = await runOnce(page, details);
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  const kept = page.locator(".toast").filter({
+    hasText: "Kept the answer and 1 of 2 turns as test data.",
+  });
+  await kept.getByRole("button", { name: "Dismiss notification" }).click();
+  await expect(kept).toHaveCount(0);
+  await pane.getByRole("button", { name: "Edit test answer" }).click();
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  await expect(answer.locator(".sd-pane-title")).toHaveText("Test answer");
+  return {
+    details,
+    answer,
+    notice: answer.getByRole("region", {
+      name: `Left out when kept from run ${RUN_ID.slice(0, 8)}`,
+    }),
+    turns: answer.getByRole("region", { name: /^Turn \d+$/ }),
+  };
+}
+
+for (const size of [
+  { width: 1440, height: 900 },
+  { width: 360, height: 640 },
+])
+  test(`at ${size.width} px, after Keep's toast, Test answer names the turn Keep left out, and its Add turn 1 puts a turn there`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    const errors: string[] = [];
+    page.on("console", (message) => {
+      if (message.type() === "error")
+        errors.push(`${message.text()} ${message.location().url}`);
+    });
+    const { answer, notice, turns } = await keptThenTestAnswer(page);
+    await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
+    const add = notice.getByRole("button", { name: "Add turn 1" });
+    const dismiss = notice.getByRole("button", { name: "Dismiss" });
+    await expect(turns).toHaveCount(1);
+    for (const part of [notice, add, dismiss])
+      expect(await inView(page, part)).toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: testInfo.outputPath(`keep-left-out-${size.width}-${scheme}.png`),
+      });
+    }
+    // By keyboard: Add turn 1 puts a calls turn before the answer kept,
+    // focused to fill in; spent, it goes, and the line stays.
+    await add.focus();
+    await page.keyboard.press("Enter");
+    await expect(turns).toHaveCount(2);
+    await expect(turns.nth(0)).toContainText("look_up_record");
+    await expect(turns.nth(1)).toContainText("Final answer");
+    expect(
+      await turns
+        .nth(0)
+        .evaluate((turn) => turn.contains(document.activeElement)),
+    ).toBe(true);
+    await expect(add).toHaveCount(0);
+    await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
+    await expect(answer.locator(":focus")).toHaveCount(1);
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: testInfo.outputPath(
+          `keep-left-out-added-${size.width}-${scheme}.png`,
+        ),
+      });
+    }
+    expect(errors).toEqual([]);
+  });
+
+test("once the turn Add turn 1 put back is saved, Test answer keeps the line and no longer offers the turn", async ({
+  page,
+}) => {
+  const { details, answer, notice, turns } = await keptThenTestAnswer(page);
+  // The arguments typed anew hold no key: the host's check finds nothing.
+  await page.route("**/studio/local/testdata/check", async (route) => {
+    const data = (
+      route.request().postDataJSON() as {
+        testData: Record<string, Record<string, unknown> | undefined>;
+      }
+    ).testData;
+    const entries = (["aiTurns", "pins"] as const).flatMap((section) =>
+      Object.keys(data[section] ?? {}).map((key) => ({
+        path: `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`,
+        ok: true,
+      })),
+    );
+    await route.fulfill({ json: { entries } });
+  });
+  await notice.getByRole("button", { name: "Add turn 1" }).click();
+  await expect(turns).toHaveCount(2);
+  await answer.getByLabel("Arguments").fill('{ "customerId": "C-1029" }');
+  await answer.getByLabel("Result").fill('{ "status": "open" }');
+  await answer.getByRole("button", { name: "Save test answer" }).click();
+  await expect(answer).toHaveCount(0);
+  await (await showOutput(details))
+    .getByRole("button", { name: "Edit test answer" })
+    .click();
+  await expect(turns).toHaveCount(2);
+  await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
+  await expect(notice.getByRole("button", { name: /^Add turn/ })).toHaveCount(
+    0,
+  );
+  // Dismiss takes the line away for good.
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+});
+
 test("another account signing in forgets the real result, and no browser storage holds it", async ({
   page,
 }) => {

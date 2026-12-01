@@ -1145,16 +1145,16 @@ export class StepDetailsController {
       case "refused":
         return { ok: false, message: outcome.message };
     }
-    const service = this.testData;
     // A turn left out for its arguments goes back at its own place, typed
-    // anew: the Test answer opens with it added there.
+    // anew: the Test answer opens with it added there, and keeps naming
+    // what was left out after the toast.
     const place = outcome.addTurn;
     host.notify(
       outcome.text,
       {
         label: "Undo",
         run: () => {
-          if (!service.restore(outcome.previous, outcome.version))
+          if (!outcome.undo())
             host.notify("The test data changed since, so Undo did nothing.");
         },
       },

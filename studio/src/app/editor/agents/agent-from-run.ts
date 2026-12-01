@@ -30,6 +30,7 @@ import type { Step, Workflow } from "../../model";
 import type { Json } from "../ndv/registry";
 import { allSteps } from "../ndv/step-walk";
 import { instanceStep } from "../state/instance-keys";
+import type { CopyNote } from "../state/test-data-service";
 import type {
   AiTurnsEntry,
   PinEntry,
@@ -53,12 +54,8 @@ export interface AgentCopy {
   /** Each agent's copied turns, by place: the turn in the run each one was. */
   turns: Record<string, number[]>;
 }
-/** One line of what Debug in editor left out of an agent: its turn in the run, or null for the whole run. */
-export interface AgentNote {
-  agent: string;
-  turn: number | null;
-  text: string;
-}
+/** One line of what Debug in editor or Keep left out of an agent, as Test answer keeps it after the toast. */
+export type AgentNote = CopyNote;
 /** An entry the host's check refused for text shaped like a key or a token: its pointer, and an agent's turns. */
 export interface ShapedRefusal {
   pointer: string;
@@ -247,9 +244,9 @@ export function withoutAgentTurns(
 const unescape = (key: string) => key.replace(/~1/g, "/").replace(/~0/g, "~");
 
 /**
- * What Debug in editor left out of the run's agents, one line each: the
- * log's own notes and each turn and result the host's check refused; what
- * holds for a whole activation first, then by turn.
+ * What Debug in editor or Keep as test data left out of the run's agents,
+ * one line each: the log's own notes and each turn and result the host's
+ * check refused; what holds for a whole activation first, then by turn.
  */
 export function agentLeftOut(
   copy: AgentCopy,
@@ -287,6 +284,7 @@ export function agentLeftOut(
       lines.push({
         agent: key,
         turn,
+        place: index,
         text: `${tools}, turn ${turn} · Left out: these arguments hold ${LOOKS}.`,
       });
     }

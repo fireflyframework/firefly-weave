@@ -21,8 +21,9 @@ SPDX-License-Identifier: Apache-2.0
 // platform reads them back only for people who may read that run. The log
 // is read with the person's own permission to read runs; the host's check
 // sees every entry before it is kept, as Debug in editor's copy, and what
-// holds text shaped like a key or a token is left out and named. Nothing
-// is kept when what it was asked for changed while it read.
+// holds text shaped like a key or a token is left out and named, in the
+// toast and in Test answer after it. Nothing is kept when what it was asked
+// for changed while it read.
 import type { Workflow } from "../../model";
 import type { RunViewsApi } from "../../operate/run-contracts";
 import { formatPointer } from "../../forms/core/json";
@@ -48,7 +49,13 @@ export interface KeepRunHost {
   api: RunViewsApi;
   testData: Pick<
     TestDataService,
-    "data" | "keepFromRun" | "restore" | "version" | "sessionOnly"
+    | "data"
+    | "keepFromRun"
+    | "restore"
+    | "version"
+    | "sessionOnly"
+    | "keepCopyNotes"
+    | "dismissCopyNotes"
   >;
   /** The draft the turns are kept for, as it is now. */
   definition: Workflow;
@@ -70,9 +77,12 @@ export type KeepRunOutcome =
       text: string;
       /** What was left out, one line each. */
       items: string[];
-      /** What Undo puts back. */
-      previous: StudioTestData;
-      version: number;
+      /**
+       * The toast's Undo: puts the test data back as it was and takes back
+       * what Test answer says it left out; false, changing nothing, when the
+       * test data changed since.
+       */
+      undo(): boolean;
       /**
        * Where the first turn left out for its arguments goes back among the
        * kept turns: its Add turn N, with N one more; null when none was.
@@ -166,10 +176,14 @@ export async function keepAgentTestRun(
       (item) => !shaped.some((one) => one.pointer === item.pointer),
     ),
   );
+  const lines = agentLeftOut(copy, shaped);
   const items = [
-    ...agentLeftOut(copy, shaped).map((line) => line.text),
+    ...lines.map((line) => line.text),
     ...(others ? [others] : []),
   ];
+  // Test answer keeps the same lines after the toast, with Add turn N there;
+  // a Keep that left nothing out empties what an earlier copy left.
+  host.testData.keepCopyNotes(runId, lines, { kept: true });
   const total = log.turns.length;
   const saved = host.testData.data().aiTurns?.[stepId];
   const count = saved?.turns.length ?? 0;
@@ -191,8 +205,11 @@ export async function keepAgentTestRun(
     kind: "kept",
     text,
     items,
-    previous: kept.previous,
-    version: kept.version,
+    undo: () => {
+      if (!host.testData.restore(kept.previous, kept.version)) return false;
+      host.testData.dismissCopyNotes();
+      return true;
+    },
     addTurn,
   };
 }

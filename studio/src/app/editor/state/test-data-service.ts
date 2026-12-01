@@ -153,6 +153,19 @@ export interface TestDataHost {
  * this computer's copy.
  */
 export type SessionOnlyReason = "unchecked" | "local" | "no-read";
+/** One line of what a copy from a run left out of an agent. */
+export interface CopyNote {
+  agent: string;
+  /** Its turn in the run; null for the whole run. */
+  turn: number | null;
+  /**
+   * A turn left out for its arguments: its place among the copied turns,
+   * where Add turn N (N one more) puts a turn back. A turn the run had
+   * before it and that wasn't copied makes it differ from `turn`.
+   */
+  place?: number;
+  text: string;
+}
 export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
   | { ok: false; message: string; pointer?: string };
@@ -584,20 +597,44 @@ export class TestDataService {
     );
   }
   /**
-   * What the latest copy from a run left out, line by line, after its toast
-   * has gone: names and turns only, never a value. Memory only; it goes when
-   * another draft opens, on sign-out, when dismissed, and on the copy's own
-   * Undo (Debug in editor clears it then).
+   * What the latest copy from a run (Debug in editor, Copy to editor, or
+   * Keep as test data, `kept`) left out, line by line, after its toast has
+   * gone: names, turns and places only, never a value. Memory only; it goes
+   * when another draft opens, on sign-out, when dismissed, and on the
+   * copy's own Undo (Debug in editor and Keep clear it then).
    */
   readonly copyNotes = signal<{
     runId: string;
-    notes: readonly { agent: string; turn: number | null; text: string }[];
+    kept?: true;
+    notes: readonly CopyNote[];
   } | null>(null);
   keepCopyNotes(
     runId: string,
-    notes: readonly { agent: string; turn: number | null; text: string }[],
+    notes: readonly CopyNote[],
+    options: { kept?: boolean } = {},
   ): void {
-    this.copyNotes.set(notes.length ? { runId, notes } : null);
+    this.copyNotes.set(
+      notes.length
+        ? { runId, ...(options.kept ? { kept: true as const } : {}), notes }
+        : null,
+    );
+  }
+  /**
+   * An agent's turns were saved again: the places its lines name may have
+   * moved, so its turns are no longer offered back; the lines stay.
+   */
+  turnsSavedAgain(agent: string): void {
+    this.copyNotes.update(
+      (kept) =>
+        kept && {
+          ...kept,
+          notes: kept.notes.map((note) =>
+            note.agent === agent && note.place !== undefined
+              ? { agent: note.agent, turn: note.turn, text: note.text }
+              : note,
+          ),
+        },
+    );
   }
   dismissCopyNotes(): void {
     this.copyNotes.set(null);

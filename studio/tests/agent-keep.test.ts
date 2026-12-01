@@ -180,12 +180,40 @@ describe("keeping an AI agent's real run as test data", () => {
   it("offers no turn to add back when every turn was kept", async () => {
     expect(await keep(setup())).toMatchObject({ kind: "kept", addTurn: null });
   });
-  it("Undo puts the test data back as it was", async () => {
-    const made = setup();
+  it("Undo puts the test data back as it was, and takes back what Test answer says it left out", async () => {
+    const made = setup({
+      refused: {
+        "/aiTurns/assistant": {
+          code: "WV-STUDIO-TESTDATA-PATTERN",
+          turns: [0],
+        },
+      },
+    });
     const outcome = await keep(made);
     if (outcome.kind !== "kept") throw new Error(outcome.kind);
-    expect(made.testData.restore(outcome.previous, outcome.version)).toBe(true);
+    expect(outcome.undo()).toBe(true);
     expect(made.testData.data().aiTurns).toBeUndefined();
+    expect(made.testData.copyNotes()).toBeNull();
+  });
+  it("Undo does nothing once the test data changed since, and the list stays", async () => {
+    const made = setup({
+      refused: {
+        "/aiTurns/assistant": {
+          code: "WV-STUDIO-TESTDATA-PATTERN",
+          turns: [0],
+        },
+      },
+    });
+    const outcome = await keep(made);
+    if (outcome.kind !== "kept") throw new Error(outcome.kind);
+    const changed = await made.testData.change(
+      { ...made.testData.data(), input: { value: { a: 1 }, source: "manual" } },
+      [],
+    );
+    if (!changed.ok) throw new Error(changed.message);
+    expect(outcome.undo()).toBe(false);
+    expect(made.testData.data().aiTurns?.["assistant"]).toBeDefined();
+    expect(made.testData.copyNotes()?.notes).toHaveLength(1);
   });
   it("names a turn whose arguments look like a key or a token, and keeps the rest", async () => {
     const made = setup({
@@ -209,6 +237,58 @@ describe("keeping an AI agent's real run as test data", () => {
     expect(made.testData.data().aiTurns?.["assistant"]?.turns).toEqual([
       { final: "REF-1029 is open." },
     ]);
+  });
+  it("leaves Test answer the list of what it left out, with where the turn goes back, after its toast", async () => {
+    const made = setup({
+      refused: {
+        "/aiTurns/assistant": {
+          code: "WV-STUDIO-TESTDATA-PATTERN",
+          turns: [0],
+        },
+      },
+    });
+    await keep(made);
+    expect(made.testData.copyNotes()).toEqual({
+      runId: RUN,
+      kept: true,
+      notes: [
+        {
+          agent: "assistant",
+          turn: 1,
+          place: 0,
+          text: "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.",
+        },
+      ],
+    });
+  });
+  it("stops offering a left-out turn back once that agent's turns are saved again, and keeps its line", () => {
+    const { testData } = setup();
+    const other = {
+      agent: "triage",
+      turn: 2,
+      place: 1,
+      text: "classify, turn 2 · Left out.",
+    };
+    const line = "look_up_record, turn 1 · Left out.";
+    testData.keepCopyNotes(
+      RUN,
+      [{ agent: "assistant", turn: 1, place: 0, text: line }, other],
+      { kept: true },
+    );
+    testData.turnsSavedAgain("assistant");
+    expect(testData.copyNotes()).toEqual({
+      runId: RUN,
+      kept: true,
+      notes: [{ agent: "assistant", turn: 1, text: line }, other],
+    });
+  });
+  it("empties the list an earlier copy left when it leaves nothing out", async () => {
+    const made = setup();
+    made.testData.keepCopyNotes("3e5d7a91-0000-4000-8000-000000000002", [
+      { agent: "assistant", turn: 3, place: 2, text: "Left out." },
+    ]);
+    await keep(made);
+    expect(made.testData.copyNotes()).toBeNull();
   });
   it("keeps nothing when the answer looks like a key or a token", async () => {
     const made = setup({
