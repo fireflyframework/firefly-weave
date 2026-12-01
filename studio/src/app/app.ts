@@ -254,11 +254,7 @@ import { TemplateGallery } from "./templates/template-gallery";
 import { sheetWhen } from "./modal-sheet";
 import { ToastHost, ToastService, type ToastAction } from "./toast";
 import { LocalDrafts, type LocalDraftEntry } from "./local-drafts";
-import {
-  CHOICE_NOT_KEPT,
-  editorNextEnabled,
-  setEditorNext,
-} from "./editor/state/editor-flag";
+import { CHOICE_NOT_KEPT } from "./editor/state/editor-flag";
 import {
   editorNavExpanded,
   setEditorNavExpanded,
@@ -864,16 +860,8 @@ export class App implements CanvasHost {
   commandNote = "";
   /** The "Keyboard shortcuts" sheet. */
   shortcutsOpen = false;
-  /**
-   * "Use the new editor" (Settings › Preferences), or `?editor=next` in the
-   * address when Studio opened.
-   */
-  editorNext = editorNextEnabled();
-  setEditorNextPreference(enabled: boolean) {
-    this.editorNext = enabled;
-    if (!setEditorNext(enabled)) this.notify(CHOICE_NOT_KEPT);
-    this.cdr.markForCheck();
-  }
+  /** Studio has one editor: the canvas with step details. */
+  readonly editorNext = true;
   /**
    * The diagnostics strip shows its problems; the person can fold it to its
    * 36 px status line (it is that line when there is nothing to list).

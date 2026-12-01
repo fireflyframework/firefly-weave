@@ -17,9 +17,9 @@ SPDX-License-Identifier: Apache-2.0
 */
 // Settings: Platforms (saved platforms, how Studio starts, keyboard controls),
 // People and access for administrators, AI models once a platform is
-// connected, Preferences (with the person's own alert address once
-// connected), and Administration for people who read the environment's
-// status, each tab at its own address (/settings/<tab>).
+// connected, Preferences (the person's own alert address) once signed in,
+// and Administration for people who read the environment's status, each tab
+// at its own address (/settings/<tab>).
 // The shell (App)
 // owns the state and the commands; this page loads lazily (@defer).
 import {
@@ -549,30 +549,8 @@ interface AccountRow {
         id="settings-panel-preferences"
         aria-labelledby="settings-tab-preferences"
       >
-        <section
-          class="settings-card preferences-card"
-          aria-labelledby="preferences-editor-title"
-        >
-          <h2 id="preferences-editor-title">Editor</h2>
-          <label class="checkbox-field preference-switch"
-            ><input
-              type="checkbox"
-              role="switch"
-              aria-describedby="editor-next-hint"
-              [checked]="h.editorNext"
-              (change)="h.setEditorNextPreference(checked($event))"
-            />Use the new editor</label
-          >
-          <p class="hint" id="editor-next-hint">
-            The new editor is on by default. Turn it off to use the classic
-            designer, which Studio keeps for a little longer. Studio keeps this
-            choice in this browser.
-          </p>
-        </section>
-        @if (h.profile && h.identity) {
-          @defer (on immediate) {
-            <weave-alert-address-card [host]="h" />
-          }
+        @defer (on immediate) {
+          <weave-alert-address-card [host]="h" />
         }
       </div>
     }`,
@@ -593,6 +571,7 @@ export class SettingsPage {
     return {
       people: this.showPeople(),
       ai: !!h.profile,
+      preferences: !!h.profile && !!h.identity,
       administration:
         !!h.profile && !!h.identity && h.canAnywhere("status.read"),
     };
@@ -608,10 +587,6 @@ export class SettingsPage {
   open(tab: SettingsTab) {
     return this.router.navigateByUrl(settingsPath(tab));
   }
-  checked(event: Event) {
-    return (event.target as HTMLInputElement).checked;
-  }
-
   showPeople() {
     const h = this.host();
     return h.canManageMembers || h.can("grant.admin");

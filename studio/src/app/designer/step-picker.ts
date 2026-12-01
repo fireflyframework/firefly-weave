@@ -48,7 +48,6 @@ import {
   stepKindKeywords,
   stepKindLabels,
 } from "./step-kinds";
-import { editorNextEnabled } from "../editor/state/editor-flag";
 import { COMMON_ACTIONS } from "../editor/ndv/owned/common-actions";
 
 export {
@@ -479,9 +478,7 @@ export class StepPicker implements AfterViewInit, OnDestroy {
   query = signal("");
   activeIndex = signal(0);
   placement = signal<PopoverPlacement | null>(null);
-  private readonly commonList = computed(
-    () => this.common() ?? (editorNextEnabled() ? COMMON_ACTIONS : []),
-  );
+  private readonly commonList = computed(() => this.common() ?? COMMON_ACTIONS);
   results = computed(() =>
     pickerOptions(
       this.query(),

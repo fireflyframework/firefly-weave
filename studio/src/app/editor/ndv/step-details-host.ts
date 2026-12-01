@@ -31,7 +31,6 @@ import type { AiSheetRequest } from "../../integrations/ai-connection-sheet";
 import type { ToastAction } from "../../toast";
 import type { StepDetailsRequest } from "./step-details-service";
 import type { ToolPanelRequest } from "../agents/tool-panel";
-import { editorNextEnabled } from "../state/editor-flag";
 import type { AccountScope } from "../state/browser-store";
 import type { StepFingerprints } from "../state/fingerprints";
 import type { TestDataService } from "../state/test-data-service";
@@ -213,6 +212,6 @@ export interface StepDetailsHost {
   openToolPanel?(request: ToolPanelRequest, anchor: HTMLElement | null): void;
 }
 
-/** Step details follow "Use the new editor": the shell's own value once it keeps one. */
+/** Step details are on unless a host says otherwise. */
 export const stepDetailsEnabled = (host: { editorNext?: boolean }): boolean =>
-  host.editorNext ?? editorNextEnabled();
+  host.editorNext ?? true;

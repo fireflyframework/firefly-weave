@@ -149,17 +149,22 @@ export async function purgeProfile(
   return removed;
 }
 
-/** Keys Studio wrote before prefixes existed. */
+/**
+ * Keys Studio wrote before prefixes existed, and keys of choices Studio no
+ * longer offers (`retired`: the classic designer's "Use the new editor").
+ */
 export const LEGACY_KEYS: {
   readonly local: readonly string[];
   readonly localDraftPrefix: string;
   readonly ui: readonly string[];
   readonly runInputPrefix: string;
+  readonly retired: readonly string[];
 } = {
   local: ["weave.localDrafts.v1"],
   localDraftPrefix: "weave.localDraft.",
   ui: ["weave.studio.inspectorWidth", "weave.studio.inspectorSections"],
   runInputPrefix: "weave-studio-run-input:",
+  retired: [uiKey("weave.editorNext")],
 };
 export interface LegacyMigration {
   moved: number;
@@ -169,15 +174,20 @@ export interface LegacyMigration {
 /**
  * Moves keys from before prefixes once: local drafts under `local:`, pane
  * preferences under `ui:`. Run inputs can't be attributed to an account, so
- * they are deleted. An existing new key is never overwritten; a key that
- * can't move (the new key would be invalid, or the write failed) is kept.
+ * they are deleted, as are retired choices nothing reads any more; a refused
+ * delete leaves the key, harmless and unread. An existing new key is never
+ * overwritten; a key that can't move (the new key would be invalid, or the
+ * write failed) is kept.
  */
 export async function migrateLegacyKeys(
   backend: StoreBackend,
 ): Promise<LegacyMigration> {
   const result: LegacyMigration = { moved: 0, deleted: 0, kept: 0 };
   for (const key of await backend.keys("")) {
-    if (key.startsWith(LEGACY_KEYS.runInputPrefix)) {
+    if (
+      key.startsWith(LEGACY_KEYS.runInputPrefix) ||
+      LEGACY_KEYS.retired.includes(key)
+    ) {
       if (await backend.remove(key)) result.deleted++;
       continue;
     }

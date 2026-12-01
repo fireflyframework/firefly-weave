@@ -19,7 +19,9 @@ SPDX-License-Identifier: Apache-2.0
 // /settings/ai, /settings/preferences and /settings/administration;
 // /settings opens Platforms. People and access shows only to people who can
 // manage members or grants; AI models shows once a platform is connected;
-// Administration shows to people who read the environment's status.
+// Preferences once there is something to set (signed in, the person's own
+// alert address); Administration shows to people who read the environment's
+// status.
 import type { Routes } from "@angular/router";
 
 export type SettingsTab =
@@ -39,6 +41,7 @@ export const SETTINGS_TABS: readonly { id: SettingsTab; label: string }[] = [
 export interface SettingsAccess {
   people: boolean;
   ai: boolean;
+  preferences: boolean;
   administration: boolean;
 }
 
@@ -50,6 +53,7 @@ export function settingsTabs(access: SettingsAccess) {
     (tab) =>
       (tab.id !== "people" || access.people) &&
       (tab.id !== "ai" || access.ai) &&
+      (tab.id !== "preferences" || access.preferences) &&
       (tab.id !== "administration" || access.administration),
   );
 }

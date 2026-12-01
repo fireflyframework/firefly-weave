@@ -15,45 +15,102 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The new editor is what a person gets: on a first visit, after a reload,
-// and until they turn it off; ?editor=classic opens the classic designer for
-// one page without changing their choice.
-import { expect, test } from "@playwright/test";
-import { newWorkflow, offline } from "./support";
+// Studio has one editor. A choice an older Studio stored, or an ?editor= in
+// a link, opens the canvas like any other visit: the stored choice is
+// removed, and the query is ignored. Settings shows Preferences only when it
+// has something to set.
+import { expect, test, type Page } from "@playwright/test";
+import { RUN_IDS, openRunsTab, runsWorkflow } from "./runs-po";
+import { allCapabilities, connected, newWorkflow, offline } from "./support";
 
 test.use({ viewport: { width: 1440, height: 900 } });
-const choice = (page: import("@playwright/test").Page) =>
-  page.evaluate(() => localStorage.getItem("ui:weave.editorNext"));
+const STORED_CHOICE = "ui:weave.editorNext";
+const choice = (page: Page) =>
+  page.evaluate((key) => localStorage.getItem(key), STORED_CHOICE);
 
-test("a first visit opens the new editor", async ({ page }) => {
+test("a stored classic choice opens the canvas and is removed", async ({
+  page,
+}) => {
   await offline(page);
-  expect(await choice(page)).toBeNull();
+  await page.evaluate(
+    (key) => localStorage.setItem(key, "false"),
+    STORED_CHOICE,
+  );
+  await page.reload();
+  await expect.poll(() => choice(page)).toBeNull();
   await newWorkflow(page);
   await expect(page.locator(".canvas-v2")).toBeVisible();
   await expect(page.locator(".palette-step")).toHaveCount(0);
 });
 
-test("turning it off opens the classic designer, and the choice is kept", async ({
+for (const asked of ["classic", "next", "garbage"])
+  test(`?editor=${asked} opens the canvas and keeps nothing`, async ({
+    page,
+  }) => {
+    await offline(page);
+    await page.goto(`/?editor=${asked}`);
+    await newWorkflow(page);
+    await expect(page.locator(".canvas-v2")).toBeVisible();
+    await expect(page.locator(".palette-step")).toHaveCount(0);
+    expect(await choice(page)).toBeNull();
+  });
+
+test("a run link with ?editor=classic still opens the run", async ({
+  page,
+}) => {
+  const { runs } = await openRunsTab(page);
+  const id = /\/workflows\/([^/]+)\/designer/.exec(
+    new URL(page.url()).pathname,
+  )![1];
+  await page.route(`**/projects/*/drafts/${id}`, (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({
+          json: { id, revision: 1, document: runsWorkflow },
+        })
+      : route.fallback(),
+  );
+  await page.goto(
+    `/workflows/${id}/designer?editor=classic&tab=runs&run=${RUN_IDS.failed}`,
+  );
+  await expect(runs.tabs.getByRole("tab", { name: "Runs" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(runs.canvas.locator(".run-header h2")).toHaveText(
+    "Run 1c0d7f8a",
+  );
+});
+
+test("working locally, Settings has no Preferences and its address opens Platforms", async ({
   page,
 }) => {
   await offline(page);
   await page.goto("/settings/preferences");
-  await page.getByRole("switch", { name: "Use the new editor" }).uncheck();
-  expect(await choice(page)).toBe("false");
-  await page.reload();
-  await page.goto("/");
-  await newWorkflow(page);
-  await expect(page.locator(".palette-step").first()).toBeAttached();
-  await expect(page.locator(".canvas-v2")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Platforms" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("tab", { name: "Preferences" })).toHaveCount(0);
+  await expect(page.getByRole("tabpanel", { name: "Platforms" })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Settings" }),
+  ).toBeFocused();
+  await expect(page.getByRole("switch")).toHaveCount(0);
 });
 
-test("?editor=classic opens the classic designer without changing the choice", async ({
+test("signed in, Preferences holds the alert address and no editor switch", async ({
   page,
 }) => {
-  await offline(page);
-  await page.goto("/?editor=classic");
-  await newWorkflow(page);
-  await expect(page.locator(".palette-step").first()).toBeAttached();
-  await expect(page.locator(".canvas-v2")).toHaveCount(0);
-  expect(await choice(page)).toBeNull();
+  await connected(page, { capabilities: allCapabilities });
+  await page.goto("/settings/preferences");
+  await expect(page.getByRole("tab", { name: "Preferences" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  const panel = page.getByRole("tabpanel", { name: "Preferences" });
+  await expect(
+    panel.getByRole("region", { name: "My alert address" }),
+  ).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "Editor" })).toHaveCount(0);
+  await expect(page.getByRole("switch")).toHaveCount(0);
 });
