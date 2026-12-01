@@ -422,9 +422,11 @@ test.describe("an AI agent that failed in a run", () => {
   });
 });
 
-/** `target` holds focus, whole in the window, and nothing in step details covers it. */
+/** `target` holds focus with its ring, whole in the window, and nothing in step details covers it. */
 async function expectFocusShown(target: Locator) {
   await expect(target).toBeFocused();
+  // Reached from the keyboard, so the focus ring shows (WCAG 2.4.7).
+  await expect(target).toHaveCSS("outline-style", "solid");
   await expect(target).toBeInViewport({ ratio: 1 });
   await expect
     .poll(() =>
