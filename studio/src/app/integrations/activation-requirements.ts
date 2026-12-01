@@ -834,7 +834,7 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
     }
     /* A row nobody can be chosen for reads like every row's label. */
     .binding-need {
-      margin: 12px 0 0;
+      margin: var(--space-3) 0 0;
       font: var(--type-label);
     }
     .binding-need small {
