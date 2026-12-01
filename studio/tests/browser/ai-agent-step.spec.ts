@@ -272,7 +272,8 @@ test.describe("an AI agent's chips", () => {
         if (value === "1 problem")
           await expect(chip(page, step, slot)).toHaveAttribute(
             "title",
-            /^(?!Tools: ).+\.$/,
+            // Offline, Studio can't tell that the action only reads data.
+            "Choose who reviews this tool's calls.",
           );
         else if (value !== "Not set")
           await expect(chip(page, step, slot)).toHaveAttribute(

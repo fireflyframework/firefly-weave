@@ -17,9 +17,11 @@ SPDX-License-Identifier: Apache-2.0
 */
 // J4: an AI agent in Studio on the real platform, after the platform steps of
 // J4 (tests/acceptance/test_agent_journeys.py) enabled AI with the gated model
-// on ollama-local and published the orders actions. The builder builds an
-// agent by clicks (J4.3); runs it once for real from step details and reads
-// its tokens in Operate's Logs, reached from the result's run link (J4.4);
+// on ollama-local and published the orders actions. The builder builds, by
+// clicks, the workflow's input fields and an agent with a tool, memory keyed
+// by the customer and a structured output (J4.3); runs it once for real from
+// step details and reads its tokens in Operate's Logs, reached from the
+// result's run link (J4.4);
 // then publishes, activates and runs it twice for one customer, and the second
 // run answers from what the first one said (J4.5).
 import type { Locator, Page } from "@playwright/test";
@@ -31,18 +33,21 @@ const MODEL = "qwen3:4b-instruct-2507-q4_K_M";
 const CONNECTION = "ollama-local";
 const ACTION = "orders-lookup";
 const ORDERS_CONNECTION = "orders-local";
-const CUSTOMER = "C-1001";
-/** The workflow's input: what the person asks, and who asks it. */
-const SKELETON = `apiVersion: weave/v1alpha1
+/**
+ * The workflow J4 builds at one screen size, and the customer whose
+ * conversation it keeps. Nightly and release record J4 at two sizes on one
+ * platform: each size builds its own workflow and talks for its own customer,
+ * so the second size neither publishes over the first one's version nor
+ * reads its conversation.
+ */
+const workflowName = (viewport: string) => `agent-orders-${viewport}`;
+const customerFor = (viewport: string) => `C-${viewport}`;
+/** The workflow's name; its input fields are added on the Manual form trigger. */
+const skeleton = (name: string) => `apiVersion: weave/v1alpha1
 kind: Workflow
-metadata: {name: agent-orders, version: 1.0.0}
+metadata: {name: ${name}, version: 1.0.0}
 spec:
-  inputSchema:
-    type: object
-    properties:
-      message: {type: string}
-      customerId: {type: string}
-    required: [message, customerId]
+  inputSchema: {type: object}
   outputSchema: {}
   steps: []
   output: {literal: null}
@@ -56,6 +61,11 @@ const field = (page: Page, id: string): Locator =>
   stepDetails(page)
     .locator(`.sd-tabpanel:not([hidden]) [data-param="${id}"]`)
     .first();
+/** The agent's tile on the canvas in view; its name is drawn beside it, not inside it. */
+const agentTile = (page: Page, canvas = ".canvas-v2"): Locator =>
+  page
+    .locator(`${canvas} .tile-node[data-tile="assistant"] .tile-body`)
+    .filter({ visible: true });
 const chip = (page: Page, slot: string): Locator =>
   page.locator(`.sub-node-chip[data-chip-slot="${slot}"]`).first();
 /** The designer's primary lifecycle command: Save draft, Publish…, Activate…, Start run…. */
@@ -65,16 +75,48 @@ const primary = (page: Page): Locator =>
 /** Opens the agent's step details from its tile. */
 async function openAgent(page: Page): Promise<void> {
   if (await stepDetails(page).isVisible()) return;
-  await page
-    .locator(".tile-node .tile-body")
-    .filter({ hasText: "assistant" })
-    .first()
-    .dblclick();
+  await agentTile(page).dblclick();
   await expect(stepDetails(page)).toBeVisible();
 }
 
+/** The editor's Add a step, and one entry chosen by its exact label. */
+async function addStep(page: Page, label: string): Promise<void> {
+  await page
+    .getByRole("toolbar", { name: "Workflow commands" })
+    .getByRole("button", { name: "Add a step", exact: true })
+    .click();
+  const panel = page.locator(".add-step-panel");
+  await expect(panel.getByRole("combobox")).toBeFocused();
+  await panel.getByRole("combobox").fill(label);
+  await panel.getByRole("option", { name: label, exact: true }).first().click();
+  await expect(panel).toHaveCount(0);
+}
+
+/** Adds text fields with a schema designer's Add field, each named as it is added. */
+async function addFields(
+  scope: Locator,
+  names: readonly string[],
+  required: boolean,
+): Promise<void> {
+  for (const name of names) {
+    await scope.getByRole("button", { name: "Add field", exact: true }).click();
+    // Add field focuses the new field's name.
+    const input = scope.getByRole("textbox", { name: "Field name" }).last();
+    await expect(input).toBeFocused();
+    await input.fill(name);
+    if (required)
+      await scope
+        .getByRole("checkbox", { name: `Required: “${name}”`, exact: true })
+        .check();
+  }
+}
+
 /** Starts a run of the active version for the customer, and opens it. */
-async function startRun(page: Page, message: string): Promise<void> {
+async function startRun(
+  page: Page,
+  message: string,
+  customer: string,
+): Promise<void> {
   await expect(primary(page)).toHaveText(/Start run/);
   await primary(page).click();
   const dialog = page.getByRole("dialog", { name: /Start/ });
@@ -82,7 +124,7 @@ async function startRun(page: Page, message: string): Promise<void> {
   await dialog.getByRole("checkbox", { name: "Edit as JSON" }).check();
   await dialog
     .getByRole("textbox", { name: "Run input (JSON)" })
-    .fill(JSON.stringify({ message, customerId: CUSTOMER }));
+    .fill(JSON.stringify({ message, customerId: customer }));
   await dialog.getByRole("button", { name: "Start run", exact: true }).click();
   const started = page.locator(".toast").filter({ hasText: /^Started run / });
   await expect(started).toBeVisible({ timeout: 60_000 });
@@ -100,26 +142,28 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       .getByRole("button", { name: "New workflow", exact: true })
       .click();
     await expect(page.locator(".editor-bar")).toBeVisible({ timeout: 30_000 });
-    // The workflow's input comes from Source; the agent is built by clicks.
+    // The workflow's name comes from Source; the rest is built by clicks.
     await page.getByRole("tab", { name: "Source" }).click();
-    await page.getByRole("textbox", { name: "Workflow source" }).fill(SKELETON);
+    await page
+      .getByRole("textbox", { name: "Workflow source" })
+      .fill(skeleton(workflowName(j.viewport)));
     await page
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
     await page.getByRole("tab", { name: "Designer" }).click();
 
+    // Add a step › Manual form: what the person asks, and who asks it.
+    await addStep(page, "Manual form");
+    const trigger = page.getByRole("dialog", {
+      name: "Step details: Manual form trigger",
+    });
+    await expect(trigger).toBeVisible();
+    await addFields(trigger, ["message", "customerId"], true);
+    await trigger.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(trigger).toHaveCount(0);
+
     // Add a step › AI agent.
-    await page
-      .getByRole("toolbar", { name: "Workflow commands" })
-      .getByRole("button", { name: "Add a step", exact: true })
-      .click();
-    const panel = page.locator(".add-step-panel");
-    await expect(panel.getByRole("combobox")).toBeFocused();
-    await panel.getByRole("combobox").fill("AI agent");
-    await panel
-      .getByRole("option", { name: "AI agent", exact: true })
-      .first()
-      .click();
+    await addStep(page, "AI agent");
     await expect(stepDetails(page)).toBeVisible();
 
     // Model: the connection's approved model.
@@ -172,9 +216,18 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       prompt.getByRole("radio", { name: "Mapped", exact: true }),
     ).toBeChecked();
 
+    // Output: the order the agent read and its status, as two fields.
+    await addFields(field(page, "output"), ["orderId", "status"], false);
+
     await stepDetails(page)
       .getByRole("button", { name: "Close", exact: true })
       .click();
+    await expect(stepDetails(page)).toHaveCount(0);
+    // At 600x500 the canvas fits the workflow below 60%, where chips hide:
+    // 0 on the agent draws the canvas at 100%.
+    await agentTile(page).focus();
+    await page.keyboard.press("0");
+    await expect(chip(page, "model")).toBeVisible();
     await expect(chip(page, "model")).toHaveAccessibleName(
       `Model, required, ${MODEL}`,
     );
@@ -182,6 +235,7 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       "Memory, Across runs",
     );
     await expect(chip(page, "tools")).toHaveAccessibleName("Tools, 1 tool");
+    await expect(chip(page, "output")).toHaveAccessibleName("Output, 2 fields");
 
     // Save, then Validate against the project: no problem.
     await primary(page).click();
@@ -190,10 +244,15 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       .getByRole("group", { name: "Check workflow" })
       .getByRole("button", { name: "Validate", exact: true })
       .click();
-    const problems = page.getByRole("region", { name: "Compiler diagnostics" });
-    await expect(problems).toContainText(/No problems|valid/i, {
+    // The whole headline once the project check finishes clean: never an
+    // out-of-date result or an unfinished catalog check.
+    const headline = page
+      .getByRole("region", { name: "Compiler diagnostics" })
+      .locator(".diagnostics-headline");
+    await expect(headline).toHaveText("No problems found.", {
       timeout: 60_000,
     });
+    await expect(headline).toHaveAttribute("data-tone", "passed");
     await j.shot(page, "agent-built");
   });
 
@@ -273,21 +332,19 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
       .click();
     await expect(primary(page)).toHaveText(/Start run/, { timeout: 120_000 });
 
-    await startRun(page, "What is the status of my order A-17?");
+    const customer = customerFor(j.viewport);
+    await startRun(page, "What is the status of my order A-17?", customer);
     await page.getByRole("tab", { name: "Designer" }).click();
     await startRun(
       page,
       "Which order did I ask about before? Answer with its ID.",
+      customer,
     );
     // The second run's agent loaded the first run's conversation and names the order.
     const details = page.getByRole("dialog", {
       name: /^Step details: assistant/,
     });
-    await page
-      .locator(".runs-canvas .tile-node .tile-body")
-      .filter({ hasText: "assistant" })
-      .first()
-      .dblclick();
+    await agentTile(page, ".runs-canvas").dblclick();
     await expect(details).toBeVisible();
     const output = details.locator(".pane-output");
     await expect(output).toContainText("A-17");
