@@ -15,8 +15,14 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-import { withClassicDesigner, selectChoice, tokenColor } from "./support";
+import {
+  withClassicDesigner,
+  selectChoice,
+  sourceText,
+  tokenColor,
+} from "./support";
 import { test, expect } from "@playwright/test";
+import { settingsGear } from "./step-details-po";
 
 test.beforeEach(async ({ page }) => {
   await withClassicDesigner(page);
@@ -222,44 +228,29 @@ test("Home import opens a fresh workflow at a readable zoom, Start near the top"
   await page.screenshot({ path: "test-results/home-import-centered.png" });
 });
 
-test("workflow properties and operation builder serialize supported options", async ({
+// A formula's exists() writes the exists operator: formula-editor.spec.ts.
+test("workflow settings write the workflow's name and its time limit in seconds", async ({
   page,
 }) => {
   await offline(page);
-  await page
-    .getByRole("button", { name: "Show inspector", exact: true })
-    .click();
-  await page
+  await settingsGear(page).click();
+  const dialog = page.getByRole("dialog", { name: "Workflow settings" });
+  await dialog
     .getByRole("textbox", { name: "Name", exact: true })
     .fill("configured");
-  await page
-    .getByRole("spinbutton", {
-      name: "Workflow timeout",
-      exact: true,
-    })
+  await dialog.getByRole("button", { name: "Add option" }).click();
+  await page.getByRole("menuitem", { name: /^Stop runs after/ }).click();
+  await dialog
+    .getByRole("textbox", { name: "Stop runs after", exact: true })
     .fill("2");
-  await page.locator(".inspector-header h2").click();
-  await page.locator(".palette-step").filter({ hasText: "Transform" }).click();
-  await page
-    .getByRole("radiogroup", { name: "Value expression mode", exact: true })
-    .getByRole("radio", { name: "Formula" })
-    .click();
-  await selectChoice(
-    page.getByLabel("Value operator", { exact: true }),
-    "exists",
-  );
-  await page
-    .getByLabel("Value 0 reference", { exact: true })
-    .fill("/input/key");
-  await page.locator(".inspector-header h2").click();
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  const source = await page
-    .getByRole("textbox", { name: "Workflow source" })
-    .inputValue();
+  await dialog
+    .getByRole("combobox", { name: "Stop runs after unit" })
+    .selectOption("minutes");
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const source = await sourceText(page);
   expect(source).toContain("name: configured");
   expect(source).toContain("timeoutSeconds: 120");
-  expect(source).toContain("name: exists");
-  expect(source).toContain("ref: /input/key");
 });
 
 test("parallel branches can be added and renamed while populated deletion is guarded", async ({

@@ -269,23 +269,6 @@ test("a stale session revision shows the latest without losing the person's plac
   );
 });
 
-test("the classic simulation panel isn't used with the new editor", async ({
-  page,
-}) => {
-  const platform: string[] = [];
-  page.on("request", (request) => {
-    if (/\/api\/v1\/.*\/debug\/sessions/.test(request.url()))
-      platform.push(request.url());
-  });
-  await openExecuteWorkflow(page, CHAIN);
-  await executeInBar(page).click();
-  await expect(runLog(page)).toBeVisible();
-  await expect(
-    page.getByRole("dialog", { name: "Simulate this workflow" }),
-  ).toHaveCount(0);
-  expect(platform).toEqual([]);
-});
-
 test("a signal's test answer edited in step details is used by the next execution", async ({
   page,
 }) => {

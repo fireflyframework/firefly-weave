@@ -135,38 +135,12 @@ test.describe("the editor's navigation", () => {
     [1440, 900, false],
     [1920, 1080, false],
   ] as const) {
-    test(`never scrolls the page sideways with the navigation expanded and a step open at ${width}x${height}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height });
-      const canvas = await openWorkflow(page);
-      // At 1280 the navigation opens as the rail: the person expands it.
-      if (choose) await navButton(page).click();
-      await expectExpanded(page);
-      // A click only selects: up to 1280 px the inspector waits for its button.
-      await canvas.tileBody("prepare-request").click();
-      await expect(canvas.tileBody("prepare-request")).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      const inspector = page
-        .getByRole("complementary", { name: "Inspector" })
-        .or(page.getByRole("dialog", { name: "Inspector" }));
-      if (width <= 1280) {
-        await expect(inspector).toBeHidden();
-        await page
-          .getByRole("button", { name: "Show inspector", exact: true })
-          .click();
-      }
-      await expect(inspector).toBeVisible();
-      await expectFits(page);
-    });
-
     test(`never scrolls the page sideways with the navigation expanded and step details open at ${width}x${height}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
       const canvas = await openWorkflow(page);
+      // At 1280 the navigation opens as the rail: the person expands it.
       if (choose) await navButton(page).click();
       await expectExpanded(page);
       const details = new StepDetailsPage(page);

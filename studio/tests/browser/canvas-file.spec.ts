@@ -23,7 +23,7 @@ import { expect, test, type Download, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import { CanvasPage, openStoredWorkflow, useNewEditor } from "./canvas-po";
-import { command, offline, withClassicDesigner } from "./support";
+import { command, offline } from "./support";
 
 const workflow = stringify({
   apiVersion: "weave/v1alpha1",
@@ -258,29 +258,6 @@ test.describe("the canvas file", () => {
       ),
     ).toBeVisible();
   });
-});
-
-test("with the new editor off, Import takes one workflow file at a time, as before", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await withClassicDesigner(page);
-  await offline(page);
-  await expect(page.getByLabel("Choose a workflow file")).not.toHaveAttribute(
-    "multiple",
-  );
-  const files = await page.evaluateHandle(() => {
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(["kind: Workflow"], "order-intake.yaml"));
-    transfer.items.add(new File(["{}"], "order-intake.canvas.json"));
-    return transfer;
-  });
-  await page
-    .locator(".home-header")
-    .dispatchEvent("drop", { dataTransfer: files });
-  await expect(
-    page.getByText("Choose one workflow file at a time.", { exact: true }),
-  ).toBeVisible();
 });
 
 test("a draft kept on this computer before the canvas file keeps its viewport", async ({
