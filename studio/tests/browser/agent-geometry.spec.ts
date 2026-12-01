@@ -1023,6 +1023,100 @@ function chipAgent(id: string) {
   };
 }
 
+/**
+ * Two agents in a row after the Manual form trigger, then a step: the
+ * neighbors whose gaps 2.1 sets.
+ */
+const neighborsSource = stringify(
+  {
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "agent-neighbors", version: "1.0.0" },
+    spec: {
+      inputSchema: {
+        type: "object",
+        properties: { message: { type: "string" } },
+      },
+      outputSchema: {},
+      connections: {
+        ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+      },
+      steps: [
+        chipAgent("assistant"),
+        chipAgent("triage"),
+        { id: "reply", kind: "transform", value: { literal: 1 } },
+      ],
+      output: { literal: null },
+    },
+  },
+  { aliasDuplicateObjects: false },
+);
+/** An agent alone in a loop's body. */
+const loopSource = stringify(
+  {
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "agent-loop", version: "1.0.0" },
+    spec: {
+      inputSchema: {
+        type: "object",
+        properties: {
+          message: { type: "string" },
+          orders: { type: "array", items: { type: "string" } },
+        },
+      },
+      outputSchema: {},
+      connections: {
+        ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+      },
+      steps: [
+        {
+          id: "each",
+          kind: "forEach",
+          items: { ref: "/input/orders" },
+          concurrency: 1,
+          maxItems: 100,
+          collect: "all",
+          body: { steps: [chipAgent("assistant")], output: { ref: "/item" } },
+        },
+      ],
+      output: { literal: null },
+    },
+  },
+  { aliasDuplicateObjects: false },
+);
+
+/** The canvas's zoom as drawn, not the rounded percent the toolbar shows. */
+const drawnZoom = (page: Page): Promise<number> =>
+  page
+    .locator(".canvas-v2 weave-sub-node-row")
+    .first()
+    .evaluate((row: HTMLElement) =>
+      Number(row.style.getPropertyValue("--zoom")),
+    );
+
+/** Zooms with Ctrl and the wheel to `zoom` within 0.0005, so a switch point can be crossed by 0.002. */
+async function zoomExactly(page: Page, canvas: CanvasPage, zoom: number) {
+  const area = (await canvas.root.boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  const now = await drawnZoom(page);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -Math.log(zoom / now) / 0.0015);
+  await page.keyboard.up("Control");
+  await expect.poll(() => drawnZoom(page)).toBeCloseTo(zoom, 3);
+}
+
+/** Screen boxes of one agent's chips, left to right. */
+const chipBoxes = (page: Page, step: string) =>
+  page
+    .locator(`.sub-node-chip[data-chip-step="${step}"]`)
+    .evaluateAll((elements) =>
+      elements.map((element) => {
+        const box = element.getBoundingClientRect();
+        return { left: box.left, right: box.right };
+      }),
+    );
+
 /** Zooms with Ctrl and the wheel over the canvas, as a person does. */
 async function zoomTo(page: Page, canvas: CanvasPage, percent: number) {
   const area = (await canvas.root.boundingBox())!;
@@ -1070,6 +1164,16 @@ async function overlaps(page: Page): Promise<string[]> {
   });
 }
 
+/** Each switch point of 2.1's chip text, crossed by 0.2% each way. */
+const SWITCH_POINTS = [
+  { zoom: 1, show: "words" },
+  { zoom: 0.852, show: "words" },
+  { zoom: 0.848, show: "icon" },
+  { zoom: 0.602, show: "icon" },
+  { zoom: 0.598, show: "diamonds" },
+  { zoom: 0.302, show: "diamonds" },
+  { zoom: 0.298, show: "tile" },
+] as const;
 const CHIP_SIZES = [
   { width: 1440, height: 900, touch: false },
   { width: 600, height: 500, touch: false },
@@ -1093,18 +1197,38 @@ for (const size of CHIP_SIZES)
       const chips = page.locator('.sub-node-chip[data-chip-step="assistant"]');
       const tile = canvas.tileBody("assistant");
       await zoomTo(page, canvas, 100);
-      // Words from 85%, the icon alone from 60% to 84%, none below.
-      for (const percent of [100, 90, 75, 50, 25]) {
-        if (percent !== 100) await zoomTo(page, canvas, percent);
-        const zoom = (await canvas.zoomPercent()) / 100;
-        const where = `${percent}%`;
-        if (percent < 60) {
-          await expect(chips.first(), where).toBeHidden();
+      const row = page
+        .locator("weave-sub-node-row")
+        .filter({ has: chips.first() });
+      // Words from 85%, the icon alone from 60% to 84%, the diamonds only
+      // below 60% and the tile alone below 30%: each switch point crossed.
+      for (const { zoom, show } of SWITCH_POINTS) {
+        await zoomExactly(page, canvas, zoom);
+        const where = `${(zoom * 100).toFixed(1)}%`;
+        if (show === "diamonds" || show === "tile") {
+          for (const chip of await chips.all())
+            await expect(chip, `${where} chip`).toBeHidden();
+          await expect(row.locator(".sub-node-links"), where).toBeHidden();
+          const diamonds = row.locator(".sub-node-handle");
+          await expect(diamonds, where).toHaveCount(4);
+          for (const diamond of await diamonds.all())
+            await expect(diamond, `${where} diamond`).toBeVisible({
+              visible: show === "diamonds",
+            });
+          await expect(tile, `${where} tile`).toBeVisible();
         } else {
           const boxes = await chips.evaluateAll((elements) =>
             elements.map((element) => {
               const box = element.getBoundingClientRect();
               const value = element.querySelector<HTMLElement>(".chip-value")!;
+              const icons = [
+                ...element.querySelectorAll<HTMLElement>(
+                  ".chip-icon, .chip-alert",
+                ),
+              ].filter((icon) => icon.getClientRects().length > 0);
+              const icon = icons[0]
+                ?.querySelector("svg")
+                ?.getBoundingClientRect();
               return {
                 x: box.x,
                 y: box.y,
@@ -1116,12 +1240,25 @@ for (const size of CHIP_SIZES)
                   value.scrollWidth > value.clientWidth + 0.5 &&
                   getComputedStyle(value).textOverflow !== "ellipsis",
                 words: value.getClientRects().length > 0,
+                needs: element.dataset["state"] !== "ok",
+                icons: icons.length,
+                alert: icons[0]?.classList.contains("chip-alert") ?? false,
+                icon: icon ? { width: icon.width, height: icon.height } : null,
               };
             }),
           );
           expect(boxes, where).toHaveLength(4);
           const body = (await tile.boundingBox())!;
           for (const [index, box] of boxes.entries()) {
+            if (show === "icon") {
+              // One icon, never under 14 px on screen; a slot
+              // that needs something shows its warning in the icon's place.
+              const what = `${where} chip ${index} icon`;
+              expect(box.icons, what).toBe(1);
+              expect(box.alert, `${what} is the warning`).toBe(box.needs);
+              expect(box.icon!.width, what).toBeGreaterThanOrEqual(14 - 0.25);
+              expect(box.icon!.height, what).toBeGreaterThanOrEqual(14 - 0.25);
+            }
             expect(box.width, `${where} chip ${index} width`).toBeCloseTo(
               80 * zoom,
               0,
@@ -1133,7 +1270,7 @@ for (const size of CHIP_SIZES)
             );
             expect(box.clipped, `${where} chip ${index} clipped`).toBe(false);
             expect(box.words, `${where} chip ${index} words`).toBe(
-              percent >= 85,
+              show === "words",
             );
             expect(
               box.y - (body.y + body.height),
@@ -1164,6 +1301,119 @@ for (const size of CHIP_SIZES)
           () => document.documentElement.scrollWidth - window.innerWidth,
         );
         expect(sideways, `${where} sideways scroll`).toBeLessThanOrEqual(0);
+      }
+    });
+
+    test("draw the icon alone centered on its chip from 60% to 84%", async ({
+      page,
+    }) => {
+      // Fails today: in icon mode the label keeps its 4 px gap after the
+      // icon, so the icon sits about 2 px left of the chip's center.
+      test.fail();
+      const canvas = await openStoredWorkflow(page, {
+        id: "agent-chips-centered",
+        source: chipsSource,
+      });
+      const chips = page.locator('.sub-node-chip[data-chip-step="assistant"]');
+      await zoomTo(page, canvas, 100);
+      for (const zoom of [0.848, 0.602]) {
+        await zoomExactly(page, canvas, zoom);
+        const offsets = await chips.evaluateAll((elements) =>
+          elements.map((element) => {
+            const box = element.getBoundingClientRect();
+            const icon = [
+              ...element.querySelectorAll<HTMLElement>(
+                ".chip-icon, .chip-alert",
+              ),
+            ]
+              .find((each) => each.getClientRects().length > 0)!
+              .querySelector("svg")!
+              .getBoundingClientRect();
+            return Math.abs(icon.x + icon.width / 2 - (box.x + box.width / 2));
+          }),
+        );
+        expect(
+          offsets,
+          `${(zoom * 100).toFixed(1)}% icon offsets`,
+        ).toHaveLength(4);
+        for (const [index, offset] of offsets.entries())
+          expect(
+            offset,
+            `${(zoom * 100).toFixed(1)}% chip ${index} icon centered`,
+          ).toBeLessThanOrEqual(1);
+      }
+    });
+
+    test("keep 28 to the next agent, 22 to the next step's label and 16 to the trigger's at each zoom that shows them", async ({
+      page,
+    }) => {
+      const canvas = await openStoredWorkflow(page, {
+        id: "agent-chips-neighbors",
+        source: neighborsSource,
+      });
+      const label = async (tile: string) =>
+        (await page
+          .locator(`.tile-node[data-tile="${tile}"] .tile-label`)
+          .boundingBox())!;
+      await zoomTo(page, canvas, 100);
+      for (const zoom of [1, 0.852, 0.602]) {
+        await zoomExactly(page, canvas, zoom);
+        const where = `${(zoom * 100).toFixed(1)}%`;
+        const first = await chipBoxes(page, "assistant");
+        const second = await chipBoxes(page, "triage");
+        const trigger = await label("$trigger:manual");
+        const next = await label("reply");
+        // Gaps in canvas units: one unit is one CSS pixel at 100%.
+        const gaps = {
+          trigger: (first[0]!.left - (trigger.x + trigger.width)) / zoom,
+          agents: (second[0]!.left - first[3]!.right) / zoom,
+          label: (next.x - second[3]!.right) / zoom,
+        };
+        expect(gaps.agents, `${where} between two agents`).toBeCloseTo(28, 0);
+        expect(
+          gaps.label,
+          `${where} to the next step's label`,
+        ).toBeGreaterThanOrEqual(22 - 0.5);
+        // Below 100% the label block is 232 wide: 22 is all there is.
+        if (zoom < 1)
+          expect(gaps.label, `${where} to the next step's label`).toBeCloseTo(
+            22,
+            0,
+          );
+        expect(
+          gaps.trigger,
+          `${where} to the trigger's label`,
+        ).toBeGreaterThanOrEqual(16 - 0.5);
+        expect(await overlaps(page), where).toEqual([]);
+      }
+    });
+
+    test("keep 18 to the frame of a loop whose body is one agent", async ({
+      page,
+    }) => {
+      // Fails today: a loop's frame keeps its 64-unit sides around an agent,
+      // so its chips sit 2 units from the border instead of 18.
+      test.fail();
+      const canvas = await openStoredWorkflow(page, {
+        id: "agent-chips-loop",
+        source: loopSource,
+      });
+      const frame = page.locator('.canvas-v2 .loop-frame[data-frame="each"]');
+      await zoomTo(page, canvas, 100);
+      for (const zoom of [1, 0.852, 0.602]) {
+        await zoomExactly(page, canvas, zoom);
+        const where = `${(zoom * 100).toFixed(1)}%`;
+        const chips = await chipBoxes(page, "assistant");
+        const box = (await frame.boundingBox())!;
+        expect(
+          (chips[0]!.left - box.x) / zoom,
+          `${where} to the frame's left side`,
+        ).toBeCloseTo(18, 0);
+        expect(
+          (box.x + box.width - chips[3]!.right) / zoom,
+          `${where} to the frame's right side`,
+        ).toBeCloseTo(18, 0);
+        expect(await overlaps(page), where).toEqual([]);
       }
     });
   });
