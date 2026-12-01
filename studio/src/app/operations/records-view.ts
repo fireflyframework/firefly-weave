@@ -1180,13 +1180,37 @@ export class RecordsView {
    * one task never changes another's.
    */
   private readonly answers = signal<
-    ReadonlyMap<string, { state: AnswerState; pressed: string; sent?: unknown }>
+    ReadonlyMap<
+      string,
+      {
+        state: AnswerState;
+        pressed: string;
+        sent?: unknown;
+        /** The task's revision the state was read at: a newer one means the platform moved on. */
+        revision: number;
+      }
+    >
   >(new Map());
+  /** The revision Studio has for a task: the open record's, else its row's. */
+  private revisionOf(id: string): number {
+    const h = this.host();
+    const record =
+      h.selectedRecord?.["id"] === id
+        ? h.selectedRecord
+        : h.records.find((item) => item["id"] === id);
+    return Number(record?.["revision"]) || 0;
+  }
   private selectedId(): string {
     return this.text(this.host().selectedRecord?.["id"]);
   }
   answerState(): AnswerState | null {
-    return this.answers().get(this.selectedId())?.state ?? null;
+    const id = this.selectedId();
+    const answer = this.answers().get(id);
+    // The task changed since (released, claimed back, reassigned back): the
+    // stored state no longer says where it stands.
+    return answer && this.revisionOf(id) <= answer.revision
+      ? answer.state
+      : null;
   }
   private pressedFor(id: string): string {
     return this.answers().get(id)?.pressed ?? "";
@@ -1243,6 +1267,7 @@ export class RecordsView {
         state,
         pressed: pressed ?? answers.get(task)?.pressed ?? "",
         sent: answers.get(task)?.sent,
+        revision: this.revisionOf(task),
       }),
     );
     this.cdr.markForCheck();
@@ -1312,6 +1337,7 @@ export class RecordsView {
         pressed: decision,
         sent:
           card?.kind === "question" ? structuredClone(h.taskData) : undefined,
+        revision: this.revisionOf(id),
       }),
     );
     this.cdr.markForCheck();

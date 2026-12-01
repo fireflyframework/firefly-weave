@@ -821,3 +821,47 @@ for (const { code, message, read, ends } of conflicts)
       // A real end: nothing is left to send.
       await expect(approve).toHaveCount(0);
   });
+
+test("a review that comes back after someone else had it can be answered again", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Reassigned to lead-2 (revision 5), who then releases it (revision 6).
+  let current: Record<string, unknown> = {
+    ...task,
+    revision: 5,
+    claimant_id: "lead-2",
+  };
+  let answers = 0;
+  const detail = await answering(
+    page,
+    (route) =>
+      answers++ === 0
+        ? route.fulfill({
+            status: 409,
+            json: {
+              code: "WV-HUMAN-TASK-REVISION",
+              message: "Task revision changed",
+            },
+          })
+        : route.fulfill({ json: { ...decided("approve"), revision: 8 } }),
+    [() => current],
+  );
+  await page.route("**/human-tasks/task-1/claim", (route) => {
+    current = { ...task, revision: 7, claimant_id: "human" };
+    return route.fulfill({ json: current });
+  });
+  const status = detail.locator(".review-answer");
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(status).toContainText("Someone else has this review now.");
+  // lead-2 releases it; the page reads it again, and the person claims it.
+  current = { ...task, revision: 6, status: "ready", claimant_id: null };
+  await detail.getByRole("button", { name: "Refresh" }).click();
+  await detail.getByRole("button", { name: "Claim task" }).click();
+  const approve = detail.getByRole("button", { name: "Approve", exact: true });
+  await expect(approve).toBeVisible();
+  await expect(status).not.toContainText("Someone else has this review now.");
+  await expect(detail).not.toContainText("Claimed by someone else.");
+  await approve.click();
+  await expect(status).toContainText("Approved update_record.");
+});
