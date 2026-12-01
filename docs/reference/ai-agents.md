@@ -79,10 +79,12 @@ review (`WV-COMP-AGENT_UNREVIEWED_EFFECT`).
 | `distinctReviewer` | `false` | Excludes the person who started the run. |
 
 The reviewer sees the side effect first, then the tool, its description, the arguments classified by the target's
-input schema, which arguments the workflow fixed, and a mark that the model wrote them. A workflow tool's review also
-names the workflow version the call runs, as `name@version` in the `workflow` field of the task's context, taken from
-the version the agent's workflow pinned; other reviews have no `workflow` field. They approve or reject, with an
-optional comment the model reads after a rejection. An approval runs exactly the input the review showed. An expired
+input schema, which arguments the workflow fixed, and a mark that the model wrote them. A workflow tool's review task
+also names the workflow version the call runs, as `name@version` in the `workflow` field of the task's context: the
+platform adds it when it stores the task, from the version the run's workflow pinned. The field can be missing: a
+review in a debug run and a review stored by an earlier platform version have none, and other reviews and questions
+never have it. Read the tool's `description` when it is missing. They approve or reject, with an optional comment the
+model reads after a rejection. An approval runs exactly the input the review showed. An expired
 review tells the model `{"status": "expired"}`.
 
 With `distinctReviewer: true`, the run's starter gets `403 WV-REVIEW-DISTINCT` when they read, claim, complete or

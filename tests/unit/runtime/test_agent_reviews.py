@@ -24,9 +24,17 @@ from uuid import uuid4
 from agent_fixtures import CANCEL, LOOKUP, NOW, SHIPPED, Run, agent, answering, final, tasks, tool_calls, workflow
 from test_agent_workflows import ORDER_INPUT, catalog, order_action
 
+from firefly_weave.compiler.ir import WorkflowIR
+from firefly_weave.operations.exports import transition_digest
 from firefly_weave.runtime.models import Deadline, HumanTaskIntent, Transition
 
 REVIEW = "support#1.1.review"
+NOTIFY = {
+    "name": "notify_customer",
+    "description": "Send the customer a status message.",
+    "workflow": "notify-customer@1.0.0",
+    "review": {"assignment": "support-leads"},
+}
 ASK = {
     "name": "ask_desk",
     "description": "Ask the order desk.",
@@ -229,20 +237,32 @@ def test_text_the_model_wrote_is_marked_and_the_side_effect_comes_first():
     assert person.context["aiWritten"] is True and person.context["question"] == {"question": "Is A-17 late?"}
 
 
-def test_a_workflow_tools_review_names_the_pinned_workflow_and_an_actions_doesnt():
-    notify = {
-        "name": "notify_customer",
-        "description": "Send the customer a status message.",
+def test_a_workflow_tools_review_keeps_the_transition_runs_recorded_before_the_task_named_the_workflow():
+    run = reviewed(LOOKUP, CANCEL, NOTIFY)
+
+    result = asked(run, ("notify_customer", {"message": "On its way."}))
+
+    # Replay checks each recorded transition by this digest, so the review's command stays as it was recorded.
+    assert "workflow" not in humans(result)["support#1.1.review"].context
+    assert transition_digest(result) == "f034d653722d2ad520b2817ca913e2e1d96744910c38f1edc4030e0e2664152e"
+
+
+def test_a_workflow_tools_review_task_names_the_pinned_workflow_and_no_other_task_does():
+    from firefly_weave.runtime.agent_tools import stored_review_context
+
+    run = reviewed(LOOKUP, CANCEL, NOTIFY, ASK)
+    calls = [("cancel_order", {"id": "A-17"}), ("notify_customer", {"message": "On its way."})]
+    commands = humans(asked(run, *calls, ("ask_desk", {"question": "Is A-17 late?"})))
+    ir = WorkflowIR.model_validate(run.flow.executable)
+
+    stored = {key: stored_review_context(ir, key, command.context) for key, command in commands.items()}
+
+    assert stored["support#1.2.review"] == {
+        **commands["support#1.2.review"].context,
         "workflow": "notify-customer@1.0.0",
-        "review": {"assignment": "support-leads"},
     }
-    run = reviewed(LOOKUP, CANCEL, notify)
-
-    reviews = humans(asked(run, ("cancel_order", {"id": "A-17"}), ("notify_customer", {"message": "On its way."})))
-
-    assert reviews["support#1.2.review"].context["workflow"] == "notify-customer@1.0.0"
-    assert reviews["support#1.2.review"].context["sideEffect"] == "workflow"
-    assert "workflow" not in reviews["support#1.1.review"].context
+    assert stored["support#1.1.review"] == commands["support#1.1.review"].context
+    assert stored["support#1.3"] == commands["support#1.3"].context
 
 
 def test_the_reviewer_sees_which_arguments_the_workflow_fixed():

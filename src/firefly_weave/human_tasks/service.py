@@ -136,6 +136,15 @@ async def create_task(repository: RuntimeRepository, view: Any, command: HumanTa
         # The kernel never knows principals: the run's starter is the principal its row records.
         starter = await repository.rows(f"SELECT principal_id FROM runs WHERE {SCOPE} AND id=:run", run=view.id)
         pin = pin.model_copy(update={"excluded_principal_ids": [starter[0]["principal_id"]]})
+    context = command.context
+    reviewed = parse_agent_key(command.node_id)
+    if reviewed is not None and reviewed.review:
+        from firefly_weave.runtime.admission import unavailable
+        from firefly_weave.runtime.agent_tools import stored_review_context
+
+        run = await repository.run(view.id)
+        if not unavailable(run):
+            context = stored_review_context(workflow(import_artifact(run["artifact"])), command.node_id, context)
     identifier = uuid4()
     await repository.execute(
         "INSERT INTO human_tasks(tenant_id,project_id,environment_id,id,run_id,node_id,revision,status,"
@@ -147,7 +156,7 @@ async def create_task(repository: RuntimeRepository, view: Any, command: HumanTa
         node=command.node_id,
         assignment=pin.model_dump_json(),
         title=command.title,
-        context=json.dumps(command.context),
+        context=json.dumps(context),
         form=json.dumps(command.form_schema),
         decisions=json.dumps(command.decisions),
         now=now,

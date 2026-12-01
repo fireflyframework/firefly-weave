@@ -400,10 +400,10 @@ def review_form() -> JsonObject:
 def review_intent(
     ir: WorkflowIR, node: AgentNode, tool: AgentToolIR, key: str, value: JsonObject, digest: str, expires_at: datetime
 ) -> HumanTaskIntent:
-    """The review of one changing call at ``key``: the side effect first, then the tool (with the workflow version it
-    starts, for a workflow tool) and the stored input, shown classified by the target's input schema and marked as
-    written by AI. The assignee and the distinct-reviewer rule come from the pinned IR only, never from the call;
-    ``digest`` is the stored input's, which approval must match."""
+    """The review of one changing call at ``key``: the side effect first, then the tool and the stored input, shown
+    classified by the target's input schema and marked as written by AI. The assignee and the distinct-reviewer rule
+    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match.
+    Replay checks this command as recorded, so what the task row adds to it comes from ``stored_review_context``."""
     if tool.review is None:
         # A changing tool the IR left without a reviewer: nothing may run it (activation refuses such an IR).
         from firefly_weave.runtime.kernel import KernelError
@@ -411,7 +411,6 @@ def review_intent(
         raise KernelError("WV-RUNTIME-ACTIVATION")
     target = TOOL_TARGETS[tool.target]
     shown = redact(target.input_schema(ir, tool), value, _bundle(ir), RULE_PATTERNS[node.rules])
-    callee = target.callee_reference(ir, tool)
     return HumanTaskIntent(
         node_id=key,
         assignment=tool.review.assignment,
@@ -419,8 +418,6 @@ def review_intent(
         context={
             "sideEffect": target.side_effect(ir, tool),
             "tool": tool.name,
-            # The reviewer may not be allowed to read the run or its version, so the review names what the call starts.
-            **({} if callee is None else {"workflow": callee}),
             "description": tool.description,
             "arguments": shown,
             # The workflow set these arguments, not the model.
@@ -433,6 +430,20 @@ def review_intent(
         expires_at=expires_at,
         exclude_run_starter=tool.review.distinct_reviewer,
     )
+
+
+def stored_review_context(ir: WorkflowIR, key: str, context: JsonObject) -> JsonObject:
+    """The context a task row stores for the human task at ``key``: the kernel's, plus, for the review of a workflow
+    tool's call, the ``name@version`` the call starts as ``workflow``, read from the IR the run pinned. A reviewer may
+    not be allowed to read the run or its version. The field stays out of the kernel's review command because replay
+    checks that command as runs recorded it before the field existed."""
+    reference = agent_key(ir, key)
+    if reference is None or not reference.key.review:
+        return context
+    # The kernel wrote the tool's name from the same IR; the model's call never names it.
+    tool = next((item for item in reference.node.tools if item.name == context.get("tool")), None)
+    callee = TOOL_TARGETS[tool.target].callee_reference(ir, tool) if tool is not None else None
+    return context if callee is None else {**context, "workflow": callee}
 
 
 def fixed_names(tool: AgentToolIR) -> list[JsonValue]:
