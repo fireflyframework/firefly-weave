@@ -43,6 +43,9 @@ import {
   signal,
 } from "@angular/core";
 import { ApiError, type StudioApi } from "../api";
+import { Icon } from "../icon";
+import type { Step } from "../model";
+import { allSteps } from "../editor/ndv/step-walk";
 
 /** A workflow connection slot (`spec.connections`). */
 export interface RequirementSlot {
@@ -68,12 +71,21 @@ export interface WorkerRequirement {
   versions: string[];
   usedBy: string[];
 }
+/** An assignment name an AI agent's tools use: the tools whose calls it reviews and the questions it answers. */
+export interface AssignmentUse {
+  name: string;
+  reviews: string[];
+  answers: string[];
+}
 export interface ActivationRequirements {
   /** "artifact": exact, from the compiled export; "workflow": best effort from the editor. */
   source: "artifact" | "workflow";
   connectors: ConnectorRequirement[];
   workers: WorkerRequirement[];
+  /** Every assignment name the activation pins: human tasks' and AI agents' tools'. */
   assignments: string[];
+  /** The names AI agents' tools use, as the server's assignment slots; only from a compiled export. */
+  agentAssignments: AssignmentUse[];
   slots: RequirementSlot[];
 }
 export interface ReleaseCapability {
@@ -218,13 +230,15 @@ export function requirementsFromExport(
       workers.set(taskType, requirement);
     }
   }
-  const assignments = unique(
-    list(record(executable["graph"])["nodes"])
-      .map(record)
+  const nodes = list(record(executable["graph"])["nodes"]).map(record);
+  const agentAssignments = agentPeople(nodes);
+  const assignments = unique([
+    ...nodes
       .filter((node) => node["kind"] === "humanTask")
       .map((node) => text(node["assignment"]))
       .filter((name) => namePattern.test(name)),
-  );
+    ...agentAssignments.map((use) => use.name),
+  ]);
   const declared =
     executable["connections"] ??
     record(record(record(exported)["document"])["spec"])["connections"];
@@ -237,8 +251,62 @@ export function requirementsFromExport(
       a.taskType.localeCompare(b.taskType),
     ),
     assignments,
+    agentAssignments,
     slots: slotsFrom(declared),
   };
+}
+
+/** An AI step of the published version: the slot its model runs on, its provider and model. */
+export interface ExactAiStep {
+  slot: string;
+  step: string;
+  provider: string;
+  model: string;
+}
+
+/**
+ * The AI steps of a published version, read from its compiled graph (AI
+ * tasks and agents alike carry `llmProfile`), so activation checks the
+ * models this version runs, not the editor's. Null when the response isn't
+ * a compiled export.
+ */
+export function aiStepsFromExport(exported: unknown): ExactAiStep[] | null {
+  const graph = record(
+    record(record(record(exported)["artifact"])["executable"])["graph"],
+  );
+  if (!Array.isArray(graph["nodes"])) return null;
+  return graph["nodes"]
+    .map(record)
+    .filter((node) => text(node["connection"]) && "llmProfile" in node)
+    .map((node) => ({
+      slot: text(node["connection"]),
+      step: text(node["id"]),
+      provider: text(record(node["llmProfile"])["provider"]),
+      model: text(record(node["llmProfile"])["model"]),
+    }));
+}
+
+/**
+ * The assignment names the compiled agents' tools use, as the server's
+ * `assignment_slots` reads them: each tool's reviewers (a tool whose calls
+ * need a review carries them, its own or its step's) and the person each
+ * "Ask a person" tool asks. A step-level review no tool uses is no slot.
+ */
+function agentPeople(nodes: Json[]): AssignmentUse[] {
+  const uses = new Map<string, AssignmentUse>();
+  const add = (name: string, part: "reviews" | "answers", tool: string) => {
+    if (!namePattern.test(name)) return;
+    const use = uses.get(name) ?? { name, reviews: [], answers: [] };
+    if (!use[part].includes(tool)) use[part].push(tool);
+    uses.set(name, use);
+  };
+  for (const node of nodes.filter((item) => item["kind"] === "agent"))
+    for (const tool of list(node["tools"]).map(record)) {
+      const name = text(tool["name"]);
+      add(text(record(tool["review"])["assignment"]), "reviews", name);
+      add(text(record(tool["human"])["assignment"]), "answers", name);
+    }
+  return [...uses.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function slotsFrom(value: unknown): RequirementSlot[] {
@@ -280,6 +348,9 @@ export function requirementsFromWorkflow(
       .filter((taskType) => namePattern.test(taskType))
       .map((taskType) => ({ taskType, versions: [], usedBy: [] })),
     assignments: unique(assignments).filter((name) => namePattern.test(name)),
+    // Whether an agent's tool needs a review depends on what its action does,
+    // which only the compiled version knows: the platform names what is missing.
+    agentAssignments: [],
     slots: [...slots],
   };
 }
@@ -469,6 +540,81 @@ export function onlyChoice(ids: string[]): string {
   return ids.length === 1 ? ids[0] : "";
 }
 
+/** "a", "a and b", "a, b and c". */
+const listed = (names: readonly string[]) =>
+  names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** What a name does for the agents: "Reviews update_record; answers ask_lead". */
+export function peopleDetail(use: AssignmentUse): string {
+  const parts = [
+    use.reviews.length ? `reviews ${listed(use.reviews)}` : "",
+    use.answers.length ? `answers ${listed(use.answers)}` : "",
+  ].filter(Boolean);
+  const words = parts.join("; ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** Why Activate waits for a name nobody was chosen for. */
+export function peopleMissing(use: AssignmentUse): string {
+  return use.reviews.length
+    ? `Choose who receives the ${use.name} reviews.`
+    : `Choose who answers ${listed(use.answers)}.`;
+}
+
+/**
+ * The binding Studio chooses for an assignment name: the only enabled one for
+ * a human task's name, never one for a name an agent's tools use. Who reviews
+ * a model's calls, or answers its questions, is always the person's choice.
+ */
+export function assignmentPreselect(
+  name: string,
+  candidates: AssignmentBindingView[],
+  agentUses: readonly AssignmentUse[],
+): string {
+  return agentUses.some((use) => use.name === name)
+    ? ""
+    : onlyChoice(candidates.map((candidate) => candidate.binding_id));
+}
+
+/**
+ * Whether the editor's draft has an agent with a tool: without the version's
+ * export Studio can't tell which tools need a review, so it lists nobody and
+ * says so.
+ */
+export function agentToolsUnread(definition: unknown): boolean {
+  const steps = record(record(definition)["spec"])["steps"];
+  return allSteps(
+    list(steps).filter((item) => record(item) === item) as Step[],
+  ).some(
+    (step) =>
+      (step.kind as string) === "agent" && list(step["tools"]).length > 0,
+  );
+}
+
+/**
+ * The assignment names the draft's agents use (their reviews and the people
+ * their tools ask), whether a tool needs them or not. Without the version's
+ * export Studio can't tell, so it chooses nobody for these names.
+ */
+export function draftAgentNames(definition: unknown): string[] {
+  const steps = record(record(definition)["spec"])["steps"];
+  const names: string[] = [];
+  for (const step of allSteps(
+    list(steps).filter((item) => record(item) === item) as Step[],
+  )) {
+    if ((step.kind as string) !== "agent") continue;
+    names.push(text(record(step["review"])["assignment"]));
+    for (const tool of list(step["tools"]).map(record))
+      names.push(
+        text(record(tool["review"])["assignment"]),
+        text(record(tool["human"])["assignment"]),
+      );
+  }
+  return unique(names.filter(Boolean));
+}
+
 /** A plain label for a release in a picker. */
 export function releaseLabel(release: ReleaseView): string {
   const versions = unique(
@@ -568,6 +714,8 @@ interface PinRow {
   /** A worker or assignment row added by hand; its key is editable. */
   custom: boolean;
   note: string;
+  /** Assignment rows: what the name does for the agents' tools; nobody is chosen for it. */
+  people?: AssignmentUse;
 }
 type Lookup<T> = { ok: true; value: T } | { ok: false; status: number };
 const maximumPages = 4;
@@ -597,6 +745,7 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
 @Component({
   selector: "weave-activation-pins",
   standalone: true,
+  imports: [Icon],
   styles: `
     :host {
       display: block;
@@ -610,7 +759,8 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
       width: 100%;
       margin-top: 6px;
     }
-    .binding-row > .hint {
+    .binding-row > .hint,
+    .binding-row > .field-error {
       margin: 4px 0 0;
     }
     /* Adds a row to the lists above: part of the dialog's content, so it
@@ -639,6 +789,12 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
     } @else {
       @if (notice()) {
         <p class="hint">{{ notice() }}</p>
+      }
+      @if (toolsNotice()) {
+        <!-- Information, not a warning: nothing here is the builder's to fix. -->
+        <p class="notice tools-unread" data-tone="neutral">
+          <weave-icon name="info" [size]="16" /><span>{{ toolsNotice() }}</span>
+        </p>
       }
       @for (group of groups; track group[0]) {
         @if (rowsOf(group[0]).length) {
@@ -680,16 +836,17 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                 @if (row.options.length) {
                   <select
                     [id]="pinId(row, 'value')"
-                    [attr.aria-describedby]="
-                      row.note ? pinId(row, 'note') : null
-                    "
+                    [attr.aria-describedby]="describedBy(row)"
+                    [attr.aria-invalid]="row.people ? !row.value : null"
                     (change)="row.value = text($event); changed.emit()"
                   >
                     <option value="" [selected]="!row.value">
                       {{
-                        row.kind === "assignment"
-                          ? "Choose an assignment binding"
-                          : "Choose a release"
+                        row.people
+                          ? "Choose people or a group"
+                          : row.kind === "assignment"
+                            ? "Choose an assignment binding"
+                            : "Choose a release"
                       }}
                     </option>
                     @for (option of row.options; track option.id) {
@@ -716,6 +873,13 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                 }
                 @if (row.note) {
                   <p class="hint" [id]="pinId(row, 'note')">{{ row.note }}</p>
+                }
+                @if (row.people && !row.value) {
+                  <p class="field-error" [id]="pinId(row, 'missing')">
+                    <weave-icon name="failCircle" [size]="16" />{{
+                      peopleMissing(row.people)
+                    }}
+                  </p>
                 }
                 @if (row.options.length) {
                   <details class="release-details">
@@ -763,6 +927,8 @@ export class ActivationPinsPicker implements OnInit {
   slots = input<RequirementSlot[]>([]);
   workerTaskTypes = input<string[]>([]);
   assignments = input<string[]>([]);
+  /** The editor's draft: without the version's export, whether its agents have tools. */
+  definition = input<unknown>(null);
   /** Any pin changed, so the host can clear its problem message. */
   changed = output<void>();
   /**
@@ -771,6 +937,8 @@ export class ActivationPinsPicker implements OnInit {
    * the server checks even after the workflow was edited since publishing.
    */
   exactSlots = signal<RequirementSlot[] | null>(null);
+  /** The published version's AI steps once its export is read; null when they come from the editor. */
+  exactAiSteps = signal<ExactAiStep[] | null>(null);
   loading = signal(true);
   source = signal<"artifact" | "workflow">("workflow");
   rows = signal<PinRow[]>([]);
@@ -787,7 +955,10 @@ export class ActivationPinsPicker implements OnInit {
     );
   }
   notice = signal("");
+  /** Without the version's export: the agents' reviewers aren't listed, and why. */
+  toolsNotice = signal("");
   readonly groups = pinGroups;
+  readonly peopleMissing = peopleMissing;
   readonly prefix = `pin-${++pickerSequence}`;
   private requirements: ActivationRequirements | null = null;
   private cdr = inject(ChangeDetectorRef);
@@ -815,6 +986,26 @@ export class ActivationPinsPicker implements OnInit {
   }
   pinId(row: PinRow, part: string) {
     return `${this.prefix}-${this.rows().indexOf(row)}-${part}`;
+  }
+  describedBy(row: PinRow) {
+    const ids = [
+      row.note ? this.pinId(row, "note") : "",
+      row.people && !row.value ? this.pinId(row, "missing") : "",
+    ].filter(Boolean);
+    return ids.length ? ids.join(" ") : null;
+  }
+  /** Why Activate waits: the first name an agent's tools use with nobody chosen; null otherwise. */
+  missing(): string | null {
+    const row = this.rows().find((item) => item.people && !item.value.trim());
+    return row?.people ? peopleMissing(row.people) : null;
+  }
+  /** A refused Activate: focus goes to the first row that needs a choice. */
+  focusMissing() {
+    const row = this.rows().find((item) => item.people && !item.value.trim());
+    if (row)
+      this.host.nativeElement
+        .querySelector<HTMLElement>(`#${this.pinId(row, "value")}`)
+        ?.focus();
   }
   idLabel(row: PinRow) {
     return row.kind === "assignment" ? "Assignment binding ID" : "Release ID";
@@ -896,11 +1087,17 @@ export class ActivationPinsPicker implements OnInit {
         requirements = exported.ok
           ? requirementsFromExport(exported.value)
           : null;
+        if (requirements && exported.ok)
+          this.exactAiSteps.set(aiStepsFromExport(exported.value));
         if (!requirements)
           this.notice.set(
             "Studio couldn't read this version's requirements, so these pins come from the editor. The platform checks them when you activate.",
           );
       }
+      if (!requirements && agentToolsUnread(this.definition()))
+        this.toolsNotice.set(
+          "Studio couldn't read this version's tools, so it doesn't list who reviews their calls. Activating says what is missing.",
+        );
       requirements ??= requirementsFromWorkflow(
         this.slots(),
         this.workerTaskTypes(),
@@ -978,6 +1175,11 @@ export class ActivationPinsPicker implements OnInit {
         usedBy.length ? `Used by ${usedBy.join(", ")}` : otherwise;
       const rows: PinRow[] = [];
       const kept: ActivationRequirements = { ...requirements, connectors: [] };
+      const draftNames = draftAgentNames(this.definition()).map((name) => ({
+        name,
+        reviews: [],
+        answers: [],
+      }));
       for (const original of requirements.connectors) {
         const requirement = resolveConnector(original, versionList);
         // From the editor, only connectors published here can need a pin.
@@ -1037,16 +1239,26 @@ export class ActivationPinsPicker implements OnInit {
         const candidates = bindings.ok
           ? assignmentCandidates(name, bindings.value)
           : [];
+        const people = requirements.agentAssignments.find(
+          (use) => use.name === name,
+        );
+        // Without the export, a name the draft's agents use is theirs too.
+        const value = assignmentPreselect(name, candidates, [
+          ...requirements.agentAssignments,
+          ...(exact ? [] : draftNames),
+        ]);
         rows.push({
           kind: "assignment",
           key: name,
           label: name,
-          detail: "Who receives these human tasks",
+          detail: people
+            ? peopleDetail(people)
+            : "Who receives these human tasks",
           options: candidates.map((b) => ({
             id: b.binding_id,
             label: assignmentLabel(b),
           })),
-          value: onlyChoice(candidates.map((b) => b.binding_id)),
+          value,
           versionId: "",
           typeVersion: false,
           custom: false,
@@ -1054,11 +1266,12 @@ export class ActivationPinsPicker implements OnInit {
             ? bindings.status === 403
               ? "Your account can't list assignment bindings. Enter the binding ID a task manager gives you."
               : "Studio couldn't list assignment bindings. Enter the binding ID, or try again later."
-            : candidates.length === 1
+            : value
               ? "Selected the only enabled binding with this name."
               : candidates.length
                 ? ""
                 : `No enabled assignment binding named ${name} exists here. A task manager creates one.`,
+          ...(people ? { people } : {}),
         });
       }
       this.requirements = kept;

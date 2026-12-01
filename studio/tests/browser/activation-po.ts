@@ -109,6 +109,8 @@ export interface Platform {
   exportStatus?: number;
   /** The account's capabilities, when not the default ones. */
   capabilities?: string[];
+  /** More compiled steps in the version's export, such as an AI agent. */
+  nodes?: unknown[];
 }
 /** Each page's activations, as its platform keeps them. */
 const kept = new WeakMap<Page, Activations>();
@@ -322,6 +324,7 @@ export async function platform(page: Page, options: Platform = {}) {
             graph: {
               nodes: [
                 { kind: "humanTask", id: "review", assignment: "reviewers" },
+                ...(options.nodes ?? []),
               ],
             },
           },

@@ -34,10 +34,21 @@ import {
 import { ApiError, StudioApi, type Diagnostic } from "./api";
 import { Modal } from "./dialog";
 import { describeError } from "./errors";
+import { Icon } from "./icon";
+import { AiSetupApi } from "./integrations/ai-setup-api";
+import { providerName } from "./editor/ndv/kinds/ai-task-model";
 import type { ActivationPinsPicker } from "./integrations/activation-requirements";
 import type { Workflow } from "./model";
 import {
+  aiConnectionProblem,
+  aiSlotNeeds,
   connectionRows,
+  providerWord,
+  type AiConnectionFacts,
+  type AiStepModel,
+  type ModelList,
+  slotWords,
+  type ConnectionNeeds,
   type ConnectionRow,
 } from "./editor/activation/activation-rows";
 import type { ActivationSteps } from "./editor/activation/activation-steps";
@@ -129,7 +140,7 @@ function onceEach(api: StudioApi): StudioApi {
 @Component({
   selector: "weave-activation-dialog",
   standalone: true,
-  imports: [Modal],
+  imports: [Modal, Icon],
   template: `<weave-modal
     [heading]="(activated() ? 'Activated ' : 'Activate ') + workflowName()"
     [wide]="true"
@@ -194,11 +205,22 @@ function onceEach(api: StudioApi): StudioApi {
         <div class="binding-list">
           @for (slot of visibleSlots(); track slot.name) {
             <div class="binding-row slot-row">
-              <p class="slot-need" [id]="'slot-need-' + slot.name">
-                <strong>{{ slot.name }}</strong> needs a
-                <span class="tag">{{ connectorText(slot.connector) }}</span>
-                connection{{ slot.required ? "" : " (optional)" }}
-              </p>
+              @if (wordsOf(slot.name); as words) {
+                <!-- An AI step's model or an agent's tools: named by what uses it. -->
+                <p class="slot-need" [id]="'slot-need-' + slot.name">
+                  <strong>{{ words.title }}</strong>
+                  <small class="slot-detail"
+                    >{{ words.detail
+                    }}{{ slot.required ? "" : " (optional)" }}</small
+                  >
+                </p>
+              } @else {
+                <p class="slot-need" [id]="'slot-need-' + slot.name">
+                  <strong>{{ slot.name }}</strong> needs a
+                  <span class="tag">{{ connectorText(slot.connector) }}</span>
+                  connection{{ slot.required ? "" : " (optional)" }}
+                </p>
+              }
               <label
                 class="slot-label"
                 [id]="'slot-label-' + slot.name"
@@ -210,6 +232,9 @@ function onceEach(api: StudioApi): StudioApi {
                   [id]="'slot-' + slot.name"
                   [attr.aria-labelledby]="
                     'slot-need-' + slot.name + ' slot-label-' + slot.name
+                  "
+                  [attr.aria-describedby]="
+                    aiProblemOf(slot.name) ? 'slot-problem-' + slot.name : null
                   "
                   [required]="slot.required"
                   (change)="choose(slot.name, $event)"
@@ -250,6 +275,22 @@ function onceEach(api: StudioApi): StudioApi {
                   } @else if (row.tested && choices[slot.name] === row.chosen) {
                     <p class="hint">{{ row.tested }}</p>
                   }
+                }
+                <!-- What activation would refuse about an AI step's connection. -->
+                @switch (aiChecks()[slot.name]) {
+                  @case ("loading") {
+                    <p class="hint" role="status">Loading models…</p>
+                  }
+                  @case ("failed") {
+                    <p class="hint">
+                      Studio couldn't list this connection's models.
+                    </p>
+                  }
+                }
+                @if (aiProblemOf(slot.name); as problem) {
+                  <p class="field-error" [id]="'slot-problem-' + slot.name">
+                    <weave-icon name="failCircle" [size]="16" />{{ problem }}
+                  </p>
                 }
               } @else if (state() !== "loading") {
                 <input
@@ -302,7 +343,7 @@ function onceEach(api: StudioApi): StudioApi {
           <span class="loading-spinner small"></span>Setting up the triggers…
         </p>
       }
-      @if (!activated() && missingConnection(); as missing) {
+      @if (!activated() && waitsFor(); as missing) {
         <p class="hint activation-missing" id="activation-missing">
           {{ missing }}
         </p>
@@ -344,11 +385,11 @@ function onceEach(api: StudioApi): StudioApi {
               !!steps()?.blocked() ||
               !!missingConnection()
             "
-            [attr.aria-disabled]="reopen() || null"
+            [attr.aria-disabled]="reopen() || !!picker()?.missing() || null"
             [attr.aria-describedby]="
               reopen()
                 ? 'activation-problem'
-                : missingConnection()
+                : waitsFor()
                   ? 'activation-missing'
                   : null
             "
@@ -360,6 +401,12 @@ function onceEach(api: StudioApi): StudioApi {
     </form>
   </weave-modal>`,
   styles: `
+    .slot-detail {
+      display: block;
+      color: var(--muted);
+      font: var(--type-small);
+      overflow-wrap: anywhere;
+    }
     .activation-keeps {
       align-self: center;
       margin: 0 auto 0 0;
@@ -450,6 +497,111 @@ export class ActivationDialog implements OnInit {
     );
     return slot ? `Choose a connection for ${slot.name} first.` : null;
   }
+  /** What Activate waits for: a connection, else who reviews or answers an agent's tools. */
+  waitsFor(): string | null {
+    return this.missingConnection() ?? this.picker()?.missing() ?? null;
+  }
+  /**
+   * Each AI step row's check of the chosen connection: "loading", "failed"
+   * (a read Studio couldn't make: unknown), or what activation would refuse
+   * ("" when nothing). Advice only: the platform decides, so it never holds
+   * Activate, chooses a connection or changes one.
+   */
+  readonly aiChecks = signal<Record<string, string>>({});
+  aiProblemOf(slot: string): string | null {
+    const check = this.aiChecks()[slot];
+    return check && check !== "loading" && check !== "failed" ? check : null;
+  }
+  /** The AI connections here and who serves each, read once per dialog. */
+  private aiFacts: Promise<
+    (AiConnectionFacts & { revision: string })[]
+  > | null = null;
+  private modelLists = new Map<string, Promise<ModelList>>();
+  /** The AI steps that run on a slot: the published version's, else the editor's. */
+  private aiStepsOn(slot: string): AiStepModel[] {
+    const exact = this.picker()?.exactAiSteps();
+    if (exact) return exact.filter((step) => step.slot === slot);
+    return this.aiNeeds.aiSteps
+      .filter((need) => need.name === slot)
+      .map((need) => ({
+        step: need.step ?? "",
+        provider: need.provider ?? "",
+        model: need.model ?? "",
+      }));
+  }
+  /** Checks an AI step row's chosen connection as activation will. */
+  private async checkAi(slot: string) {
+    const revision = (this.choices[slot] ?? "").trim();
+    const steps = this.aiStepsOn(slot);
+    const set = (check: string | null) =>
+      this.aiChecks.update((checks) => {
+        const next = { ...checks };
+        if (check === null) delete next[slot];
+        else next[slot] = check;
+        return next;
+      });
+    if (!revision || !steps.length) return set(null);
+    set("loading");
+    const setup = new AiSetupApi(this.api());
+    try {
+      this.aiFacts ??= Promise.all([
+        setup.bindable(),
+        setup.endpoints().then(
+          (approved) => approved.endpoints ?? [],
+          () => [],
+        ),
+      ]).then(([connections, endpoints]) =>
+        connections.map((connection) => ({
+          revision: connection.revision_id,
+          name: connection.name,
+          provider: connection.provider ?? "",
+          word: providerName(connection, endpoints),
+        })),
+      );
+      this.aiFacts.catch(() => (this.aiFacts = null));
+      const facts = await this.aiFacts;
+      const connection = facts.find((item) => item.revision === revision);
+      // The environment as people call it ("development"), not the workspace line.
+      const environment =
+        this.connectionsHost()?.environmentName ||
+        this.environmentLabel() ||
+        "this environment";
+      const problem = (models: ModelList | null) =>
+        connection
+          ? (steps
+              .map((step) =>
+                aiConnectionProblem(
+                  step,
+                  providerWord(step.provider, facts),
+                  connection,
+                  models,
+                  environment,
+                ),
+              )
+              .find((found) => !!found) ?? "")
+          : "";
+      let found = problem(null);
+      if (!found && connection) {
+        let models = this.modelLists.get(revision);
+        if (!models) {
+          models = setup.models(revision);
+          this.modelLists.set(revision, models);
+          models.catch(() => this.modelLists.delete(revision));
+        }
+        found = problem(await models);
+      }
+      // A choice made while this read ran gets its own check.
+      if ((this.choices[slot] ?? "").trim() === revision) set(found);
+    } catch {
+      if ((this.choices[slot] ?? "").trim() === revision) set("failed");
+    }
+  }
+  /** Checks every AI step row, after the rows or the version's AI steps arrive. */
+  private checkAllAi() {
+    for (const row of this.rows())
+      if (row.source === "ai-step" || this.aiStepsOn(row.slot).length)
+        void this.checkAi(row.slot);
+  }
   state = signal<"loading" | "ready" | "forbidden" | "error">("loading");
   error = signal<{ message: string; code: string } | null>(null);
   connections = signal<BindableItem[]>([]);
@@ -466,18 +618,33 @@ export class ActivationDialog implements OnInit {
   rowOf(slot: string): ConnectionRow | null {
     return this.rows().find((row) => row.slot === slot) ?? null;
   }
+  /** The AI steps' and agent tools' slots, for the words of their rows. */
+  private aiNeeds: Pick<ConnectionNeeds, "aiSteps" | "agentToolSlots"> = {
+    aiSteps: [],
+    agentToolSlots: [],
+  };
+  wordsOf(slot: string) {
+    const row = this.rowOf(slot);
+    return row ? slotWords(row, this.aiNeeds) : null;
+  }
   private automaticSlot(slot: ActivationSlot) {
     const row = this.rowOf(slot.name);
     return (
       this.state() === "ready" &&
       !!row?.chosenBy &&
-      this.choices[slot.name] === row.chosen
+      this.choices[slot.name] === row.chosen &&
+      !this.aiProblemOf(slot.name)
     );
   }
   visibleSlots() {
-    return this.activeSlots().filter(
-      (slot) => this.reviewAutomatic() || !this.automaticSlot(slot),
-    );
+    // In the rows' order: the workflow's slots, then AI models, then tools.
+    const order = (slot: ActivationSlot) => {
+      const row = this.rowOf(slot.name);
+      return row ? this.rows().indexOf(row) : Number.MAX_SAFE_INTEGER;
+    };
+    return this.activeSlots()
+      .filter((slot) => this.reviewAutomatic() || !this.automaticSlot(slot))
+      .sort((a, b) => order(a) - order(b));
   }
   get automaticCount() {
     return (
@@ -529,6 +696,13 @@ export class ActivationDialog implements OnInit {
         () => this.host.nativeElement.querySelector<HTMLElement>(to)?.focus(),
         { injector: this.injector },
       );
+    });
+    // The rows, or the published version's AI steps, arrived: check each
+    // AI step's connection as activation will.
+    effect(() => {
+      this.rows();
+      this.picker()?.exactAiSteps();
+      untracked(() => this.checkAllAi());
     });
     // The exact slots can arrive after the editor's: load the connections
     // they need, or preselect for the new slots.
@@ -650,6 +824,7 @@ export class ActivationDialog implements OnInit {
       ref.setInput("slots", this.slots());
       ref.setInput("workerTaskTypes", this.workerTaskTypes());
       ref.setInput("assignments", this.assignments());
+      ref.setInput("definition", this.definition());
       ref.instance.changed.subscribe(() => (this.problem = ""));
       this.picker.set(ref.instance);
       ref.instance.reviewAutomatic.set(this.reviewAutomatic());
@@ -720,16 +895,19 @@ export class ActivationDialog implements OnInit {
     const devBinding = (slot: string): DevBinding | null =>
       port?.binding(workflow, slot) ?? null;
     const slots = this.activeSlots();
+    const needs = aiSlotNeeds(
+      this.definition(),
+      slots.map((slot) => ({
+        name: slot.name,
+        connector: slot.connector,
+        required: slot.required,
+      })),
+    );
+    this.aiNeeds = needs;
     this.rows.set(
       connectionRows({
         environment: this.environmentLabel() || "this environment",
-        slots: slots.map((slot) => ({
-          name: slot.name,
-          connector: slot.connector,
-          required: slot.required,
-        })),
-        aiSteps: [],
-        agentToolSlots: [],
+        ...needs,
         bindable,
         devBindings: slots.flatMap((slot) => {
           const binding = devBinding(slot.name);
@@ -754,6 +932,8 @@ export class ActivationDialog implements OnInit {
   choose(slot: string, event: Event) {
     this.choices[slot] = this.text(event).trim();
     this.problem = "";
+    if (this.rowOf(slot)?.source === "ai-step" || this.aiStepsOn(slot).length)
+      void this.checkAi(slot);
   }
   submit(event: Event) {
     event.preventDefault();
@@ -766,6 +946,11 @@ export class ActivationDialog implements OnInit {
       return;
     const form = event.target as HTMLFormElement;
     if (!form.reportValidity()) return;
+    // Nobody is chosen for an agent's reviews or questions: Activate waits there.
+    if (this.picker()?.missing()) {
+      this.picker()?.focusMissing();
+      return;
+    }
     const connections: Record<string, string> = {};
     for (const slot of this.activeSlots()) {
       const value = this.choices[slot.name] ?? "";

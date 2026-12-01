@@ -21,12 +21,18 @@ import { python, pythonAvailable } from "./python-path";
 import { describe, expect, it } from "vitest";
 import {
   activationPins,
+  agentToolsUnread,
+  aiStepsFromExport,
+  draftAgentNames,
   assignmentCandidates,
   assignmentLabel,
+  assignmentPreselect,
   connectorKey,
   connectorReleaseCandidates,
   connectorVersionFor,
   onlyChoice,
+  peopleDetail,
+  peopleMissing,
   readAssignmentBindings,
   readConnectorVersions,
   readDescriptor,
@@ -204,6 +210,231 @@ describe("activation requirements from a published export", () => {
     expect(requirementsFromExport({ items: [], next_cursor: null })).toBeNull();
     expect(requirementsFromExport(null)).toBeNull();
     expect(requirementsFromExport("x")).toBeNull();
+  });
+});
+
+/** An export whose graph holds these nodes, beside the human task above. */
+const withNodes = (...nodes: unknown[]) => ({
+  ...exported,
+  artifact: {
+    executable: {
+      ...exported.artifact.executable,
+      graph: { nodes: [...exported.artifact.executable.graph.nodes, ...nodes] },
+    },
+  },
+});
+const tool = (name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  description: `${name} tool`,
+  parametersRef: "6".repeat(64),
+  target: "action",
+  approval: "auto",
+  ...extra,
+});
+
+describe("an AI agent's people, read from the compiled agent", () => {
+  it("adds no row for a step-level review that no tool uses", () => {
+    // The definition's review stays on the step; the compiler copies it only
+    // to the tools whose calls need one, so a read-only agent has no slot.
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        review: { assignment: "leads" },
+        tools: [tool("look_up_record")],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual(["auditors", "reviewers"]);
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+  it("adds the reviewers a tool inherits and the people a tool asks", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("look_up_record"),
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", expirySeconds: 86400 },
+          }),
+          tool("notify_team", {
+            target: "workflow",
+            approval: "required",
+            review: { assignment: "leads" },
+          }),
+          tool("ask_lead", {
+            target: "human",
+            human: { assignment: "leads", questionSchema: {}, formSchema: {} },
+          }),
+          tool("ask_helper", {
+            target: "human",
+            human: {
+              assignment: "helpers",
+              questionSchema: {},
+              formSchema: {},
+            },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+      "reviewers",
+    ]);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "helpers", reviews: [], answers: ["ask_helper"] },
+      {
+        name: "leads",
+        reviews: ["update_record", "notify_team"],
+        answers: ["ask_lead"],
+      },
+    ]);
+  });
+  it("ignores a name that isn't an assignment name", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "../leads" },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+});
+
+describe("the AI steps of the published version", () => {
+  it("reads each AI step's slot, provider and model from the compiled graph", () => {
+    expect(
+      aiStepsFromExport(
+        withNodes(
+          {
+            kind: "agent",
+            id: "assistant",
+            connection: "ai",
+            llmProfile: { provider: "openai-chat", model: "qwen3:4b" },
+            tools: [],
+          },
+          {
+            kind: "action",
+            id: "summarize",
+            connection: "ai-cloud",
+            llmProfile: { provider: "openai-responses", model: "gpt-5-mini" },
+          },
+        ),
+      ),
+    ).toEqual([
+      {
+        slot: "ai",
+        step: "assistant",
+        provider: "openai-chat",
+        model: "qwen3:4b",
+      },
+      {
+        slot: "ai-cloud",
+        step: "summarize",
+        provider: "openai-responses",
+        model: "gpt-5-mini",
+      },
+    ]);
+  });
+  it("reads nothing from what isn't a compiled export", () => {
+    expect(aiStepsFromExport({ items: [] })).toBeNull();
+  });
+});
+
+describe("an AI agent's people rows", () => {
+  const leads = {
+    name: "leads",
+    reviews: ["update_record", "notify_team"],
+    answers: ["ask_lead"],
+  };
+  const helpers = { name: "helpers", reviews: [], answers: ["ask_lead"] };
+  it("says which tools' calls a name reviews and which questions it answers", () => {
+    expect(peopleDetail(leads)).toBe(
+      "Reviews update_record and notify_team; answers ask_lead",
+    );
+    expect(peopleDetail(helpers)).toBe("Answers ask_lead");
+    expect(
+      peopleDetail({
+        name: "leads",
+        reviews: ["a", "b", "c"],
+        answers: [],
+      }),
+    ).toBe("Reviews a, b and c");
+  });
+  it("asks who receives a name's reviews, or who answers when it only answers", () => {
+    expect(peopleMissing(leads)).toBe("Choose who receives the leads reviews.");
+    expect(peopleMissing(helpers)).toBe("Choose who answers ask_lead.");
+  });
+  const one = readAssignmentBindings([
+    {
+      binding_id: binding,
+      name: "leads",
+      enabled: true,
+      revision: 1,
+      principal_ids: ["p"],
+    },
+  ]);
+  it("never preselects a reviewer or a person, even the only binding", () => {
+    expect(assignmentPreselect("leads", one, [leads])).toBe("");
+  });
+  it("still chooses the only binding of a human task's name", () => {
+    expect(assignmentPreselect("leads", one, [])).toBe(binding);
+  });
+});
+
+describe("activating without the version's export", () => {
+  const draft = (steps: unknown[]) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "answer-requests", version: "1.0.0" },
+    spec: { steps },
+  });
+  it("says the agents' reviewers aren't listed when an agent has a tool", () => {
+    // Inside a loop too: the draft's steps at any depth.
+    const loop = {
+      id: "each",
+      kind: "forEach",
+      items: { ref: "/input/items" },
+      body: {
+        steps: [{ id: "assistant", kind: "agent", tools: [{ name: "x" }] }],
+      },
+    };
+    expect(agentToolsUnread(draft([loop]))).toBe(true);
+  });
+  it("lists the names the draft's agents use, so no human task's binding is chosen for them", () => {
+    const agent = {
+      id: "assistant",
+      kind: "agent",
+      review: { assignment: "leads" },
+      tools: [
+        { name: "a", review: { assignment: "auditors" } },
+        { name: "b", human: { assignment: "helpers" } },
+      ],
+    };
+    expect(draftAgentNames(draft([agent]))).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+    ]);
+    expect(draftAgentNames(null)).toEqual([]);
+  });
+  it("says nothing for an agent without tools or a workflow without agents", () => {
+    expect(
+      agentToolsUnread(draft([{ id: "assistant", kind: "agent", tools: [] }])),
+    ).toBe(false);
+    expect(agentToolsUnread(draft([{ id: "fetch", kind: "action" }]))).toBe(
+      false,
+    );
+    expect(agentToolsUnread(null)).toBe(false);
   });
 });
 
@@ -482,6 +713,62 @@ print(json.dumps({"export": {"document": workflow, "artifact": json.loads(result
         releasesFromPython,
       ),
     ).toHaveLength(1);
+  });
+});
+
+// The server pins the human tasks' assignments and `assignment_slots` of the
+// compiled IR; Studio's rows must be exactly that set, or `pin_assignments`
+// refuses the activation.
+describe.skipIf(!available)("parity with the server's assignment slots", () => {
+  it("lists exactly the names the server pins for agents and human tasks", () => {
+    const output = execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, "tests/unit/compiler")
+from test_agent_workflows import CANCEL, LOOKUP, agent, catalog, workflow
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.ir import HumanTaskNode, WorkflowIR
+from firefly_weave.runtime.agent_tools import assignment_slots
+
+ask = {"name": "ask_desk", "description": "Ask the order desk.",
+  "human": {"questionSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
+    "formSchema": {"type": "object", "properties": {"answer": {"type": "string"}}}, "assignment": "order-desk"}}
+# Cancel changes data and takes its step's reviewers; the triage agent's review is used by no tool.
+support = agent(tools=[LOOKUP, CANCEL, ask])
+triage = agent(id="triage", tools=[LOOKUP], review={"assignment": "unused-leads"})
+approve = {"id": "approve", "kind": "humanTask", "assignment": "approvers", "title": {"literal": "Approve"},
+  "context": {"literal": {}}, "formSchema": {"type": "object"}, "decisions": ["approve", "reject"]}
+document = workflow(support, triage, approve)
+result = compile_source(document, format="object", catalog=catalog())
+assert result.artifact is not None, [d.message for d in result.diagnostics]
+ir = WorkflowIR.model_validate(result.artifact.executable)
+server = {n.assignment for n in ir.graph.nodes if isinstance(n, HumanTaskNode)} | assignment_slots(ir)
+print(json.dumps({"export": {"document": document, "artifact": json.loads(result.artifact.to_bytes())},
+  "server": sorted(server)}))
+`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: { ...process.env, PYTHONPATH: resolve(root, "src") },
+      },
+    );
+    const fixture = JSON.parse(output);
+    const requirements = requirementsFromExport(fixture.export)!;
+    expect(fixture.server).toEqual([
+      "approvers",
+      "order-desk",
+      "support-leads",
+    ]);
+    expect(requirements.assignments).toEqual(fixture.server);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "order-desk", reviews: [], answers: ["ask_desk"] },
+      { name: "support-leads", reviews: ["cancel_order"], answers: [] },
+    ]);
   });
 });
 

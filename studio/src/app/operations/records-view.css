@@ -259,6 +259,111 @@ SPDX-License-Identifier: Apache-2.0
   font: var(--type-title-sm);
   overflow-wrap: anywhere;
 }
+/* The review of an AI agent's call: the effect, then the arguments. */
+.review-effect {
+  margin: 0 0 var(--space-4);
+  align-items: center;
+  min-height: 44px;
+  box-sizing: border-box;
+  font-weight: 500;
+}
+.review-lead {
+  margin: var(--space-1) 0 var(--space-4);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.review-arguments {
+  container-type: inline-size;
+  margin: 0 0 var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--sunken);
+}
+.review-arguments > header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 36px;
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.review-arguments h3 {
+  margin: 0;
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+.review-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font: var(--type-caption);
+}
+/* One row per argument, not the detail's two-column fact list. */
+.review-arguments dl {
+  display: block;
+  margin: 0;
+}
+/* Label, value, and "Set by the workflow" under the value; beside it when
+   the card is wide. */
+.review-argument {
+  display: grid;
+  grid-template-columns: minmax(0, 140px) minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: baseline;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--border);
+}
+.review-argument:first-child {
+  border-top: 0;
+}
+.review-argument dt {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.review-argument dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.review-argument .review-value {
+  white-space: pre-wrap;
+}
+.review-argument .review-fixed {
+  grid-column: 2;
+}
+.review-argument .review-hidden {
+  color: var(--muted);
+}
+@container (min-width: 520px) {
+  .review-argument {
+    grid-template-columns: 140px minmax(0, 1fr) auto;
+  }
+  .review-argument .review-fixed {
+    grid-column: 3;
+  }
+}
+@container (max-width: 359px) {
+  .review-argument {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .review-argument .review-fixed {
+    grid-column: 1;
+  }
+}
+/* Where an answer to an agent's task stands; empty until there is news. */
+.review-answer .notice {
+  margin: 0 0 var(--space-4);
+}
+.review-answer p {
+  margin: 0;
+}
+.review-answer button {
+  margin-top: var(--space-2);
+}
 .detail-status {
   margin: var(--space-2) 0 var(--space-4);
 }
