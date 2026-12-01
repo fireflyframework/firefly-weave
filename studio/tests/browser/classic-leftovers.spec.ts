@@ -203,3 +203,51 @@ test("the shortcuts sheet lists only the canvas's keys, and Ctrl/Cmd+0 resets th
   await page.keyboard.press("ControlOrMeta+0");
   await expect.poll(() => canvas.zoomPercent()).toBe(100);
 });
+
+test("a workflow output problem opens End's step details on its result", async ({
+  page,
+}) => {
+  await offline(page);
+  // Studio's own check reports a warning on the workflow's result.
+  await page.route("**/studio/local/validate", (route) =>
+    route.fulfill({
+      json: {
+        validationOk: true,
+        errorCount: 0,
+        partial: true,
+        artifact: null,
+        diagnostics: [
+          {
+            code: "WV-COMP-UNKNOWN_COMPATIBILITY",
+            severity: "warning",
+            path: "/spec/output",
+            message: "Output compatibility is unknown.",
+          },
+        ],
+      },
+    }),
+  );
+  await page
+    .getByLabel("Choose a workflow file")
+    .setInputFiles([file("order-intake.yaml", workflow)]);
+  await new CanvasPage(page).ready();
+  const problems = page.getByRole("region", { name: "Compiler diagnostics" });
+  const toggle = problems.getByRole("button", { name: "Diagnostics" });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true")
+    await toggle.click();
+  await problems
+    .getByRole("button", { name: /Workflow settings · Workflow output/ })
+    .click();
+  const details = page.getByRole("dialog", { name: /^Step details: End/ });
+  await expect(details).toBeVisible();
+  await expect(
+    page.getByRole("dialog", { name: "Workflow settings" }),
+  ).toHaveCount(0);
+  // Focus lands in the workflow's result, in End's parameters.
+  await expect(
+    details
+      .getByRole("region", { name: "Parameters" })
+      .getByRole("group", { name: "Result fields" })
+      .locator(":focus"),
+  ).toHaveCount(1);
+});

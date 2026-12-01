@@ -3504,8 +3504,27 @@ export class App implements CanvasHost {
       });
       return;
     }
+    // The workflow's input and result are the trigger's and End's step
+    // details; its other settings are the workflow settings.
     if (location.stepId === "$workflow") {
-      await this.openSettingsDialog();
+      const at = location.field.join("/");
+      const owner =
+        at === "spec/inputSchema"
+          ? "$trigger"
+          : at === "spec/output" || at === "spec/outputSchema"
+            ? "$end"
+            : null;
+      if (!owner) {
+        await this.openSettingsDialog();
+        return;
+      }
+      await this.openStepDetails(owner, {
+        revealAll: true,
+        focus: {
+          kind: "path",
+          path: [...location.field, ...location.dataPath],
+        },
+      });
       return;
     }
     await this.openStepDetails(location.stepId, {
