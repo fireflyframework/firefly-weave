@@ -282,6 +282,8 @@ test("when the task can't be read either, the buttons wait and Read it again fin
   // The platform recorded the first answer, an approval, not the last button pressed.
   await expect(status).toContainText("Approved update_record.");
   await expect(status).toContainText("Your first answer was used.");
+  // The pressed button went away with the form: focus is on what happened.
+  await expect(status.locator(".notice")).toBeFocused();
   expect(sent).toBe(1);
 });
 
@@ -343,6 +345,7 @@ test("a first answer that lands late is the one shown, after the platform refuse
   await expect(status).toContainText("Approved update_record.");
   await expect(status).toContainText("Your first answer was used.");
   await expect(status).not.toContainText("Couldn't send your answer.");
+  await expect(status.locator(".notice")).toBeFocused();
   expect(sent).toEqual(["approve", "reject"]);
 });
 
@@ -396,6 +399,7 @@ test("an approval that arrives says the call runs with exactly these arguments",
     "The call runs with exactly these arguments.",
   );
   await expect(status).not.toContainText("Your first answer was used.");
+  await expect(status.locator(".notice")).toBeFocused();
 });
 
 test("an answer that arrives for one task never changes another task's state", async ({

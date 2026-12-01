@@ -24,6 +24,8 @@ import {
   ChangeDetectionStrategy,
   ChangeDetectorRef,
   Component,
+  Injector,
+  afterNextRender,
   inject,
   input,
   signal,
@@ -642,7 +644,7 @@ const icons: Record<ShownView, string> = {
         <div class="review-answer" role="status">
           @if (answerLines(); as lines) {
             @if (lines.length) {
-              <div class="notice" [attr.data-tone]="answerTone()">
+              <div class="notice" tabindex="-1" [attr.data-tone]="answerTone()">
                 <p>
                   <strong>{{ lines[0] }}</strong>
                 </p>
@@ -650,7 +652,7 @@ const icons: Record<ShownView, string> = {
                   <p>{{ line }}</p>
                 }
                 @if (answerState()?.kind === "unread") {
-                  <button type="button" (click)="readAgain()">
+                  <button type="button" (click)="readAgain(undefined, true)">
                     Read it again
                   </button>
                 }
@@ -1126,6 +1128,7 @@ export class RecordsView {
   }
   readonly approvalLine = approvalLine;
   private cdr = inject(ChangeDetectorRef);
+  private injector = inject(Injector);
   /**
    * Where each answer to an agent's task stands, by task ID, with the button
    * last pressed (the platform's recorded decision may differ). A reply for
@@ -1168,7 +1171,13 @@ export class RecordsView {
         return "neutral";
     }
   }
-  private setAnswer(task: string, state: AnswerState, pressed?: string) {
+  private setAnswer(
+    task: string,
+    state: AnswerState,
+    pressed?: string,
+    /** The control that had focus is gone (Read it again): focus goes to what happened. */
+    focus = false,
+  ) {
     this.answers.update((answers) =>
       new Map(answers).set(task, {
         state,
@@ -1176,6 +1185,16 @@ export class RecordsView {
       }),
     );
     this.cdr.markForCheck();
+    // A final state removes the decision form and its focused button.
+    const final = ["sent", "other", "expired", "ended"].includes(state.kind);
+    if ((final || focus) && task === this.selectedId())
+      afterNextRender(
+        () =>
+          document
+            .querySelector<HTMLElement>(".review-answer .notice")
+            ?.focus(),
+        { injector: this.injector },
+      );
   }
   /**
    * The task as the platform now has it, in the detail and the list. A task
@@ -1257,7 +1276,7 @@ export class RecordsView {
     }
   }
   /** Reads the task again; never sends the answer again. */
-  async readAgain(id = this.selectedId()) {
+  async readAgain(id = this.selectedId(), focus = false) {
     const h = this.host();
     if (!id) return;
     this.setAnswer(id, { kind: "unknown" });
@@ -1269,9 +1288,11 @@ export class RecordsView {
       this.setAnswer(
         id,
         readAnswer(task, h.identity?.principal_id, this.pressedFor(id)),
+        undefined,
+        focus,
       );
     } catch {
-      this.setAnswer(id, { kind: "unread" });
+      this.setAnswer(id, { kind: "unread" }, undefined, focus);
     }
   }
   /** The review card of a task an AI model wrote, or null. */
