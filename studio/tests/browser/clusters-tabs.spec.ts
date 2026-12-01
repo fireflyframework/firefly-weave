@@ -311,7 +311,7 @@ for (const viewport of [
       await page.route(`**/deployment-runners/${online}/revoke`, (r) =>
         r.fulfill({
           status: 403,
-          json: { code: "WV-DENIED", message: "Denied" },
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
         }),
       );
       await page.getByRole("tab", { name: "Runners" }).click();
@@ -326,7 +326,7 @@ for (const viewport of [
         "Your account does not have permission for this action",
       );
       await expect(page.getByRole("alert")).toContainText(
-        "Support code: WV-DENIED",
+        "Support code: WV-FORBIDDEN",
       );
       await expect(
         page
