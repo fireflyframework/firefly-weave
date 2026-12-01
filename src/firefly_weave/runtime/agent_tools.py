@@ -144,6 +144,11 @@ class ToolTarget(Protocol):
         """The digest of the workflow a call of this tool starts, for call delivery; None for any other target."""
         ...
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        """The ``name@version`` of the workflow a call of this tool starts, as its review names it; None for any other
+        target."""
+        ...
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         """What a call may change, as its review shows it first: an action's own side effect, ``workflow`` for a
         child run (whatever it changes), ``read_only`` for a question to a person."""
@@ -185,6 +190,9 @@ class _ActionTarget:
         return tool.approval == "required" or _document(ir, "Action", tool).get("sideEffect") != "read_only"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -249,6 +257,10 @@ class _WorkflowTarget:
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return tool.dependency
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        # The pinned dependency's reference is its metadata's name@version: the IR refuses one that differs.
+        return _dependency(ir, "Workflow", tool).reference
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         return "workflow"
 
@@ -308,6 +320,9 @@ class _HumanTarget:
         return tool.approval == "required"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -387,7 +402,8 @@ def review_intent(
 ) -> HumanTaskIntent:
     """The review of one changing call at ``key``: the side effect first, then the tool and the stored input, shown
     classified by the target's input schema and marked as written by AI. The assignee and the distinct-reviewer rule
-    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match."""
+    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match.
+    Replay checks this command as recorded, so what the task row adds to it comes from ``stored_review_context``."""
     if tool.review is None:
         # A changing tool the IR left without a reviewer: nothing may run it (activation refuses such an IR).
         from firefly_weave.runtime.kernel import KernelError
@@ -414,6 +430,20 @@ def review_intent(
         expires_at=expires_at,
         exclude_run_starter=tool.review.distinct_reviewer,
     )
+
+
+def stored_review_context(ir: WorkflowIR, key: str, context: JsonObject) -> JsonObject:
+    """The context a task row stores for the human task at ``key``: the kernel's, plus, for the review of a workflow
+    tool's call, the ``name@version`` the call starts as ``workflow``, read from the IR the run pinned. A reviewer may
+    not be allowed to read the run or its version. The field stays out of the kernel's review command because replay
+    checks that command as runs recorded it before the field existed."""
+    reference = agent_key(ir, key)
+    if reference is None or not reference.key.review:
+        return context
+    # The kernel wrote the tool's name from the same IR; the model's call never names it.
+    tool = next((item for item in reference.node.tools if item.name == context.get("tool")), None)
+    callee = TOOL_TARGETS[tool.target].callee_reference(ir, tool) if tool is not None else None
+    return context if callee is None else {**context, "workflow": callee}
 
 
 def fixed_names(tool: AgentToolIR) -> list[JsonValue]:

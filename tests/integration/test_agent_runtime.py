@@ -17,6 +17,7 @@
 """An AI agent on the real platform: its reviews as human tasks, a changing call held in doubt, and its evidence."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -27,6 +28,7 @@ from firefly_weave.access.audit import AuditContext
 from firefly_weave.access.models import Grant
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.catalog import TaskCapability
+from firefly_weave.compiler.parser import parse_source
 from firefly_weave.connections.registry import ConnectorRegistry
 from firefly_weave.connections.secrets import EnvironmentSecretProvider, ScopedSecrets, SecretGrant
 from firefly_weave.connections.service import ConnectionService
@@ -57,6 +59,8 @@ from firefly_weave.workers.leases import TaskService
 from firefly_weave.workers.service import WorkerService
 
 pytestmark = pytest.mark.integration
+
+EXAMPLES = Path("examples/language")
 
 CANCEL_TASK = "orders.cancel@1.0.0"
 REVIEW = "support#1.1.review"
@@ -90,8 +94,21 @@ def cancel_action() -> dict:
     }
 
 
-def support_desk(review: dict) -> dict:
-    """An agent that may cancel an order once a reviewer other than the run's starter approves the call."""
+NOTIFY_TOOL = {
+    "name": "notify_customer",
+    "description": "Send the customer a status message.",
+    "workflow": "notify-customer@1.0.0",
+}
+
+
+def support_desk(review: dict, *, calls_workflow: bool = False) -> dict:
+    """An agent that may cancel an order once a reviewer other than the run's starter approves the call; with
+    ``calls_workflow`` it may also run the notify-customer workflow, reviewed the same way."""
+    tools = [
+        {"name": "cancel_order", "description": "Cancel an order.", "action": "orders-cancel@1.0.0", "review": review}
+    ]
+    if calls_workflow:
+        tools.append({**NOTIFY_TOOL, "review": review})
     return {
         "apiVersion": "weave/v1alpha1",
         "kind": "Workflow",
@@ -118,14 +135,7 @@ def support_desk(review: dict) -> dict:
                     "connection": "ai",
                     "instructions": {"literal": "You answer order questions."},
                     "prompt": {"ref": "/input/message"},
-                    "tools": [
-                        {
-                            "name": "cancel_order",
-                            "description": "Cancel an order.",
-                            "action": "orders-cancel@1.0.0",
-                            "review": review,
-                        }
-                    ],
+                    "tools": tools,
                     "limits": {"timeoutSeconds": 900},
                     "onError": "continue",
                 }
@@ -145,11 +155,11 @@ def usage() -> dict:
     return {"requests": 1, "inputTokens": 90, "outputTokens": 10}
 
 
-def cancel_turn() -> dict:
+def cancel_turn(call: tuple[str, dict] = ("cancel_order", {"id": "A-17"})) -> dict:
     return {
         "kind": "tool_calls",
         "text": "",
-        "toolCalls": [{"id": "t1c1", "name": "cancel_order", "arguments": {"id": "A-17"}}],
+        "toolCalls": [{"id": "t1c1", "name": call[0], "arguments": call[1]}],
         "usage": usage(),
         "provider": "openai-chat",
         "model": "fixture",
@@ -168,6 +178,12 @@ def saved_turns():
     return None
 
 
+@pytest.fixture
+def calls_workflow():
+    """Whether the agent also has a workflow tool, and the model calls it instead of cancel_order: no by default."""
+    return False
+
+
 # Saved turns that would cancel the order with no person asked, and a tool result, if a live run read them.
 SAVED_TURNS = {
     "turns": [
@@ -180,7 +196,7 @@ SAVED_TURNS = {
 
 
 @pytest.fixture
-async def agent(services, access_db, provisioned, monkeypatch, review_expiry, saved_turns):
+async def agent(services, access_db, provisioned, monkeypatch, review_expiry, saved_turns, calls_workflow):
     admin, scopes = provisioned
     scope = scopes[0]
     project = scope.model_copy(update={"environment_id": None})
@@ -243,8 +259,29 @@ async def agent(services, access_db, provisioned, monkeypatch, review_expiry, sa
         context=context,
     )
     review = {"assignment": "support-leads", "distinctReviewer": True, "expirySeconds": review_expiry}
+    called = {}
+    if calls_workflow:
+        # The agent's activation pins one live activation of the workflow its tool calls.
+        callee_source = parse_source((EXAMPLES / "notify-customer.workflow.yaml").read_text(), format="yaml").value
+        callee = await definitions.publish(
+            author, scope, "Workflow", json.dumps(callee_source), "json", "callee", context=context
+        )
+        callee_activation = await definitions.activate(
+            author,
+            scope,
+            ActivationRequest(scope=scope, version_id=callee.id, artifact_digest=callee.digest),
+            "callee-activation",
+            context=context,
+        )
+        called = {NOTIFY_TOOL["workflow"]: callee_activation.id}
     published = await definitions.publish(
-        author, scope, "Workflow", json.dumps(support_desk(review)), "json", "flow", context=context
+        author,
+        scope,
+        "Workflow",
+        json.dumps(support_desk(review, calls_workflow=calls_workflow)),
+        "json",
+        "flow",
+        context=context,
     )
     if saved_turns is not None:
         # Studio keeps test data next to the workflow's draft; a run reads only the published artifact.
@@ -274,6 +311,7 @@ async def agent(services, access_db, provisioned, monkeypatch, review_expiry, sa
             worker_release_ids={TURN_TASK_TYPE: release.id, "orders.cancel": release.id},
             connection_revision_ids={"ai": revision.id},
             assignment_binding_ids={"support-leads": binding.binding_id},
+            workflow_activation_ids=called,
         ),
         "activation",
         context=context,
@@ -310,7 +348,8 @@ async def agent(services, access_db, provisioned, monkeypatch, review_expiry, sa
     lease = await claim(setup)
     assert lease.capability == TURN_CAPABILITY
     setup.turn_input = lease.input
-    await complete(setup, lease, cancel_turn())
+    notify = ("notify_customer", {"customerId": "C-9", "message": "A-17 is cancelled."})
+    await complete(setup, lease, cancel_turn(notify) if calls_workflow else cancel_turn())
     return setup
 
 
@@ -370,6 +409,16 @@ async def tick(setup, node: str) -> None:
         )
     async with UnitOfWork(setup.db[0]).open(setup.scope) as tx:
         assert await setup.graph.resolve(DeadlineService).tick(tx, 100) == 1
+
+
+@pytest.mark.parametrize("calls_workflow", [True])
+async def test_a_workflow_tools_review_names_the_pinned_workflow_to_its_reviewer(agent):
+    # The reviewer may not read the run or its version: the task itself says which workflow approving starts.
+    task = await review_task(agent)
+    shown = await agent.humans.read(agent.reviewer, agent.scope, task["id"], context=agent.context)
+
+    assert task["context"]["workflow"] == "notify-customer@1.0.0"
+    assert (shown.context["sideEffect"], shown.context["workflow"]) == ("workflow", "notify-customer@1.0.0")
 
 
 async def test_the_runs_starter_cannot_see_or_answer_a_distinct_review(agent):

@@ -49,7 +49,10 @@ export interface AgentReviewCard {
   /** What the call does to data; a question changes nothing. */
   effect: EffectWords | null;
   tool: string;
-  /** The tool's description, then "The call waits for you."; "" for a question. */
+  /**
+   * The workflow a workflow tool runs, or else the tool's description, then
+   * "The call waits for you."; "" for a question.
+   */
   lead: string;
   arguments: ReviewArgument[];
   /** The platform hid the whole input: nothing of what the call sends shows here. */
@@ -133,6 +136,18 @@ function argumentsOf(value: unknown, fixed: readonly unknown[]) {
 }
 
 /**
+ * The workflow a workflow tool's call runs, as the platform names the
+ * version it pinned (`notify-team@1.2.0`): "notify-team 1.2.0". Null when
+ * the platform sends no such name, as one older than the field does.
+ */
+function workflowWords(reference: unknown): string | null {
+  if (typeof reference !== "string") return null;
+  const at = reference.lastIndexOf("@");
+  if (at <= 0 || at === reference.length - 1) return null;
+  return `${shownText(reference.slice(0, at))} ${shownText(reference.slice(at + 1))}`;
+}
+
+/**
  * The card of an agent's task: a review of a tool's call, or a question a
  * person tool asks, as the task's key says. Null for any other task.
  */
@@ -154,11 +169,15 @@ export function agentReview(task: unknown): AgentReviewCard | null {
     };
   const description =
     typeof context["description"] === "string" ? context["description"] : "";
+  const workflow = workflowWords(context["workflow"]);
+  const lead = workflow
+    ? `Runs the workflow ${workflow}.`
+    : description && shownText(description);
   return {
     kind: "review",
     effect: effectWords(context["sideEffect"]),
     tool: shownText(tool),
-    lead: `${description ? `${shownText(description)} ` : ""}The call waits for you.`,
+    lead: `${lead ? `${lead} ` : ""}The call waits for you.`,
     arguments: argumentsOf(
       context["arguments"],
       Array.isArray(context["fixed"]) ? context["fixed"] : [],
