@@ -58,6 +58,7 @@ import {
   type CallDraft,
   type TurnDraft,
 } from "./agent-answers";
+import { answerLeftOut } from "./agent-from-run";
 import { toolsOf } from "./agent-slots";
 import { reviewBasis, reviewedOn, toolReader, toolTarget } from "./agent-tools";
 
@@ -825,13 +826,10 @@ export class AgentAnswerEditor {
   readonly reviewed = computed(() =>
     this.tools().some((tool) => this.reviews(String(tool["name"] ?? ""))),
   );
-  /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
-  /** What the latest copy from a run left out of this agent, every item of it; null when nothing was. */
+  /** What the latest copy from a run left out of this answer's agent; null when nothing was. */
   copied(): { heading: string; lines: string[] } | null {
     const kept = this.session().controller.testData.copyNotes();
-    const lines = (kept?.notes ?? [])
-      .filter((note) => instanceStep(note.agent) === this.stepId())
-      .map((note) => note.text);
+    const lines = answerLeftOut(kept?.notes ?? [], this.stepId(), this.key());
     return kept && lines.length
       ? {
           heading: `Left out when copied from run ${shortId(kept.runId)}`,
@@ -842,6 +840,7 @@ export class AgentAnswerEditor {
   dismissCopied(): void {
     this.session().controller.testData.dismissCopyNotes();
   }
+  /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
   sessionOnly(): readonly [string, string] | null {
     const data = this.session().controller.testData;
     const held = answerEntry(data.data(), this.key())?.key;

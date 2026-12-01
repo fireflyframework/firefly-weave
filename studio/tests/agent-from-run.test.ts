@@ -24,6 +24,7 @@ import {
   agentDataFromLogs,
   agentLeftOut,
   agentLeftOutText,
+  answerLeftOut,
   withoutAgentTurns,
 } from "../src/app/editor/agents/agent-from-run";
 import { callPrints } from "../src/app/editor/agents/agent-calls";
@@ -342,5 +343,41 @@ describe("the same left-out line for two agents", () => {
       "assistant",
       "assistant[2]",
     ]);
+  });
+});
+
+describe("the left-out lines one Test answer shows", () => {
+  const notes = [
+    {
+      agent: "assistant[1]",
+      turn: 2,
+      text: "look_up_record, turn 2 · Left out.",
+    },
+    {
+      agent: "assistant[2]",
+      turn: 1,
+      text: "look_up_record, turn 1 · Left out.",
+    },
+    { agent: "other", turn: null, text: "Other's line." },
+  ];
+
+  it("shows only an item's own lines when the answer is that item's", () => {
+    expect(answerLeftOut(notes, "assistant", "assistant[2]")).toEqual([
+      "look_up_record, turn 1 · Left out.",
+    ]);
+  });
+
+  it("names each item's lines by the item when the answer is the step's", () => {
+    expect(answerLeftOut(notes, "assistant", "assistant")).toEqual([
+      "assistant[1]: look_up_record, turn 2 · Left out.",
+      "assistant[2]: look_up_record, turn 1 · Left out.",
+    ]);
+    expect(
+      answerLeftOut(
+        [{ agent: "assistant", turn: null, text: "One line." }],
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual(["One line."]);
   });
 });
