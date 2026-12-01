@@ -649,6 +649,8 @@ test("a review whose time ran out says it expired, even before the platform clos
     "The agent was told that nobody reviewed the call.",
   );
   await expect(status).not.toContainText("Couldn't send your answer.");
+  // The review is still the person's own: nobody else has it.
+  await expect(detail).not.toContainText("Claimed by someone else.");
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);

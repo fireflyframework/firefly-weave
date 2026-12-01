@@ -847,7 +847,7 @@ const NO_ERRORS: Record<string, string> = {};
             <dd>{{ fact.value }}</dd>
           }
         </dl>
-      } @else if (record["status"] === "claimed") {
+      } @else if (record["status"] === "claimed" && !h.taskOwned()) {
         <p class="hint">
           Claimed by someone else. It comes back to My tasks if they release it.
         </p>
