@@ -29,6 +29,9 @@ import { entriesOf, runDerived } from "./test-data-ops";
 import type { CheckCode, CheckTestDataResult } from "./execution";
 import type { StudioTestData } from "./test-data";
 
+/** The host's check found text shaped like a key or a token. */
+export const PATTERN_CODE: CheckCode = "WV-STUDIO-TESTDATA-PATTERN";
+
 export const CHECK_WORDS: Record<CheckCode, string> = {
   "WV-SCHEMA-SECRET_VALUE":
     "This value is marked secret in the schema. Test data can't keep secrets; leave the field out.",

@@ -30,6 +30,7 @@ import {
 } from "@angular/core";
 import { Icon } from "../../icon";
 import type { ExecuteGate } from "../state/execute-gate";
+import { listedNames } from "../state/listed-names";
 import type { Path, RealQuestion } from "./registry";
 
 /** An error that keeps an execution from running, and where to fix it. */
@@ -82,13 +83,10 @@ let sequence = 0;
  */
 export function toolsLine(tools: readonly { name: string }[]): string | null {
   if (!tools.length) return null;
-  const names = tools.map((tool) => tool.name);
-  const listed =
-    names.length > 3
-      ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
-      : names.length > 1
-        ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
-        : names[0];
+  const listed = listedNames(
+    tools.map((tool) => tool.name),
+    3,
+  );
   const count = tools.length.toLocaleString("en-US");
   return `The model may call ${count} ${tools.length === 1 ? "tool" : "tools"}: ${listed}.`;
 }

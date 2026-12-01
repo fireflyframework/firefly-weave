@@ -47,6 +47,7 @@ import type { StepDetailsRequest } from "../ndv/step-details-service";
 import type { ExecuteOutcome } from "../state/execution-service";
 import type { ExecuteTarget } from "../state/execution";
 import { instanceStep } from "../state/instance-keys";
+import { PATTERN_CODE } from "../state/test-data-check";
 import { entriesOf } from "../state/test-data-ops";
 import type { TestDataService } from "../state/test-data-service";
 import { runPrints } from "../state/test-data-tools";
@@ -104,7 +105,6 @@ export type DebugOutcome =
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const OUTPUT_PAGE = 200;
-const PATTERN = "WV-STUDIO-TESTDATA-PATTERN";
 export const LOCAL_ONLY =
   "This workflow is kept on this computer only. Save it to the platform to copy a run's data into its test data.";
 export const ROLE_CANT = "Your role can't change this workflow's test data.";
@@ -248,7 +248,7 @@ export class DebugRun {
     // token are named by their tool and turn, after the rest.
     const shaped = (item: { pointer: string; code: string }) =>
       !!built.agents &&
-      item.code === PATTERN &&
+      item.code === PATTERN_CODE &&
       agentPointer(built.agents, item.pointer);
     const left = leftOutText(
       built.leftOut,

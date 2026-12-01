@@ -28,6 +28,7 @@ import { isRecord, type Record_ } from "../ndv/kinds/ai-task-setup";
 import { FormWriteError, type FormChange } from "../ndv/params/value-io";
 import type { Expression, KindContext } from "../ndv/registry";
 import type { SideEffect } from "../state/execution";
+import { listedNames } from "../state/listed-names";
 import { MAX_TOOLS } from "./agent-model";
 
 export type ToolTargetKind = "action" | "workflow" | "human";
@@ -752,12 +753,6 @@ export function setAgentReview(
   ];
 }
 
-const listed = (names: readonly string[]): string =>
-  names.length > 3
-    ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
-    : names.length > 1
-      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`
-      : (names[0] ?? "");
 /**
  * What a change of the agent's reviewers changes, under Who reviews: the
  * tools that use them now, then each tool that keeps its own reviewers or
@@ -784,7 +779,7 @@ export function reviewersStatus(step: Step, reader: ToolReader): string | null {
     else changed.push(name);
   }
   const head = changed.length
-    ? `This changes ${changed.length} tool${changed.length === 1 ? "" : "s"}: ${listed(changed)}.`
+    ? `This changes ${changed.length} tool${changed.length === 1 ? "" : "s"}: ${listedNames(changed, 3)}.`
     : "No tool needs a review now, so this changes none. Tools you add later use it.";
   const rest =
     kept.length > 3

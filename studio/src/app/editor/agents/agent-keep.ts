@@ -37,10 +37,9 @@ import {
 import { logFailure, readAgentLog, type AgentLog } from "./agent-log-api";
 import { callOf } from "./agent-calls";
 import { keptUntilClosed } from "../state/session-only";
+import { PATTERN_CODE } from "../state/test-data-check";
 import { leftOutText } from "../runs-tab/debug-from-run";
 
-/** The host's check found text shaped like a key or a token. */
-const PATTERN = "WV-STUDIO-TESTDATA-PATTERN";
 /** The agent log holds no turns for the step: its line sits under a result that counts them. */
 const NO_TURNS =
   "The agent log has no turns for this step, so nothing was kept.";
@@ -157,7 +156,9 @@ export async function keepAgentTestRun(
       : { kind: "refused", message: kept.message };
   // What the check found shaped like a key or a token, by its tool and turn.
   const shaped = kept.refused
-    .filter((item) => item.code === PATTERN && agentPointer(copy, item.pointer))
+    .filter(
+      (item) => item.code === PATTERN_CODE && agentPointer(copy, item.pointer),
+    )
     .map((item) => ({ pointer: item.pointer, turns: item.turns ?? null }));
   const others = leftOutText(
     [],
