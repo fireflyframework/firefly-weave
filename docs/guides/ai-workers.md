@@ -511,12 +511,15 @@ fails with `WV-TASK-DEADLINE`.
 
 A step test runs one AI agent of a saved draft for real, on this worker, as a
 test run (see [Step tests](../reference/api.md#step-tests-and-the-test-policy)).
-Start it through the API: Studio's **Execute step** only simulates an agent,
-with its [test answer](studio.md#test-the-agent-with-execute-step), and step
-details don't run one for real. The test runs only when every tool of the agent
-is a read-only action that nobody reviews; a tool that changes data, a
-workflow, a question to a person, or a tool a person reviews is refused, and
-`result.tools` names it.
+Start it in Studio with **Execute in _environment_** in the agent's step
+details, as
+[Run the agent once in an environment](studio.md#run-the-agent-once-in-an-environment)
+describes, or through the API. Studio's **Execute step** only simulates the
+agent, with its [test answer](studio.md#test-the-agent-with-execute-step).
+The test runs only when every tool of the agent is a read-only action that
+nobody reviews; a tool that changes data, a workflow, a question to a person,
+or a tool a person reviews is refused, and `result.tools` names it. Studio
+says so before you start a test.
 
 The model decides what to send, and read-only actions may still send data to
 the systems they call, so every agent test needs
