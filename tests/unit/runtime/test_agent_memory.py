@@ -475,12 +475,13 @@ def test_an_unusable_key_without_an_error_setting_holds_the_agents_incident(star
     assert memory_intents(result) == [] and "support" not in run.state.agents
 
 
-def test_a_key_of_exactly_256_characters_still_loads_its_conversation():
-    run = kernel_run("C" * 256)
+@pytest.mark.parametrize("customer", ["C", "C" * 256], ids=["1-character", "256-characters"])
+def test_a_key_at_either_limit_still_loads_its_conversation(customer):
+    run = kernel_run(customer)
 
     started = run.send("started")
 
-    key_hash = conversation_key_hash("support-desk", "C" * 256)
+    key_hash = conversation_key_hash("support-desk", customer)
     assert memory_intents(started) == [
         MemoryIntent(op="load", node_id="support", workflow="support-desk", key_hash=key_hash)
     ]
