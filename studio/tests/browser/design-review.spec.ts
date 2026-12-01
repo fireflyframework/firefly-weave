@@ -18,26 +18,19 @@ SPDX-License-Identifier: Apache-2.0
 // Findings of the Studio design review, each pinned with real clicks:
 // toasts announced by live regions that are always there and never drawn
 // over a dialog or the navigation rail; a workflow name the editor bar never
-// cuts by a pixel; the canvas help that stays readable over steps; disclosures
-// that show they open; the run graph centered in its panel; and form fields
-// that mark the optional ones instead of starring the required ones.
+// cuts by a pixel; disclosures that show they open; the run graph centered in
+// its panel; and the API action builder that says why it can't publish yet.
 import { test, expect, type Page } from "@playwright/test";
 import {
-  withClassicDesigner,
   allCapabilities,
-  closeSheet,
   connected,
   insertStep,
   newWorkflow,
   offline,
   runSummaries,
 } from "./support";
-import { DesignerPage } from "./designer-po";
-import { chooseAction, openPaletteIntegrations } from "./integrations-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
+import { CanvasPage, openNewWorkflow } from "./canvas-po";
+import { AddStepPanel } from "./add-step-po";
 
 const environment =
   "**/studio/api/api/v1/tenants/tenant/projects/project/environments/development";
@@ -110,14 +103,17 @@ async function openRun(page: Page) {
   return page.locator(".record-detail");
 }
 
+/** Adds a Wait for time as the first step and deletes it from its tile with the Delete key. */
+async function addAndDeleteWait(canvas: CanvasPage) {
+  await canvas.addFirstStep("Wait for time");
+  await canvas.closeInspector();
+  await canvas.tileBody("wait-1").focus();
+  await canvas.page.keyboard.press("Delete");
+  await expect(canvas.tile("wait-1")).toHaveCount(0);
+}
 /** A local workflow with a step, its Delete toast showing. */
 async function deleteWithToast(page: Page) {
-  await offline(page);
-  await newWorkflow(page);
-  await insertStep(page, "Wait for time");
-  await closeSheet(page);
-  await page.locator('[data-step="wait-1"] .node-body').focus();
-  await page.keyboard.press("Delete");
+  await addAndDeleteWait(await openNewWorkflow(page));
   const toast = page.locator(".toast");
   await expect(toast).toContainText("Deleted wait-1.");
   return toast;
@@ -138,9 +134,9 @@ test.describe("1440x900", () => {
     await expect(polite).toBeEmpty();
     await expect(assertive).toHaveCount(0);
     await newWorkflow(page);
-    await insertStep(page, "Wait for time");
-    await page.locator('[data-step="wait-1"] .node-body').focus();
-    await page.keyboard.press("Delete");
+    const canvas = new CanvasPage(page);
+    await canvas.ready();
+    await addAndDeleteWait(canvas);
     const toast = polite.locator(".toast");
     await expect(toast).toContainText("Deleted wait-1.");
     await expect(polite).toHaveAttribute("aria-atomic", "true");
@@ -149,7 +145,7 @@ test.describe("1440x900", () => {
     await toast.evaluate((e) => e.setAttribute("data-seen", "1"));
     await toast.getByRole("button", { name: "Undo" }).click();
     await expect(polite.locator(".toast")).toContainText("Restored wait-1.");
-    await page.locator('[data-step="wait-1"] .node-body').focus();
+    await canvas.tileBody("wait-1").focus();
     await page.keyboard.press("Delete");
     await expect(polite.locator(".toast")).toContainText("Deleted wait-1.");
     await expect(polite.locator(".toast[data-seen]")).toHaveCount(0);
@@ -157,7 +153,9 @@ test.describe("1440x900", () => {
 
   test("a toast never sits over an open dialog", async ({ page }) => {
     const toast = await deleteWithToast(page);
+    // The canvas tools' button opens the shortcuts sheet.
     await page
+      .locator(".canvas-v2")
       .getByRole("button", { name: "Keyboard shortcuts", exact: true })
       .click();
     const dialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
@@ -169,23 +167,6 @@ test.describe("1440x900", () => {
       [box.x + box.width / 2, box.y + box.height / 2],
     );
     expect(hit).toContain("modal-backdrop");
-  });
-
-  test("the canvas help reads as a quiet chip over the steps it overlaps", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    const help = page.locator(".canvas-key-help");
-    await expect(help).toHaveText(
-      "Scroll to pan, Ctrl + scroll to zoom. Press ? for shortcuts.",
-    );
-    const style = await help.evaluate((e) => {
-      const s = getComputedStyle(e);
-      return { background: s.backgroundColor, z: s.zIndex };
-    });
-    expect(style.background).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
-    expect(Number(style.z)).toBeGreaterThan(0);
   });
 
   test("a disclosure shows a chevron that turns when it opens", async ({
@@ -206,31 +187,6 @@ test.describe("1440x900", () => {
       .poll(async () => (await chevron()).transform)
       .not.toBe(closed.transform);
   });
-
-  test("an action's optional inputs say so; required ones carry no asterisk", async ({
-    page,
-  }) => {
-    await connected(page);
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.append("action");
-    await designer.selectStep("call-action-1");
-    await chooseAction(page, "sql.lookup@1.0.0");
-    const form = page.locator(".action-input-form");
-    await expect(form.locator('[data-path="limit"] .optional')).toHaveText(
-      "(optional)",
-    );
-    const required = form
-      .locator("label, .schema-label, legend")
-      .filter({ hasText: /^Customer ID/ });
-    await expect(required).toHaveCount(1);
-    await expect(required.locator(".optional")).toHaveCount(0);
-    await expect(form).not.toContainText("*");
-    // Everyone gets the same words: the marker is part of the field's name.
-    await expect(
-      form.getByLabel("Limit (optional)", { exact: true }),
-    ).toBeVisible();
-  });
 });
 
 for (const viewport of [
@@ -243,8 +199,11 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await connected(page);
     await newWorkflow(page);
-    const palette = await openPaletteIntegrations(page);
-    await palette.getByRole("button", { name: "New API action" }).click();
+    const canvas = new CanvasPage(page);
+    await canvas.ready();
+    // Add a step offers the builder among the actions.
+    await canvas.insertTarget("Add first step").click();
+    await new AddStepPanel(page).choose("New API action");
     const builder = page.getByRole("dialog", { name: "New API action" });
     const publish = builder.getByRole("button", { name: "Publish action" });
     // In the footer, in view, blocked but focusable.
@@ -289,10 +248,11 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    await offline(page);
-    await newWorkflow(page);
-    for (const step of ["Decision", "Wait for time", "Human task"])
+    const canvas = await openNewWorkflow(page);
+    for (const step of ["Decision", "Wait for time", "Approve or reject"]) {
       await insertStep(page, step);
+      await canvas.closeInspector();
+    }
     await expect(page.locator(".editor-identity .status-chip")).toHaveText(
       /^Saved \d{2}:\d{2}$/,
     );

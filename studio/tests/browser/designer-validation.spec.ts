@@ -15,13 +15,13 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// WP-06: the designer checks the workflow as it changes, explains each
-// problem in plain words, opens the step and field a problem belongs to, and
-// publishes only what passed against the project catalog. Real clicks and
-// keys at 1440x900 and 600x500.
+// The editor checks the workflow as it changes, explains each problem in
+// plain words, opens the workflow's result for a problem in it, and publishes
+// only what passed against the project catalog. Real clicks and keys at
+// 1440x900 and 600x500. Problems that open a step's field are in
+// step-issues.spec.ts.
 import { test, expect, Locator, Page, Route } from "@playwright/test";
 import {
-  withClassicDesigner,
   allCapabilities,
   command,
   connected,
@@ -31,10 +31,6 @@ import {
   sourceText,
 } from "./support";
 import { DesignerPage } from "./designer-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const project = "**/studio/api/api/v1/tenants/tenant/projects/project";
 const workflow = (steps: unknown[], extra: Record<string, unknown> = {}) =>
@@ -159,15 +155,10 @@ for (const viewport of [
         .getByRole("button", { name: "Apply changes", exact: true })
         .click();
       await showView(page, "Designer");
-      await expect(page.locator('[data-step="b"]')).toHaveClass(
-        /\bhas-error\b/,
-      );
-      await expect(page.locator('[data-step="b"] .node-chip')).toHaveText(
-        "1 problem",
-      );
-      await expect(
-        page.locator('[data-step="b"] .node-body'),
-      ).toHaveAccessibleName(/1 error/);
+      // The step's tile carries the problem as its issue badge.
+      const issue = page.locator('.tile-node[data-tile="b"] .tile-issue');
+      await expect(issue).toBeVisible();
+      await expect(issue).toHaveAccessibleName(/^Show issues for b: \S/);
       // Applying the source that was just checked does not check it again.
       expect(sources.filter((s) => s === siblingRead)).toHaveLength(1);
     });
@@ -219,65 +210,7 @@ for (const viewport of [
       await expect(panel(page)).toContainText("No problems found.");
     });
 
-    test("clicking a problem opens its step and focuses the field", async ({
-      page,
-    }) => {
-      await offline(page);
-      await localChecks(page, (source) =>
-        source.includes('"id":"b"')
-          ? {
-              validationOk: false,
-              errorCount: 1,
-              partial: true,
-              diagnostics: [
-                {
-                  code: "WV-COMP-TYPE_MISMATCH",
-                  severity: "error",
-                  path: "/spec/steps/0/cases/0/steps/1/value",
-                  message: "Expression type does not match.",
-                },
-              ],
-            }
-          : { ...clean, partial: true },
-      );
-      await newWorkflow(page);
-      const designer = new DesignerPage(page);
-      await designer.setSource(
-        workflow([
-          {
-            id: "route",
-            kind: "switch",
-            cases: [
-              {
-                when: { literal: true },
-                steps: [
-                  { id: "a", kind: "transform", value: { literal: 1 } },
-                  { id: "b", kind: "transform", value: { literal: 2 } },
-                ],
-              },
-            ],
-            default: { steps: [] },
-          },
-        ]),
-      );
-      // The row says what's wrong; its place is a link to the field.
-      const place = panel(page).getByRole("button", { name: /Step b · Value/ });
-      await expect(
-        panel(page)
-          .locator(".diagnostic-row")
-          .filter({ hasText: "Step b · Value" }),
-      ).toContainText(
-        "This value's type doesn't match what the field expects.",
-      );
-      await place.click();
-      await expect(designer.node("b")).toHaveClass(/\bselected\b/);
-      await expect(designer.inspectorField("Step name")).toHaveValue("b");
-      await expect(
-        designer.inspector.locator('[data-field="value"] :focus'),
-      ).toHaveCount(1);
-    });
-
-    test("a workflow problem opens the workflow settings", async ({ page }) => {
+    test("a workflow problem opens the workflow's result", async ({ page }) => {
       await offline(page);
       await localChecks(page, () => ({
         validationOk: true,
@@ -297,19 +230,14 @@ for (const viewport of [
       await designer.setSource(
         workflow([{ id: "wait-1", kind: "wait", durationSeconds: 60 }]),
       );
-      await designer.selectStep("wait-1");
-      await reach(
-        page,
-        panel(page).getByRole("button", {
-          name: /Workflow settings · Workflow output/,
-        }),
-      );
-      await expect(page.locator(".graph-node.selected")).toHaveCount(0);
-      await expect(designer.inspectorField("Name")).toBeVisible();
-      await expect(
-        designer.inspector.locator('[data-field="spec/output"] :focus'),
-      ).toHaveCount(1);
       await expect(panel(page)).toContainText("No errors, 1 warning.");
+      await panel(page)
+        .getByRole("button", { name: /Workflow output/ })
+        .click();
+      // The workflow's result is End's: its details open on the field.
+      const end = page.getByRole("dialog", { name: "Step details: End" });
+      await expect(end).toBeVisible();
+      await expect(end.locator("[data-param] :focus")).toHaveCount(1);
     });
 
     test("a suggested edit is applied as one undoable change", async ({
@@ -596,44 +524,5 @@ for (const viewport of [
       const text = await sourceText(page);
       expect(text).toContain("edited");
       expect(text).not.toContain("Customer not found");
-    });
-
-    test("a problem in one action input focuses that input field", async ({
-      page,
-    }) => {
-      await connected(page);
-      await localChecks(page, () => ({
-        validationOk: false,
-        errorCount: 1,
-        partial: true,
-        diagnostics: [
-          {
-            code: "WV-COMP-TYPE_MISMATCH",
-            severity: "error",
-            path: "/spec/steps/0/with/literal/limit",
-            message: "Expression type does not match.",
-          },
-        ],
-      }));
-      await newWorkflow(page);
-      await new DesignerPage(page).setSource(
-        workflow([
-          {
-            id: "lookup",
-            kind: "action",
-            uses: "sql.lookup@1.0.0",
-            with: { literal: { parameters: { customerId: "c" }, limit: 0 } },
-          },
-        ]),
-      );
-      await reach(
-        page,
-        panel(page).getByRole("button", { name: /Step lookup · Input/ }),
-      );
-      await expect(
-        page
-          .locator(".action-input-form")
-          .getByLabel(/^Limit(\s*\(optional\))?$/),
-      ).toBeFocused();
     });
   });

@@ -25,7 +25,7 @@ import {
   vendorPayment,
   type CanvasPage,
 } from "./canvas-po";
-import { newWorkflow, offline, showView, withClassicDesigner } from "./support";
+import { showView } from "./support";
 
 /** A step ID of 60 characters: too long for two lines at any zoom. */
 const SIXTY_CHARACTERS =
@@ -624,18 +624,6 @@ spec:
     await expect(canvas.tileBody("wrap-up")).toHaveAccessibleName(
       "wrap-up, Wait for time, 1 min, step 2 of 2 in Main sequence",
     );
-  });
-
-  test("keeps the classic designer when the preference is off", async ({
-    page,
-  }) => {
-    await withClassicDesigner(page);
-    await offline(page);
-    await newWorkflow(page);
-    await expect(page.locator(".canvas-v2")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Add your first step" }),
-    ).toBeVisible();
   });
 });
 

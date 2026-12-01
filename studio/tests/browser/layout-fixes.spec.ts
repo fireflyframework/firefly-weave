@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 // Regression tests for the layout defects the visual tour found: each test
 // holds one fix at the size where the defect showed.
-import { withClassicDesigner, selectChoice } from "./support";
+import { selectChoice } from "./support";
 import { test, expect, Locator, Page } from "@playwright/test";
 import {
   allCapabilities,
@@ -27,12 +27,9 @@ import {
   runSummaries,
   tokenColor,
 } from "./support";
-import { DesignerPage } from "./designer-po";
+import { CanvasPage, openNewWorkflow } from "./canvas-po";
+import { AddStepPanel } from "./add-step-po";
 import { acmePlatform, platformHost } from "./platform-host";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 /** The element's box, or a failed expectation naming it. */
 async function box(locator: Locator) {
@@ -59,16 +56,21 @@ async function expectUncovered(locator: Locator) {
   });
   expect(hit, `${locator}`).toBe("self");
 }
-/** Clicks a palette step, opening the narrow-layout palette when needed. */
+/** Adds the workflow's first step, then closes the step details it opens. */
 async function addStep(page: Page, label: string) {
-  const item = page
-    .locator(".palette-step")
-    .filter({ hasText: new RegExp(`^\\s*${label}`) });
-  await expect(async () => {
-    if (!(await item.isVisible()))
-      await page.getByRole("button", { name: "Insert step" }).click();
-    await item.click({ timeout: 2000 });
-  }).toPass({ timeout: 20_000 });
+  const canvas = new CanvasPage(page);
+  await canvas.ready();
+  await canvas.addFirstStep(label);
+  await canvas.closeInspector();
+}
+/** A new local workflow with Add a step's API action builder open. */
+async function openApiActionBuilder(page: Page) {
+  const canvas = await openNewWorkflow(page);
+  await canvas.insertTarget("Add first step").click();
+  await new AddStepPanel(page).choose("New API action");
+  const builder = page.getByRole("dialog", { name: "New API action" });
+  await expect(builder).toBeVisible();
+  return builder;
 }
 
 test.describe("360x740", () => {
@@ -110,8 +112,6 @@ test.describe("360x740", () => {
     await page.goto("/");
     await newWorkflow(page);
     await addStep(page, "Transform");
-    const close = page.getByRole("button", { name: "Close inspector" });
-    if (await close.isVisible()) await close.click();
     const panel = page.getByRole("region", { name: "Compiler diagnostics" });
     const row = panel.locator(".diagnostic-target").first();
     await expect(row).toContainText("hasn't finished");
@@ -191,37 +191,6 @@ test.describe("360x740", () => {
     expect(Math.abs(value.x - label.x)).toBeLessThanOrEqual(1);
     expect(value.y).toBeGreaterThan(label.y);
   });
-
-  test("the inspector is a full-height side sheet on a phone", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    await addStep(page, "Transform");
-    await new DesignerPage(page).selectStep("transform-1");
-    const sheet = await box(page.locator(".inspector"));
-    // From under the 60 px top bar to the bottom of the window.
-    expect(sheet.y).toBe(60);
-    expect(sheet.y + sheet.height).toBe(740);
-    expect(sheet.x + sheet.width).toBe(360);
-  });
-
-  test("a new property's name field keeps its width in the inspector", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    await addStep(page, "Call an action");
-    await new DesignerPage(page).selectStep("call-action-1");
-    await new DesignerPage(page).inspector
-      .getByRole("button", { name: "+ Add field", exact: true })
-      .click();
-    const name = new DesignerPage(page).inspector
-      .getByRole("textbox", { name: "Field name", exact: true })
-      .first();
-    await name.scrollIntoViewIfNeeded();
-    expect((await box(name)).width).toBeGreaterThanOrEqual(100);
-  });
 });
 
 test.describe("1440x900", () => {
@@ -248,11 +217,7 @@ test.describe("1440x900", () => {
   });
 
   test("an OpenAPI file is chosen with a real button", async ({ page }) => {
-    await offline(page);
-    await newWorkflow(page);
-    const palette = page.locator("weave-palette-integrations");
-    await palette.getByRole("button", { name: "New API action" }).click();
-    const builder = page.getByRole("dialog", { name: "New API action" });
+    const builder = await openApiActionBuilder(page);
     await builder.getByRole("tab", { name: "Import OpenAPI" }).click();
     const choose = builder.getByRole("button", { name: "Choose a file" });
     await expect(async () => {
@@ -452,35 +417,11 @@ test.describe("1440x900", () => {
     expect(pill.text).toBeGreaterThanOrEqual(6);
   });
 
-  test("a schema's JSON switch looks like a link, not a box", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    const link = new DesignerPage(page).inspector.getByRole("button", {
-      name: "Edit input schema as JSON",
-    });
-    await expect(link).toBeVisible();
-    const look = await link.evaluate((e) => [
-      getComputedStyle(e).borderTopWidth,
-      getComputedStyle(e).backgroundColor,
-      getComputedStyle(e).textDecorationLine,
-    ]);
-    expect(look).toEqual(["0px", "rgba(0, 0, 0, 0)", "underline"]);
-  });
-
   test("a long dialog keeps its title and close button in view", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 600, height: 500 });
-    await offline(page);
-    await newWorkflow(page);
-    const palette = page.locator("weave-palette-integrations");
-    if (!(await palette.isVisible()))
-      await page.getByRole("button", { name: "Insert step" }).click();
-    await palette.getByRole("button", { name: "New API action" }).click();
-    const builder = page.getByRole("dialog", { name: "New API action" });
-    await expect(builder).toBeVisible();
+    const builder = await openApiActionBuilder(page);
     await builder.evaluate((panel) => (panel.scrollTop = panel.scrollHeight));
     const panel = await box(builder);
     const title = await box(
@@ -536,25 +477,3 @@ test("a focused wizard control is never under its sticky footer", async ({
     await expectUncovered(control);
   }
 });
-
-for (const viewport of [
-  { width: 1440, height: 900 },
-  // The overlay inspector is hidden while another step is chosen.
-  { width: 600, height: 500 },
-])
-  test(`another step's inspector starts at the top (${viewport.width}x${viewport.height})`, async ({
-    page,
-  }) => {
-    await page.setViewportSize(viewport);
-    await offline(page);
-    await newWorkflow(page);
-    await addStep(page, "Human task");
-    await addStep(page, "Transform");
-    const designer = new DesignerPage(page);
-    await designer.selectStep("approval-1");
-    const body = page.locator(".inspector-body");
-    await body.evaluate((e) => (e.scrollTop = e.scrollHeight));
-    expect(await body.evaluate((e) => e.scrollTop)).toBeGreaterThan(0);
-    await designer.selectStep("transform-1");
-    await expect.poll(() => body.evaluate((e) => e.scrollTop)).toBe(0);
-  });

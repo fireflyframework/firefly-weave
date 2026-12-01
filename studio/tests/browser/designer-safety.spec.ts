@@ -15,15 +15,13 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// WP-05: the designer never saves over another draft, never sends stale
-// inspector edits, never undoes into another workflow, and reports what the
-// platform said when publishing fails. Real clicks and keys at 1440x900 and
-// 600x500.
-import { test, expect, Locator, Page, Request } from "@playwright/test";
+// The editor never saves over another draft, never sends an entry step
+// details couldn't apply, never undoes into another workflow, and reports
+// what the platform said when publishing fails. Real clicks and keys at
+// 1440x900 and 600x500.
+import { test, expect, Page, Request } from "@playwright/test";
 import {
-  withClassicDesigner,
   allCapabilities,
-  closeSheet,
   command,
   connected,
   insertStep,
@@ -32,10 +30,8 @@ import {
   sourceText,
 } from "./support";
 import { DesignerPage } from "./designer-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
+import { CanvasPage } from "./canvas-po";
+import { StepDetailsPage } from "./step-details-po";
 
 const project = "**/studio/api/api/v1/tenants/tenant/projects/project";
 const workflow = (name: string, steps: unknown[] = []) => ({
@@ -52,20 +48,17 @@ const workflow = (name: string, steps: unknown[] = []) => ({
 const draftId = "11111111-1111-4111-8111-111111111111";
 const versionId = "22222222-2222-4222-8222-222222222222";
 
-/** Clicks a toolbar control, closing a narrow-layout inspector that covers it. */
-async function press(page: Page, control: Locator) {
-  const covered = await control.evaluate((element) => {
-    const box = element.getBoundingClientRect();
-    const hit = document.elementFromPoint(
-      box.left + box.width / 2,
-      box.top + box.height / 2,
-    );
-    return !(hit === element || element.contains(hit));
-  });
-  // A narrow-layout inspector is a modal sheet over the toolbar.
-  if (covered) await closeSheet(page);
-  await control.click();
+/** Adds a step through Add a step, then closes the step details it opens. */
+async function addStep(page: Page, label: string) {
+  await insertStep(page, label);
+  await new CanvasPage(page).closeInspector();
 }
+/** Step details' "Wait for" box of a Wait for time step. */
+const waitFor = (details: StepDetailsPage) =>
+  details.field("duration").getByRole("textbox", { name: "Wait for" });
+/** A field's line under it: its message and whether it is applied. */
+const lineOf = (field: ReturnType<StepDetailsPage["field"]>) =>
+  field.locator(":scope > .param > .param-line").first();
 const toolbar = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 
@@ -139,8 +132,8 @@ for (const viewport of [
       );
       await openFromLibrary(page, "Published", "published-one");
       await expect(page).not.toHaveURL(new RegExp(draftId));
-      await insertStep(page, "Transform");
-      await press(page, toolbar(page, "Save draft"));
+      // The edit saves itself, as a new draft.
+      await addStep(page, "Transform");
       await expect.poll(() => saves.length).toBe(1);
       expect(saves[0].url()).not.toContain(draftId);
       expect(saves[0].headers()["if-match"]).toBeUndefined();
@@ -160,7 +153,7 @@ for (const viewport of [
       await connected(page);
       await library(page);
       await newWorkflow(page);
-      await insertStep(page, "Transform");
+      await addStep(page, "Transform");
       // The new step saves itself on the way out: leaving asks nothing.
       await page
         .getByRole("button", { name: "Workflows", exact: true })
@@ -181,10 +174,10 @@ for (const viewport of [
       await expect(
         page.getByRole("heading", { name: "published-one", level: 1 }),
       ).toBeVisible();
-      await expect(page.locator('[data-step="transform-1"]')).toHaveCount(0);
+      await expect(new CanvasPage(page).tile("transform-1")).toHaveCount(0);
     });
 
-    test("Validate flushes valid fields and never opens an inspector confirmation", async ({
+    test("Validate checks what step details just applied and asks nothing", async ({
       page,
     }) => {
       await offline(page);
@@ -201,11 +194,16 @@ for (const viewport of [
         });
       });
       await newWorkflow(page);
-      await insertStep(page, "Fail");
-      const designer = new DesignerPage(page);
-      await designer.selectStep("fail-1");
-      await designer.inspectorField("Message").fill("Customer not found");
-      await press(page, toolbar(page, "Validate"));
+      // The new step's details open on insert.
+      await insertStep(page, "Stop with error");
+      const details = new StepDetailsPage(page);
+      await details
+        .field("message")
+        .getByRole("textbox")
+        .first()
+        .fill("Customer not found");
+      await details.close();
+      await command(page, "Validate");
       await expect
         .poll(() =>
           bodies.some((body) =>
@@ -213,12 +211,10 @@ for (const viewport of [
           ),
         )
         .toBe(true);
-      await expect(
-        page.getByRole("dialog", { name: "Apply your changes?" }),
-      ).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
     });
 
-    test("Validate blocks invalid visible edits and preserves them when the inspector closes", async ({
+    test("Validate never sends an entry step details couldn't apply, and the entry stays", async ({
       page,
     }) => {
       await offline(page);
@@ -230,73 +226,86 @@ for (const viewport of [
         });
       });
       await newWorkflow(page);
-      await insertStep(page, "Fail");
-      const designer = new DesignerPage(page);
-      await designer.selectStep("fail-1");
-      await designer.inspectorField("Error code").fill("not valid!");
-      await press(page, toolbar(page, "Validate"));
-      await expect(
-        page.getByText(
-          "Fix the invalid fields before continuing. Your edits are still here.",
-          { exact: true },
-        ),
-      ).toBeVisible();
-      expect(bodies).toHaveLength(0);
-      await designer.selectStep("fail-1");
-      await expect(designer.inspectorField("Error code")).toHaveValue(
-        "not valid!",
-      );
-      await designer.inspectorField("Error code").fill("corrected-error");
-      // The designer's live check may have sent the applied source already,
-      // and may send the unedited one after the press: wait for the last body
-      // sent since the press to hold the corrected edit.
+      await insertStep(page, "Wait for time");
+      const details = new StepDetailsPage(page);
+      const wait = details.field("duration");
+      await waitFor(details).fill("abc");
+      await expect(lineOf(wait)).toContainText("Not applied");
+      await details.close();
+      // The live check may have sent the source already: what counts is the
+      // last body sent since the press.
       const before = bodies.length;
-      await press(page, toolbar(page, "Validate"));
+      await command(page, "Validate");
+      await expect.poll(() => bodies.length).toBeGreaterThan(before);
+      expect(bodies.at(-1)!.source).toContain("durationSeconds: 60");
+      expect(bodies.at(-1)!.source).not.toContain("abc");
+      await details.openWithKeyboard("wait-1");
+      await expect(waitFor(details)).toHaveValue("abc");
+      await expect(lineOf(wait)).toContainText("Not applied");
+      // Corrected, the entry applies, and the next check holds it.
+      await waitFor(details).fill("2");
+      await expect(lineOf(wait)).not.toContainText("Not applied");
+      await details.close();
+      const corrected = bodies.length;
+      await command(page, "Validate");
       await expect
-        .poll(() => bodies.slice(before).at(-1)?.source ?? "")
-        .toContain("corrected-error");
+        .poll(() => bodies.slice(corrected).at(-1)?.source ?? "")
+        .toContain("durationSeconds: 120");
     });
 
-    test("Save and Publish refuse a visible invalid edit in a saved draft", async ({
+    test("a saved draft never saves or publishes an entry step details couldn't apply", async ({
       page,
     }) => {
       await connected(page);
       await library(page);
       await openFromLibrary(page, "Drafts", "draft-one");
-      const requests: Request[] = [];
+      const canvas = new CanvasPage(page);
+      await canvas.ready();
+      const saves: Request[] = [];
       await page.route(`${project}/drafts/*`, (route) => {
         if (route.request().method() !== "PUT") return route.fallback();
-        requests.push(route.request());
+        saves.push(route.request());
         return route.fulfill({
           json: { id: draftId, revision: 4, document: {} },
         });
       });
+      const publishes: Request[] = [];
       await page.route(`${project}/workflows`, (route) => {
-        requests.push(route.request());
-        return route.fulfill({ json: { id: versionId } });
-      });
-      const designer = new DesignerPage(page);
-      await designer.selectStep("keep");
-      await designer.inspectorField("Duration").fill("0");
-      await expect(page.locator(".editor-identity .status-chip")).toHaveText(
-        "Unsaved",
-      );
-      for (const name of ["Save draft", "Publish…"]) {
-        const close = page.getByRole("button", {
-          name: "Close inspector",
-          exact: true,
+        if (route.request().method() !== "POST") return route.fallback();
+        publishes.push(route.request());
+        return route.fulfill({
+          status: 201,
+          json: {
+            id: versionId,
+            name: "draft-one",
+            version: "1.0.0",
+            digest: "sha256:" + "a".repeat(64),
+          },
         });
-        if (await close.isVisible()) await close.click();
-        await command(page, name);
-        await expect(
-          page.getByText(
-            "Fix the invalid fields before continuing. Your edits are still here.",
-            { exact: true },
-          ),
-        ).toBeVisible();
-        await expect(designer.inspectorField("Duration")).toHaveValue("0");
-        expect(requests).toHaveLength(0);
-      }
+      });
+      const details = new StepDetailsPage(page);
+      await details.openWithKeyboard("keep");
+      const wait = details.field("duration");
+      await waitFor(details).fill("abc");
+      await expect(lineOf(wait)).toContainText("Not applied");
+      await details.close();
+      // Nothing changed in the workflow, so it isn't marked unsaved.
+      await expect(
+        page.locator(".editor-identity .status-chip"),
+      ).not.toHaveText("Unsaved");
+      // Publishing sends the workflow as it is, without the entry.
+      await command(page, "Publish…");
+      await page.getByRole("button", { name: "Publish version" }).click();
+      await expect.poll(() => publishes.length).toBe(1);
+      const published = JSON.stringify(publishes[0].postDataJSON());
+      expect(published).toContain("durationSeconds: 60");
+      expect(published).not.toContain("abc");
+      for (const save of saves)
+        expect(JSON.stringify(save.postDataJSON())).not.toContain("abc");
+      // The entry is still there to finish.
+      await details.openWithKeyboard("keep");
+      await expect(waitFor(details)).toHaveValue("abc");
+      await expect(lineOf(wait)).toContainText("Not applied");
     });
 
     test("an existing invalid field does not prevent another valid field from updating", async ({
@@ -316,48 +325,21 @@ for (const viewport of [
           },
         }),
       );
-      await designer.selectStep("stop");
-      await designer.inspectorField("Error code").focus();
-      await designer.inspectorField("Error code").press("Tab");
-      await expect(designer.inspector).toContainText(
-        "Use letters, numbers, dots, underscores or hyphens.",
-      );
-      await designer.inspectorField("Message").fill("Changed");
+      const details = new StepDetailsPage(page);
+      await details.openWithKeyboard("stop");
+      await details
+        .field("message")
+        .getByRole("textbox")
+        .first()
+        .fill("Changed");
+      await details.close();
       const source = await sourceText(page);
       expect(source).toContain("Changed");
       expect(source).toContain("not valid!");
-      await expect(
-        page.getByRole("dialog", { name: "Apply your changes?" }),
-      ).toHaveCount(0);
+      await expect(page.getByRole("dialog")).toHaveCount(0);
     });
 
-    test("dropping a palette step keeps the latest valid inspector fields", async ({
-      page,
-    }) => {
-      await offline(page);
-      await newWorkflow(page);
-      await insertStep(page, "Wait for time");
-      const designer = new DesignerPage(page);
-      await designer.selectStep("wait-1");
-      await designer.inspectorField("Duration").fill("2");
-      const close = page.getByRole("button", { name: "Close inspector" });
-      if (await close.isVisible()) await close.click();
-      await designer.fit();
-      const item = page
-        .locator(".palette-step")
-        .filter({ hasText: "Transform" });
-      if (!(await item.isVisible()))
-        await page.getByRole("button", { name: "Insert step" }).click();
-      await item.dragTo(designer.target("Add a step here, after wait-1"));
-      await expect(page.locator('[data-step="transform-1"]')).toHaveCount(1);
-      const source = await sourceText(page);
-      expect(source).toContain("durationSeconds: 120");
-      await expect(
-        page.getByRole("dialog", { name: "Apply your changes?" }),
-      ).toHaveCount(0);
-    });
-
-    test("Publish opens its own review directly after a valid field edit", async ({
+    test("Publish opens its own review directly after an entry in step details", async ({
       page,
     }) => {
       await connected(page);
@@ -367,18 +349,18 @@ for (const viewport of [
         return r.fulfill({ status: 201, json: { id: versionId } });
       });
       await newWorkflow(page);
-      await insertStep(page, "Fail");
-      const designer = new DesignerPage(page);
-      await designer.selectStep("fail-1");
-      await designer.inspectorField("Message").fill("Ready to review");
-      await closeSheet(page);
+      await insertStep(page, "Stop with error");
+      const details = new StepDetailsPage(page);
+      await details
+        .field("message")
+        .getByRole("textbox")
+        .first()
+        .fill("Ready to review");
+      await details.close();
       await command(page, "Publish…");
-      await expect(
-        page.getByRole("dialog", { name: "Apply your changes?" }),
-      ).toHaveCount(0);
-      await expect(
-        page.getByRole("dialog", { name: /^Publish / }),
-      ).toBeVisible();
+      const review = page.getByRole("dialog", { name: /^Publish / });
+      await expect(review).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(1);
       expect(posts).toHaveLength(0);
     });
 
@@ -411,16 +393,18 @@ for (const viewport of [
         }),
       );
       await newWorkflow(page);
-      await insertStep(page, "Transform");
-      await closeSheet(page);
+      await addStep(page, "Transform");
       await command(page, "Publish…");
       await page.getByRole("button", { name: "Publish version" }).click();
       const panel = page.getByRole("region", { name: "Compiler diagnostics" });
       await expect(panel).toContainText("WV-COMP-UNAVAILABLE_REFERENCE");
       await expect(panel).toContainText("1 error");
-      await expect(page.getByRole("alert")).toContainText(
-        "The platform found problems",
-      );
+      // The canvas keeps its own, empty, alert region for run results.
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({ hasText: "The platform found problems" }),
+      ).toBeVisible();
     });
 
     test("a taken version offers the next patch version with a new request", async ({
@@ -450,8 +434,7 @@ for (const viewport of [
             });
       });
       await newWorkflow(page);
-      await insertStep(page, "Transform");
-      await closeSheet(page);
+      await addStep(page, "Transform");
       await command(page, "Publish…");
       await page.getByRole("button", { name: "Publish version" }).click();
       const conflict = page.getByRole("dialog", {
@@ -474,24 +457,24 @@ for (const viewport of [
       await connected(page, {
         capabilities: allCapabilities.filter((c) => c !== "definition.write"),
       });
-      let saves = 0;
-      await page.route(`${project}/drafts/*`, (r) => {
-        saves++;
+      const saves: string[] = [];
+      await page.route(`${project}/drafts*`, (r) => {
+        if (r.request().method() === "GET") return r.fallback();
+        saves.push(`${r.request().method()} ${r.request().url()}`);
         return r.fulfill({ json: { id: "x", revision: 1, document: {} } });
       });
       await newWorkflow(page);
-      await insertStep(page, "Transform");
+      await addStep(page, "Transform");
       await page.getByLabel("Workflow canvas", { exact: true }).focus();
       await page.keyboard.press("ControlOrMeta+s");
       await page.waitForTimeout(300);
-      expect(saves).toBe(0);
+      expect(saves).toEqual([]);
       const save = toolbar(page, "Save draft");
       await expect(save).toBeDisabled();
       await expect(save).toHaveAccessibleDescription(
         "Your account can't save drafts in this workspace.",
       );
       // The other commands wait in More, each with its reason.
-      await closeSheet(page);
       await page.getByRole("button", { name: "More", exact: true }).click();
       await expect(
         page.getByRole("menuitem", { name: /^Activate…/ }),
@@ -510,22 +493,15 @@ for (const viewport of [
         "Connect to a platform to publish, activate and run it.",
       );
       await localHelp.locator(":scope > summary").press("Escape");
-      const simulate = toolbar(page, "Simulate");
-      if (await simulate.isVisible())
-        await expect(simulate).toHaveAccessibleDescription(
-          /Connect to a platform/,
-        );
-      else {
-        await page.getByRole("button", { name: "More", exact: true }).click();
-        await expect(
-          page.getByRole("menuitem", { name: /^Simulate/ }),
-        ).toContainText("Connect to a platform to run simulations.");
-        await page.keyboard.press("Escape");
-      }
+      // Execute workflow runs on this computer; nothing in the bar asks for
+      // a platform it can't reach.
       await expect(toolbar(page, "Save draft")).toHaveCount(0);
       await page.getByLabel("Workflow canvas", { exact: true }).focus();
       await page.keyboard.press("ControlOrMeta+s");
-      await expect(page.getByRole("alert")).toHaveCount(0);
+      // No alert says anything (the canvas's run alert region stays empty).
+      await expect(
+        page.getByRole("alert").filter({ hasText: /\S/ }),
+      ).toHaveCount(0);
     });
 
     test("a connection without destinations says it cannot reach any host", async ({

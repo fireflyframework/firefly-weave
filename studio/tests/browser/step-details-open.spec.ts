@@ -17,15 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import {
-  closeSheet,
-  insertStep,
-  newWorkflow,
-  offline,
-  showView,
-  sourceText,
-  withClassicDesigner,
-} from "./support";
+import { insertStep, showView, sourceText } from "./support";
 import { openStoredWorkflow } from "./canvas-po";
 import {
   openStepFixture,
@@ -218,26 +210,6 @@ test.describe("step details beside the classic inspector", () => {
     await page.getByLabel("Step name", { exact: true }).fill("lookup-customer");
     await details.node("lookup").dblclick();
     await expect(details.dialogFor("lookup-customer")).toBeVisible();
-  });
-});
-
-test.describe("step details stay off without the new editor", () => {
-  test.beforeEach(async ({ page }) => {
-    await withClassicDesigner(page);
-  });
-  test("double-click on a step keeps the classic designer", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    await insertStep(page, "Transform");
-    await page.locator("[data-step] .node-body").first().dblclick();
-    await closeSheet(page);
-    await expect(
-      page.getByRole("dialog", { name: /^Step details: / }),
-    ).toHaveCount(0);
-    // Nothing of step details is on the page, so none of it works in the background.
-    await expect(page.locator("weave-step-details-mount")).toHaveCount(0);
   });
 });
 
