@@ -651,6 +651,9 @@ test("a review whose time ran out says it expired, even before the platform clos
   await expect(status).not.toContainText("Couldn't send your answer.");
   // The review is still the person's own: nobody else has it.
   await expect(detail).not.toContainText("Claimed by someone else.");
+  // Nothing waits any more, and the chip says what Studio now knows.
+  await expect(detail).not.toContainText("The call waits for you.");
+  await expect(detail.locator(".detail-status")).toHaveText("Expired");
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
@@ -931,6 +934,8 @@ test("a refusal for a passed deadline says the run ended when it did", async ({
   await expect(status).toContainText("The run ended.");
   await expect(status).toContainText("There is nothing left to review.");
   await expect(status).not.toContainText("This review expired.");
+  await expect(detail).not.toContainText("The call waits for you.");
+  await expect(detail.locator(".detail-status")).toHaveText("Run ended");
 });
 
 test("a Refresh while an answer is on its way keeps the buttons waiting", async ({
