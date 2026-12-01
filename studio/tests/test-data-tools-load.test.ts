@@ -55,6 +55,8 @@ function fixture(importer: () => Promise<unknown>) {
     testDataReady: Object.assign(() => ready.at(-1) ?? false, {
       set: (value: boolean) => ready.push(value),
     }),
+    // Whether the designer says its code didn't load.
+    testDataFailed: Object.assign(() => false, { set() {} }),
   });
   return { app: app as unknown as Loader, said, ready };
 }
