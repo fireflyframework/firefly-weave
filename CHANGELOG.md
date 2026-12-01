@@ -22,6 +22,15 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Workflow language
 
+- Document every step kind, language feature and compiler diagnostic, with a
+  table of the release that first ran each language feature and what an older
+  platform does with a workflow that needs it.
+- Add the guides "Loop over a list" and "Build text with templates" and a
+  reference page for platform-event triggers, with a complete example of a
+  workflow that reacts to transaction events.
+- Check in the unit tests that every complete workflow definition in the
+  documentation validates, and compile the language examples that need no
+  published action.
 - The language manifest marks the `agent` step ready for Studio. Studio adds
   AI agents only on a platform that marks it so: on 0.1.0a18 to 0.1.0a20,
   **Add a step** says "Studio can't add AI agents yet."

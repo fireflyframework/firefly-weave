@@ -102,8 +102,9 @@ overwriting the first person's change.
 
 ## Workflow, steps, and integrations
 
-A workflow is made of **steps**. Each step has an ID and a kind. Studio and this
-documentation use these names:
+A workflow is made of **steps**. Each step has an ID and a kind. The table below
+lists the core kinds; the [Steps table](contracts.md#steps) lists all 14. Studio
+and this documentation use these names:
 
 | Step (Studio name) | Kind in YAML | What it does |
 | --- | --- | --- |
