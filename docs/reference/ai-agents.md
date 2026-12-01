@@ -284,7 +284,9 @@ value that doesn't fit in the page's 8 MiB has the omission `resource_limit`. Th
 `name` is the model's own text, so it's shown escaped: control and format characters (direction marks and zero-width
 characters included), lone surrogates, line separators and characters that draw nothing (variation selectors,
 fillers, the Braille blank) are written as `\uXXXX` (`\u{XXXXX}` past U+FFFF), so a name never shows as another
-tool's; a backslash is written as `\\`; and it's cut at 256 characters.
+tool's; a backslash is written as `\\`; at most two combining marks stay on one character, as in a Vietnamese vowel,
+and every later one is written as `\uXXXX`, so marks never draw over the text around the name; and it's cut at 256
+characters, never inside an escape.
 
 See also: [history and replay](history-and-replay.md), [incident operations](incident-operations.md),
 [simulating an agent](simulation.md#simulate-ai-agents), and the [worker protocol](worker-protocol.md).
