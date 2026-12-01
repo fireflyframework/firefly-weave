@@ -209,4 +209,3 @@ export interface StepDetailsHost {
   /** Add a tool to an agent: the Add a step panel lists tools; Escape returns focus to `anchor`. */
   openToolPanel?(request: ToolPanelRequest, anchor: HTMLElement | null): void;
 }
-
