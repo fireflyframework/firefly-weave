@@ -164,7 +164,8 @@ def test_every_operator_and_field_is_named(name):
 
 @pytest.mark.parametrize("code", sorted(compiler_codes()))
 def test_every_compiler_code_is_documented(code):
-    if code not in _docs_text():
+    # A whole code only: WV-COMP-UNKNOWN_CONNECTOR mustn't pass because WV-COMP-UNKNOWN_CONNECTOR_ACTION is named.
+    if not re.search(re.escape(code) + r"(?![A-Z0-9_])", _docs_text()):
         pytest.fail(f"{code} is named on no page under docs/")
 
 
