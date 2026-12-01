@@ -273,8 +273,13 @@ function clearOfBackLine(control: HTMLElement) {
 
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+/**
+ * A control focus can land on. A disabled one can't take focus: picked, the
+ * focus would stay on the tile that opened step details, which the dialog
+ * hides, and be lost.
+ */
 const CONTROL =
-  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"], [role="switch"], [role="radio"][tabindex="0"], button:not([disabled]):not([tabindex="-1"])';
+  'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled]), [role="combobox"]:not([disabled]), [role="switch"]:not([disabled]), [role="radio"][tabindex="0"]:not([disabled]), button:not([disabled]):not([tabindex="-1"])';
 /** What the live region says when step details move on from a step that keeps entries. */
 /** The words the Output shows for an execution's answer, or null when it ran. */
 export function noticeOf(

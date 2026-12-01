@@ -19,8 +19,9 @@ SPDX-License-Identifier: Apache-2.0
 // name, a visible focus ring and a 24 px target; a segmented choice rings
 // its face; toggles, Add option and rows are named; drops are announced.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { resolve } from "node:path";
 import { openStepFixture, sizes } from "./step-details-po";
-import { walkFocus } from "./step-focus";
+import { focusStop, walkFocus } from "./step-focus";
 import { expectAligned, formScroller, visibleArea } from "./step-geometry";
 import { tokenColor } from "./support";
 
@@ -396,3 +397,128 @@ test.describe("a field menu on a touch screen", () => {
     await expect(code).toHaveValue("business-error");
   });
 });
+
+/**
+ * A Tab walk through `dialog` until a control comes round again: focus stays
+ * in it, and every stop has a name, a ring and a 24 px target. A box or
+ * radio takes its label's box as its target, since a press on the label
+ * checks it; a smaller target passes with WCAG 2.5.8's spacing exception.
+ */
+async function walkWithLabels(page: Page, dialog: Locator): Promise<number> {
+  const seen = new Set<string>();
+  for (let i = 0; i < 120; i++) {
+    await page.keyboard.press("Tab");
+    const stop = await focusStop(page);
+    expect(stop, "focus stays in step details").not.toBeNull();
+    if (seen.has(stop!.key)) break;
+    seen.add(stop!.key);
+    expect(stop!.ring, stop!.key).toBe(true);
+    // At least 24 px, or WCAG 2.5.8's spacing exception: a 24 px circle on
+    // the target's center reaches no other control.
+    const target = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement;
+      const label =
+        element instanceof HTMLInputElement &&
+        ["checkbox", "radio"].includes(element.type)
+          ? (element.closest("label") ?? element.labels?.[0] ?? null)
+          : null;
+      const own = label ?? element;
+      const box = own.getBoundingClientRect();
+      if (Math.min(box.width, box.height) >= 24) return true;
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const dialog = element.closest('[role="dialog"]')!;
+      return [
+        ...dialog.querySelectorAll<HTMLElement>(
+          "button, input, select, textarea, a[href], [tabindex]",
+        ),
+      ]
+        .filter(
+          (other) =>
+            other !== element &&
+            other !== dialog &&
+            !own.contains(other) &&
+            !other.contains(own) &&
+            other.getClientRects().length > 0,
+        )
+        .every((other) => {
+          const r = other.getBoundingClientRect();
+          const dx = Math.max(r.left - x, 0, x - r.right);
+          const dy = Math.max(r.top - y, 0, y - r.bottom);
+          return Math.hypot(dx, dy) >= 12;
+        });
+    });
+    if (!stop!.link) expect(target, `${stop!.key}: a 24 px target`).toBe(true);
+    await expect(page.locator(":focus")).toHaveAccessibleName(/\S/);
+  }
+  expect(await dialog.count()).toBe(1);
+  return seen.size;
+}
+
+// One step of every kind: its step details open from the keyboard as a
+// named dialog with focus inside, every stop on a Tab walk has a name, a
+// visible ring and a 24 px target, and Escape gives focus back to its tile.
+const EVERY_KIND = resolve("tests/fixtures/every-kind.yaml");
+const KINDS = [
+  [null, "Trigger"],
+  ["check-customer", "Transform"],
+  ["lookup", "Call an action"],
+  ["route-by-value", "Decision"],
+  ["notify-sales", "Human task"],
+  ["wait-a-minute", "Wait"],
+  ["summarize", "AI task"],
+  ["assistant", "AI agent"],
+  ["score", "Decision table"],
+  ["each-invoice", "Loop over items"],
+  ["notify", "Call a workflow"],
+  ["move", "Transaction"],
+  ["wait-for-payment", "Wait for a signal"],
+  ["reject-order", "Fail"],
+] as const;
+
+for (const size of sizes)
+  test.describe(`step details of every kind from the keyboard at ${size.tag}`, () => {
+    test.use({ viewport: { width: size.width, height: size.height } });
+    for (const [id, kind] of KINDS)
+      test(`${kind}: a named dialog, a full Tab walk, and focus back on its tile`, async ({
+        page,
+      }) => {
+        const details = await openStepFixture(page, EVERY_KIND);
+        // The workflow's start has no step ID: its tile is the trigger.
+        const tile = id ? details.node(id) : details.trigger();
+        await tile.focus();
+        await page.keyboard.press("Enter");
+        const dialog = id ? details.dialogFor(id) : details.dialog;
+        await expect(dialog).toBeVisible();
+        await expect(dialog).toHaveAttribute("aria-modal", "true");
+        await expect
+          .poll(
+            () =>
+              dialog.evaluate((element) =>
+                element.contains(document.activeElement),
+              ),
+            { message: "focus moves into step details" },
+          )
+          .toBe(true);
+        // Escape closes them and gives focus back to the tile. In a box being
+        // typed in, the first Escape leaves the box for step details
+        // themselves, and the next one closes them.
+        const typing = await page.evaluate(
+          () =>
+            !!document.activeElement?.matches(
+              'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]), textarea, select, [contenteditable="true"]',
+            ),
+        );
+        await page.keyboard.press("Escape");
+        if (typing) {
+          await expect(dialog).toBeFocused();
+          await page.keyboard.press("Escape");
+        }
+        await expect(dialog).toHaveCount(0);
+        await expect(tile).toBeFocused();
+        // Opened again, every stop of a Tab walk passes.
+        await page.keyboard.press("Enter");
+        await expect(dialog).toBeVisible();
+        expect(await walkWithLabels(page, dialog)).toBeGreaterThan(2);
+      });
+  });
