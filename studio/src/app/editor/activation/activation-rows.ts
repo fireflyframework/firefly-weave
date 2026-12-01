@@ -325,7 +325,12 @@ export function aiConnectionProblem(
   // Connection names come from other people, model names from a provider:
   // both are text, with direction marks and invisible characters escaped.
   const name = shownText(connection.name);
-  if (step.provider && connection.provider !== step.provider)
+  // A connection that doesn't name its provider can't be compared: say nothing.
+  if (
+    step.provider &&
+    connection.provider &&
+    connection.provider !== step.provider
+  )
     return `${shownText(step.step)} needs an ${stepWord} connection. ${name} is an ${connection.word} connection.`;
   if (!models || models.approval === "unknown") return null;
   const listed = models.models.find((model) => model.name === step.model);

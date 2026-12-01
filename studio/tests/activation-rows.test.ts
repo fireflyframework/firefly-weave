@@ -442,6 +442,17 @@ describe("an AI step's connection, checked before activating", () => {
       "qwen3:4b isn't approved for ollama-local in development. Ask an administrator to approve it.",
     );
   });
+  it("says nothing when the connection doesn't name its provider", () => {
+    expect(
+      aiConnectionProblem(
+        step,
+        "Ollama",
+        { ...openai, provider: "" },
+        null,
+        "development",
+      ),
+    ).toBeNull();
+  });
   it("finds nothing when the connection serves the approved model", () => {
     expect(
       aiConnectionProblem(step, "Ollama", ollama, models(true), "development"),
