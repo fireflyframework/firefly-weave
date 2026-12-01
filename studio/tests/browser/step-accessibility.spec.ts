@@ -319,3 +319,54 @@ test.describe("the shortcuts sheet in step details", () => {
     ).toHaveCount(0);
   });
 });
+
+// Forced colors draw every border in the system's text color, a transparent
+// one too, so an underline alone can't tell the selected tab: it is filled.
+test.describe("step details tabs in forced colors", () => {
+  for (const size of sizes)
+    test(`the selected tab differs from the others by more than an underline at ${size.tag}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.emulateMedia({ forcedColors: "active" });
+      const details = await openStepFixture(page);
+      await details.open("summarize");
+      const lists = [
+        details.dialog.getByRole("tablist", {
+          name: "Step details sections",
+        }),
+      ];
+      if (size.width < 768)
+        lists.push(
+          details.dialog.getByRole("tablist", { name: "Step details panes" }),
+        );
+      for (const list of lists) {
+        const selected = list.locator('[role="tab"][aria-selected="true"]');
+        const other = list
+          .locator('[role="tab"][aria-selected="false"]')
+          .first();
+        await expect(selected).toBeVisible();
+        await expect(other).toBeVisible();
+        const look = (tab: Locator) =>
+          tab.evaluate((element) => {
+            const style = getComputedStyle(element);
+            return {
+              background: style.backgroundColor,
+              color: style.color,
+              underline:
+                style.borderBottomStyle === "none" ||
+                parseFloat(style.borderBottomWidth) === 0
+                  ? null
+                  : style.borderBottomColor,
+            };
+          });
+        const [on, off] = [await look(selected), await look(other)];
+        expect(on.background, "the selected tab's fill").not.toBe(
+          off.background,
+        );
+        expect(on.color, "the selected tab's text").not.toBe(off.color);
+        // An unselected tab's underline, if drawn, can't be told from its fill.
+        if (off.underline) expect(off.underline).toBe(off.background);
+      }
+    });
+});
