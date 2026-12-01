@@ -791,7 +791,10 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
         <p class="hint">{{ notice() }}</p>
       }
       @if (toolsNotice()) {
-        <p class="notice tools-unread">{{ toolsNotice() }}</p>
+        <!-- Information, not a warning: nothing here is the builder's to fix. -->
+        <p class="notice tools-unread" data-tone="neutral">
+          <weave-icon name="info" [size]="16" /><span>{{ toolsNotice() }}</span>
+        </p>
       }
       @for (group of groups; track group[0]) {
         @if (rowsOf(group[0]).length) {
