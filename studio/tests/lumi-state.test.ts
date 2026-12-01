@@ -20,6 +20,7 @@ import { parse } from "yaml";
 import { StructuredCanvasAdapter } from "../src/app/model";
 import {
   LumiConversation,
+  passedWords,
   proposalProblems,
   unchangedDraft,
   withModelPlaceholders,
@@ -319,4 +320,16 @@ spec:
       ).toBeNull();
     },
   );
+});
+
+describe("what a Weave AI proposal's review says once it passed", () => {
+  it("says when to choose the models its steps still need", () => {
+    expect(passedWords(0)).toBe("The proposal passed local validation.");
+    expect(passedWords(1)).toBe(
+      "The proposal passed local validation. Choose its model after you apply it.",
+    );
+    expect(passedWords(2)).toBe(
+      "The proposal passed local validation. Choose its 2 models after you apply it.",
+    );
+  });
 });

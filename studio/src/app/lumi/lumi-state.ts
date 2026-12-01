@@ -262,3 +262,13 @@ export function proposalProblems(
       (result.validationOk || dropped > 0),
   };
 }
+
+/**
+ * What a proposal's review says once it passed: when steps still wait for
+ * their model, when to choose them (the list below names the steps).
+ */
+export function passedWords(waiting: number): string {
+  const passed = "The proposal passed local validation.";
+  if (!waiting) return passed;
+  return `${passed} Choose its ${waiting === 1 ? "model" : `${waiting} models`} after you apply it.`;
+}
