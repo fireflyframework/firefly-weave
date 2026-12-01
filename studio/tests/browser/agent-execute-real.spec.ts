@@ -676,6 +676,136 @@ test("an older platform's refusal shows as it is, and a later Execute replaces i
   }
 });
 
+/** Runs the agent once in Production, answering the question, and shows Output. */
+async function runOnce(page: Page, details: StepDetailsPage) {
+  await (await executeIn(details, "Production")).click();
+  await question(page)
+    .getByRole("button", { name: "Execute in Production" })
+    .click();
+  return showOutput(details);
+}
+
+test("the platform's refusal of a draft it couldn't check shows its sentence, and a later Execute replaces it", async ({
+  page,
+}) => {
+  // The platform's own sentence (step_tests/inputs.py), with paths and codes only.
+  const unchecked =
+    "What this step's texts read can't be checked as saved; finish the texts, the steps they read and the blocks around the step, publish the actions those steps use, then try again";
+  const { details, steps } = await openAgent(page, {
+    script: {
+      starts: [
+        {
+          status: 422,
+          json: {
+            code: "WV-STEPTEST-DRAFT",
+            message: unchecked,
+            result: {
+              diagnostics: [{ path: "/spec/steps/0", code: "UNKNOWN_TOOL" }],
+            },
+          },
+        },
+        { status: 202, json: { ...accepted, side_effect: "non_idempotent" } },
+      ],
+    },
+  });
+  let pane = await runOnce(page, details);
+  await sent(steps, 1);
+  await expect(pane).toContainText(unchecked);
+  pane = await runOnce(page, details);
+  await sent(steps, 2);
+  await expect(pane).not.toContainText(unchecked);
+  await expect(pane.locator(".pane-answer-text")).toHaveText(CANARY.answer);
+});
+
+test("Keep as test data says nothing was kept when the agent log can't be read, and keeping again keeps the turns", async ({
+  page,
+}) => {
+  const { details } = await openAgent(page);
+  let down = true;
+  await page.route(`**/environments/*/runs/${RUN_ID}/agents/**`, (route) =>
+    down
+      ? route.fulfill({
+          status: 503,
+          json: {
+            status: 503,
+            code: "WV-UNAVAILABLE",
+            message: "The service is unavailable.",
+          },
+        })
+      : route.fallback(),
+  );
+  const pane = await runOnce(page, details);
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  await expect(pane).toContainText(
+    "Couldn't read the agent log, so nothing was kept.",
+  );
+  // Its way out: once the log answers, Keep as test data keeps the turns.
+  down = false;
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  await expect(
+    page
+      .locator(".toast")
+      .filter({ hasText: "Kept the answer and 2 turns as test data." }),
+  ).toBeVisible();
+  await expect(pane).not.toContainText("Couldn't read the agent log");
+});
+
+test("when the agent log refuses a person who may read runs, Keep the answer only keeps the answer", async ({
+  page,
+}) => {
+  const { details } = await openAgent(page);
+  await page.route(`**/environments/*/runs/${RUN_ID}/agents/**`, (route) =>
+    route.fulfill({
+      status: 403,
+      json: {
+        status: 403,
+        code: "WV-FORBIDDEN",
+        message: "This account can't read this run.",
+      },
+    }),
+  );
+  const pane = await runOnce(page, details);
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  await expect(pane).toContainText(
+    "You need permission to read runs in Production to keep this test's 2 turns.",
+  );
+  await pane.getByRole("button", { name: "Keep the answer only" }).click();
+  await expect(
+    page.locator(".toast").filter({ hasText: "Kept the answer as test data." }),
+  ).toBeVisible();
+  await expect(pane).not.toContainText("You need permission to read runs");
+});
+
+test("a test that didn't finish in time says so with Open agent log, and a later Execute replaces it", async ({
+  page,
+}) => {
+  const { details, steps } = await openAgent(page, {
+    script: {
+      views: [
+        view({
+          status: "timed_out",
+          side_effect: "non_idempotent",
+          ended_at: "2026-11-17T10:15:00Z",
+        }),
+        succeeded(OUTPUT, { side_effect: "non_idempotent", duration_ms: 4100 }),
+      ],
+    },
+  });
+  let pane = await runOnce(page, details);
+  await sent(steps, 1);
+  const late = /assistant didn't finish in Production within \d+ s\./;
+  await expect(pane).toContainText(late);
+  // Its way out: the agent log of how far it got.
+  await pane.getByRole("button", { name: "Open agent log" }).click();
+  await expect(pane.getByRole("radio", { name: "Agent log" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  pane = await runOnce(page, details);
+  await sent(steps, 2);
+  await expect(pane).not.toContainText(late);
+});
+
 test("without permission to read runs, the run can't be opened and Keep the answer only keeps the answer", async ({
   page,
 }, testInfo) => {
