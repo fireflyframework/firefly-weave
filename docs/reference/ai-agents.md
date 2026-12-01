@@ -87,7 +87,9 @@ input schema, which arguments the workflow fixed, and a mark that the model wrot
 also names the workflow version the call runs, as `name@version` in the `workflow` field of the task's context: the
 platform adds it when it stores the task, from the version the run's workflow pinned. The field can be missing: a
 review in a debug run and a review stored by an earlier platform version have none, and other reviews and questions
-never have it. Read the tool's `description` when it is missing.
+never have it. Read the tool's `description` when it is missing. Reviewers approve or reject, with an
+optional comment the model reads after a rejection. An approval runs exactly the input the review showed. An
+expired review tells the model `{"status": "expired"}`.
 
 A model can write `[redacted]` itself, so only the platform says what it hid. When it stores a review or a question
 of an agent, it adds three lists of JSON pointers into the shown `arguments` (or `question`) to the task's context,
@@ -100,9 +102,7 @@ one pointer per top-level field, `""` for the whole value:
 | `undeclared` | Fields the tool's input schema doesn't name in its `properties`, such as a look-alike of a real field's name. Missing when the schema isn't a plain object schema the redaction follows field by field. |
 
 A task stored by an earlier platform version, a review in a debug run and the task of a run the platform can't read
-have none of these lists: treat a `[redacted]` field there as the model's text. They approve or reject, with an optional comment the
-model reads after a rejection. An approval runs exactly the input the review showed. An expired
-review tells the model `{"status": "expired"}`.
+have none of these lists: a `[redacted]` field there may be the platform's or the model's.
 
 With `distinctReviewer: true`, the run's starter gets `403 WV-REVIEW-DISTINCT` when they read, claim, complete or
 reassign the review, even when they manage human tasks, and the review doesn't appear in their task list. For a run

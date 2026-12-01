@@ -52,10 +52,12 @@ SPDX-License-Identifier: Apache-2.0
   evaluated) is refused and the incident stays open, instead of leaving the run
   waiting with nothing to run. At an AI agent's own key, the refusal says what
   to do instead.
-- An AI agent whose conversation key is empty, too long or not text fails with
-  `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE`. Replay
-  of a 0.1.0a20 run whose agent hit an unusable key now reports
-  `WV-REPLAY-TRANSITION` at that event; runs with a usable key replay unchanged.
+- An AI agent whose conversation key is empty, blank or made only of
+  characters that draw nothing, too long, or not text fails with
+  `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE` or
+  loading a conversation. Replay of a 0.1.0a20 run whose agent hit such a key
+  now reports `WV-REPLAY-TRANSITION` at that event; runs with a usable key
+  replay unchanged.
 - An AI agent's review of a workflow tool names the workflow version its call
   runs (`workflow` in the review task's context, added when the platform
   stores the task), and Studio's review card leads with it, for example "Runs
@@ -64,6 +66,13 @@ SPDX-License-Identifier: Apache-2.0
 - The agent log writes the characters of a tool's name that draw nothing
   (variation selectors, fillers, the Braille blank) and lone surrogates as
   `\uXXXX`, and a backslash as `\\`, so a name the model wrote can't hide text.
+- A refused call's tool name in the agent log writes format characters as
+  `\uXXXX` instead of dropping them, so it can't read as another tool's name.
+- When the platform stores an AI agent's review or question task, its context
+  lists the fields the platform hid whole (`hidden`), hid in part
+  (`partlyHidden`), and that the tool's input schema doesn't name
+  (`undeclared`). Studio's review card marks a field hidden only from these
+  lists, so a `[redacted]` the model wrote shows as written.
 - Saved test data checks an AI agent's call result, a pin under a call key such
   as `support#1.1`, against the result schemas of the agent's tools: a value
   any of them marks secret is refused, and so is a call result of an agent
