@@ -367,6 +367,18 @@ describe("the left-out lines one Test answer shows", () => {
     ]);
   });
 
+  it("keeps the lines about the whole step in an item's answer", () => {
+    // The agent log couldn't be read: the line is the step's, and no item has turns.
+    const unread = {
+      agent: "assistant",
+      turn: null,
+      text: "assistant's turns aren't copied: you need permission to read runs to see its agent log.",
+    };
+    expect(
+      answerLeftOut([...notes, unread], "assistant", "assistant[2]"),
+    ).toEqual(["look_up_record, turn 1 · Left out.", unread.text]);
+  });
+
   it("names each item's lines by the item when the answer is the step's", () => {
     expect(answerLeftOut(notes, "assistant", "assistant")).toEqual([
       "assistant[1]: look_up_record, turn 2 · Left out.",
