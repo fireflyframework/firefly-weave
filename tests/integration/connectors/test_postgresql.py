@@ -683,3 +683,23 @@ async def test_insert_identity_is_rejected_without_sequence_advance(
     )
     assert await postgres_connector.execute({"parameters": {"id": 7}}, delete) == {"rowCount": 1, "rows": []}
     assert dict(await db.fetchrow("SELECT last_value,is_called FROM business.identity_orders_id_seq")) == before
+
+
+async def test_a_query_checks_its_input_and_its_rows_in_a_worker_thread(
+    postgres_connector, sql_action_context, external_database, monkeypatch
+):
+    import threading
+
+    from firefly_weave.connectors import postgresql
+
+    threads: list[str] = []
+    real = postgresql.validate_payload
+
+    def check(*args, **options):
+        threads.append(threading.current_thread().name)
+        return real(*args, **options)
+
+    monkeypatch.setattr(postgresql, "validate_payload", check)
+    result = await postgres_connector.execute({"parameters": {"customerId": "one"}}, sql_action_context())
+    assert [row["customer_id"] for row in result["rows"]] == ["one"]
+    assert len(threads) >= 3 and set(threads) == {"weave-pure"}

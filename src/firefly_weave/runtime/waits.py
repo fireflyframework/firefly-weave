@@ -23,6 +23,7 @@ from firefly_weave.compiler.api import import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.ir import SignalNode
 from firefly_weave.contracts.instance_keys import node_of
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.runtime.kernel import deadline_order, duration_steps, workflow
 from firefly_weave.runtime.kernel import transition_async as transition
 from firefly_weave.runtime.models import RuntimeEvent
@@ -38,17 +39,26 @@ async def settle(repository: RuntimeRepository, row: dict[str, Any], *, terminal
     from firefly_weave.runtime.admission import admission
     from firefly_weave.runtime.service import view_of
 
-    decision = admission(row)
+    def read() -> tuple[str, Any, Any, Any]:
+        """The run's admission, then its view, artifact and workflow while it is available and not ended."""
+        decision = admission(row)
+        if decision != "available":
+            return decision, None, None, None
+        view = view_of(row)
+        if view.state.status in TERMINAL:
+            return decision, view, None, None
+        artifact = import_artifact(row["artifact"])
+        return decision, view, artifact, workflow(artifact)
+
+    # The stored run is read in one worker call.
+    decision, view, artifact, ir = await execute_pure(read)
     if decision == "unsupported":
         # Due deadlines stay pending until a platform that runs this IR applies them.
         return 0
     if decision == "unavailable":
         return await _unavailable_timeout(repository, row)
-    view = view_of(row)
     if view.state.status in TERMINAL:
         return 0
-    artifact = import_artifact(row["artifact"])
-    ir = workflow(artifact)
     now = await repository.now()
     deadlines = await repository.rows(
         f"SELECT * FROM run_deadlines WHERE {SCOPE} AND run_id=:run AND NOT consumed ORDER BY deadline,node_id",

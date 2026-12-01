@@ -17,7 +17,9 @@
 """Immutable release admission and scoped worker identities."""
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -30,7 +32,7 @@ from firefly_weave.access.repository import load_principal
 from firefly_weave.access.service import audit
 from firefly_weave.api.transport import decode_cursor_v2, encode_cursor_v2
 from firefly_weave.compiler.api import CompiledArtifact
-from firefly_weave.compiler.catalog import CatalogSnapshot
+from firefly_weave.compiler.catalog import CatalogSnapshot, TaskCapability
 from firefly_weave.compiler.expressions import measure_value
 from firefly_weave.compiler.ir import executable_node_kinds
 from firefly_weave.contracts.access import Scope
@@ -60,12 +62,23 @@ from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.ports import ConnectionBindingPort, WorkerAdmissionPort
 from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.definitions.service import DefinitionService
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.fact_positions import RunPosition
 from firefly_weave.operations.permissions import target_permissions
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.workers.models import fleet_status
 from firefly_weave.workers.repository import SCOPE, WorkerRepository
+
+
+def schemas_admitted(capabilities: Sequence[TaskCapability], bundle: dict[str, Any]) -> bool:
+    """Whether the input and output schema of every capability can be admitted with the catalog's schemas."""
+    from firefly_weave.compiler.schemas import validate_schema
+
+    return not any(
+        validate_schema(capability.input_schema, bundle) or validate_schema(capability.output_schema, bundle)
+        for capability in capabilities
+    )
 
 
 @service
@@ -140,14 +153,10 @@ class WorkerService(WorkerAdmissionPort):
             await self.require(actor, scope, "release.activate", context, tx)
             await lock(tx, f"worker-capabilities:{scope.tenant_id}:{scope.project_id}")
             existing = await self.capabilities(tx, self.definitions.capabilities)
-            from firefly_weave.compiler.schemas import validate_schema
-
             bundle = {name: value.value for name, value in existing.schemas.items()}
-            for capability in request.capabilities:
-                if validate_schema(capability.input_schema, bundle) or validate_schema(
-                    capability.output_schema, bundle
-                ):
-                    raise CatalogError(422, "WV-CAPABILITY-SCHEMA", "Task capability schema cannot be admitted")
+            # Two schemas for each of up to 100 capabilities: checked together, in one worker thread.
+            if not await execute_pure(partial(schemas_admitted, request.capabilities, bundle)):
+                raise CatalogError(422, "WV-CAPABILITY-SCHEMA", "Task capability schema cannot be admitted")
             additions = CatalogSnapshot.from_definitions([], tasks=request.capabilities)
             for key, value in additions.resources.items():
                 if key in existing.resources and existing.resources[key].digest != value.digest:

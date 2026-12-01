@@ -568,6 +568,45 @@ def test_schema_error_retains_referring_context_and_ranges():
     assert any(r.path.endswith("/schema/$ref") and r.source is not None for r in diagnostic.related)
 
 
+def test_a_schema_error_through_a_reference_names_a_path_of_at_most_1024_characters():
+    names = [f"p{index}" + "q" * 202 for index in range(4)]
+    schema = {"type": "string", "pattern": "("}
+    for name in reversed([*names, "r" * 140]):
+        schema = {"type": "object", "properties": {name: schema}}
+    value = document()
+    value["components"] = {"schemas": {"Z" * 200: schema}}
+    value["paths"]["/items/{id}"]["get"]["responses"]["200"]["content"]["application/json"]["schema"] = {
+        "$ref": "#/components/schemas/" + "Z" * 200
+    }
+    result = importer()(json.dumps(value), ["getItem"], policy())
+    (diagnostic,) = result.diagnostics
+    # The place has 1,244 characters; the nearest one above it with at most 1,024 is the fourth `properties`.
+    nearest = "/components/schemas/" + "Z" * 200 + "".join(f"/properties/{name}" for name in names[:3]) + "/properties"
+    assert len(nearest) == 879
+    assert diagnostic.path == nearest
+    assert diagnostic.source is not None
+
+
+def test_every_path_of_a_sanitized_diagnostic_has_at_most_1024_characters():
+    from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SuggestedEdit
+    from firefly_weave.sdk.openapi_import import sanitize_import_diagnostic
+
+    short, segment = "/components/schemas/a", "/" + "k" * 250
+    long, nearest = short + segment * 5, short + segment * 3
+    issue = Diagnostic(code="WV-IMPORT-SCHEMA", severity="error", stage="schema", message="Invalid.", path=short)
+    # A copy is not checked again, so its paths can be of any length.
+    issue = issue.model_copy(
+        update={
+            "path": long,
+            "related": [RelatedLocation(path=short).model_copy(update={"path": long})],
+            "suggested_edit": SuggestedEdit(path=short, value=None).model_copy(update={"path": long}),
+        }
+    )
+    result = sanitize_import_diagnostic(issue)
+    assert result.path == result.related[0].path == nearest
+    assert result.suggested_edit is None
+
+
 def test_oauth_flow_diagnostic_uses_separate_pointer_tokens():
     value = document()
     value["components"] = {

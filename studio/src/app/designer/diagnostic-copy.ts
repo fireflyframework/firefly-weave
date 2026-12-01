@@ -250,6 +250,10 @@ const compiler: Record<string, Copy> = {
   CONCURRENCY_LIMIT: {
     text: "More steps would run at the same time than the platform allows.",
   },
+  BRANCH_NAME: {
+    text: "A branch name of this parallel step is longer than 64 characters.",
+    hint: "Shorten the branch name.",
+  },
   LOOP_ITEMS: {
     text: "A loop needs a list to go through.",
     hint: "Choose a list, such as the rows an earlier step returns.",

@@ -25,7 +25,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import Final, cast
 
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.contracts.language_features import (
     ERROR_FIELDS,
     ERROR_KINDS,
@@ -186,7 +186,8 @@ def _branches(step: JsonObject, path: str) -> list[tuple[JsonObject, str]]:
 
 def _operators(expression: JsonValue, path: str) -> list[UnsupportedUse]:
     found: list[UnsupportedUse] = []
-    pending: list[tuple[JsonValue, str]] = [(expression, path)]
+    # Each operand keeps its place, which is named in full only when it is reported.
+    pending: list[tuple[JsonValue, Place]] = [(expression, path)]
     while pending:
         node, location = pending.pop()
         if not isinstance(node, dict):
@@ -196,16 +197,19 @@ def _operators(expression: JsonValue, path: str) -> list[UnsupportedUse]:
             name = operation.get("name")
             feature = OPERATOR_FEATURES.get(name) if isinstance(name, str) else None
             if feature is not None and feature not in COMPILED_FEATURES:
-                found.append(UnsupportedUse(location + "/op/name", f"The {name} operator", feature))
+                found.append(UnsupportedUse(pointer_text(((location, "op"), "name")), f"The {name} operator", feature))
             arguments = operation.get("args")
+            within: Place = ((location, "op"), "args")
             for index, argument in enumerate(arguments if isinstance(arguments, list) else []):
-                pending.append((argument, f"{location}/op/args/{index}"))
+                pending.append((argument, (within, str(index))))
         elif isinstance(node.get("object"), dict):
+            within = (location, "object")
             for key, child in cast(JsonObject, node["object"]).items():
-                pending.append((child, pointer_child(location + "/object", key)))
+                pending.append((child, (within, key)))
         elif isinstance(node.get("array"), list):
+            within = (location, "array")
             for index, child in enumerate(cast(list[JsonValue], node["array"])):
-                pending.append((child, f"{location}/array/{index}"))
+                pending.append((child, (within, str(index))))
     return found
 
 

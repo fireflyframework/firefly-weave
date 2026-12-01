@@ -20,6 +20,7 @@ import json
 from uuid import uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 pytestmark = pytest.mark.integration
@@ -1025,3 +1026,60 @@ async def test_a_failed_step_instance_is_retried_under_its_instance_key(
         state = await session.scalar(text("SELECT state FROM runs WHERE id=:id"), {"id": failed_run.id})
         step = await session.scalar(text("SELECT status FROM step_instances WHERE node_id='work[2]'"))
     assert (state["status"], state["output"], step) == ("succeeded", 19, "completed")
+
+
+@pytest.mark.parametrize("worker_runtime_fixture", ["string"], indirect=True)
+@pytest.mark.parametrize(("output", "status"), [("delivered", 200), (7, 422)])
+async def test_a_reconciled_output_is_checked_in_a_worker_thread(
+    client, operation_headers, env_url, failed_run, monkeypatch, output, status
+):
+    from firefly_weave.operations import incidents
+
+    item = await incident_for(client, operation_headers, env_url, failed_run)
+    response, threads, meanwhile = await held(
+        monkeypatch,
+        incidents,
+        "validate_action",
+        lambda: client.post(
+            f"{env_url}/incidents/{item['id']}/resolve",
+            headers={**operation_headers, "If-Match": str(item["revision"])},
+            json={
+                "kind": "accept_reconciled_result",
+                "reason": "provider result",
+                "receipt_id": str(uuid4()),
+                "output": output,
+                "evidence_reference": "provider:result",
+            },
+        ),
+        lambda: client.get(f"{env_url}/runs/{failed_run.id}", headers=operation_headers),
+    )
+    assert (response.status_code, meanwhile.status_code, threads) == (status, 200, ["weave-pure"]), response.text
+    if status == 422:
+        assert response.json()["code"] == "WV-RUNTIME-OUTPUT"
+
+
+@pytest.mark.parametrize("worker_runtime_fixture", ["string"], indirect=True)
+@pytest.mark.parametrize("request_name", ["list", "resolve"])
+async def test_an_incident_request_reads_its_run_in_a_worker_thread(
+    client, operation_headers, env_url, failed_run, monkeypatch, request_name
+):
+    from firefly_weave.operations import incidents
+
+    item = await incident_for(client, operation_headers, env_url, failed_run)
+    if request_name == "list":
+        request = lambda: client.get(f"{env_url}/runs/{failed_run.id}/incidents", headers=operation_headers)  # noqa: E731
+    else:
+        request = lambda: client.post(  # noqa: E731
+            f"{env_url}/incidents/{item['id']}/resolve",
+            headers={**operation_headers, "If-Match": str(item["revision"])},
+            json={
+                "kind": "accept_reconciled_result",
+                "reason": "provider result",
+                "receipt_id": str(uuid4()),
+                "output": "delivered",
+                "evidence_reference": "provider:result",
+            },
+        )
+    response, threads, _ = await held(monkeypatch, incidents, "view_of", request)
+    assert response.status_code == 200, response.text
+    assert threads and set(threads) == {"weave-pure"}

@@ -19,6 +19,7 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -33,7 +34,7 @@ from firefly_weave.access.service import audit
 from firefly_weave.compiler.api import import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.compiler.ir import SignalNode
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.compiler.schemas import validate_payload, validate_schema
 from firefly_weave.connections.models import unavailable
 from firefly_weave.connections.source_bindings import SourceBindingService
@@ -50,6 +51,7 @@ from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.runtime import StartRunRequest
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.operations.redaction import project
 from firefly_weave.persistence.idempotency import lock
@@ -115,7 +117,7 @@ class KafkaTrigger:
                 context=AuditContext(),
                 tx=tx,
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             pins = await self.runtime.definitions.execution_readiness(
                 actor,
                 tx.scope,
@@ -127,12 +129,12 @@ class KafkaTrigger:
             )
             if pins != activation.connector_execution_pins:
                 raise unavailable()
-            ir = workflow(artifact)
+            ir = await execute_pure(partial(workflow, artifact))
             schema = ir.schemas[ir.input_schema]
         else:
             assert route.run_id is not None
             row = await RuntimeRepository(tx).run(route.run_id)
-            ir = workflow(import_artifact(row["artifact"]))
+            ir = await execute_pure(lambda: workflow(import_artifact(row["artifact"])))
             node = next((n for n in ir.graph.nodes if isinstance(n, SignalNode) and n.name == route.signal), None)
             if node is None:
                 raise unavailable()
@@ -147,7 +149,7 @@ class KafkaTrigger:
         async with self.runtime.definitions.transaction(scope, None) as tx:
             actor = await load_principal(tx.session, actor.id)
             await self.target(tx, actor, request)
-            if validate_schema(request.payload_schema, {}):
+            if await execute_pure(partial(validate_schema, request.payload_schema, {})):
                 raise CatalogError(422, "WV-BROKER-SCHEMA", "Invalid broker payload schema")
             await lock(tx, f"broker-routes:{scope.tenant_id}:{scope.project_id}:{scope.environment_id}")
             repository = RuntimeRepository(tx)
@@ -435,36 +437,9 @@ class KafkaTrigger:
                 raise unavailable()
             repository = RuntimeRepository(tx)
             schema, bundle = await self.target(tx, actor, route)
-            event: UUID | None = None
-            fingerprint = None
-            value: JsonValue = None
-            code: Literal["BROKER_INVALID", "BROKER_SECRET", "BROKER_EVENT_CONFLICT"] | None = None
-            try:
-                if not record.valid_headers or record.event_id is None or str(UUID(record.event_id)) != record.event_id:
-                    raise ValueError
-                event = UUID(record.event_id)
-                if record.raw_value is None or len(record.raw_value) > 1048576:
-                    raise ValueError
-                wrapped = b'{"value":' + record.raw_value + b"}"
-                parsed = parse_source(
-                    wrapped, format="json", limits=Limits(max_source_bytes=1048590, max_depth=33)
-                ).value
-                if set(parsed) != {"value"}:
-                    raise ValueError("Broker value must be one complete JSON value")
-                value = parsed["value"]
-                projections = [project(value, route.payload_schema, {}), project(value, schema, bundle)]
-                if any(not p.available for p in projections):
-                    code = (
-                        "BROKER_SECRET"
-                        if any(o.reason == "classified_secret" for p in projections for o in p.omissions)
-                        else "BROKER_INVALID"
-                    )
-                elif validate_payload(route.payload_schema, value, {}) or validate_payload(schema, value, bundle):
-                    code = "BROKER_INVALID"
-                else:
-                    fingerprint = canonical_digest({"payload": value})
-            except (ValueError, UnicodeError, RecursionError):
-                code = "BROKER_INVALID"
+            # The record's value is read and checked in a worker call, after the route's lock and its reads.
+            read = await execute_pure(partial(_record_value, record, route.payload_schema, schema, bundle))
+            event, value, code, fingerprint = read
             params = dict(
                 trigger=route.id,
                 cluster=record.cluster_id,
@@ -694,3 +669,41 @@ class KafkaTrigger:
                 )[0]
                 items.append({k: str(v) if isinstance(v, UUID) else v for k, v in row.items()})
             return {"items": items, "next_cursor": str(ids[limit - 1]) if len(ids) > limit else None}
+
+
+type _Refusal = Literal["BROKER_INVALID", "BROKER_SECRET", "BROKER_EVENT_CONFLICT"]
+
+
+def _record_value(
+    record: BrokerRecord, payload_schema: JsonObject, schema: JsonObject, bundle: dict[str, JsonObject]
+) -> tuple[UUID | None, JsonValue, _Refusal | None, str | None]:
+    """A record's event, its value, the code it is refused with and its fingerprint, as its checks find them."""
+    event: UUID | None = None
+    fingerprint = None
+    value: JsonValue = None
+    code: _Refusal | None = None
+    try:
+        if not record.valid_headers or record.event_id is None or str(UUID(record.event_id)) != record.event_id:
+            raise ValueError
+        event = UUID(record.event_id)
+        if record.raw_value is None or len(record.raw_value) > 1048576:
+            raise ValueError
+        wrapped = b'{"value":' + record.raw_value + b"}"
+        parsed = parse_value(wrapped, format="json", limits=Limits(max_source_bytes=1048590, max_depth=33))
+        if set(parsed) != {"value"}:
+            raise ValueError("Broker value must be one complete JSON value")
+        value = parsed["value"]
+        projections = [project(value, payload_schema, {}), project(value, schema, bundle)]
+        if any(not p.available for p in projections):
+            code = (
+                "BROKER_SECRET"
+                if any(o.reason == "classified_secret" for p in projections for o in p.omissions)
+                else "BROKER_INVALID"
+            )
+        elif validate_payload(payload_schema, value, {}) or validate_payload(schema, value, bundle):
+            code = "BROKER_INVALID"
+        else:
+            fingerprint = canonical_digest({"payload": value})
+    except (ValueError, UnicodeError, RecursionError):
+        code = "BROKER_INVALID"
+    return event, value, code, fingerprint

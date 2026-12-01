@@ -296,7 +296,9 @@ text or an artifact.
   final state is withheld with a `resource_limit` omission, an incomplete status,
   and the last verified sequence kept.
 - These are input and output bounds, not limits on kernel CPU or process memory;
-  runtime state and transitions have their own budgets.
+  runtime state and transitions have their own budgets. The platform's replay,
+  an export's included, also ends after 30 seconds, and each API process computes
+  one at a time for a tenant and two in all.
 
 `replay(artifact, tuple(events))` in Python calls the same public kernel
 transition as production and never regenerates outcomes. The strict
@@ -387,7 +389,8 @@ earlier facts are never rewritten to fill the gap.
 | `incomplete` for a run that is still running | Open runs are never fully evidenced | Replay again after the run finishes |
 | `inconsistent` with `WV-REPLAY-AGENT-INPUT` | An AI agent's turn input, rebuilt from the recorded facts, differs from the input its task recorded | Confirm the export is unchanged; the diagnostic's `sequence` is the fact that issued the turn. Never edit history to make it agree; see [AI agent runs in a history](#ai-agent-runs-in-a-history) |
 | `incomplete` with `WV-REPLAY-BOUNDED-PREFIX` | The run has more accepted facts than the export or replay limit (at most 1,000); the platform replay has the same bound | Keep the verified prefix: it covers the facts up to `last_verified_sequence` |
-| `incomplete` with `WV-REPLAY-LIMIT` | The export reached its 64 MiB size budget, or one fact was too large to include | Keep the verified prefix; the withheld facts are not part of the check |
+| `incomplete` with `WV-REPLAY-LIMIT` | The export reached its 64 MiB size budget, one fact was too large to include, or the platform's replay took more than 30 seconds | Keep the verified prefix; the facts after it are not part of the check. To check a history that takes longer, export it and replay the export [offline](#check-that-the-history-is-consistent), which has no time limit |
+| HTTP 429 `WV-OPERATION-CAPACITY` from an export or a platform replay | The platform already computes one for this tenant, or two in all | Send it again once that one has ended |
 | `WV-REPLAY-INPUT: bounded artifact and recorded events required` | A file is not valid JSON, is too large, or has more than 10,000 events | Check both files and their sizes |
 | HTTP 403 `WV-FORBIDDEN` | You lack `run.read` in that environment | Ask for the `viewer` role there; `operator` alone does not include it |
 | HTTP 404 `WV-NOT-FOUND` | The run belongs to another environment than the selected workspace | Check the `Workspace:` line of `weave auth status`, or pass `--environment` |

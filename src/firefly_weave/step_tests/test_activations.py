@@ -26,7 +26,9 @@ audits record identities and effects, never values.
 import copy
 import json
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -37,7 +39,7 @@ from firefly_weave.access.authorization import AuthorizationService
 from firefly_weave.access.models import Principal
 from firefly_weave.access.repository import load_principal
 from firefly_weave.access.service import audit
-from firefly_weave.compiler.api import CompileResult, compile_source
+from firefly_weave.compiler.api import CompiledArtifact, CompileResult, compile_source
 from firefly_weave.compiler.catalog import FrozenDocument
 from firefly_weave.compiler.ir import ActionNode, AgentNode, CallWorkflowNode, HumanTaskNode, WorkflowIR
 from firefly_weave.connections.secrets import ScopedSecrets
@@ -67,13 +69,14 @@ from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.definitions.service import DefinitionService, project_scope
 from firefly_weave.human_tasks.service import pin_assignments
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.idempotency import lock
-from firefly_weave.persistence.uow import UnitOfWork
+from firefly_weave.persistence.uow import Transaction, UnitOfWork
 from firefly_weave.runtime.agent_tools import assignment_slots
 from firefly_weave.runtime.kernel import workflow
 from firefly_weave.runtime.service import RuntimeService
-from firefly_weave.step_tests.admission import busy_refusal, confirmation_needed
+from firefly_weave.step_tests.admission import Reservation, StepTestRefusals, busy_refusal, confirmation_needed
 from firefly_weave.step_tests.policy import require_test_calls
 from firefly_weave.step_tests.repository import StepTestRepository
 from firefly_weave.step_tests.synthesis import test_version
@@ -183,6 +186,18 @@ def expired() -> CatalogError:
     return CatalogError(410, "WV-TESTACTIVATION-EXPIRED", "This test activation has expired")
 
 
+@dataclass(frozen=True)
+class _Checked:
+    """What a create's checks found: the test activation's ID, its document, what it compiled to, its effect."""
+
+    activation_id: UUID
+    document: JsonObject
+    artifact: CompiledArtifact
+    ir: WorkflowIR
+    effect: SideEffect
+    lifetime: int
+
+
 @service
 class TestActivationService:
     __test__ = False
@@ -195,71 +210,133 @@ class TestActivationService:
         connections: ConnectionService,
         runtime: RuntimeService,
         secrets: ScopedSecrets,
+        refusals: StepTestRefusals,
     ) -> None:
         self.uow, self.authorization, self.definitions = uow, authorization, definitions
         self.connections, self.runtime, self.secrets = connections, runtime, secrets
+        self.refusals = refusals
+
+    async def _limit(self, repository: StepTestRepository, actor: Principal, environment: UUID, now: datetime) -> None:
+        """429 when the person started, or was refused, too many test runs here in the last minute."""
+        _, recent = await repository.busy(actor.id, now)
+        busy = busy_refusal([], [*recent, *self.refusals.recent(actor.id, environment, now)], now)
+        if busy is not None:
+            raise busy
 
     async def create(
         self, actor: Principal, scope: Scope, request: DraftTestActivationRequest, *, context: AuditContext
     ) -> DraftTestActivation:
-        """Write the draft's test version, its test activation and details, after every check, in one transaction."""
+        """Write the draft's test version, its test activation and details in one transaction, after every check.
+
+        The checks and the compile run first, before the project's lock; the limit and the draft's revision are
+        checked again under the person's lock.
+        """
         self.authorization.require(actor, scope, "step.test", context=context)
         # The draft is a project resource: who can't read it can't run it.
         self.authorization.require(actor, project_scope(scope), "catalog.read", context=context)
+        environment = cast(UUID, scope.environment_id)
+        # The limit first, then every check and the compile, in a transaction that writes nothing and so neither
+        # waits for nor holds the project's lock. The create holds its place in the limit from that check on.
+        reservation: Reservation | None = None
+        answered = False
+        try:
+            async with self.uow.open(scope, admission=False) as tx:
+                repository = StepTestRepository(tx)
+                now = await repository.now()
+                _, recent = await repository.busy(actor.id, now)
+                # The check and the place it holds are one step, so concurrent creates count each other.
+                reservation = self.refusals.reserve(actor.id, environment, now, [], recent)
+                checked = await self._check(actor, scope, request, tx, context)
+            created = await self._write(actor, scope, request, checked, context)
+            answered = True
+            return created
+        finally:
+            # A create that ends in any refusal or error counts; an accepted one is counted once it is written.
+            if reservation is not None:
+                if answered:
+                    reservation.release()
+                else:
+                    reservation.refuse()
+
+    async def _check(
+        self,
+        actor: Principal,
+        scope: Scope,
+        request: DraftTestActivationRequest,
+        tx: Transaction,
+        context: AuditContext,
+    ) -> _Checked:
+        """Every check of a create and its compile, in the transaction that writes nothing."""
+        repository = StepTestRepository(tx)
+        await require_test_calls(tx)
+        self.definitions.registry.require_operational()
+        draft = await repository.draft(request.draft_id, request.draft_revision)
+        if draft is None:
+            raise CatalogError(404, "WV-NOT-FOUND", "Draft not found")
+        if await repository.latest_draft_revision(request.draft_id) != request.draft_revision:
+            raise CatalogError(409, "WV-REVISION", "The draft changed; save it and try again")
+        if draft.get("kind") != "Workflow":
+            raise CatalogError(422, "WV-TESTACTIVATION-COMPILE", "Only a workflow draft runs as a test activation")
+        bindings = request.bindings
+        current = await load_principal(tx.session, actor.id)
+        for revision in bindings.connection_revision_ids.values():
+            self.connections.require_revision(actor, current, scope, revision, "connection.bind", context)
+
+        activation_id = uuid4()
+        document = synthetic_document(draft, activation_id)
+        definitions = DefinitionRepository(tx)
+        catalog = await definitions.snapshot(await self.definitions.compiler_capabilities(tx))
+        validators = self.definitions.registry.action_validators()
+        compiled = await execute_pure(
+            partial(compile_source, document, format="object", catalog=catalog, action_validators=validators)
+        )
+        if not compiled.ok or compiled.artifact is None:
+            raise CatalogError(
+                422,
+                "WV-TESTACTIVATION-COMPILE",
+                "The saved draft doesn't compile; fix it and try again",
+                result={"diagnostics": compile_diagnostics(compiled)},
+            )
+        artifact = compiled.artifact
+        executable = artifact.executable
+        ir = await execute_pure(partial(workflow, artifact))
+        resolve = pinned_call_tree(definitions, scope)
+        callee_effects: dict[str, SideEffect] = {}
+        for reference, identifier in bindings.workflow_activation_ids.items():
+            callee, pins = await resolve(identifier)
+            callee_effects[reference] = await call_tree_side_effect(callee, pins, resolve)
+        effect = await call_tree_side_effect(executable, bindings.workflow_activation_ids, resolve)
+        effects = step_effects(node_uses(ir), executable, callee_effects)
+        refusal = confirmation_refusal(effect, effects, request.acknowledged_side_effect)
+        if refusal is not None:
+            raise refusal
+        lifetime = draft_lifetime(request.lifetime_seconds, executable)
+        return _Checked(activation_id, document, artifact, ir, effect, lifetime)
+
+    async def _write(
+        self,
+        actor: Principal,
+        scope: Scope,
+        request: DraftTestActivationRequest,
+        checked: _Checked,
+        context: AuditContext,
+    ) -> DraftTestActivation:
+        """A create's second transaction: what may have changed, the checks under the lock, then the writes."""
+        environment = cast(UUID, scope.environment_id)
+        bindings = request.bindings
+        activation_id, document, artifact, ir = checked.activation_id, checked.document, checked.artifact, checked.ir
+        executable, effect, lifetime = artifact.executable, checked.effect, checked.lifetime
         async with self.uow.open(scope) as tx:
+            # What may have changed since the checks: whether test calls are on, and the draft's latest revision.
             await require_test_calls(tx)
-            self.definitions.registry.require_operational()
             repository = StepTestRepository(tx)
-            draft = await repository.draft(request.draft_id, request.draft_revision)
-            if draft is None:
-                raise CatalogError(404, "WV-NOT-FOUND", "Draft not found")
+            definitions = DefinitionRepository(tx)
             if await repository.latest_draft_revision(request.draft_id) != request.draft_revision:
                 raise CatalogError(409, "WV-REVISION", "The draft changed; save it and try again")
-            if draft.get("kind") != "Workflow":
-                raise CatalogError(422, "WV-TESTACTIVATION-COMPILE", "Only a workflow draft runs as a test activation")
-            bindings = request.bindings
-            current = await load_principal(tx.session, actor.id)
-            for revision in bindings.connection_revision_ids.values():
-                self.connections.require_revision(actor, current, scope, revision, "connection.bind", context)
-
-            activation_id = uuid4()
-            document = synthetic_document(draft, activation_id)
-            definitions = DefinitionRepository(tx)
-            catalog = await definitions.snapshot(await self.definitions.compiler_capabilities(tx))
-            compiled = compile_source(
-                document,
-                format="object",
-                catalog=catalog,
-                action_validators=self.definitions.registry.action_validators(),
-            )
-            if not compiled.ok or compiled.artifact is None:
-                raise CatalogError(
-                    422,
-                    "WV-TESTACTIVATION-COMPILE",
-                    "The saved draft doesn't compile; fix it and try again",
-                    result={"diagnostics": compile_diagnostics(compiled)},
-                )
-            artifact = compiled.artifact
-            executable = artifact.executable
-            ir = workflow(artifact)
-            resolve = pinned_call_tree(definitions, scope)
-            callee_effects: dict[str, SideEffect] = {}
-            for reference, identifier in bindings.workflow_activation_ids.items():
-                callee, pins = await resolve(identifier)
-                callee_effects[reference] = await call_tree_side_effect(callee, pins, resolve)
-            effect = await call_tree_side_effect(executable, bindings.workflow_activation_ids, resolve)
-            effects = step_effects(node_uses(ir), executable, callee_effects)
-            refusal = confirmation_refusal(effect, effects, request.acknowledged_side_effect)
-            if refusal is not None:
-                raise refusal
-            lifetime = draft_lifetime(request.lifetime_seconds, executable)
-
             # Concurrent creates and runs by the same person in this environment count each other.
-            await lock(tx, f"step-test:{actor.id}:{scope.environment_id}")
+            await lock(tx, f"step-test:{actor.id}:{environment}")
             now = await repository.now()
-            busy = busy_refusal([], (await repository.busy(actor.id, now))[1], now)
-            if busy is not None:
-                raise busy
+            await self._limit(repository, actor, environment, now)
             version_id = uuid4()
             activation_request = ActivationRequest(
                 scope=scope,

@@ -16,12 +16,23 @@
 
 """Pure bounded classification. Omitted evidence is never an executable value."""
 
+from collections import ChainMap
+from collections.abc import Mapping
 from typing import Literal, cast
 
 from pydantic import Field
 
 from firefly_weave.compiler.schema_profile import SchemaLimits
-from firefly_weave.compiler.schemas import _Budget, _Failure, _measure, _prepare, _resolve
+from firefly_weave.compiler.schemas import (
+    OutOfTime,
+    TotalLimit,
+    _again,
+    _Budget,
+    _Failure,
+    _measure,
+    _resolve,
+    prepared,
+)
 from firefly_weave.contracts.definitions import ContractModel
 from firefly_weave.contracts.values import JsonData, JsonObject, JsonValue
 
@@ -46,10 +57,12 @@ class Classification:
     """Union of all possible schema branches; no applicability guesses or remote refs."""
 
     def __init__(self, schema: JsonObject, bundle: dict[str, JsonObject], limits: SchemaLimits) -> None:
-        _prepare(schema, bundle, limits)
-        self.documents = {"": schema, **bundle}
+        self.prepared = prepared(schema, bundle, limits)
+        self.bundle = self.prepared.bundle
+        self.documents: Mapping[str, JsonObject] = ChainMap({"": schema}, bundle)
+        self.targets = self.prepared.targets
         self.limits = limits
-        self.budget = _Budget(limits)
+        self.budget = _Budget(limits, remember=True)
 
     def check(self, schema: JsonValue, value: JsonValue, document: str = "", depth: int = 0) -> None:
         self.budget.charge()
@@ -60,8 +73,8 @@ class Classification:
         if schema.get("x-secret") is True or schema.get("writeOnly") is True:
             raise _Failure("SECRET_VALUE")
         if "$ref" in schema:
-            name, _, target = _resolve(schema["$ref"], document, self.documents)
-            self.check(cast(JsonValue, target), value, name, depth + 1)
+            name, target = self._target(cast(str, schema["$ref"]), document)
+            self.check(target, value, name, depth + 1)
         for keyword in ("allOf", "anyOf", "oneOf"):
             for child in cast(list[JsonValue], schema.get(keyword, [])):
                 self.check(child, value, document, depth + 1)
@@ -93,7 +106,56 @@ class Classification:
                 )
                 self.check(schema.get("contains", True), item, document, depth + 1)
 
+    def _target(self, reference: str, document: str) -> tuple[str, JsonValue]:
+        """Where a reference leads; the bundle's own never lead to the schema beside it."""
+        targets = self.bundle.targets if document else self.targets
+        found = targets.get((document, reference))
+        if found is None:
+            name, _, target = _resolve(reference, document, self.documents)
+            found = targets[document, reference] = name, cast(JsonValue, target)
+        return found
+
     def literals(self) -> None:
+        """Check the literals of the schema and its bundle; another check of the same schema has the same answer."""
+        known = self.prepared.literals
+        if isinstance(known, _Failure):
+            raise _again(known)
+        if known is not None:
+            # A pattern that the first check had time for needs none in this one.
+            self.budget.count(known)
+            return
+        before = self.budget.work
+        try:
+            self._literals()
+        except (OutOfTime, TotalLimit):
+            # Neither is an answer of the schema itself.
+            raise
+        except _Failure as failure:
+            self.prepared.literals = _again(failure)
+            raise
+        self.prepared.literals = self.budget.work - before
+
+    def _literals(self) -> None:
+        self._walk(("",))
+        if not self.bundle.documents:
+            return
+        # The bundle never refers to the schema, so one walk of it answers for every schema beside it.
+        if self.bundle.literals is None:
+            beside = object.__new__(Classification)
+            beside.bundle, beside.documents, beside.limits = self.bundle, self.bundle.documents, self.limits
+            beside.budget = _Budget(self.limits, remember=True, searched=self.budget.answers)
+            failure: _Failure | None = None
+            try:
+                beside._walk(tuple(self.bundle.documents))
+            except (OutOfTime, TotalLimit):
+                # Neither is an answer of the bundle itself.
+                raise
+            except _Failure as found:
+                failure = found
+            self.bundle.literals = beside.budget.walked(failure)
+        self.budget.follow(self.bundle.literals)
+
+    def _walk(self, names: tuple[str, ...]) -> None:
         type Location = tuple[JsonObject, str]
 
         def mapping(node: JsonObject, key: str) -> JsonObject:
@@ -113,7 +175,7 @@ class Classification:
                 result.append((node, document))
                 related: list[Location] = []
                 if "$ref" in node:
-                    name, _, target = _resolve(node["$ref"], document, self.documents)
+                    name, target = self._target(cast(str, node["$ref"]), document)
                     if isinstance(target, dict):
                         related.append((target, name))
                 for keyword in ("allOf", "anyOf", "oneOf"):
@@ -192,18 +254,26 @@ class Classification:
                     add(children, node.get("contains", True), document)
                 walk(children, marked, depth + 1)
 
-        for name, root in self.documents.items():
-            walk([(root, name)])
+        for name in names:
+            walk([(self.documents[name], name)])
 
 
-def classify(
+def classification(
     schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
-) -> None:
+) -> Classification:
+    """What classified ``value``; the budget it used is the one that a payload check of the same value continues."""
     policy = Classification(schema, bundle, limits)
     _measure(
         value, byte_limit=limits.max_payload_bytes, node_limit=limits.max_document_nodes, depth_limit=limits.max_depth
     )
     policy.check(schema, value)
+    return policy
+
+
+def classify(
+    schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], *, limits: SchemaLimits = _DEFAULT_LIMITS
+) -> None:
+    classification(schema, value, bundle, limits=limits)
 
 
 def project(

@@ -525,3 +525,28 @@ async def test_canonical_reply_bounds_keep_string_contract_and_integer_wire(mess
     )
     assert output["acceptance"] == "accepted" and len(client.requests) == 1
     assert json.loads(client.requests[0][2]["content"])["reply_parameters"]["message_id"] == int(message_id)
+
+
+def recorded(monkeypatch, module) -> list[str]:
+    """The threads that ``module`` checks payloads in."""
+    import threading
+
+    threads: list[str] = []
+    real = module.validate_payload
+
+    def check(*args, **options):
+        threads.append(threading.current_thread().name)
+        return real(*args, **options)
+
+    monkeypatch.setattr(module, "validate_payload", check)
+    return threads
+
+
+async def test_a_send_checks_its_input_and_its_acceptance_in_a_worker_thread(monkeypatch):
+    from firefly_weave.connectors import telegram
+
+    threads = recorded(monkeypatch, telegram)
+    client = RecordedClient(httpx.Response(200, json=accepted()))
+    result = await telegram.TelegramConnector(client).execute({"chat_id": "-987", "text": "hello"}, action_context())
+    assert result["acceptance"] == "accepted"
+    assert threads and set(threads) == {"weave-pure"}

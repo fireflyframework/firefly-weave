@@ -548,3 +548,56 @@ async def test_failed_thread_start_reclaims_closed_reservation(lifetime_clients,
         assert replacement.thread.is_alive()
     finally:
         await clients.release(replacement)
+
+
+async def test_a_publish_checks_its_input_in_a_worker_thread(monkeypatch):
+    import threading
+    from datetime import UTC, datetime, timedelta
+
+    from firefly_weave.connectors import kafka
+    from firefly_weave.connectors.broker import BrokerPolicy
+    from firefly_weave.connectors.kafka_transport import BrokerClients
+    from firefly_weave.contracts.connectors import (
+        ActionContext,
+        ConnectionRevision,
+        ConnectorFailure,
+        ConnectorInvocation,
+    )
+
+    threads: list[str] = []
+    real = kafka.validate_payload
+
+    def check(*args, **options):
+        threads.append(threading.current_thread().name)
+        return real(*args, **options)
+
+    monkeypatch.setattr(kafka, "validate_payload", check)
+    revision = ConnectionRevision(
+        id=uuid4(),
+        revision=1,
+        name="orders",
+        connector_version_id=uuid4(),
+        connector="weave-kafka@1.0.0",
+        connector_digest="a" * 64,
+        adapter="weave-kafka",
+        config={
+            "driver": "kafka",
+            "cluster_id": "owned",
+            "topics": ["topic"],
+            "bootstrap": ["kafka://127.0.0.1:9092"],
+            "security_protocol": "PLAINTEXT",
+        },
+        allowed_destinations=("kafka://127.0.0.1:9092",),
+    )
+
+    async def forbidden(*args):
+        raise AssertionError("An input that breaks its schema reached authority or the provider")
+
+    clients = BrokerClients(BrokerPolicy(enabled=True))
+    schema = {"type": "object", "required": ["orderId"]}
+    invocation = ConnectorInvocation(revision, {"topic": "topic"}, "publish", schema, {}, 1048576, 1048576)
+    context = ActionContext("orders", datetime.now(UTC) + timedelta(seconds=30), forbidden, invocation, forbidden)
+    with pytest.raises(ConnectorFailure) as error:
+        await kafka.KafkaConnector(clients).execute({"v": 1}, context)
+    assert (error.value.code, error.value.outcome) == ("BROKER_INPUT", "not_started")
+    assert threads == ["weave-pure"] and not clients.owners

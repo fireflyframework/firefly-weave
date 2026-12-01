@@ -15,17 +15,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """A step test checks what an AI step's texts read in the saved draft like a compile, on the draft up to the step."""
 
+import contextlib
 import copy
 from typing import get_args, get_origin, get_type_hints
 
 import pytest
 from pydantic import BaseModel
 
+from firefly_weave.compiler import schemas
 from firefly_weave.compiler.agents import expression_references
 from firefly_weave.compiler.api import compile_source
 from firefly_weave.compiler.calls import workflow_steps
 from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.platform_catalog import platform_schema_bundle
+from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.contracts import agentic
 from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
 from firefly_weave.contracts.definitions import Expression, ObjectExpression, Step, load_definition
@@ -60,7 +63,7 @@ def customer(mark=None):
     }
 
 
-def catalog(mark=None, published=()):
+def catalog(mark=None, published=(), bundle=None):
     """The AI action, the agent's turn action, and an action, a table and a workflow that return a customer."""
     request = {"type": "object", "required": ["id"], "properties": {"id": TEXT}, "additionalProperties": False}
     connector = {
@@ -133,6 +136,7 @@ def catalog(mark=None, published=()):
         ],
         tasks=[agentic.task_capability(), turn_capability()],
         adapters=["weave-agentic-provider", "http"],
+        schema_bundle=bundle,
     )
 
 
@@ -436,6 +440,115 @@ def test_an_unmarked_field_beside_a_marked_one_is_admitted():
     assert refusal(workflow(ask(prompt=ref("/input/customer/name")), mark=MARKS[0])) is None
 
 
+def op(name, *args):
+    return {"op": {"name": name, "args": list(args)}}
+
+
+# Each makes a new value from the one it is given, so the type of its result no longer shows the mark.
+OPERATORS = {
+    "concat": lambda value: op("concat", value, {"literal": "-"}),
+    "join": lambda value: op("join", {"array": [value]}, {"literal": ","}),
+    "eq": lambda value: op("eq", value, {"literal": "x"}),
+}
+# A step whose output is computed from a value, and the pointer that reads what it keeps of that value.
+COMPUTED_FROM = {
+    "a transform": (lambda value: transform("copy", value), "/steps/copy/output"),
+    "a loop": (lambda value: loop(output=value), "/steps/each/output/0"),
+    "a decision": (lambda value: decide(output=value), "/steps/route/output"),
+    "a branch": (lambda value: split(output=value), "/steps/both/output/left"),
+    "a transaction": (lambda value: transaction(transform("first"), output=value), "/steps/move/output"),
+}
+
+
+@pytest.mark.parametrize("step", COMPUTED_FROM)
+@pytest.mark.parametrize("operator", OPERATORS)
+def test_a_value_an_operator_computes_from_a_marked_one_keeps_its_mark(operator, step):
+    computed, pointer = COMPUTED_FROM[step]
+
+    def document(mark):
+        value = OPERATORS[operator](ref("/input/customer/ssn"))
+        return workflow(computed(value), ask(context=ref(pointer)), mark=mark)
+
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document(MARKS[0])))
+    assert refusal(document(None)) is None
+
+
+# Ways to write a schema whose type a compile can't infer when a reference reads through it.
+SHAPES = {
+    "a local reference": lambda name, schema: {"$ref": f"#/$defs/{name}"},
+    "a bundled reference": lambda name, schema: {"$ref": f"{name}.schema.json"},
+    "allOf": lambda name, schema: {"allOf": [schema]},
+    "no type": lambda name, schema: {key: value for key, value in schema.items() if key != "type"},
+}
+
+
+def shaped(shape, *steps):
+    """A draft whose input holds a customer and a list of customers, each written in ``shape``, and its catalog."""
+    one, many = customer(MARKS[0]), {"type": "array", "items": customer(MARKS[0])}
+    document = workflow(*steps, mark=MARKS[0])
+    schema = document["spec"]["inputSchema"]
+    schema["$defs"] = {"customer": one, "customers": many}
+    schema["properties"] = {"customer": SHAPES[shape]("customer", one), "customers": SHAPES[shape]("customers", many)}
+    return document, catalog(bundle={"customer.schema.json": one, "customers.schema.json": many})
+
+
+# Steps that read a field of the customer, with where the AI step's text reads it: (the steps, the text's path).
+FIELD_READERS = {
+    "a transform": (
+        lambda field: [transform("copy", ref(f"/input/customer/{field}")), ask(context=ref("/steps/copy/output"))],
+        "/spec/steps/1/context",
+    ),
+    "a decision": (
+        lambda field: [decide(output=ref(f"/input/customer/{field}")), ask(context=ref("/steps/route/output"))],
+        "/spec/steps/1/context",
+    ),
+    "a loop's item": (lambda field: [loop(ask(context=ref(f"/item/{field}")))], "/spec/steps/0/body/steps/0/context"),
+}
+
+
+@pytest.mark.parametrize("reader", FIELD_READERS)
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_marked_field_read_through_a_schema_without_a_known_type_keeps_its_mark(shape, reader):
+    steps, at = FIELD_READERS[reader]
+    document, resources = shaped(shape, *steps("ssn"))
+    assert (at, SECRET_INPUT) in found(refusal(document, resources=resources))
+    document, resources = shaped(shape, *steps("name"))
+    assert refusal(document, resources=resources) is None
+
+
+@pytest.mark.parametrize("shape", ["a local reference", "a bundled reference"])
+def test_a_marked_field_of_a_referenced_schema_a_transform_copies_whole_keeps_its_mark(shape):
+    def steps(field):
+        return transform("copy", ref("/input/customer")), ask(context=ref(f"/steps/copy/output/{field}"))
+
+    document, resources = shaped(shape, *steps("ssn"))
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document, resources=resources))
+    document, resources = shaped(shape, *steps("name"))
+    assert refusal(document, resources=resources) is None
+
+
+def test_an_error_paths_marked_output_that_fits_the_unmarked_declared_output_keeps_its_mark():
+    def document(field):
+        failing = fetch(onError="errorOutput", errorPath=block(output=ref("/input/customer")))
+        return workflow(failing, ask(context=ref(f"/steps/fetch/output/{field}")), mark=MARKS[0])
+
+    unmarked = catalog(None)
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document("ssn"), resources=unmarked))
+    assert refusal(document("name"), resources=unmarked) is None
+
+
+def test_a_field_computed_beside_a_marked_one_is_admitted():
+    fields = {"key": OPERATORS["concat"](ref("/input/customer/ssn")), "note": ref("/input/customer/name")}
+
+    def document(field):
+        return workflow(
+            transform("copy", {"object": fields}), ask(context=ref(f"/steps/copy/output/{field}")), mark=MARKS[0]
+        )
+
+    assert ("/spec/steps/1/context", SECRET_INPUT) in found(refusal(document("key")))
+    assert refusal(document("note")) is None
+
+
 def test_the_refusal_names_paths_and_codes_and_no_values():
     document = workflow(ask(prompt=ref("/input/customer/ssn")), mark=MARKS[0])
     refused = refusal(document)
@@ -463,6 +576,7 @@ BROKEN = {
     "branches that aren't": lambda: {"id": "x", "kind": "parallel", "branches": [1], "concurrency": 1},
     "a loop without a body": lambda: {"id": "x", "kind": "forEach", "items": NULL, "body": "none"},
     "an error path that isn't one": lambda: {**fetch(id="x"), "errorPath": {"steps": [1]}, "onError": "errorOutput"},
+    "a failure without a message": lambda: {"id": "x", "kind": "fail", "code": "business-error", "message": ""},
 }
 # What Studio adds for a new step; those a person still has to finish.
 NEW = {
@@ -505,7 +619,6 @@ UNNAMED = {
     "a step whose ID isn't text": lambda: {**transform("x"), "id": ["x"]},
     "a step whose ID isn't a name": lambda: transform("Not a name"),
     "a repeated step ID": lambda: transform("first"),
-    "a failure without a message": lambda: {"id": "x", "kind": "fail", "code": "business-error", "message": ""},
 }
 
 
@@ -560,6 +673,61 @@ def test_a_failure_stays_where_it_is(compiled):
     document = workflow(route, ask(context=ref("/steps/route/output")))
     assert emptied(compiled(document)) == {"first"}
     assert refusal(document) is None
+
+
+def test_an_unread_failure_that_isnt_finished_is_left_out_under_its_id(compiled):
+    # As Studio adds a fail step before a person writes its message.
+    unfinished = {"id": "stop", "kind": "fail", "code": "stopped"}
+    # The text reads the switch, so its default stays with it.
+    route = decide(transform("first"), output=ref("/steps/first/output"), default=block(unfinished))
+    document = workflow(route, ask(context=ref("/steps/route/output")))
+    steps = compiled(document)
+    assert steps["/spec/steps/0/default/steps/0"] == left_out_failure("stop")
+    assert refusal(document) is None
+
+
+def left_out_failure(step_id):
+    return {"id": step_id, "kind": "fail", "code": inputs.LEFT_OUT, "message": "Left out of this check"}
+
+
+def test_a_literal_shaped_like_a_reference_to_a_left_out_step_reads_nothing():
+    shaped = {"literal": {"ref": "/steps/before/output"}}
+    assert refusal(workflow(transform("before"), ask(context=shaped))) is None
+    # A step the text reads holds it too.
+    copied = transform("copy", shaped)
+    assert refusal(workflow(transform("before"), copied, ask(context=ref("/steps/copy/output")))) is None
+
+
+SHAPED = {"literal": {"ref": "/steps/before/output"}}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"object": {"note": SHAPED}},
+        {"array": [SHAPED]},
+        {"op": {"name": "eq", "args": [SHAPED, {"literal": "x"}]}},
+        {"object": {"outer": {"object": {"note": SHAPED}}}},
+    ],
+    ids=["under an object field", "in an array", "as an operator's argument", "under nested objects"],
+)
+@pytest.mark.parametrize("step", ["ask", "agent"])
+def test_a_literal_shaped_like_a_reference_inside_an_expression_reads_nothing(value, step):
+    texts = ask(context=value) if step == "ask" else agent(context=value)
+    assert refusal(workflow(transform("before"), texts)) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"object": {"literal": ref("/steps/before/output")}},
+        {"op": {"name": "concat", "args": [{"literal": "-"}, ref("/steps/before/output")]}},
+    ],
+    ids=["an object field named literal", "an operator beside a literal"],
+)
+def test_a_reference_beside_or_under_a_field_named_literal_still_reads_its_step(value, compiled):
+    steps = compiled(workflow(transform("before"), ask(context=value)))
+    assert "before" not in emptied(steps)
 
 
 def test_the_blocks_around_the_step_are_cut_to_it():
@@ -640,6 +808,122 @@ def test_a_value_marked_secret_counts_where_only_warnings_are_listed():
     assert SECRET_INPUT not in {diagnostic.code for diagnostic in listed}
     assert found(refusal(asked(101)))
     assert codes(refusal(asked(3))) == {SECRET_INPUT}
+
+
+def answer_within(document, work, resources):
+    """What the step test answers when the compile may do only ``work``."""
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=work)):
+        return refusal(document, resources=resources)
+
+
+def least_work(document, resources):
+    """The least work at which the step test finds the marked value the step's texts read.
+
+    Below it the compile reaches its total, since a compile that doesn't is the one that finds the value.
+    """
+    with schemas.check_total(SchemaLimits()):
+        assert codes(refusal(document, resources=resources)) == {SECRET_INPUT}
+        total = schemas._check_total.get()
+        assert total is not None
+        low, high = 1, total.work
+    while low < high:
+        middle = (low + high) // 2
+        refused = answer_within(document, middle, resources)
+        if refused is not None and codes(refused) == {SECRET_INPUT}:
+            high = middle
+        else:
+            low = middle + 1
+    return low
+
+
+def fanned_out(count):
+    """``count`` steps that each read both fields of the one before through ``coalesce``, ending at the input's name."""
+    steps = [transform("c0", {"object": {"a": ref("/input/customer/name"), "b": ref("/input/customer/name")}})]
+    for index in range(1, count):
+        earlier = f"/steps/c{index - 1}/output"
+        pick = op("coalesce", ref(earlier + "/a/a"), ref(earlier + "/b/b"))
+        steps.append(transform(f"c{index}", {"object": {"a": pick, "b": pick}}))
+    return steps
+
+
+# Where the step's texts read a marked value: the steps before it, with what its context reads.
+READS_AT_THE_TOTAL = {
+    "directly": ([], ref("/input/customer/ssn")),
+    # The check follows the steps the marked field is compared with before it gets to the field.
+    "after earlier steps": (
+        [*fanned_out(6), transform("last", op("eq", ref("/input/customer/ssn"), ref("/steps/c5/output/a")))],
+        ref("/steps/last/output"),
+    ),
+}
+
+
+@pytest.mark.parametrize("read", READS_AT_THE_TOTAL)
+def test_a_step_whose_check_the_compiles_total_cuts_short_is_refused(read):
+    steps, context = READS_AT_THE_TOTAL[read]
+    document, resources = workflow(*steps, ask(context=context), mark=MARKS[0]), catalog()
+    refused = answer_within(document, least_work(document, resources) - 1, resources)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert any(code.endswith("-RESOURCE_LIMIT") for code in codes(refused))
+
+
+def test_a_total_a_check_reached_refuses_the_step_where_the_compile_doesnt_list_it(monkeypatch):
+    compile_source = inputs.compile_source
+
+    def answered_without_it(*args, **kwargs):
+        result = compile_source(*args, **kwargs)
+        # A check inside the compile spends what is left of the total and takes that for an answer.
+        with contextlib.suppress(schemas.TotalLimit):
+            schemas.spend(work=SchemaLimits().max_compile_schema_work + 1)
+        return result
+
+    document = workflow(ask(context=ref("/input/customer/name")), mark=MARKS[0])
+    assert refusal(document) is None
+    monkeypatch.setattr(inputs, "compile_source", answered_without_it)
+    refused = refusal(document)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert found(refused) == [("", "WV-SCHEMA-RESOURCE_LIMIT")]
+
+
+def wide(count, keyword):
+    """A text that is one of ``count`` schemas, each with its own ``keyword``."""
+    return {"anyOf": [{"type": "string", keyword: index} for index in range(count)]}
+
+
+def called_with_a_code(count):
+    """A step calls a workflow with a code, both of them one of ``count`` schemas; the step test reads its result."""
+    callee = {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {"name": "find-by-code", "version": "1.0.0"},
+        "spec": {
+            "inputSchema": wide(count, "minLength"),
+            "outputSchema": customer(),
+            "steps": [],
+            "output": {"object": {"name": {"literal": "Ada"}, "ssn": {"literal": "1"}}},
+            "callable": {},
+            "timeoutSeconds": 60,
+        },
+    }
+    call = {"id": "call", "kind": "callWorkflow", "uses": "find-by-code@1.0.0", "with": ref("/input/code")}
+    code = {"type": "object", "required": ["code"], "properties": {"code": wide(count, "maxLength")}}
+    document = workflow(call, ask(context=ref("/steps/call/output/name")), inputSchema=code)
+    return document, catalog(published=[callee])
+
+
+def test_a_limit_of_one_check_refuses_the_step_where_the_compiles_total_isnt_reached():
+    # Comparing what the call passes with what the workflow takes needs 400 times 400 steps, more than one check may.
+    document, resources = called_with_a_code(400)
+    with schemas.check_total(inputs.LIMITS):
+        compile_source(document, format="object", catalog=resources, schema_limits=inputs.LIMITS)
+        assert schemas.total_issue() is None
+    refused = refusal(document, resources=resources)
+    assert refused is not None, "admitted"
+    assert refused.message == inputs.UNCHECKED
+    assert found(refused) == [("/spec/steps/0/with", "WV-COMP-RESOURCE_LIMIT")]
+    document, resources = called_with_a_code(10)
+    assert refusal(document, resources=resources) is None
 
 
 def test_a_refusal_names_at_most_twenty_findings():

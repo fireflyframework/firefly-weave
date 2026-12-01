@@ -19,6 +19,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from functools import partial
 from uuid import NAMESPACE_URL, uuid5
 
 import rfc8785
@@ -29,6 +30,7 @@ from firefly_weave.connectors.broker import BrokerConnectionConfig, BrokerPublis
 from firefly_weave.connectors.kafka_transport import BrokerClients
 from firefly_weave.contracts.connectors import ActionContext, BoundConnection, ConnectionTestResult, ConnectorFailure
 from firefly_weave.contracts.values import JsonObject, JsonValue
+from firefly_weave.operations.execution import execute_pure
 
 
 @service
@@ -48,7 +50,7 @@ class KafkaConnector:
             value = rfc8785.dumps(input)
             if len(value) > min(1048576, invocation.max_request_bytes):
                 raise ConnectorFailure("BROKER_SIZE", "not_started")
-            if validate_payload(invocation.input_schema, input, invocation.schema_bundle):
+            if await execute_pure(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
                 raise ConnectorFailure("BROKER_INPUT", "not_started")
             # The worker must retain authority to record an ambiguous result after cleanup.
             remaining = min(

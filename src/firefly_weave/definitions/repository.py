@@ -16,6 +16,7 @@
 
 """Transaction-local catalog SQL; every query includes the actual project scope."""
 
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -23,6 +24,7 @@ from sqlalchemy import text
 
 from firefly_weave.compiler.catalog import CatalogResource, CatalogSnapshot, FrozenDocument
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction
 
 
@@ -73,16 +75,23 @@ class DefinitionRepository:
         ).one()
         if cast(int, count) > 10000 or cast(int, size) > 8 * 1024 * 1024:
             raise CatalogError(429, "WV-PAGE-LIMIT", "Compilation catalog exceeds the bounded fetch budget")
-        resources = dict(capabilities.resources)
-        for row in await self.rows(
+        rows = await self.rows(
             "SELECT kind,name,version,document FROM definition_versions WHERE tenant_id=:tenant "
             "AND project_id=:project AND NOT test"
-        ):
-            resource = CatalogResource(
-                row["kind"], f"{row['name']}@{row['version']}", FrozenDocument.from_value(row["document"])
-            )
-            key = (resource.kind, resource.reference)
-            if key in resources and resources[key].digest != resource.digest:
-                raise CatalogError(409, "WV-CATALOG-CONFLICT", "Server catalog identity conflict")
-            resources[key] = resource
-        return CatalogSnapshot(resources, capabilities.schemas)
+        )
+        # The documents are read into the catalog in a worker thread, as a compile reads its source.
+        return await execute_pure(partial(catalog_of, capabilities, rows))
+
+
+def catalog_of(capabilities: CatalogSnapshot, rows: list[dict[str, Any]]) -> CatalogSnapshot:
+    """The catalog of the platform's ``capabilities`` and a project's stored definitions."""
+    resources = dict(capabilities.resources)
+    for row in rows:
+        resource = CatalogResource(
+            row["kind"], f"{row['name']}@{row['version']}", FrozenDocument.from_value(row["document"])
+        )
+        key = (resource.kind, resource.reference)
+        if key in resources and resources[key].digest != resource.digest:
+            raise CatalogError(409, "WV-CATALOG-CONFLICT", "Server catalog identity conflict")
+        resources[key] = resource
+    return CatalogSnapshot(resources, capabilities.schemas)

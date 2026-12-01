@@ -24,6 +24,7 @@ import asyncio
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from importlib.metadata import version
 from typing import cast
 from uuid import uuid4
@@ -34,7 +35,7 @@ from pyfly.client.ports.outbound import BoundedHttpClientPort
 from pyfly.container import service
 
 from firefly_weave.compiler.catalog import FrozenDocument, TaskCapability
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connectors.builtin_catalog import BuiltinPackageMetadata
 from firefly_weave.connectors.egress import EgressPolicy
@@ -54,6 +55,7 @@ from firefly_weave.contracts.connectors import (
 from firefly_weave.contracts.definitions import ConnectorDefinition
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.contracts.workers import ConnectorBinding
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.providers.telegram import (
     ORIGIN,
     TelegramConfig,
@@ -124,8 +126,12 @@ class TelegramConnector:
                 if (
                     invocation.config
                     or schema is None
-                    or validate_payload(schema, input, {})
-                    or validate_payload(invocation.input_schema, input, invocation.schema_bundle)
+                    or await execute_pure(
+                        lambda: bool(
+                            validate_payload(schema, input, {})
+                            or validate_payload(invocation.input_schema, input, invocation.schema_bundle)
+                        )
+                    )
                 ):
                     raise ConnectorFailure("TELEGRAM_INPUT", "not_started")
                 chat = input["chat_id"]
@@ -186,7 +192,7 @@ class TelegramConnector:
                     )
                     if len(response.content) > min(invocation.max_response_bytes, 65536):
                         raise ConnectorFailure("TELEGRAM_RESPONSE_LIMIT")
-                    result = parse_source(response.content, format="json").value
+                    result = parse_value(response.content, format="json")
                     if _contains_credential(result, token):
                         raise ConnectorFailure("TELEGRAM_SENSITIVE_RESPONSE")
                     status, code = response.status_code, result.get("error_code")
@@ -223,7 +229,8 @@ class TelegramConnector:
                         "message_id": message_identity(message.get("message_id")),
                         "acceptance": "accepted",
                     }
-                    if validate_payload(invocation.output_schema, output, invocation.schema_bundle):
+                    checked = partial(validate_payload, invocation.output_schema, output, invocation.schema_bundle)
+                    if await execute_pure(checked):
                         raise ConnectorFailure("TELEGRAM_OUTPUT")
                     return output
             except asyncio.CancelledError:

@@ -38,7 +38,7 @@ import {
 } from "../../formula/codemirror/json-editor";
 import type { FormSession } from "../params/form-session";
 import type { Json } from "../registry";
-import { pinSubject } from "../step-details-controller";
+import { pinSubject, type RunOrigin } from "../step-details-controller";
 
 let sequence = 0;
 
@@ -87,6 +87,8 @@ export class OutputEditor {
   initial = input.required<string>();
   /** The undo step's key it is kept at (`hold#confirm`); null for the step's own output. */
   key = input<string | null>(null);
+  /** The run whose output the text started from; what is saved keeps it, edited or not. */
+  run = input<RunOrigin | null>(null);
   /** Whose output it is: the step's, or its undo step's ("hold's confirm"). */
   subject(): string {
     return pinSubject(this.key() ?? this.session().target);
@@ -150,10 +152,10 @@ export class OutputEditor {
     this.saving.set(true);
     try {
       // Inside a loop's body: for the item picked.
-      const refused = await controller.pin(
+      const refused = await controller.pinByHand(
         this.key() ?? controller.pinKey(target),
         parsed.value,
-        "manual",
+        this.run(),
       );
       if (refused) {
         this.refuse(refused);

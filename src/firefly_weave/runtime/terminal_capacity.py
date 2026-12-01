@@ -22,7 +22,7 @@ from functools import partial
 from typing import Any, Literal, cast
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-from firefly_weave.compiler.api import import_artifact
+from firefly_weave.compiler.api import CompiledArtifact, import_artifact
 from firefly_weave.compiler.canonical import canonical_digest
 from firefly_weave.contracts.instance_keys import node_of
 from firefly_weave.contracts.integration_events import EventMetadata, IntegrationEvent
@@ -314,8 +314,15 @@ async def force_end_transactions(repository: RuntimeRepository, row: dict[str, A
 
 
 async def persist_terminal(
-    repository: RuntimeRepository, row: dict[str, Any], event: RuntimeEvent, request_hash: str
+    repository: RuntimeRepository,
+    row: dict[str, Any],
+    event: RuntimeEvent,
+    request_hash: str,
+    *,
+    artifact: CompiledArtifact | None = None,
 ) -> CapacityRunAcknowledgment:
+    """End a run in SQL. ``artifact`` is the run's artifact when the caller has read it already, so the evidence of
+    the stop needs no pure call: a request whose computation was cut can't make one while the call it left runs."""
     from firefly_weave.workers.control import revoke_attempts
 
     if event.type not in {"cancelled", "timed_out"} or event.sequence != row["state"]["accepted_sequence"] + 1:
@@ -417,10 +424,11 @@ async def persist_terminal(
     await caller_ended(repository, row["id"], event.timestamp)
     await child_ended(repository, row["id"], event.type, None, None, event.timestamp)
     if row.get("artifact"):
-        try:
-            artifact = await execute_pure(partial(import_artifact, row["artifact"]), control=True)
-        except ValueError:
-            artifact = None
+        if artifact is None:
+            try:
+                artifact = await execute_pure(partial(import_artifact, row["artifact"]), control=True)
+            except ValueError:
+                artifact = None
         if artifact is not None:
             evidence = RecordedEvidence(
                 run_id=row["id"],

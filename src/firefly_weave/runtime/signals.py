@@ -17,6 +17,7 @@
 """Authorized durable inbox acceptance and atomic wait advancement."""
 
 import json
+from functools import partial
 from uuid import UUID, uuid4
 
 from pyfly.container import service
@@ -32,6 +33,7 @@ from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.runtime import SignalReceipt, SignalRequest
 from firefly_weave.contracts.values import JsonValue
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.kernel import validate, workflow
 from firefly_weave.runtime.repository import SCOPE, RuntimeRepository
@@ -62,7 +64,7 @@ class SignalService:
             repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
             row = await repository.run(run_id, lock=True)
             self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "run.signal", context)
-            view_of(row)
+            await execute_pure(partial(view_of, row))
             try:
                 measure_value(payload)
             except ValueError as error:
@@ -82,14 +84,17 @@ class SignalService:
             await repository.require_work(run_id, row["state"])
             if row["state"]["status"] in TERMINAL:
                 raise CatalogError(409, "WV-SIGNAL-TERMINAL", "Run is terminal")
-            ir = workflow(import_artifact(row["artifact"]))
+            ir = await execute_pure(lambda: workflow(import_artifact(row["artifact"])))
             node = next((n for n in ir.graph.nodes if isinstance(n, SignalNode) and n.name == name), None)
             if node is None:
                 raise CatalogError(422, "WV-SIGNAL-NAME", "Unknown signal name")
             try:
-                validate(ir, ir.schemas[node.schema_ref], payload)
+                await execute_pure(partial(validate, ir, ir.schemas[node.schema_ref], payload))
             except ValueError as error:
                 raise CatalogError(422, "WV-SIGNAL-PAYLOAD", "Signal payload violates pinned schema") from error
+            # What allowed the signal is read again after the check, as a run's start does.
+            self.runtime.require(await self.access.load_principal(actor.id, tx=tx), scope, "run.signal", context)
+            self.runtime.definitions.registry.require_operational()
             from firefly_weave.files.authority import admit_files
 
             await admit_files(tx, run_id, payload, actor, context=context)

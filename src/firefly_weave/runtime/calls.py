@@ -47,6 +47,7 @@ from firefly_weave.contracts.instance_keys import instance_view, node_of
 from firefly_weave.contracts.language_features import MAX_CALL_DEPTH
 from firefly_weave.contracts.values import JsonObject, JsonValue
 from firefly_weave.definitions.models import CatalogError, capacity_rejected
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.uow import Transaction, isolated, refused_for_now
 from firefly_weave.runtime.call_outcomes import STOPPED, call_result, refusal, screened
 from firefly_weave.runtime.models import CallIntent, RuntimeEvent, Transition
@@ -245,7 +246,7 @@ async def deliver_calls(
         run=view.id,
     )
     delivered = 0
-    ir = workflow(artifact) if rows else None
+    ir = await execute_pure(partial(workflow, artifact)) if rows else None
     transactions = shapes(ir) if ir is not None else None
     for row in rows:
         assert ir is not None
@@ -355,6 +356,21 @@ def _json(value: Any) -> str:
     return json.dumps(value)
 
 
+# The requested calls a dispatch may start, oldest first, leaving out those it skips for now.
+CANDIDATES = (
+    f"SELECT id,caller_run_id FROM run_calls WHERE {SCOPE} AND status='requested' "
+    "AND id<>ALL(cast(:skip AS uuid[])) "
+    # A caller blocked for capacity takes no result or refusal, and its end ends these calls. Whether the caller still
+    # runs is read from its facts, in the call's own scope: its stored state, and every other run's, may be large.
+    "AND NOT (mode='wait' AND NOT settlement AND EXISTS (SELECT 1 FROM runtime_capacity_blocks b "
+    "JOIN run_facts f ON f.tenant_id=b.tenant_id AND f.project_id=b.project_id "
+    "AND f.environment_id=b.environment_id AND f.run_id=b.run_id "
+    "WHERE b.tenant_id=run_calls.tenant_id AND b.project_id=run_calls.project_id "
+    "AND b.environment_id=run_calls.environment_id AND b.run_id=run_calls.caller_run_id AND b.active "
+    "AND f.status IN ('queued','waiting','suspended'))) ORDER BY requested_at,id LIMIT :limit"
+)
+
+
 class CallService:
     """Starts the child runs of requested calls and cancels the child runs of callers that ended."""
 
@@ -367,15 +383,11 @@ class CallService:
 
         Candidates are read without locks, oldest first. A caller another transaction holds is left for the next
         scan, and so is a call whose start is refused for now: the next candidate is tried instead, so neither holds
-        back the calls behind it, and each stays first in line for the next scan.
+        back the calls behind it, and each stays first in line for the next scan. A waiting call of a caller blocked
+        for capacity is left out until its caller ends, unless it settles a transaction.
         """
         repository = RuntimeRepository(tx, self.runtime.definitions.outbox)
-        candidates = await repository.rows(
-            f"SELECT id,caller_run_id FROM run_calls WHERE {SCOPE} AND status='requested' "
-            "AND id<>ALL(cast(:skip AS uuid[])) ORDER BY requested_at,id LIMIT :limit",
-            limit=limit,
-            skip=self.failures.waiting(tx, "dispatch"),
-        )
+        candidates = await repository.rows(CANDIDATES, limit=limit, skip=self.failures.waiting(tx, "dispatch"))
         for candidate in candidates:
             caller = await self._locked_caller(repository, candidate["caller_run_id"])
             if caller is None:
@@ -586,13 +598,19 @@ class CallService:
         count(repository, row["mode"], "rejected")
         if row["mode"] != "wait":
             return 1
-        view = view_of(caller)
+
+        def read() -> tuple[Any, Any, Any]:
+            """The caller's view, artifact and workflow."""
+            view = view_of(caller)
+            artifact = import_artifact(caller["artifact"])
+            return view, artifact, workflow(artifact)
+
+        # The calling run is read in one worker call.
+        view, artifact, ir = await execute_pure(read)
         if view.state.status in TERMINAL or row["node_id"] not in view.state.active:
             return 1
         from firefly_weave.runtime.transactions import in_transaction, shapes
 
-        artifact = import_artifact(caller["artifact"])
-        ir = workflow(artifact)
         data: JsonObject = {"node_id": row["node_id"], "generation": row["generation"], "code": code}
         kind = "incident_opened"
         inside = in_transaction(shapes(ir), row["node_id"])

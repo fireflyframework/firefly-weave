@@ -555,7 +555,7 @@ for document in documents:
         "diagnostics": [d.model_dump(by_alias=True, exclude_none=True) for d in result.diagnostics],
     })
 budget_result = check(json.dumps(documents[0]), format="json", contract_limits=replace(
-    DEFAULT_CONTRACT_LIMITS, max_regex_seconds=1e-12,
+    DEFAULT_CONTRACT_LIMITS, max_validation_work=1,
 ))
 def with_scheduling_pause():
     calls = 0

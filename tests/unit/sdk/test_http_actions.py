@@ -185,6 +185,14 @@ def test_invalid_response_schema_is_reported_with_pointer():
     assert diagnostic.path.startswith("/responseSchema")
 
 
+def test_a_response_schema_issue_names_a_path_of_at_most_1024_characters():
+    # The place in the schema has 1,020 characters, and 1,035 below `/responseSchema`.
+    schema = {"type": "object", "properties": {"k" * 1_000: {"type": "string", "pattern": "("}}}
+    with pytest.raises(HttpActionError) as error:
+        build_http_action(get_pet(responseSample=None, responseSchema=schema))
+    assert [d.path for d in error.value.diagnostics] == ["/responseSchema/properties"]
+
+
 def test_head_and_no_content_statuses_are_empty():
     result = author_http_action(get_pet(method="HEAD", responseSample=None, statuses=[200, 204]))
     assert result.ok, result.diagnostics

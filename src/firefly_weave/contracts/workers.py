@@ -25,6 +25,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from firefly_weave.compiler.catalog import TaskCapability
 from firefly_weave.contracts.connectors import ResolvedSecret
 from firefly_weave.contracts.definitions import ContractModel, ResourceName, SemVer
+from firefly_weave.contracts.llm import MODEL_NAME, LLMProvider
 from firefly_weave.contracts.log_values import LogCode, LogFieldKey, LogFieldValue, LogLevel
 from firefly_weave.contracts.transactions import PhaseOperation, UndoMode
 from firefly_weave.contracts.values import JsonData, JsonObjectData
@@ -315,6 +316,23 @@ TASK_LOG_DROPPED = 1_000_000
 type LogCount = Annotated[int, Field(ge=0)]
 
 
+# What one usage entry may count: far above any agent's limit, so only nonsense is refused.
+type UsageCount = Annotated[int, Field(ge=0, le=1_000_000_000)]
+AI_USAGE_MESSAGE = "AI usage"
+
+
+class AIUsageFields(ContractModel):
+    """The fields of an ``AI.USAGE`` entry: one task attempt's counts, and the provider and model of the profile the
+    task leased. An agent's turn names its turn (32, and the forced last one); a typed call has none."""
+
+    input_tokens: UsageCount
+    output_tokens: UsageCount
+    requests: Annotated[int, Field(ge=1, le=1000)] | None = None
+    turn: Annotated[int, Field(ge=1, le=33)] | None = None
+    provider: LLMProvider | None = None
+    model: Annotated[str, Field(min_length=1, max_length=200, pattern=MODEL_NAME)] | None = None
+
+
 class TaskLogEntry(ContractModel):
     """One log entry a worker or connector writes about the task it holds.
 
@@ -334,11 +352,12 @@ class TaskLogEntry(ContractModel):
 
     @model_validator(mode="after")
     def ai_usage(self) -> Self:
-        if self.code == "AI.USAGE" and (
-            self.source != "ai"
-            or any(type(self.fields.get(name)) is not int for name in ("input_tokens", "output_tokens"))
-        ):
-            raise ValueError("AI.USAGE entries come from an AI step and count input_tokens and output_tokens")
+        if self.code != "AI.USAGE":
+            return self
+        if self.source != "ai" or self.message != AI_USAGE_MESSAGE:
+            raise ValueError("AI.USAGE entries come from an AI step and say only that they count its usage")
+        # Only these fields, whoever writes the entry: never text.
+        AIUsageFields.model_validate(self.fields)
         return self
 
 

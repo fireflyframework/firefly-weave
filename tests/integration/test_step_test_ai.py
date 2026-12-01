@@ -158,7 +158,7 @@ async def ai_steps(services, access_db, provisioned, monkeypatch):
     helper.tester = await access.load_principal(tester)
     await helper.policy("enabled")
 
-    async def start(document, value="What is it?"):
+    async def start(document, value="What is it?", uses=ASK["uses"]):
         helper.draft = uuid4()
         async with owner() as session, session.begin():
             await session.execute(
@@ -176,7 +176,7 @@ async def ai_steps(services, access_db, provisioned, monkeypatch):
         request = helper.request(
             kind="llm",
             step_id="ask",
-            uses=ASK["uses"],
+            uses=uses,
             profile="assistant",
             input={"prompt": value, "context": value},
             connections={"provider": str(revision.id)},
@@ -213,6 +213,30 @@ async def test_a_step_test_whose_texts_read_a_value_marked_secret_writes_nothing
                 assert refused == (422, "WV-STEPTEST-DRAFT"), (mark, field, route)
 
 
+async def test_a_step_test_whose_text_reads_a_value_computed_from_a_marked_one_writes_nothing(ai_steps):
+    def joined(value):
+        return {"op": {"name": "concat", "args": [value, {"literal": "-"}]}}
+
+    computed = {
+        "by a transform": [
+            {"id": "copy", "kind": "transform", "value": joined({"ref": "/input/customer"})},
+            {**ASK, "context": {"ref": "/steps/copy/output"}},
+        ],
+        "by a loop": [
+            {**ORDERS, "body": {"steps": [], "output": joined({"ref": "/item"})}},
+            {**ASK, "context": {"ref": "/steps/each/output/0"}},
+        ],
+    }
+    for route, steps in computed.items():
+        with pytest.raises(CatalogError) as raised:
+            await ai_steps.start(workflow(*steps, mark={"x-secret": True}), CANARY)
+        found = {item["code"] for item in raised.value.result["diagnostics"]}
+        assert (raised.value.status, raised.value.code) == (422, "WV-STEPTEST-DRAFT"), route
+        assert "WV-COMP-AI_SECRET_INPUT" in found, route
+        assert await ai_steps.tests.nothing_written()
+        assert await ai_steps.tests.scalar("SELECT count(*) FROM runs") == 0
+
+
 async def test_a_draft_whose_text_reads_an_unfinished_step_writes_nothing_and_one_unfinished_elsewhere_starts(ai_steps):
     # As Studio adds an action before a person chooses what it runs.
     before, after = (
@@ -231,3 +255,28 @@ async def test_a_model_the_ai_policy_doesnt_approve_writes_nothing(ai_steps):
     assert await ai_steps.refused(workflow(copy.deepcopy(ASK))) == (422, "WV-ACTIVATION-AI-MODEL")
     definitions.ai_policy = approving("fixture")
     assert (await ai_steps.start(workflow(ASK))).status == "running"
+
+
+async def test_an_ai_task_on_an_action_that_runs_the_model_turn_writes_nothing(ai_steps):
+    from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
+
+    copied = turn_action_definition()
+    copied["metadata"]["name"] = "my-turn"
+    tests = ai_steps.tests
+    actor = await tests.person("developer", "deployer", "operator")
+    await tests.service.definitions.workers.get().register_release(
+        actor,
+        tests.scope,
+        ReleaseRequest(image_digest="sha256:" + "d" * 64, capabilities=[turn_capability()]),
+        context=CONTEXT,
+    )
+    await tests.service.definitions.publish(
+        actor, tests.scope, "Action", json.dumps(copied), "json", "my-turn", context=CONTEXT
+    )
+    reserved = {**ASK, "uses": "my-turn@1.0.0"}
+    with pytest.raises(CatalogError) as raised:
+        await ai_steps.start(workflow(reserved), uses="my-turn@1.0.0")
+    # Its compile refuses it first; the reserved check of an activation stands behind it.
+    assert (raised.value.status, raised.value.code) == (422, "WV-STEPTEST-KIND")
+    assert await tests.nothing_written()
+    assert await tests.scalar("SELECT count(*) FROM runs") == 0
