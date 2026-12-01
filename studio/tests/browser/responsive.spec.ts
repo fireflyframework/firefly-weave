@@ -18,18 +18,12 @@ SPDX-License-Identifier: Apache-2.0
 // Layout geometry across desktop-shell, tablet and browser sizes. 640x360 is
 // the CSS viewport of a 1280x720 window at 200% browser zoom.
 import { test, expect, Page } from "@playwright/test";
-import {
-  withClassicDesigner,
-  command,
-  connected,
-  insertStep,
-  newWorkflow,
-  runSummaries,
-} from "./support";
-import { chooseAction } from "./integrations-po";
+import { command, connected, newWorkflow, runSummaries } from "./support";
+import { CanvasPage, useNewEditor } from "./canvas-po";
+import { StepDetailsPage } from "./step-details-po";
 
 test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
+  await useNewEditor(page);
 });
 
 const sizes = [
@@ -59,8 +53,8 @@ async function expectGeometry(page: Page, name: string) {
     ];
     const offscreen = controls
       .filter((element) => {
-        // Graph nodes pan freely inside the canvas.
-        if (element.closest(".canvas")) return false;
+        // Tiles pan freely inside the canvas.
+        if (element.closest(".canvas-v2")) return false;
         const box = element.getBoundingClientRect();
         if (box.width === 0 || box.height === 0) return false;
         if (getComputedStyle(element).visibility === "hidden") return false;
@@ -126,25 +120,31 @@ for (const size of sizes) {
     await page.screenshot({ path: `test-results/responsive/home-${tag}.png` });
 
     await newWorkflow(page);
-    await insertStep(page, "Call an action");
-    // Below 768 px inserting a step leaves the canvas visible; open the inspector from the node.
-    if (size.width < 768)
-      await page.locator('[data-step="call-action-1"] .node-body').click();
-    await chooseAction(page, "sql.lookup@1.0.0");
-    await page
-      .locator("weave-action-inspector summary", { hasText: "Action details" })
+    const canvas = new CanvasPage(page);
+    await canvas.ready();
+    await canvas.addFirstStep("Call an action");
+    const details = new StepDetailsPage(page);
+    await details.dialog
+      .getByRole("combobox", { name: "Action", exact: true })
       .click();
-    await expect(page.locator(".integration-requirements")).toBeVisible();
+    await page
+      .getByRole("option", { name: /sql\.lookup/ })
+      .first()
+      .click();
+    await expect(
+      details.dialog.getByRole("textbox", { name: /^Customer ID/ }),
+    ).toBeVisible();
     await expectGeometry(page, "designer");
-    await expectReachable(page, "Step actions");
-    const inspector = (await page.locator(".inspector").boundingBox())!;
-    expect(inspector.x + inspector.width).toBeLessThanOrEqual(size.width);
-    expect(inspector.y + inspector.height).toBeLessThanOrEqual(size.height);
+    await expectReachable(page, "Close");
+    const dialog = (await details.dialog.boundingBox())!;
+    expect(dialog.x).toBeGreaterThanOrEqual(0);
+    expect(dialog.y).toBeGreaterThanOrEqual(0);
+    expect(dialog.x + dialog.width).toBeLessThanOrEqual(size.width);
+    expect(dialog.y + dialog.height).toBeLessThanOrEqual(size.height);
     await page.screenshot({
       path: `test-results/responsive/designer-${tag}.png`,
     });
-    const close = page.getByRole("button", { name: "Close inspector" });
-    if (await close.isVisible()) await close.click();
+    await details.close();
     await command(page, "Publish…");
     await expect(
       page.getByRole("dialog", { name: "Apply your changes?" }),
