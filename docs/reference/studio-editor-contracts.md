@@ -335,6 +335,40 @@ such a step changes nothing outside the run, and Execute reports its failure
 as `not_started` whatever the entry holds. Studio's banners read that outcome
 for these kinds, also for an entry pasted with another one.
 
+### An AI agent's test answer
+
+An AI agent's **Test answer** editor keeps what the model does, and what each
+tool call returns, in two fields of the document:
+
+| What | Where |
+| --- | --- |
+| The turns, **Remembered messages**, and **Approve reviews in simulated runs** | `aiTurns[<agent key>]`: `{turns, memory?, autoApprove?}`. `memory` is the seed a conversation starts from in a simulation. Studio never writes `text` in an agent's turns |
+| A call's result, or a person's answer to an **Ask a person** call | `pins[<agent key>#<turn>.<call>]`, a pin under the call's key, such as `support#1.1` for turn 1, call 1 (both count from 1) |
+
+- **Fingerprints of a call's pin.** `configHash` covers the tool's name, target
+  kind, connection and fixed fields; `contractHash` the target's reference, or
+  a person tool's question and answer forms; `upstreamHash` the saved call's
+  name and arguments. A stale call pin shows on the call's row in the editor,
+  never on the agent's tile.
+- **Editing the turns.** Adding, moving, or removing a turn or a call renames
+  or removes the pins and review answers of the calls it moves, in the same
+  change, so one Undo takes back both. An edited entry keeps its `source`.
+- **Checks.** The host checks a call's pin against the result schemas of the
+  agent's tools: a value any of them marks secret is refused, one that fits
+  none is `WV-STUDIO-TESTDATA-SCHEMA`, and one whose tool can't be read is
+  `WV-STUDIO-TESTDATA-UNRESOLVED`.
+- **Execute.** Studio sends the agent's pin and its calls' pins as `node:`
+  mocks, and its saved turns from `aiTurns`. It never sends the agent's last
+  result while the agent has saved turns: a `node:` mock wins over turns, so
+  the replay would hide them.
+- **Run data.** **Debug in editor** and **Copy to editor** write an agent's
+  turns and results from its agent log with `source: "run"`, never the
+  messages a run loaded from a conversation. The copy of a platform draft's
+  test data on this computer never holds an entry from a run or a test call:
+  it lives in memory until the platform has saved it, and comes back from the
+  platform, under its `run.read` check, when the workflow opens. On a draft
+  kept on this computer, an agent's entries from a run last for the session.
+
 ### Stored on the platform
 
 When Studio is connected, the document is stored with its draft at
@@ -504,10 +538,13 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
 
 - **Side effects.** A step that changes data (`idempotency_key` or
   `non_idempotent`) runs only when `acknowledged_side_effect` names that
-  effect; otherwise the answer is `409 WV-STEPTEST-CONFIRM`. An AI agent's
-  non-idempotent tools use their `tool_mocks` unless listed in `real_tools`,
-  and each real call of such a tool waits for a `confirm` answer: `true` runs
-  the call, `false` returns its mock.
+  effect; otherwise the answer is `409 WV-STEPTEST-CONFIRM`. No step test takes
+  `tool_mocks` or `real_tools` (`422 WV-STEPTEST-KIND`). An AI agent's step
+  test runs every tool for real, so only an agent whose tools are all
+  read-only actions that nobody reviews runs (`422 WV-STEPTEST-AGENT-TOOL`
+  otherwise), and its side effect is `non_idempotent`. Studio doesn't start an
+  agent's step test; the [API reference](api.md#step-tests-and-the-test-policy)
+  describes it.
 - **Waiting.** While `status` is `waiting`, `pending` lists `confirm`, `review`
   and `person` items by `node_id` and `instance_key`. A `confirm` item names its
   `tool`, `side_effect` and `arguments`; reviews and person answers are human
@@ -532,7 +569,8 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
   dependency, and Studio asks and sends the chosen IDs, remembered per
   environment for the session.
 - **Answers.** `POST {ENV}/step-tests/{id}/answers` is published but not served
-  yet (`501 WV-UNAVAILABLE`): action and AI task step tests never wait.
+  yet (`501 WV-UNAVAILABLE`): step tests of actions, AI tasks, and AI agents
+  never wait.
 - **Refusal results.** `WV-STEPTEST-CONFIRM` carries
   `{side_effect, action, environment}`; `WV-STEPTEST-INPUT`
   `{diagnostics: [{path, code}]}`; `WV-SCHEMA-SECRET_VALUE` `{paths}`;
@@ -574,9 +612,35 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
 | 404 | `WV-NOT-FOUND` |
 | 409 | `WV-STEPTEST-CONFIRM`, `WV-REVISION`, `WV-PRINCIPAL-CHANGED` |
 | 410 | `WV-TESTACTIVATION-EXPIRED` |
-| 422 | `WV-STEPTEST-INPUT`, `WV-SCHEMA-SECRET_VALUE`, `WV-STEPTEST-CONNECTION`, `WV-STEPTEST-RELEASE`, `WV-STEPTEST-KIND`, `WV-STEPTEST-DRAFT`, `WV-STEPTEST-TOOL-MOCK`, `WV-ACTIVATION-AI-PROVIDER`, `WV-ACTIVATION-AI-MODEL`, `WV-ACTIVATION-AI-RESERVED`, `WV-TESTACTIVATION-COMPILE`, `WV-TESTACTIVATION-LIFETIME`, `WV-ETAG` |
+| 422 | `WV-STEPTEST-INPUT`, `WV-SCHEMA-SECRET_VALUE`, `WV-STEPTEST-CONNECTION`, `WV-STEPTEST-RELEASE`, `WV-STEPTEST-KIND`, `WV-STEPTEST-DRAFT`, `WV-STEPTEST-AGENT-TOOL`, `WV-ACTIVATION-AI-PROVIDER`, `WV-ACTIVATION-AI-MODEL`, `WV-ACTIVATION-AI-RESERVED`, `WV-TESTACTIVATION-COMPILE`, `WV-TESTACTIVATION-LIFETIME`, `WV-ETAG` |
 | 429 | `WV-STEPTEST-BUSY` |
 | 503 | `WV-COMPATIBILITY`, `WV-AI-POLICY` |
+
+## The agent log
+
+An AI agent's Output pane has a fourth view, **Agent log**. One component
+draws it from one model, `studio/src/app/editor/agents/agent-log-model.ts`,
+fed in two ways:
+
+- **After Execute step**, from the agent's saved turns and its calls' pins in
+  test data: turns and calls without times or tokens.
+- **For a recorded run**, from `runs.agent_log`:
+  `GET {ENV}/runs/{run}/agents/{key}/log?limit=20&cursor=…`, read with the
+  person's own `run.read`, as [AI agent steps](ai-agents.md#agent-log)
+  describes. `key` is the step's ID, which pages through its activations 20 at
+  a time, or one activation's instance key, such as `assistant[2]`.
+
+| Case | What Studio does |
+| --- | --- |
+| The agent still runs | Reads the log again until it ends |
+| `403` | Shows no permission to read runs, and doesn't read again |
+| Any other failure | Waits 5 seconds before **Try again** can read again, doubling after each failure up to 60 |
+| An activation that doesn't fit the contract | Shows that activation as one Studio can't read; the rest of the page still shows |
+| Another run, key, account or environment, or the view closes | Drops what it read, which it keeps in memory only; an answer to an earlier read is dropped too |
+
+Studio shows the names, arguments, results, final answers, comments, and error
+text that a model, a tool, or a person wrote as text only: no markup, no
+links.
 
 ## What an undo step reads
 

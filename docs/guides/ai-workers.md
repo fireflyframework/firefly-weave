@@ -511,12 +511,18 @@ fails with `WV-TASK-DEADLINE`.
 
 A step test runs one AI agent of a saved draft for real, on this worker, as a
 test run (see [Step tests](../reference/api.md#step-tests-and-the-test-policy)).
-Studio sends one when you choose Execute in an environment on an agent's step.
-It runs only when every tool of the agent is a read-only action that nobody
-reviews; a tool that changes data, a workflow, or a question to a person is
-refused, and `result.tools` names it. Read-only actions may still send data to
-the systems they call, and the model decides what it sends, so every agent test
-asks you to confirm it first.
+Start it through the API: Studio's **Execute step** only simulates an agent,
+with its [test answer](studio.md#test-the-agent-with-execute-step), and step
+details don't run one for real. The test runs only when every tool of the agent
+is a read-only action that nobody reviews; a tool that changes data, a
+workflow, a question to a person, or a tool a person reviews is refused, and
+`result.tools` names it.
+
+The model decides what to send, and read-only actions may still send data to
+the systems they call, so every agent test needs
+`acknowledged_side_effect: "non_idempotent"`. A tool result can tell the model
+what to send to another tool. If a tool reaches a system that must not receive
+your prompt or context, fix that field, or have a person review each call.
 
 A test remembers only its own turns: it neither loads nor keeps a conversation.
 It stops at the draft's limits or at the defaults, whichever is lower: 6 turns
@@ -524,12 +530,13 @@ and a final answer, 12 tool calls, 4 calls at once and about 60,000 tokens, for
 at most 15 minutes. A test that fails for good, for example when it runs out of
 turns or the model isn't found, ends `failed` with that code. The step test's
 answer is yours alone, but its run is a test run: anyone who can read runs in
-the environment can open it, its logs and its agent log.
+the environment can open it, its prompt and context, its logs, and its agent
+log.
 
 The test checks what the draft's texts read, as a compile does, and refuses a
-text that reads a value marked secret. The texts in the request are sent as they
-are, so the check stops mistakes, not a person who types their own data into a
-test.
+text that reads a value marked secret. Nothing ties the texts in the request to
+the draft's expressions: they are sent as they are, so the check stops
+accidents, not a person who sends their own data to a model.
 
 ## Reasoning, limits, and results
 

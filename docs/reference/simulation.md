@@ -637,7 +637,9 @@ the simulation, and the agent's output reports no model usage.
 `final` answer, with an optional `text`. Each turn of an activation replays the
 entry's turn at the same position. The simulator fills in what a model would:
 the profile's provider and model, no usage, and the kernel's call IDs. In
-Studio, the `aiTurns` test data become these mocks.
+Studio, an agent's Test answer becomes these mocks: its `aiTurns` entry is the
+saved turns, and each call's result is a pin under the call's key, sent as
+`node:support#1.1`.
 
 ```json
 {
@@ -728,8 +730,10 @@ runs that action, as they reach its steps: a failure is a result the model
 reads (or fails the agent, with `onToolError: incident`), and a pending call
 keeps the agent waiting.
 
-**Not simulated yet.** An entry's `memory` isn't read: a simulated agent starts
-with the memory its run holds.
+**Step and run memory.** They work as in a live run: an agent with `step`
+memory starts each activation empty, and agents that share a `run` memory read
+what agents with the same name kept earlier in the simulated run. Only
+`conversation` memory reads the entry's `memory`, as its conversation seed.
 
 **Only simulations read these mocks.** Saved turns, tool mocks and
 `autoApprove` belong to debug sessions and to Studio's Execute. A live run never
