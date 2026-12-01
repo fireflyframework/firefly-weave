@@ -68,6 +68,7 @@ import {
 } from "./records-model";
 import {
   agentReview,
+  answerAfterRefusal,
   answerWords,
   approvalLine,
   readAnswer,
@@ -1206,13 +1207,38 @@ export class RecordsView {
         readAnswer(result, h.identity?.principal_id, decision),
       );
     } catch (e) {
+      // A 409 changed nothing: the task is over or moved on, so read it and
+      // say what it holds (the first answer may have landed meanwhile).
+      if (e instanceof ApiError && e.status === 409)
+        await this.readAfterRefusal(id, describeError(e).message);
       // Only an answer from the platform is a refusal; anything else may have arrived.
-      if (e instanceof ApiError && e.status < 500 && e.status !== 408)
+      else if (e instanceof ApiError && e.status < 500 && e.status !== 408)
         this.setAnswer(id, {
           kind: "refused",
           reason: describeError(e).message,
         });
       else await this.readAgain();
+    }
+  }
+  /** Reads the task after a 409, taking its new revision; the refusal shows only while it still waits. */
+  private async readAfterRefusal(id: string, reason: string) {
+    const h = this.host();
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        answerAfterRefusal(
+          task,
+          h.identity?.principal_id,
+          this.pressed,
+          reason,
+        ),
+      );
+    } catch {
+      this.setAnswer(id, { kind: "refused", reason });
     }
   }
   /** Reads the task again; never sends the answer again. */

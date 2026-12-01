@@ -23,6 +23,7 @@ import {
   answerWords,
   approvalLine,
   effectWords,
+  answerAfterRefusal,
   readAnswer,
 } from "../src/app/operations/agent-review";
 import { rowSecondary } from "../src/app/operations/records-model";
@@ -382,5 +383,41 @@ describe("answering a review", () => {
       "Couldn't send your answer.",
       "The platform refused it: you aren't one of this review's reviewers anymore.",
     ]);
+  });
+});
+
+describe("after the platform refused an answer (409)", () => {
+  // The platform changed nothing, so Studio reads the task and says what it finds.
+  const waiting = { id: "task-1", status: "claimed", revision: 5 };
+  it("shows the first answer when it landed meanwhile", () => {
+    expect(
+      answerAfterRefusal(
+        {
+          ...waiting,
+          status: "completed",
+          decision_actor_id: "me",
+          output: { decision: "approve" },
+        },
+        "me",
+        "reject",
+        "Task or run is terminal",
+      ),
+    ).toEqual({ kind: "sent", decision: "approve", first: true });
+  });
+  it("shows that someone else answered, that it expired or that the run ended", () => {
+    for (const [task, kind] of [
+      [
+        { ...waiting, status: "completed", decision_actor_id: "lead-2" },
+        "other",
+      ],
+      [{ ...waiting, status: "expired" }, "expired"],
+      [{ ...waiting, status: "cancelled" }, "ended"],
+    ] as const)
+      expect(answerAfterRefusal(task, "me", "approve", "x").kind).toBe(kind);
+  });
+  it("shows the refusal only while the task still waits", () => {
+    expect(
+      answerAfterRefusal(waiting, "me", "approve", "Task revision changed"),
+    ).toEqual({ kind: "refused", reason: "Task revision changed" });
   });
 });

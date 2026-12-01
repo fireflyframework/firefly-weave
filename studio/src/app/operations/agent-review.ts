@@ -216,6 +216,21 @@ export function readAnswer(
   }
 }
 
+/**
+ * What a task read after the platform refused an answer (409: nothing
+ * changed) says: the state it found, the first answer included, and the
+ * refusal only while the task still waits.
+ */
+export function answerAfterRefusal(
+  task: unknown,
+  me: unknown,
+  pressed: string,
+  reason: string,
+): AnswerState {
+  const found = readAnswer(task, me, pressed);
+  return found.kind === "waiting" ? { kind: "refused", reason } : found;
+}
+
 /** "You aren't…" reads "you aren't…" inside a sentence, with its period. */
 const clause = (reason: string) => {
   const text = reason.trim().replace(/\.$/, "");

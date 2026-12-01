@@ -281,14 +281,16 @@ test("a refusal from the platform says so in its own reason", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The platform's own refusal of a reviewer who started the run.
   const detail = await answering(
     page,
     (route) =>
       route.fulfill({
-        status: 409,
+        status: 403,
         json: {
-          code: "WV-HUMAN-TASK",
-          message: "You aren't one of this review's reviewers anymore.",
+          code: "WV-REVIEW-DISTINCT",
+          message:
+            "Someone other than the person who started this run must review this.",
         },
       }),
     [() => task],
@@ -297,8 +299,77 @@ test("a refusal from the platform says so in its own reason", async ({
   const status = detail.locator(".review-answer");
   await expect(status).toContainText("Couldn't send your answer.");
   await expect(status).toContainText(
-    "The platform refused it: you aren't one of this review's reviewers anymore.",
+    "The platform refused it: someone other than the person who started this run must review this.",
   );
+});
+
+test("a first answer that lands late is the one shown, after the platform refuses the second (409)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Approve gets no reply, the task still waits, Reject is pressed, then the
+  // first Approve lands: the platform refuses Reject as the task is over.
+  const sent: string[] = [];
+  const detail = await answering(
+    page,
+    (route) => {
+      sent.push(route.request().postDataJSON().decision);
+      return sent.length === 1
+        ? route.abort("timedout")
+        : route.fulfill({
+            status: 409,
+            json: {
+              code: "WV-HUMAN-TASK-TERMINAL",
+              message: "Task or run is terminal",
+            },
+          });
+    },
+    [() => task, () => decided("approve")],
+  );
+  const status = detail.locator(".review-answer");
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(status).toContainText(
+    "This review is still waiting for an answer.",
+  );
+  await detail.getByRole("button", { name: "Reject", exact: true }).click();
+  await expect(status).toContainText("Approved update_record.");
+  await expect(status).toContainText("Your first answer was used.");
+  await expect(status).not.toContainText("Couldn't send your answer.");
+  expect(sent).toEqual(["approve", "reject"]);
+});
+
+test("a stale revision (409) is read again, and the next answer goes through", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The task was reassigned meanwhile: its revision moved from 3 to 5.
+  const revisions: number[] = [];
+  const detail = await answering(
+    page,
+    (route) => {
+      revisions.push(route.request().postDataJSON().expected_revision);
+      return revisions.length === 1
+        ? route.fulfill({
+            status: 409,
+            json: {
+              code: "WV-HUMAN-TASK-REVISION",
+              message: "Task revision changed",
+            },
+          })
+        : route.fulfill({ json: { ...decided("approve"), revision: 6 } });
+    },
+    [() => ({ ...task, revision: 5 })],
+  );
+  const approve = detail.getByRole("button", { name: "Approve", exact: true });
+  const status = detail.locator(".review-answer");
+  await approve.click();
+  await expect(status).toContainText("Couldn't send your answer.");
+  await expect(status).toContainText(
+    "The platform refused it: task revision changed.",
+  );
+  await approve.click();
+  await expect(status).toContainText("Approved update_record.");
+  expect(revisions).toEqual([3, 5]);
 });
 
 test("an approval that arrives says the call runs with exactly these arguments", async ({
