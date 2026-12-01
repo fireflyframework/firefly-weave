@@ -132,36 +132,42 @@ test("a local draft saved with lane positions opens every step on the canvas", a
   ]);
 });
 
+/**
+ * Refuses the test data tools' chunk, the one module exporting testDataOps,
+ * while `failing` is set. `refused` counts the refusals.
+ */
+async function refuseEditorCode(page: Page) {
+  const state = { failing: true, refused: 0 };
+  await page.route(/\.m?js(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.text();
+    if (state.failing && /export\s*\{[^}]*\btestDataOps\b/.test(body)) {
+      state.refused++;
+      return route.fulfill({ status: 500, body: "" });
+    }
+    return route.fulfill({ response, body });
+  });
+  return state;
+}
+const LOAD_FAILED =
+  "Studio couldn't load what the editor needs. Check that Weave Studio is still running, then try again. Try again";
+
 test("when the code the editor needs can't load, the designer says so, and Try again opens it to execute", async ({
   page,
 }) => {
   test.skip(!hasPython, "Create the Python development environment first.");
   const calls = await localAuthoring(page);
-  let refused = 0;
-  let failing = true;
-  // The test data tools' chunk is the one module exporting testDataOps.
-  await page.route(/\.m?js(\?.*)?$/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.text();
-    if (failing && /export\s*\{[^}]*\btestDataOps\b/.test(body)) {
-      refused++;
-      return route.fulfill({ status: 500, body: "" });
-    }
-    return route.fulfill({ response, body });
-  });
+  const code = await refuseEditorCode(page);
   await offline(page);
   await page
     .getByLabel("Choose a workflow file")
     .setInputFiles([file("order-intake.yaml", workflow)]);
   const failed = page.locator(".designer-load-failed");
-  await expect(failed).toHaveText(
-    "Studio couldn't load what the editor needs. Check that Weave Studio is still running, then try again. Try again",
-    { useInnerText: true },
-  );
-  expect(refused).toBeGreaterThan(0);
+  await expect(failed).toHaveText(LOAD_FAILED, { useInnerText: true });
+  expect(code.refused).toBeGreaterThan(0);
   // One place says it: no toast tells the person to reload instead.
   await expect(page.locator(".toast")).toHaveCount(0);
-  failing = false;
+  code.failing = false;
   await failed.getByRole("button", { name: "Try again" }).click();
   const canvas = new CanvasPage(page);
   await canvas.ready();
@@ -174,6 +180,29 @@ test("when the code the editor needs can't load, the designer says so, and Try a
   await expect(
     page.getByRole("region", { name: "Run log" }).locator(".run-log-status"),
   ).toHaveText("Completed · 3 steps");
+});
+
+test("when Try again can't load the editor's code either, the notice comes back, and a later Try again opens it", async ({
+  page,
+}) => {
+  const code = await refuseEditorCode(page);
+  await offline(page);
+  await page
+    .getByLabel("Choose a workflow file")
+    .setInputFiles([file("order-intake.yaml", workflow)]);
+  const failed = page.locator(".designer-load-failed");
+  await expect(failed).toHaveText(LOAD_FAILED, { useInnerText: true });
+  const before = code.refused;
+  await failed.getByRole("button", { name: "Try again" }).click();
+  // Try again asked for the code again, was refused again, and says so again.
+  await expect.poll(() => code.refused).toBeGreaterThan(before);
+  await expect(failed).toHaveText(LOAD_FAILED, { useInnerText: true });
+  await expect(page.locator(".designer-loading[role=status]")).toHaveCount(0);
+  await expect(page.locator(".toast")).toHaveCount(0);
+  code.failing = false;
+  await failed.getByRole("button", { name: "Try again" }).click();
+  await new CanvasPage(page).ready();
+  await expect(page.locator("#main h1")).toBeFocused();
 });
 
 test("the shortcuts sheet lists only the canvas's keys, and Ctrl/Cmd+0 resets the canvas zoom", async ({
