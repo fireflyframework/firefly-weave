@@ -1,0 +1,300 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// J4: an AI agent in Studio on the real platform, after the platform steps of
+// J4 (tests/acceptance/test_agent_journeys.py) enabled AI with the gated model
+// on ollama-local and published the orders actions. The builder builds an
+// agent by clicks (J4.3); runs it once for real from step details and reads
+// its tokens in Operate's Logs, reached from the result's run link (J4.4);
+// then publishes, activates and runs it twice for one customer, and the second
+// run answers from what the first one said (J4.5).
+import type { Locator, Page } from "@playwright/test";
+import { expect, journey, openSidebar, useJourneys } from "./harness";
+
+useJourneys();
+
+const MODEL = "qwen3:4b-instruct-2507-q4_K_M";
+const CONNECTION = "ollama-local";
+const ACTION = "orders-lookup";
+const ORDERS_CONNECTION = "orders-local";
+const CUSTOMER = "C-1001";
+/** The workflow's input: what the person asks, and who asks it. */
+const SKELETON = `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: agent-orders, version: 1.0.0}
+spec:
+  inputSchema:
+    type: object
+    properties:
+      message: {type: string}
+      customerId: {type: string}
+    required: [message, customerId]
+  outputSchema: {}
+  steps: []
+  output: {literal: null}
+`;
+// A turn on a CPU-only Ollama takes up to a minute; a real test waits up to 900 s.
+const AGENT_SECONDS = 900_000;
+
+const stepDetails = (page: Page): Locator =>
+  page.getByRole("dialog", { name: /^Step details: assistant/ });
+const field = (page: Page, id: string): Locator =>
+  stepDetails(page)
+    .locator(`.sd-tabpanel:not([hidden]) [data-param="${id}"]`)
+    .first();
+const chip = (page: Page, slot: string): Locator =>
+  page.locator(`.sub-node-chip[data-chip-slot="${slot}"]`).first();
+/** The designer's primary lifecycle command: Save draft, Publish…, Activate…, Start run…. */
+const primary = (page: Page): Locator =>
+  page.getByRole("group", { name: "Save and run" }).locator("button.primary");
+
+/** Opens the agent's step details from its tile. */
+async function openAgent(page: Page): Promise<void> {
+  if (await stepDetails(page).isVisible()) return;
+  await page
+    .locator(".tile-node .tile-body")
+    .filter({ hasText: "assistant" })
+    .first()
+    .dblclick();
+  await expect(stepDetails(page)).toBeVisible();
+}
+
+/** Starts a run of the active version for the customer, and opens it. */
+async function startRun(page: Page, message: string): Promise<void> {
+  await expect(primary(page)).toHaveText(/Start run/);
+  await primary(page).click();
+  const dialog = page.getByRole("dialog", { name: /Start/ });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("checkbox", { name: "Edit as JSON" }).check();
+  await dialog
+    .getByRole("textbox", { name: "Run input (JSON)" })
+    .fill(JSON.stringify({ message, customerId: CUSTOMER }));
+  await dialog.getByRole("button", { name: "Start run", exact: true }).click();
+  const started = page.locator(".toast").filter({ hasText: /^Started run / });
+  await expect(started).toBeVisible({ timeout: 60_000 });
+  await started.getByRole("button", { name: "View" }).click();
+  const header = page.locator(".runs-canvas .run-header");
+  await expect(header).toContainText("Succeeded", { timeout: AGENT_SECONDS });
+}
+
+journey("J4", "an AI agent in Studio on Ollama", async (j) => {
+  const page = await j.signIn("builder");
+
+  await j.step("J4.3", async () => {
+    await openSidebar(page, "Workflows");
+    await page
+      .getByRole("button", { name: "New workflow", exact: true })
+      .click();
+    await expect(page.locator(".editor-bar")).toBeVisible({ timeout: 30_000 });
+    // The workflow's input comes from Source; the agent is built by clicks.
+    await page.getByRole("tab", { name: "Source" }).click();
+    await page.getByRole("textbox", { name: "Workflow source" }).fill(SKELETON);
+    await page
+      .getByRole("button", { name: "Apply changes", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Designer" }).click();
+
+    // Add a step › AI agent.
+    await page
+      .getByRole("toolbar", { name: "Workflow commands" })
+      .getByRole("button", { name: "Add a step", exact: true })
+      .click();
+    const panel = page.locator(".add-step-panel");
+    await expect(panel.getByRole("combobox")).toBeFocused();
+    await panel.getByRole("combobox").fill("AI agent");
+    await panel
+      .getByRole("option", { name: "AI agent", exact: true })
+      .first()
+      .click();
+    await expect(stepDetails(page)).toBeVisible();
+
+    // Model: the connection's approved model.
+    await field(page, "model").getByRole("combobox", { name: "Model" }).click();
+    const models = page.getByRole("listbox", { name: "Model options" });
+    await expect(models).toContainText(CONNECTION);
+    await models
+      .getByRole("option", {
+        name: new RegExp(`^${MODEL.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      })
+      .click();
+    await expect(
+      field(page, "model").getByRole("combobox", { name: "Model" }),
+    ).toHaveValue(MODEL);
+
+    // Tools: the published read-only action that looks up an order.
+    await field(page, "tools")
+      .getByRole("button", { name: "Add a tool", exact: true })
+      .click();
+    const tools = page.locator(".add-step-panel");
+    await expect(tools.getByRole("combobox")).toBeFocused();
+    await tools.getByRole("combobox").fill(ACTION);
+    await expect(
+      tools.getByRole("option", { name: new RegExp(`^${ACTION}`) }).first(),
+    ).toContainText("Reads data");
+    await tools
+      .getByRole("option", { name: new RegExp(`^${ACTION}`) })
+      .first()
+      .click();
+    await expect(tools).toHaveCount(0);
+    await expect(field(page, "tools")).toContainText("1 of 32");
+
+    // Memory: remembered across runs, keyed by the customer.
+    await field(page, "memory.scope")
+      .getByRole("radio", { name: /Remember across runs/ })
+      .click();
+    const key = field(page, "memory.key");
+    await key.locator("weave-formula-editor .cm-content").click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("{{ input.customerId }}");
+    await page.keyboard.press("Tab");
+    await expect(key).toContainText(
+      "Whoever sends this field chooses whose conversation the agent reads and adds to.",
+    );
+
+    // The prompt asks about the customer's order, mapped from the input.
+    const prompt = field(page, "prompt");
+    await expect(
+      prompt.getByRole("radio", { name: "Mapped", exact: true }),
+    ).toBeChecked();
+
+    await stepDetails(page)
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(chip(page, "model")).toHaveAccessibleName(
+      `Model, required, ${MODEL}`,
+    );
+    await expect(chip(page, "memory")).toHaveAccessibleName(
+      "Memory, Across runs",
+    );
+    await expect(chip(page, "tools")).toHaveAccessibleName("Tools, 1 tool");
+
+    // Save, then Validate against the project: no problem.
+    await primary(page).click();
+    await expect(primary(page)).toHaveText(/Publish/, { timeout: 60_000 });
+    await page
+      .getByRole("group", { name: "Check workflow" })
+      .getByRole("button", { name: "Validate", exact: true })
+      .click();
+    const problems = page.getByRole("region", { name: "Compiler diagnostics" });
+    await expect(problems).toContainText(/No problems|valid/i, {
+      timeout: 60_000,
+    });
+    await j.shot(page, "agent-built");
+  });
+
+  await j.step("J4.4", async () => {
+    await openAgent(page);
+    await stepDetails(page)
+      .getByRole("button", { name: "More Execute options" })
+      .click();
+    await page.getByRole("menuitem", { name: /^Execute in local/ }).click();
+    // The question names what the test calls and who can read it.
+    const question = page.getByRole("dialog", {
+      name: /^Execute assistant.* in local\?/,
+    });
+    await expect(question).toContainText(`This calls ${MODEL}`);
+    await expect(question).toContainText("Tools the model may call");
+    await expect(question).toContainText(ORDERS_CONNECTION);
+    await expect(question).toContainText(
+      "The model decides what to send. Read-only actions may still send data to the systems they call.",
+    );
+    await expect(question).toContainText(
+      "A test starts with an empty conversation and remembers nothing.",
+    );
+    await question.getByRole("button", { name: "Execute in local" }).click();
+    const output = stepDetails(page).locator(".pane-output");
+    const pill = output.getByRole("link", { name: /^From local · run / });
+    await expect(pill).toBeVisible({ timeout: AGENT_SECONDS });
+    await expect(output).toContainText("shipped");
+    // The agent log shows the tool call.
+    await output.getByRole("radio", { name: "Agent log" }).click();
+    const log = output.locator("weave-agent-log");
+    await expect(
+      log.locator("[data-call]").filter({ hasText: "lookup" }).first(),
+    ).toContainText("Succeeded");
+    // Operate › the test run › Logs: the model's token counts.
+    await pill.click();
+    await page.getByRole("tab", { name: "Logs" }).click();
+    const usage = page.locator(".log-row").filter({ hasText: "AI.USAGE" });
+    await expect(usage.first()).toBeVisible({ timeout: 60_000 });
+    await expect(usage.first()).toContainText(/input_tokens/);
+    await expect(usage.first()).toContainText(/output_tokens/);
+    await j.shot(page, "agent-usage-logs");
+    await page.goBack();
+  });
+
+  await j.step("J4.5", async () => {
+    // Publish, then activate with the AI connection and the orders connection.
+    await expect(primary(page)).toHaveText(/Publish/, { timeout: 60_000 });
+    await primary(page).click();
+    await page
+      .getByRole("button", { name: "Publish version", exact: true })
+      .click();
+    await expect(primary(page)).toHaveText(/Activate/, { timeout: 120_000 });
+    await primary(page).click();
+    const activation = page.getByRole("dialog", { name: /Activate/ });
+    await expect(activation).toBeVisible();
+    for (const [slot, connection] of [
+      ["ai", CONNECTION],
+      ["weave-http", ORDERS_CONNECTION],
+    ] as const) {
+      const row = activation
+        .locator(".activation-row")
+        .filter({ hasText: slot });
+      const select = row.getByRole("combobox");
+      if (
+        (await select.count()) &&
+        !(await select.inputValue()).includes(connection)
+      ) {
+        await select.click();
+        await page
+          .getByRole("option", { name: new RegExp(connection) })
+          .first()
+          .click();
+      }
+    }
+    await activation
+      .getByRole("button", { name: "Activate version", exact: true })
+      .click();
+    await expect(primary(page)).toHaveText(/Start run/, { timeout: 120_000 });
+
+    await startRun(page, "What is the status of my order A-17?");
+    await page.getByRole("tab", { name: "Designer" }).click();
+    await startRun(
+      page,
+      "Which order did I ask about before? Answer with its ID.",
+    );
+    // The second run's agent loaded the first run's conversation and names the order.
+    const details = page.getByRole("dialog", {
+      name: /^Step details: assistant/,
+    });
+    await page
+      .locator(".runs-canvas .tile-node .tile-body")
+      .filter({ hasText: "assistant" })
+      .first()
+      .dblclick();
+    await expect(details).toBeVisible();
+    const output = details.locator(".pane-output");
+    await expect(output).toContainText("A-17");
+    await output.getByRole("radio", { name: "Agent log" }).click();
+    await expect(output.locator("weave-agent-log .al-memory")).toContainText(
+      /Loaded [1-9][0-9]* messages? from earlier runs/,
+    );
+    await j.shot(page, "agent-remembers");
+  });
+});
