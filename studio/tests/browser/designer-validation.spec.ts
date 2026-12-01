@@ -16,9 +16,10 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // The editor checks the workflow as it changes, explains each problem in
-// plain words, and publishes only what passed against the project catalog.
-// Real clicks and keys at 1440x900 and 600x500. Problems that open a step's
-// field are in step-issues.spec.ts.
+// plain words, opens the workflow's result for a problem in it, and publishes
+// only what passed against the project catalog. Real clicks and keys at
+// 1440x900 and 600x500. Problems that open a step's field are in
+// step-issues.spec.ts.
 import { test, expect, Locator, Page, Route } from "@playwright/test";
 import {
   allCapabilities,
@@ -207,6 +208,36 @@ for (const viewport of [
       expect(compiles[0].source).toContain("name: untitled-workflow");
       expect(local).toHaveLength(1);
       await expect(panel(page)).toContainText("No problems found.");
+    });
+
+    test("a workflow problem opens the workflow's result", async ({ page }) => {
+      await offline(page);
+      await localChecks(page, () => ({
+        validationOk: true,
+        errorCount: 0,
+        partial: true,
+        diagnostics: [
+          {
+            code: "WV-COMP-UNKNOWN_COMPATIBILITY",
+            severity: "warning",
+            path: "/spec/output",
+            message: "Output compatibility is unknown.",
+          },
+        ],
+      }));
+      await newWorkflow(page);
+      const designer = new DesignerPage(page);
+      await designer.setSource(
+        workflow([{ id: "wait-1", kind: "wait", durationSeconds: 60 }]),
+      );
+      await expect(panel(page)).toContainText("No errors, 1 warning.");
+      await panel(page)
+        .getByRole("button", { name: /Workflow output/ })
+        .click();
+      // The workflow's result is End's: its details open on the field.
+      const end = page.getByRole("dialog", { name: "Step details: End" });
+      await expect(end).toBeVisible();
+      await expect(end.locator("[data-param] :focus")).toHaveCount(1);
     });
 
     test("a suggested edit is applied as one undoable change", async ({
