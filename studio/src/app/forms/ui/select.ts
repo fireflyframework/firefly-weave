@@ -369,6 +369,12 @@ let sequence = 0;
         outline: 2px solid var(--focus);
         outline-offset: 2px;
       }
+      /* In error, the box draws the red edge an invalid input draws (its
+         input has no border of its own); focused, it shows focus instead. */
+      .choice-field:has(> input[aria-invalid="true"]):not(:focus-within) {
+        border-color: var(--danger);
+        box-shadow: inset 3px 0 0 var(--danger);
+      }
       .choice-field input {
         flex: 1;
         width: 0;
