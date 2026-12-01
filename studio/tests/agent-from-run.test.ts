@@ -409,4 +409,17 @@ describe("the left-out lines one Test answer shows", () => {
       ),
     ).toEqual(lines);
   });
+
+  it("names an item whose line starts with a longer key of that item", () => {
+    // assistant[1]'s line names an inner loop's item: it still says which item it is of.
+    const text =
+      "assistant[1][2]'s result isn't copied: the platform left it out (redacted).";
+    expect(
+      answerLeftOut(
+        [{ agent: "assistant[1]", turn: 2, text }],
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual([`assistant[1]: ${text}`]);
+  });
 });
