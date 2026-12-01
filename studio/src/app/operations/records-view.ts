@@ -389,7 +389,7 @@ const NO_ERRORS: Record<string, string> = {};
               } @else {
                 @for (record of h.visibleRecords; track record["id"]) {
                   @let selected = h.selectedRecord?.["id"] === record["id"];
-                  @let status = pill(v, record);
+                  @let status = shownPill(v, record);
                   <div
                     class="resource-row"
                     role="row"
@@ -974,7 +974,9 @@ export class RecordsView {
   /** One object per label and tone, so template bindings stay stable. */
   private pills = new Map<string, Pill | null>();
   pill(view: ListView, record: Json): Pill | null {
-    const status = rowStatus(view, record, this.context());
+    return this.stable(rowStatus(view, record, this.context()));
+  }
+  private stable(status: Pill | null): Pill | null {
     const key = status ? `${status.label}|${status.tone}` : "";
     if (!this.pills.has(key)) this.pills.set(key, status);
     return this.pills.get(key)!;
@@ -1207,7 +1209,10 @@ export class RecordsView {
     return this.text(this.host().selectedRecord?.["id"]);
   }
   answerState(): AnswerState | null {
-    const id = this.selectedId();
+    return this.answerStateOf(this.selectedId());
+  }
+  /** Where a task's answer stands, while that still says where the task stands. */
+  private answerStateOf(id: string): AnswerState | null {
     const answer = this.answers().get(id);
     if (!answer) return null;
     // An answer on its way, or one Studio doesn't know arrived, holds the
@@ -1234,16 +1239,20 @@ export class RecordsView {
   }
   readonly leadFor = leadFor;
   /**
-   * The detail's chip: an agent's task whose answer Studio knows expired, or
-   * whose run ended, says so before the platform's record catches up.
+   * A record's chip, in its row and in its detail alike: an agent's task
+   * whose answer Studio knows expired, or whose run ended, says so before the
+   * platform's record catches up.
    */
-  shownPill(view: ListView, record: Json) {
-    const kind = view === "tasks" ? this.answerState()?.kind : undefined;
+  shownPill(view: ListView, record: Json): Pill | null {
+    const kind =
+      view === "tasks"
+        ? this.answerStateOf(this.text(record["id"]))?.kind
+        : undefined;
     if (kind === "expired")
       return this.pill(view, { ...record, status: "expired" });
     if (kind === "ended") {
       const ended = this.pill(view, { ...record, status: "cancelled" });
-      return ended ? { ...ended, label: "Run ended" } : ended;
+      return ended && this.stable({ ...ended, label: "Run ended" });
     }
     return this.pill(view, record);
   }
