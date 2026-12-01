@@ -668,10 +668,19 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
       border-top: 1px solid var(--field-border);
     }
     .agent-fixed-head {
+      position: relative;
       display: flex;
       align-items: center;
       gap: 12px;
       min-height: 48px;
+    }
+    /* A field's help opens under its row's head, from the row's start and
+       no wider than it, so it never runs past a phone's edge. */
+    .agent-fixed-field weave-toggletip {
+      position: static;
+    }
+    :host ::ng-deep .agent-fixed-field .toggletip-text {
+      max-width: 100%;
     }
     .agent-fixed-field {
       flex: 1;

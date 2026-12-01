@@ -2319,6 +2319,9 @@ export class StepDetails {
     revealTop(host);
     if (!inView(control))
       control.scrollIntoView({ block: "center", inline: "nearest" });
+    // Revealed at the pane's top, a field of an open tool sits under the
+    // tool's sticky back line: it moves clear of it.
+    clearOfBackLine(control);
     if (open) this.openChoices(host, control);
     if (press) this.pressInside(host, press);
   }

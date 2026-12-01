@@ -336,6 +336,10 @@ test.describe("a tool's fixed fields", () => {
     const tools = details.field("tools");
     const value = tools.getByRole("textbox", { name: "requested_by" });
     await expect(value).toBeFocused();
+    // In sight: the tool's sticky back line doesn't cover it (WCAG 2.4.11).
+    const line = (await tools.locator(".agent-tool-back").boundingBox())!;
+    const box = (await value.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(line.y + line.height);
     await expect(value).toHaveAttribute("aria-invalid", "true");
     await expect(
       tools.locator(".agent-fixed-row").filter({ hasText: "requested_by" }),
@@ -498,6 +502,15 @@ for (const size of SIZES)
       .getByRole("textbox", { name: "requested_by" })
       .boundingBox();
     expect(value!.y).toBeGreaterThanOrEqual(head!.y + head!.height);
+    // A field's help opens inside the list, whatever the width.
+    await tools
+      .getByRole("button", { name: "record_id: help", exact: true })
+      .click();
+    await expect(tools.getByText(DESCRIPTION)).toBeVisible();
+    const help = await tools.getByText(DESCRIPTION).boundingBox();
+    const list = await tools.locator(".agent-fixed-list").boundingBox();
+    expect(help!.x).toBeGreaterThanOrEqual(list!.x);
+    expect(help!.x + help!.width).toBeLessThanOrEqual(list!.x + list!.width);
     const scroll = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth,
       viewport: window.innerWidth,
