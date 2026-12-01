@@ -25,8 +25,13 @@ import {
   agentFailure,
   type AgentFailureFacts,
 } from "../src/app/editor/runs-tab/failure-codes";
+import { RunData } from "../src/app/editor/runs-tab/run-data";
 import { readRunRecord } from "../src/app/editor/runs-tab/run-record";
-import type { Step } from "../src/app/model";
+import {
+  StepDetailsController,
+  type ControllerHost,
+} from "../src/app/editor/ndv/step-details-controller";
+import { StructuredCanvasAdapter, type Step } from "../src/app/model";
 import { agentLog, call, turn } from "./agent-log-fixture";
 
 const STEP = {
@@ -54,6 +59,7 @@ const facts = (extra: Partial<AgentFailureFacts>): AgentFailureFacts => ({
   environment: "development",
   connection: OLLAMA,
   manageConnections: true,
+  held: null,
   ...extra,
 });
 const shown = (extra: Partial<AgentFailureFacts>) => {
@@ -212,33 +218,158 @@ describe("an agent whose conversation key can't be used", () => {
 });
 
 describe("a call that may have changed data", () => {
-  it("names the call still running and opens the run in Operate", () => {
-    const log = agentLog({
-      status: "failed",
-      turns: [
-        turn({
-          turn: 2,
-          calls: [
-            call({
-              instance_key: "assistant#2.1",
-              name: "update_record",
-              status: "running",
-            }),
-          ],
-        }),
-      ],
-    });
-    expect(agentFailure(facts({ code: "WV-TASK-AMBIGUOUS", log }))).toEqual({
+  // Two calls of one turn ran side by side; the incident is on the first.
+  const log = agentLog({
+    status: "failed",
+    turns: [
+      turn({
+        turn: 2,
+        calls: [
+          call({
+            instance_key: "assistant#2.1",
+            name: "update_record",
+            status: "running",
+          }),
+          call({
+            instance_key: "assistant#2.2",
+            name: "look_up_record",
+            status: "running",
+          }),
+        ],
+      }),
+    ],
+  });
+
+  it("names the call its incident is on, not the last one running, and opens the run in Operate", () => {
+    expect(
+      agentFailure(
+        facts({ code: "WV-TASK-AMBIGUOUS", log, held: "assistant#2.1" }),
+      ),
+    ).toEqual({
       title: "update_record may have changed data.",
       detail:
         "Nobody knows whether it finished. Someone must resolve it in Operate.",
       code: "WV-TASK-AMBIGUOUS",
       action: { label: "Open in Operate", does: { kind: "operate" } },
     });
-    // Without the call's name, the run's own notice stands.
-    expect(agentFailure(facts({ code: "WV-TASK-AMBIGUOUS", log: null }))).toBe(
+  });
+
+  it("shows nothing while the agent log doesn't name the call", () => {
+    for (const read of [
+      { log: null, held: "assistant#2.1" },
+      { log, held: "assistant#3.1" },
+      { log, held: null },
+    ])
+      expect(agentFailure(facts({ code: "WV-TASK-AMBIGUOUS", ...read }))).toBe(
+        null,
+      );
+  });
+
+  it("shows a call name the model chose with its hidden and direction characters escaped, as the agent log does", () => {
+    // U+202E would turn the rest of the line round; U+200B draws nothing.
+    const sneaky = agentLog({
+      turns: [
+        turn({
+          turn: 2,
+          calls: [
+            call({
+              instance_key: "assistant#2.1",
+              name: "update‮drocer​",
+              status: "running",
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(
+      agentFailure(
+        facts({
+          code: "WV-TASK-AMBIGUOUS",
+          log: sneaky,
+          held: "assistant#2.1",
+        }),
+      )?.title,
+    ).toBe("update\\u202edrocer\\u200b may have changed data.");
+    const failed = agentLog({
+      turns: [
+        turn({
+          turn: 1,
+          calls: [
+            call({
+              instance_key: "assistant#1.1",
+              name: "look‮up",
+              status: "failed",
+              error: { code: "HTTP_DEADLINE" },
+            }),
+          ],
+        }),
+      ],
+    });
+    expect(shown({ code: "WV-AGENT-TOOL-FAILED", log: failed })?.[1]).toBe(
+      "look\\u202eup failed: HTTP_DEADLINE. The step fails when a tool fails.",
+    );
+  });
+
+  // The platform's state while such a call is open: the agent keeps its key
+  // in `active` (the kernel's close_agent keeps it), and the incident is
+  // held at the call's own key.
+  const held = (incidents: Record<string, unknown>) =>
+    new RunData(
+      readRunRecord({
+        id: "9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e",
+        activation: {
+          request: { version_id: "5f0c2d4e-7a1b-4c3d-8e9f-0a1b2c3d4e5f" },
+        },
+        state: {
+          status: "suspended",
+          active: ["assistant", "assistant#2.1", "helper[1]", "helper[1]#1.1"],
+          steps: {},
+          incidents,
+        },
+      })!,
+      "e-1",
       null,
     );
+
+  it("finds the call from the run's incident while the agent still runs", () => {
+    const run = held({
+      "assistant#2.1:0": {
+        node_id: "assistant#2.1",
+        generation: 0,
+        code: "WV-TASK-AMBIGUOUS",
+      },
+      "helper[1]#1.1:0": {
+        node_id: "helper[1]#1.1",
+        generation: 0,
+        code: "WV-TASK-AMBIGUOUS",
+      },
+    });
+    expect(run.state("assistant")).toBe("running");
+    expect(run.heldCall("assistant")).toBe("assistant#2.1");
+    // An agent in a loop, by its item's key.
+    expect(run.heldCall("helper[1]")).toBe("helper[1]#1.1");
+    expect(run.heldCall("helper[0]")).toBe(null);
+  });
+
+  it("finds no call for another code, another agent, or the agent's own key", () => {
+    const run = held({
+      "assistant#2.1:0": {
+        node_id: "assistant#2.1",
+        generation: 0,
+        code: "WV-RUNTIME-EVENT",
+      },
+      "assistant:0": {
+        node_id: "assistant",
+        generation: 0,
+        code: "WV-TASK-AMBIGUOUS",
+      },
+      "assistant2#1.1:0": {
+        node_id: "assistant2#1.1",
+        generation: 0,
+        code: "WV-TASK-AMBIGUOUS",
+      },
+    });
+    expect(run.heldCall("assistant")).toBe(null);
   });
 });
 
@@ -276,6 +407,16 @@ describe("a model that couldn't run", () => {
     ]);
   });
 
+  it("says the environment's approved models when the refusal can't name the environment or the model", () => {
+    const generic =
+      "Ask an administrator to check the environment's approved models and addresses, or choose another model.";
+    expect(shown({ code: "LLM_POLICY", environment: "" })?.[1]).toBe(generic);
+    expect(shown({ code: "LLM_POLICY", model: null })?.[1]).toBe(generic);
+    expect(shown({ code: "LLM_POLICY", connection: null })?.[1]).toBe(
+      "development refused qwen3:4b. Ask an administrator to check its approved models and addresses, or choose another model.",
+    );
+  });
+
   it("asks for fewer messages when the prompt is too long, and opens Memory", () => {
     expect(shown({ code: "LLM_CONTEXT_LIMIT" })).toEqual([
       "The prompt is too long for the model's context.",
@@ -303,6 +444,31 @@ describe("a model that couldn't run", () => {
       "LLM_UNREACHABLE",
       "Open connection",
     ]);
+  });
+
+  it("leaves out what to check when the run names no environment for a hosted provider, or no connection", () => {
+    expect(
+      shown({ code: "LLM_UNREACHABLE", connection: OPENAI, environment: "" }),
+    ).toEqual([
+      "Weave could not reach the endpoint.",
+      "",
+      "LLM_UNREACHABLE",
+      "Open connection",
+    ]);
+    // Without the bound connection there is nothing to open.
+    expect(shown({ code: "LLM_UNREACHABLE", connection: null })).toEqual([
+      "Weave could not reach the endpoint.",
+      "",
+      "LLM_UNREACHABLE",
+      undefined,
+    ]);
+    expect(
+      shown({
+        code: "LLM_UNREACHABLE",
+        connection: null,
+        manageConnections: false,
+      })?.[1],
+    ).toBe("Ask an administrator to check it.");
   });
 
   it("without permission to manage connections, asks an administrator and offers no button", () => {
@@ -344,5 +510,52 @@ describe("the AI connection a run's activation bound", () => {
     ).toEqual({ ai: revision });
     // An older platform that leaves the bindings out names none.
     expect(readRunRecord(view(undefined))?.connections).toEqual({});
+  });
+});
+
+describe("Open turn N, while the agent log hasn't shown that turn yet", () => {
+  /** Step details on the Runs tab, on `run`; its agent ran twice in a loop's items. */
+  function runsDetails(run: string) {
+    const host = {
+      model: new StructuredCanvasAdapter(),
+      label: (kind: string) => kind,
+      viewingRuns: true,
+      runData: { runId: run, version: () => 0, iterations: () => KEYS },
+      api: { request: async () => ({ features: [] }) },
+    };
+    return {
+      host,
+      controller: new StepDetailsController(host as unknown as ControllerHost),
+    };
+  }
+  const KEYS = ["assistant[0]", "assistant[1]"];
+  const settled = () => new Promise<void>((done) => queueMicrotask(done));
+
+  it("opens that turn in the run and item it was asked in", () => {
+    const { controller } = runsDetails("run-a");
+    controller.openAgentTurn("assistant", 2);
+    expect(controller.agentLogTurn("assistant")).toBe(2);
+    controller.agentTurnOpened();
+    expect(controller.agentLogTurn("assistant")).toBe(null);
+  });
+
+  it("forgets it once another run shows, even after that run's log and the first run's again", async () => {
+    const { host, controller } = runsDetails("run-a");
+    controller.openAgentTurn("assistant", 2);
+    host.runData = { ...host.runData, runId: "run-b" };
+    expect(controller.agentLogTurn("assistant")).toBe(null);
+    await settled();
+    host.runData = { ...host.runData, runId: "run-a" };
+    expect(controller.agentLogTurn("assistant")).toBe(null);
+  });
+
+  it("forgets it once another item shows", async () => {
+    const { controller } = runsDetails("run-a");
+    controller.openAgentTurn("assistant", 2);
+    controller.iteration.set({ assistant: "assistant[1]" });
+    expect(controller.agentLogTurn("assistant")).toBe(null);
+    await settled();
+    controller.iteration.set({ assistant: "assistant[0]" });
+    expect(controller.agentLogTurn("assistant")).toBe(null);
   });
 });

@@ -712,8 +712,39 @@ export class StepDetailsController {
   readonly iteration = signal<Readonly<Record<string, string>>>({});
   /** Output shows an AI agent's log, its fourth view: step details opens Output wider for it. */
   readonly agentLogView = signal(false);
-  /** A turn the agent log opens, brings into view and focuses once it shows; null when none is asked for. */
-  readonly agentLogTurn = signal<number | null>(null);
+  /** A turn the agent log opens, brings into view and focuses once it shows, with the run and item it was asked in. */
+  private readonly pendingTurn = signal<{
+    turn: number;
+    run: string;
+    key: string;
+  } | null>(null);
+  /** A failure banner's Open turn N: the agent log of the step at `target`, in the run and item shown, opens that turn. */
+  openAgentTurn(target: string, turn: number): void {
+    const run = this.run();
+    if (run)
+      this.pendingTurn.set({ turn, run: run.runId, key: this.runKey(target) });
+  }
+  /**
+   * The turn the agent log of the step at `target` opens; null when none is
+   * asked for. A turn asked in another run or item is never opened here,
+   * and is forgotten: the log it was asked of no longer shows.
+   */
+  agentLogTurn(target: string): number | null {
+    const pending = this.pendingTurn();
+    if (!pending) return null;
+    const run = this.run();
+    if (run?.runId === pending.run && this.runKey(target) === pending.key)
+      return pending.turn;
+    // Views ask while they draw; it is forgotten after.
+    queueMicrotask(() => {
+      if (this.pendingTurn() === pending) this.pendingTurn.set(null);
+    });
+    return null;
+  }
+  /** The asked-for turn is open, in view and focused. */
+  agentTurnOpened(): void {
+    this.pendingTurn.set(null);
+  }
   /**
    * The instance key run mode shows for a step: inside loops, the item the
    * Runs tab's chips show; else the chosen iteration, else the first

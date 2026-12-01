@@ -23,6 +23,7 @@ import { signal } from "@angular/core";
 import { shortId } from "../../format";
 import type { Workflow } from "../../model";
 import { stepOutput, type StepFact } from "../../operate/run-contracts";
+import { callOf } from "../agents/agent-calls";
 import { evaluate } from "../formula/evaluate";
 import { enclosingLoops } from "../formula/loops";
 import { referencesOf } from "../formula/preview";
@@ -360,6 +361,15 @@ export class RunData implements RunDataPort {
       if (fact.node_id === stepId && stopped(fact))
         return fact.error_code ?? fact.status;
     return null;
+  }
+
+  heldCall(agentKey: string): string | null {
+    return (
+      this.record.incidents.find(
+        ({ key, code }) =>
+          code === "WV-TASK-AMBIGUOUS" && callOf(key)?.agent === agentKey,
+      )?.key ?? null
+    );
   }
 
   handled(key: string): HandledRecord | null {
