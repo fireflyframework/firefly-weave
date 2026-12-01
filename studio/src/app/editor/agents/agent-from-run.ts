@@ -96,7 +96,8 @@ export function agentDataFromLogs(
     turns: {},
   };
   const note = (agent: string, turn: number | null, text: string) => {
-    if (!copy.notes.some((item) => item.text === text))
+    // The same line for two agents stays for each: each Test answer shows its own.
+    if (!copy.notes.some((item) => item.agent === agent && item.text === text))
       copy.notes.push({ agent, turn, text });
   };
   for (const log of logs) {

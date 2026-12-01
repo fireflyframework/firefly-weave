@@ -326,3 +326,21 @@ describe("the list of what Debug in editor left out of an agent", () => {
     ]);
   });
 });
+
+describe("the same left-out line for two agents", () => {
+  it("is kept for each agent, so each one's Test answer shows it", () => {
+    const memory = {
+      scope: "conversation" as const,
+      loaded: 2,
+      conversation: { key_hash: "a".repeat(64), version: 3, expired: false },
+    };
+    const copied = copy(
+      { memory, turns: [answered()] },
+      { memory, instance_key: "assistant[2]", turns: [answered()] },
+    );
+    expect(agentLeftOut(copied, []).map((note) => note.agent)).toEqual([
+      "assistant",
+      "assistant[2]",
+    ]);
+  });
+});

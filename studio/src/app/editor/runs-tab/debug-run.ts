@@ -281,7 +281,8 @@ export class DebugRun {
         },
         "neutral",
         [stop, left].filter(Boolean).join(" ") || undefined,
-        leftOutItems(lines.map((line) => line.text)),
+        // The toast says a line once, whichever agents it holds for.
+        leftOutItems([...new Set(lines.map((line) => line.text))]),
       );
     await host.selectTab("Designer");
     if (!holds()) return { kind: "stale" };
