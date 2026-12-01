@@ -41,20 +41,13 @@ def script(name, module_name):
     return module
 
 
-def test_a_failed_uv_build_names_its_step_and_ends_with_its_log_redacted(tmp_path, monkeypatch, capsys):
+def failed_build(tmp_path, monkeypatch, capsys, lines):
+    """What the preparation prints when uv build fails after printing ``lines``."""
     module = script("prepare_release", "weave_prepare_release")
-    monkeypatch.setenv("https_proxy", "http://builder:s3%40lt@proxy.example:3128")
-    monkeypatch.setenv("WEAVE_INDEX_TOKEN", "index-secret-value")
 
     def command(argv, *, log_path, **kwargs):
         # As run_command does: the command's output goes to its log, and the error it raises is value-free.
         assert "build" in argv
-        lines = [f"Resolving step {n}" for n in range(50)]
-        lines += [
-            f"error: the index refused {TOKEN}",
-            "via http://builder:s3%40lt@proxy.example:3128 as builder:s3@lt",
-            "with index-secret-value",
-        ]
         log_path.write_text("\n".join(lines) + "\n")
         raise DeploymentError("Worker operation failed; check inputs and prerequisites.")
 
@@ -62,6 +55,19 @@ def test_a_failed_uv_build_names_its_step_and_ends_with_its_log_redacted(tmp_pat
     assert module.main(["--root", str(ROOT), "--output", str(tmp_path / "release")]) == 1
     out, err = capsys.readouterr()
     assert out == ""
+    return err
+
+
+def test_a_failed_uv_build_names_its_step_and_ends_with_its_log_redacted(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("https_proxy", "http://builder:s3%40lt@proxy.example:3128")
+    monkeypatch.setenv("WEAVE_INDEX_TOKEN", "index-secret-value")
+    lines = [f"Resolving step {n}" for n in range(50)]
+    lines += [
+        f"error: the index refused {TOKEN}",
+        "via http://builder:s3%40lt@proxy.example:3128 as builder:s3@lt",
+        "with index-secret-value",
+    ]
+    err = failed_build(tmp_path, monkeypatch, capsys, lines)
     shown = err.splitlines()
     assert shown[:2] == [
         "Release preparation failed at uv build: "
@@ -78,6 +84,36 @@ def test_a_failed_uv_build_names_its_step_and_ends_with_its_log_redacted(tmp_pat
     assert len(shown) <= 40
     for secret in (TOKEN, "s3%40lt", "s3@lt", "index-secret-value"):
         assert secret not in err
+
+
+def test_each_line_of_a_secret_that_spans_lines_is_redacted(tmp_path, monkeypatch, capsys):
+    secret = ["first-line-of-the-secret", "second-line-of-the-secret", "third-line-of-the-secret"]
+    monkeypatch.setenv("DEPLOY_SECRET", "\n".join(secret))
+    # The log prints the lines apart, so no line holds the whole value.
+    err = failed_build(tmp_path, monkeypatch, capsys, ["Building", *(f"read {line}" for line in secret), "done"])
+    assert err.splitlines()[-5:] == ["Building", "read [redacted]", "read [redacted]", "read [redacted]", "done"]
+    for line in secret:
+        assert line not in err
+
+
+def test_a_private_key_block_that_starts_above_the_shown_lines_is_redacted(tmp_path, monkeypatch, capsys):
+    body = [f"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC{n:02d}" for n in range(40)]
+    key = ["-----BEGIN PRIVATE KEY-----", *body, "-----END PRIVATE KEY-----"]
+    lines = [f"Resolving step {n}" for n in range(5)] + key + ["error: the build backend failed"]
+    err = failed_build(tmp_path, monkeypatch, capsys, lines)
+    # The last 30 lines start inside the key, below its BEGIN line.
+    assert "BEGIN PRIVATE KEY" not in err
+    assert err.splitlines()[-1] == "error: the build backend failed"
+    for line in body:
+        assert line not in err
+
+
+def test_the_credentials_of_every_url_in_a_variable_are_redacted(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv(
+        "UV_EXTRA_INDEX_URL", "https://alice:first-pass@one.example/simple https://bob:second-pass@two.example/simple"
+    )
+    err = failed_build(tmp_path, monkeypatch, capsys, ["signed in as alice:first-pass", "signed in as bob:second-pass"])
+    assert err.splitlines()[-2:] == ["signed in as [redacted]", "signed in as [redacted]"]
 
 
 def test_a_missing_input_file_names_the_file_the_preparation_could_not_read(tmp_path, monkeypatch, capsys):

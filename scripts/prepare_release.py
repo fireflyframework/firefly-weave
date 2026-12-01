@@ -60,6 +60,9 @@ LOG_LINES = 30
 # The proxy settings a failed command can print, with the user and password their URL may hold; the acceptance
 # harness hides the same ones in the output it shows.
 PROXY_VARIABLES = ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+# A line of a secret that spans lines is hidden on its own only from this length on: shorter lines, such as a brace
+# or a dashed rule, are common text that would be hidden everywhere.
+SECRET_LINE_MINIMUM = 8
 
 
 class PreparationFailed(Exception):
@@ -220,22 +223,27 @@ def prepare(root: Path, destination: Path) -> dict:
 
 
 def environment_secrets(environ: Mapping[str, str]) -> frozenset[str]:
-    """The values a failure report must not show: each secret-named variable's value, and the user information of
-    each URL in the environment (a proxy also without a scheme, as curl and pip accept it), as written and decoded."""
+    """The values a failure report must not show: each secret-named variable's value, and also each of its lines when
+    it spans lines, since the log is redacted line by line; and the user information of every URL in the environment
+    (a variable can list several, apart by spaces; a proxy counts also without a scheme, as curl and pip accept it),
+    as written and decoded."""
     found: set[str] = set()
     for name, value in environ.items():
         if SECRET_NAME.search(name):
             found.add(value)
-        if "://" not in value and name not in PROXY_VARIABLES:
-            continue
-        try:
-            userinfo = urlsplit(value if "://" in value else "//" + value).netloc.rpartition("@")[0]
-        except ValueError:
-            # A value that isn't a URL can't be split into its parts; hide all of it.
-            found.add(value)
-            continue
-        if userinfo:
-            found |= {userinfo, unquote(userinfo)}
+            found.update(line.strip() for line in value.splitlines() if len(line.strip()) >= SECRET_LINE_MINIMUM)
+        proxy = name in PROXY_VARIABLES
+        for part in value.split():
+            if "://" not in part and not proxy:
+                continue
+            try:
+                userinfo = urlsplit(part if "://" in part else "//" + part).netloc.rpartition("@")[0]
+            except ValueError:
+                # A part that isn't a URL can't be split into its parts; hide all of it.
+                found.add(part)
+                continue
+            if userinfo:
+                found |= {userinfo, unquote(userinfo)}
     return frozenset(found)
 
 
