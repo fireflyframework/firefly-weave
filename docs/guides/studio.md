@@ -1874,8 +1874,9 @@ as it checks what **Debug in editor** copies, so a turn whose arguments hold
 text that looks like a key or a token is left out. The message then also
 offers **Add turn 1**, which opens Test answer with a new turn in its place;
 nothing changes until **Save test answer**. Test answer keeps that offer:
-opening it closes the message, and it lists what Keep left out under **Left out when kept
-from run 7d20b5c1**, with **Add turn 1** and **Dismiss**, as described in
+opening it closes the message and its **Undo**, and it lists what Keep left
+out under **Left out when kept from run 7d20b5c1**, with **Add turn 1** and
+**Dismiss**, as described in
 [Agents in recorded runs](#agents-in-recorded-runs). When you switch account,
 environment, or draft while Studio reads the test run, it keeps nothing.
 
