@@ -401,7 +401,42 @@ describe("an AI agent's people rows", () => {
       "Choose who answers ask_helper and who receives the leads reviews.",
     );
     expect(waiting(asks, leads, { ...reviewers, name: "auditors" })).toBe(
-      "Choose people for 3 rows: helpers, leads, auditors.",
+      "Choose people for helpers, leads and auditors.",
+    );
+  });
+  it("puts a comma between two rows when the first already lists tools with and", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const waiting = (...uses: (typeof leads)[]) => {
+      picker.rows = signal(
+        uses.map((use) => ({ kind: "assignment", people: use, value: "" })),
+      ) as never;
+      return picker.missing();
+    };
+    const two = { name: "helpers", reviews: [], answers: ["ask_a", "ask_b"] };
+    expect(waiting(two, leads)).toBe(
+      "Choose who answers ask_a and ask_b, and who receives the leads reviews.",
+    );
+    // Listed last, the tools read clearly without the comma.
+    expect(waiting(leads, two)).toBe(
+      "Choose who receives the leads reviews and who answers ask_a and ask_b.",
+    );
+  });
+  it("names three rows at most, then how many more", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const named = (name: string) => ({ name, reviews: ["r"], answers: [] });
+    picker.rows = signal(
+      ["helpers", "leads", "auditors", "owners", "agents"].map((name) => ({
+        kind: "assignment",
+        people: named(name),
+        value: "",
+      })),
+    ) as never;
+    expect(picker.missing()).toBe(
+      "Choose people for helpers, leads, auditors and 2 more.",
     );
   });
   const one = readAssignmentBindings([

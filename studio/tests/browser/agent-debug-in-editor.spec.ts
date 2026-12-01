@@ -249,7 +249,7 @@ const storage = (page: Page) =>
  * Opens the agent's run in its draft's Runs tab and presses Copy to editor:
  * the agent log reads it made, and the test data the platform kept.
  */
-async function copyAgentRun(page: Page) {
+async function copyAgentRun(page: Page, turns: AgentTurn[] = TURNS) {
   const logReads: string[] = [];
   const { runs } = await openRunsTab(page, {
     runs: [agentRun()],
@@ -276,7 +276,7 @@ async function copyAgentRun(page: Page) {
                     expired: false,
                   },
                 },
-                turns: TURNS,
+                turns,
               }),
             ],
             next_cursor: null,
@@ -364,6 +364,27 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
   await expect(leftOut.locator("li")).toHaveText(LEFT_OUT);
   await leftOut.getByRole("button", { name: "Dismiss" }).click();
   await expect(leftOut).toHaveCount(0);
+});
+
+test("from 600 px up, the copy's toast names three left-out lines and where the others are", async ({
+  page,
+}) => {
+  // A fourth line: turn 4's call failed in the run.
+  const failed = turn({
+    turn: 4,
+    calls: [
+      { ...lookUp("assistant#4.1", "c-4", { rows: [] }), status: "failed" },
+    ],
+  });
+  await copyAgentRun(page, [
+    ...TURNS.slice(0, 3),
+    failed,
+    { ...TURNS[3]!, turn: 5 },
+  ]);
+  await expect(page.locator(".toast .toast-items li")).toHaveText([
+    ...LEFT_OUT,
+    "and 1 more in Test answer",
+  ]);
 });
 
 test("on a phone, the copy's toast names one left-out line and where the others are", async ({

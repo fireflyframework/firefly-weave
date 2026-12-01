@@ -567,14 +567,28 @@ export function peopleMissing(use: AssignmentUse): string {
   return `Choose ${peopleWanted(use)}.`;
 }
 
+/** At most this many names, then "and N more": a refused Activate moves focus to the first. */
+const NAMED = 3;
+
 /**
  * Why Activate waits, naming every name nobody was chosen for: two by what
- * they need, three or more by their names; null when none waits.
+ * they need, three or more by their names (three at most, then how many
+ * more); null when none waits. Two needs take a comma between them when the
+ * first already lists tools with "and", so the reader sees where it ends.
  */
 export function peopleWaiting(uses: readonly AssignmentUse[]): string | null {
-  if (uses.length > 2)
-    return `Choose people for ${uses.length} rows: ${uses.map((use) => use.name).join(", ")}.`;
-  return uses.length ? `Choose ${uses.map(peopleWanted).join(" and ")}.` : null;
+  if (uses.length > NAMED)
+    return `Choose people for ${uses
+      .slice(0, NAMED)
+      .map((use) => use.name)
+      .join(", ")} and ${uses.length - NAMED} more.`;
+  if (uses.length === NAMED)
+    return `Choose people for ${listed(uses.map((use) => use.name))}.`;
+  if (uses.length < 2)
+    return uses.length ? `Choose ${peopleWanted(uses[0]!)}.` : null;
+  const [first, second] = uses as [AssignmentUse, AssignmentUse];
+  const lists = !first.reviews.length && first.answers.length > 1;
+  return `Choose ${peopleWanted(first)}${lists ? "," : ""} and ${peopleWanted(second)}.`;
 }
 
 /**
