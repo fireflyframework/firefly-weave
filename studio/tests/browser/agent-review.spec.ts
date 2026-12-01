@@ -488,8 +488,9 @@ test("a review's comment says the model reads it when you reject", async ({
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const detail = await openReview(page);
+  // The label as the Product owner ruled it, and the hint under it.
   await expect(
-    detail.getByRole("textbox", { name: /Comment/ }),
+    detail.getByRole("textbox", { name: "Comment (optional)" }),
   ).toHaveAccessibleDescription("The model reads it when you reject.");
 });
 
