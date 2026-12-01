@@ -254,3 +254,15 @@ describe("what a copy from a run left out, after its toast", () => {
     expect(service.copyNotes()).toBeNull();
   });
 });
+
+describe("what a copy from a run left out, on sign-out", () => {
+  it("goes when the account signs out", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    service.keepCopyNotes("run-1", [
+      { agent: "assistant", turn: null, text: "Left out." },
+    ]);
+    service.forget();
+    expect(service.copyNotes()).toBeNull();
+  });
+});
