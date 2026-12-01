@@ -430,10 +430,6 @@ test.describe("an AI agent's tool panel", () => {
   });
 
   test("opens over step details with focus in its search", async ({ page }) => {
-    // Known bug B-ih6sziwqp8b9: the panel opens behind step details and leaves
-    // focus on Add a tool. This check turns red once it is fixed, so the
-    // marker comes off with the fix.
-    test.fail();
     const { panel } = await openPanel(page);
     const box = (await panel.search.boundingBox())!;
     const onTop = await page.evaluate(
