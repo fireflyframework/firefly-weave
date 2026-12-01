@@ -21,7 +21,9 @@ SPDX-License-Identifier: Apache-2.0
 // The card reads the context as the platform writes it (`review_intent`,
 // `_HumanTarget.intent`): what the call does to data first, in words, then
 // the tool, then the arguments the model wrote, each as plain text. Internal
-// values (the input's digest) never show.
+// values (the input's digest) never show. What the platform hid, and which
+// arguments the tool doesn't declare, come only from the lists the platform
+// adds to the task (`stored_review_context`), never from a value's text.
 import { escapeCharacters, shownText } from "../editor/agents/agent-log-model";
 import { canonicalJson } from "../forms/core/json";
 import type { Schema } from "../task-schema";
@@ -40,8 +42,16 @@ export interface ReviewArgument {
   value: string;
   /** The workflow set it, not the model. */
   fixed: boolean;
-  /** A value the platform left out: a secret field, or text that looks like a secret. */
+  /**
+   * The platform left the value out: a secret field, or text that looks like
+   * a secret. Read only from the platform's list, never from the value: a
+   * model can write "[redacted]" itself.
+   */
   hidden: boolean;
+  /** The platform hid something inside the value; the rest shows. */
+  partlyHidden: boolean;
+  /** The tool's schema doesn't declare this argument: the model added it. */
+  undeclared: boolean;
 }
 export interface AgentReviewCard {
   /** A call to review, or a question a person answers. */
@@ -64,8 +74,40 @@ export interface AgentReviewCard {
 type Json = Record<string, unknown>;
 const isRecord = (value: unknown): value is Json =>
   !!value && typeof value === "object" && !Array.isArray(value);
-/** The platform's mark for a value it left out. */
+/**
+ * The platform's mark for a value it left out. A model can write it too, so
+ * only a whole input equal to it counts on a task without the platform's
+ * lists: the platform checks that a call's input is an object first.
+ */
 const REDACTED = "[redacted]";
+/** The platform's lists of JSON pointers into the shown value ("" is all of it). */
+interface Marks {
+  hidden: ReadonlySet<string>;
+  partlyHidden: ReadonlySet<string>;
+  undeclared: ReadonlySet<string>;
+}
+/** A list of the platform's pointers, or an empty one for anything else. */
+const pointers = (value: unknown): ReadonlySet<string> =>
+  new Set(
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === "string")
+      : [],
+  );
+/** The task's lists, or null for a task older than them. */
+function marksOf(context: Json): Marks | null {
+  if (!Array.isArray(context["hidden"])) return null;
+  return {
+    hidden: pointers(context["hidden"]),
+    partlyHidden: pointers(context["partlyHidden"]),
+    undeclared: pointers(context["undeclared"]),
+  };
+}
+/** A top-level field's JSON pointer, as the platform writes it. */
+const pointer = (name: string) =>
+  `/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`;
+/** Whether the platform hid the whole value, from its list or, on an older task, the whole input's mark. */
+const wholeHidden = (value: unknown, marks: Marks | null) =>
+  marks ? marks.hidden.has("") : value === REDACTED;
 /** A turn or a call of an agent: digit-first numbers, as the platform writes them. */
 const TURN = "[1-9][0-9]{0,3}";
 const AGENT_KEY = new RegExp(`^[^#~]+#${TURN}(?:\\.(${TURN})(\\.review)?)?$`);
@@ -115,8 +157,14 @@ export function effectWords(sideEffect: unknown): EffectWords {
   }
 }
 
-function argument(name: string, value: unknown, fixed: boolean) {
-  const hidden = value === REDACTED;
+function argument(
+  name: string,
+  value: unknown,
+  fixed: boolean,
+  hidden: boolean,
+  partlyHidden = false,
+  undeclared = false,
+): ReviewArgument {
   return {
     name: shownText(name),
     value: hidden
@@ -126,15 +174,39 @@ function argument(name: string, value: unknown, fixed: boolean) {
         : escapeCharacters(JSON.stringify(value) ?? ""),
     fixed,
     hidden,
+    partlyHidden: !hidden && partlyHidden,
+    undeclared,
   };
 }
-function argumentsOf(value: unknown, fixed: readonly unknown[]) {
+function argumentsOf(
+  value: unknown,
+  fixed: readonly unknown[],
+  marks: Marks | null,
+): ReviewArgument[] {
   // The platform hides a whole value it couldn't classify field by field.
   if (!isRecord(value))
-    return value === undefined ? [] : [argument("Arguments", value, false)];
-  return Object.entries(value).map(([name, item]) =>
-    argument(name, item, fixed.includes(name)),
-  );
+    return value === undefined
+      ? []
+      : [
+          argument(
+            "Arguments",
+            value,
+            false,
+            wholeHidden(value, marks),
+            !!marks?.partlyHidden.has(""),
+          ),
+        ];
+  return Object.entries(value).map(([name, item]) => {
+    const at = pointer(name);
+    return argument(
+      name,
+      item,
+      fixed.includes(name),
+      !!marks?.hidden.has(at),
+      !!marks?.partlyHidden.has(at),
+      !!marks?.undeclared.has(at),
+    );
+  });
 }
 
 /**
@@ -160,6 +232,7 @@ export function agentReview(task: unknown): AgentReviewCard | null {
   if (!kind || !isRecord(context)) return null;
   const tool = typeof context["tool"] === "string" ? context["tool"] : "";
   if (!tool) return null;
+  const marks = marksOf(context);
   if (kind === "question")
     return {
       kind: "question",
@@ -167,8 +240,8 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       tool: shownText(tool),
       lead: "",
       description: "",
-      arguments: argumentsOf(context["question"], []),
-      allHidden: context["question"] === REDACTED,
+      arguments: argumentsOf(context["question"], [], marks),
+      allHidden: wholeHidden(context["question"], marks),
     };
   const description =
     typeof context["description"] === "string" ? context["description"] : "";
@@ -185,8 +258,9 @@ export function agentReview(task: unknown): AgentReviewCard | null {
     arguments: argumentsOf(
       context["arguments"],
       Array.isArray(context["fixed"]) ? context["fixed"] : [],
+      marks,
     ),
-    allHidden: context["arguments"] === REDACTED,
+    allHidden: wholeHidden(context["arguments"], marks),
   };
 }
 

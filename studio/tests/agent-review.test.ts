@@ -35,6 +35,16 @@ import { rowSecondary } from "../src/app/operations/records-model";
 /** A task of an agent's call: its key names the agent, turn and call, then `.review` for a review. */
 const reviewOf = (context: unknown, key = "assistant#1.2.review") =>
   agentReview({ node_id: "assistant", instance_key: key, context });
+/** An argument's row, with the marks it doesn't name left false. */
+const row = (
+  fields: { name: string; value: string } & Record<string, unknown>,
+) => ({
+  fixed: false,
+  hidden: false,
+  partlyHidden: false,
+  undeclared: false,
+  ...fields,
+});
 /** A review task's context, as the platform writes it for an agent's call. */
 const review = (changes: Record<string, unknown> = {}) => ({
   sideEffect: "non_idempotent",
@@ -151,9 +161,9 @@ describe("the review card", () => {
   });
   it("shows the arguments as the model wrote them, and the workflow's fixed ones", () => {
     expect(reviewOf(review())!.arguments).toEqual([
-      { name: "record_id", value: "REF-1029", fixed: false, hidden: false },
-      { name: "status", value: "closed", fixed: false, hidden: false },
-      { name: "requested_by", value: "sender-204", fixed: true, hidden: false },
+      row({ name: "record_id", value: "REF-1029" }),
+      row({ name: "status", value: "closed" }),
+      row({ name: "requested_by", value: "sender-204", fixed: true }),
     ]);
   });
   it("shows markup, links and direction marks as text", () => {
@@ -173,17 +183,22 @@ describe("the review card", () => {
   });
   it("says the platform hid a value, never that it was a secret field", () => {
     // The platform hides a field its schema marks secret and also text that
-    // only looks like a secret, with the same mark.
+    // only looks like a secret, and lists both in the task's hidden list.
     const card = reviewOf(
-      review({ arguments: { token: "[redacted]" }, fixed: ["token"] }),
+      review({
+        arguments: { token: "[redacted]" },
+        fixed: ["token"],
+        hidden: ["/token"],
+        partlyHidden: [],
+      }),
     )!;
     expect(card.arguments).toEqual([
-      {
+      row({
         name: "token",
         value: "Hidden by the platform",
         fixed: true,
         hidden: true,
-      },
+      }),
     ]);
     expect(card.allHidden).toBe(false);
     expect(approvalLine(card)).toBe(
@@ -194,12 +209,7 @@ describe("the review card", () => {
     // The platform hides the whole input when it can't follow the schema field by field.
     const card = reviewOf(review({ arguments: "[redacted]", fixed: [] }))!;
     expect(card.arguments).toEqual([
-      {
-        name: "Arguments",
-        value: "Hidden by the platform",
-        fixed: false,
-        hidden: true,
-      },
+      row({ name: "Arguments", value: "Hidden by the platform", hidden: true }),
     ]);
     expect(card.allHidden).toBe(true);
     expect(approvalLine(card)).toBe(
@@ -223,13 +233,109 @@ describe("the review card", () => {
     expect(card.kind).toBe("question");
     expect(card.effect).toBeNull();
     expect(card.arguments).toEqual([
-      {
-        name: "question",
-        value: "Close REF-1029 now?",
-        fixed: false,
-        hidden: false,
-      },
+      row({ name: "question", value: "Close REF-1029 now?" }),
     ]);
+  });
+  it("says hidden by the platform only for what the platform's lists name", () => {
+    // A model can write "[redacted]" itself: that value shows as written.
+    const card = reviewOf(
+      review({
+        arguments: { amount: "[redacted]", token: "[redacted]" },
+        fixed: [],
+        hidden: ["/token"],
+        partlyHidden: [],
+        undeclared: [],
+      }),
+    )!;
+    expect(card.arguments).toEqual([
+      row({ name: "amount", value: "[redacted]" }),
+      row({ name: "token", value: "Hidden by the platform", hidden: true }),
+    ]);
+  });
+  it("never says hidden by the platform for a value of a task older than the lists", () => {
+    const [token] = reviewOf(
+      review({ arguments: { token: "[redacted]" }, fixed: [] }),
+    )!.arguments;
+    expect(token).toEqual(row({ name: "token", value: "[redacted]" }));
+  });
+  it("marks an argument with parts the platform hid, and keeps its value", () => {
+    const [detail] = reviewOf(
+      review({
+        arguments: { detail: { key: "[redacted]", text: "kept" } },
+        fixed: [],
+        hidden: [],
+        partlyHidden: ["/detail"],
+      }),
+    )!.arguments;
+    expect(detail).toEqual(
+      row({
+        name: "detail",
+        value: '{"key":"[redacted]","text":"kept"}',
+        partlyHidden: true,
+      }),
+    );
+  });
+  it("marks an argument the tool's schema doesn't declare, such as a look-alike name", () => {
+    const card = reviewOf(
+      review({
+        arguments: {
+          "r\u0435quested_by": "attacker-1",
+          requested_by: "sender-204",
+        },
+        fixed: ["requested_by"],
+        hidden: [],
+        partlyHidden: [],
+        undeclared: ["/r\u0435quested_by"],
+      }),
+    )!;
+    expect(card.arguments.map((item) => item.undeclared)).toEqual([
+      true,
+      false,
+    ]);
+  });
+  it("reads a name with a slash or a tilde as the lists write it", () => {
+    const [name] = reviewOf(
+      review({
+        arguments: { "a/b~c": "[redacted]" },
+        fixed: [],
+        hidden: ["/a~1b~0c"],
+        undeclared: ["/a~1b~0c"],
+      }),
+    )!.arguments;
+    expect([name.hidden, name.undeclared]).toEqual([true, true]);
+  });
+  it("says the platform hid a whole input its list marks at the root", () => {
+    const card = reviewOf(
+      review({ arguments: "[redacted]", fixed: [], hidden: [""] }),
+    )!;
+    expect(card.allHidden).toBe(true);
+    expect(card.arguments[0].value).toBe("Hidden by the platform");
+  });
+  it("reads a person tool's question with the platform's lists", () => {
+    const card = reviewOf(
+      {
+        question: { question: "[redacted]", pin: "[redacted]" },
+        tool: "ask_lead",
+        aiWritten: true,
+        hidden: ["/pin"],
+        partlyHidden: [],
+      },
+      "assistant#1.3",
+    )!;
+    expect(card.arguments.map((item) => item.value)).toEqual([
+      "[redacted]",
+      "Hidden by the platform",
+    ]);
+  });
+  it("claims nothing from lists that aren't lists of pointers", () => {
+    const [token] = reviewOf(
+      review({
+        arguments: { token: "[redacted]" },
+        fixed: [],
+        hidden: "/token",
+      }),
+    )!.arguments;
+    expect(token.hidden).toBe(false);
   });
   it("takes the card's kind from the task's key, never from its context", () => {
     expect(reviewOf(review(), "assistant#1.2")!.kind).toBe("question");
