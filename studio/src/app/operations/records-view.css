@@ -339,14 +339,29 @@ SPDX-License-Identifier: Apache-2.0
   margin: 0;
   overflow-wrap: anywhere;
 }
-.review-argument .review-value {
-  white-space: pre-wrap;
-}
 .review-argument .review-fixed {
   grid-column: 2;
 }
-.review-argument .review-hidden {
-  color: var(--muted);
+/* What the platform's lists flag reads as a warning, unlike a fixed value. */
+.review-argument :is(.review-undeclared, .review-partly-hidden) {
+  color: var(--warning-ink);
+}
+/* One line under the header: what the platform's lists flag. */
+.review-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--warning-bd);
+  background: var(--warning-bg);
+  color: var(--warning-ink);
+  font: var(--type-small);
+  text-wrap: pretty;
+}
+.review-warning weave-icon {
+  flex: none;
+  margin-top: 2px;
 }
 @container (min-width: 520px) {
   .review-argument {

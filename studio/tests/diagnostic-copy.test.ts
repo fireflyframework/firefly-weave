@@ -463,9 +463,9 @@ print(json.dumps({**{"conversation_" + k: v for k, v in CONVERSATION_MESSAGES.it
         "run",
       ]);
     });
-    it("says a fixed key must show a character", () => {
+    it("says a fixed key is blank and needs a character you can see", () => {
       expect(copy(sentences["conversation_blank"])).toEqual([
-        "The key must show at least one character, and this one is blank.",
+        "The key is blank: it needs at least one character you can see.",
         "Choose a field that identifies the conversation, such as a sender's ID.",
       ]);
     });

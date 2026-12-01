@@ -631,7 +631,7 @@ const byMessage: Record<string, [string, Copy, Severity?][]> = {
     [
       "A conversation's key must show at least one character; this one is blank or draws nothing.",
       {
-        text: "The key must show at least one character, and this one is blank.",
+        text: "The key is blank: it needs at least one character you can see.",
         hint: "Choose a field that identifies the conversation, such as a sender's ID.",
       },
     ],
