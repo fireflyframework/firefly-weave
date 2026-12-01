@@ -676,3 +676,41 @@ test("a refusal whose task can't be read offers Read it again", async ({
   await again.click();
   await expect(status).toContainText("Approved update_record.");
 });
+
+test("Choose an answer. stays with its own question", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await connected(page, {
+    capabilities: [...allCapabilities, "human_task.complete"],
+  });
+  const other = {
+    ...question,
+    id: "task-2",
+    title: "Answer ask_desk for assistant",
+    instance_key: "assistant#1.4",
+  };
+  await page.route("**/human-tasks?*", (route) =>
+    route.fulfill({ json: { items: [question, other], next_cursor: null } }),
+  );
+  await page.route("**/human-tasks/task-1", (route) =>
+    route.fulfill({ json: question }),
+  );
+  await page.route("**/human-tasks/task-2", (route) =>
+    route.fulfill({ json: other }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "My tasks", exact: true }).click();
+  const rows = page.locator(".resource-row");
+  const detail = page.locator(".record-detail");
+  await rows.nth(0).click();
+  await detail.getByRole("button", { name: "Send answer" }).click();
+  const choice = detail.getByRole("combobox", { name: "Decision" });
+  await expect(choice).toHaveAccessibleDescription("Choose an answer.");
+  await rows.nth(1).click();
+  await expect(detail.getByRole("heading", { level: 2 })).toHaveText(
+    "Answer ask_desk for assistant",
+  );
+  await expect(choice).not.toHaveAccessibleDescription("Choose an answer.");
+  // Back on the first question, its own words are still there.
+  await rows.nth(0).click();
+  await expect(choice).toHaveAccessibleDescription("Choose an answer.");
+});

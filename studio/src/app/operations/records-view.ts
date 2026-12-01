@@ -117,6 +117,9 @@ const icons: Record<ShownView, string> = {
   connections: "connections",
 };
 
+/** One object for "no errors", so the form's input doesn't change on every check. */
+const NO_ERRORS: Record<string, string> = {};
+
 @Component({
   selector: "weave-records-view",
   // A view of the shell's state: checked whenever the shell renders.
@@ -743,8 +746,8 @@ const icons: Record<ShownView, string> = {
                     ? 'Choose an answer'
                     : 'Choose a value'
                 "
-                [extraErrors]="answerErrors()"
-                (dataChange)="h.taskData = $event; answerErrors.set({})"
+                [extraErrors]="answerErrorsOf()"
+                (dataChange)="h.taskData = $event; clearAnswerErrors()"
                 (validityChange)="h.taskFormValid = $event"
               />
             }
@@ -1148,7 +1151,22 @@ export class RecordsView {
     shown: Schema;
   } | null = null;
   /** A question's required fields left empty when Send answer was pressed. */
-  readonly answerErrors = signal<Record<string, string>>({});
+  private readonly answerErrors = signal<
+    ReadonlyMap<string, Record<string, string>>
+  >(new Map());
+  /** The open question's own errors: another question's never show on it. */
+  answerErrorsOf(): Record<string, string> {
+    return this.answerErrors().get(this.selectedId()) ?? NO_ERRORS;
+  }
+  clearAnswerErrors() {
+    const id = this.selectedId();
+    if (!this.answerErrors().has(id)) return;
+    this.answerErrors.update((all) => {
+      const next = new Map(all);
+      next.delete(id);
+      return next;
+    });
+  }
   taskFacts() {
     return contextFacts(this.host().selectedRecord?.["context"]);
   }
@@ -1282,7 +1300,7 @@ export class RecordsView {
       ? missingAnswers(card, this.taskSchema(), h.taskData)
       : {};
     if (Object.keys(missing).length) {
-      this.answerErrors.set(missing);
+      this.answerErrors.update((all) => new Map(all).set(id, missing));
       this.cdr.markForCheck();
       return;
     }
