@@ -309,6 +309,10 @@ export function providerWord(
   return provider === "openai-responses" ? "OpenAI" : "OpenAI compatible";
 }
 
+/** A provider's word inside a sentence: the label "OpenAI compatible" reads "an OpenAI-compatible connection". */
+const inSentence = (word: string) =>
+  word === "OpenAI compatible" ? "OpenAI-compatible" : word;
+
 /**
  * Why the platform would refuse this AI step on the chosen connection, as
  * activation checks it: another provider, or a model the connection's policy
@@ -331,7 +335,7 @@ export function aiConnectionProblem(
     connection.provider &&
     connection.provider !== step.provider
   )
-    return `${shownText(step.step)} needs an ${stepWord} connection. ${name} is an ${connection.word} connection.`;
+    return `${shownText(step.step)} needs an ${inSentence(stepWord)} connection. ${name} is an ${inSentence(connection.word)} connection.`;
   if (!models || models.approval === "unknown") return null;
   const listed = models.models.find((model) => model.name === step.model);
   return listed && !listed.approved

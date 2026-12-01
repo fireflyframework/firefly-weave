@@ -442,6 +442,19 @@ describe("an AI step's connection, checked before activating", () => {
       "qwen3:4b isn't approved for ollama-local in development. Ask an administrator to approve it.",
     );
   });
+  it("writes OpenAI-compatible with a hyphen inside the sentence", () => {
+    expect(
+      aiConnectionProblem(
+        { ...step, provider: "openai-chat" },
+        "OpenAI compatible",
+        { ...ollama, provider: "openai-responses", word: "OpenAI compatible" },
+        null,
+        "development",
+      ),
+    ).toBe(
+      "assistant needs an OpenAI-compatible connection. ollama-local is an OpenAI-compatible connection.",
+    );
+  });
   it("says nothing when the connection doesn't name its provider", () => {
     expect(
       aiConnectionProblem(
