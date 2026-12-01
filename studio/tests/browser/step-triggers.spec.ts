@@ -442,30 +442,34 @@ for (const size of sizes)
   });
 
 // The gear settles what the editor holds that isn't applied, as opening
-// step details does: an inspector edit that can't apply keeps it closed,
-// and text typed in Source applies first.
+// step details does: an entry workflow settings couldn't apply is still
+// there when the gear opens them again, and text typed in Source applies
+// first.
 test.describe("the gear and unapplied edits", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("an inspector edit that can't apply keeps workflow settings closed", async ({
+  test("an entry workflow settings couldn't apply is kept, unwritten, for the gear to open again", async ({
     page,
   }) => {
     await openStepFixture(page);
-    const version = page
-      .locator(".inspector")
-      .getByRole("textbox", { name: "Version", exact: true })
-      .first();
-    await version.fill("");
     await settingsGear(page).click();
-    await expect(
-      page.getByText(
-        "Fix the invalid fields before continuing. Your edits are still here.",
-      ),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("dialog", { name: "Workflow settings" }),
-    ).toHaveCount(0);
-    await expect(version).toHaveValue("");
+    const dialog = page.getByRole("dialog", { name: "Workflow settings" });
+    await dialog.getByRole("button", { name: "Add option" }).click();
+    await page.getByRole("menuitem", { name: /^Stop runs after/ }).click();
+    const stop = dialog.getByRole("textbox", {
+      name: "Stop runs after",
+      exact: true,
+    });
+    await stop.fill("abc");
+    await expect(dialog.getByText("Not applied")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(parse(await sourceText(page)).spec).not.toHaveProperty(
+      "timeoutSeconds",
+    );
+    await settingsGear(page).click();
+    await expect(stop).toHaveValue("abc");
+    await expect(dialog.getByText("Not applied")).toBeVisible();
   });
 
   for (const size of sizes)

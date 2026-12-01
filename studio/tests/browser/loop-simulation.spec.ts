@@ -314,15 +314,11 @@ for (const size of [
     }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await openExecuteWorkflow(page, REJECTED);
-      const panel = page.locator("section.inspector");
       const wide = size.width >= 1280;
-      if (wide) await expect(panel).toBeVisible();
       await execute(page);
       await expect(runText(page)).toHaveText("· failed at item 3");
       const log = page.getByRole("region", { name: "Run log" });
       await expect(log).toBeVisible();
-      // Below 1600 px, the run log takes the Workflow panel's room.
-      if (wide) await expect(panel).toBeHidden();
       const canvas = page.locator(".canvas-v2");
       await expect
         .poll(async () => {
@@ -349,11 +345,8 @@ for (const size of [
         .toBe(true);
       const level = await canvas.locator(".zoom-level").textContent();
       expect(parseInt(level ?? "0", 10)).toBeGreaterThanOrEqual(55);
-      // The panel comes back when the run log closes.
-      if (wide) {
-        await log.getByRole("button", { name: /^Close/ }).click();
-        await expect(panel).toBeVisible();
-      }
+      await log.getByRole("button", { name: /^Close/ }).click();
+      await expect(log).toBeHidden();
     });
   });
 }
