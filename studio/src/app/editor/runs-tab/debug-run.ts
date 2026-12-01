@@ -350,9 +350,10 @@ async function readOutputs(
  * The agent log of every activation of the draft's agents that finished in
  * the run, but the one it failed at: page by page for each agent, as many
  * pages as its activations fill. A log that can't be read leaves that
- * agent's turns out and says so; the rest is copied.
+ * agent's turns out and says so, and so does each finished activation the
+ * pages didn't reach; the rest is copied.
  */
-async function readAgentLogs(
+export async function readAgentLogs(
   api: RunViewsApi,
   runId: string,
   facts: readonly StepFact[],
@@ -383,10 +384,16 @@ async function readAgentLogs(
     let cursor: string | undefined;
     // A page holds 20 activations: never more pages than the run has of them, and one more.
     let pages = Math.ceil(keys.size / 20) + 1;
+    const found = new Set<string>();
+    let read = 0;
     try {
       for (;;) {
         const page = await readAgentLog(api, runId, node, cursor);
+        read += page.items.length;
         for (const item of page.items) {
+          found.add(
+            item.instance_key || ("node_id" in item ? item.node_id : ""),
+          );
           if ("unfit" in item) {
             if (keys.has(item.instance_key))
               notes.push(
@@ -400,6 +407,11 @@ async function readAgentLogs(
         if (!page.next_cursor || pages <= 0) break;
         cursor = page.next_cursor;
       }
+      for (const key of keys)
+        if (!found.has(key))
+          notes.push(
+            `${key}'s turns aren't copied: Studio didn't find it in the first ${read.toLocaleString("en-US")} activations of the agent log.`,
+          );
     } catch (error) {
       notes.push(
         error instanceof ApiError && error.status === 403

@@ -23,6 +23,7 @@ import {
   testDataFromRun,
   type RunSource,
 } from "../src/app/editor/runs-tab/debug-from-run";
+import { readAgentLogs } from "../src/app/editor/runs-tab/debug-run";
 import type { RunRecord } from "../src/app/editor/runs-tab/run-record";
 import type { StepFingerprints } from "../src/app/editor/state/fingerprints";
 import { readTestData } from "../src/app/editor/state/test-data-read";
@@ -545,5 +546,77 @@ describe("Debug in editor of a run with an agent", () => {
       "assistant",
       "assistant#1.1",
     ]);
+  });
+});
+
+describe("the agent logs Debug in editor reads", () => {
+  const assistant = step("assistant", "agent", { profile: "assistant" });
+  const withAgent = workflow("1.3.0", [assistant]);
+  const activation = (n: number, status: string) => ({
+    node_id: "assistant",
+    instance_key: `assistant[${n}]`,
+    provider: "openai-chat",
+    model: "qwen3:4b",
+    status,
+    stop: status === "succeeded" ? "final" : null,
+    error: null,
+    started_at: null,
+    ended_at: null,
+    memory: { scope: "step", loaded: 0 },
+    turns: [],
+    totals: {
+      turns: 0,
+      tool_calls: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      duration_ms: null,
+    },
+  });
+
+  it("names each finished activation it didn't reach within its pages", async () => {
+    // 60 activations failed before the 2 that finished: 3 pages of 20 hold none of those 2.
+    const all = [
+      ...Array.from({ length: 60 }, (_, n) => activation(n, "failed")),
+      activation(60, "succeeded"),
+      activation(61, "succeeded"),
+    ];
+    const reads: string[] = [];
+    const api = {
+      environment: "/projects/p/environments/e",
+      request: async <T>(path: string): Promise<T> => {
+        reads.push(path);
+        const cursor = Number(/cursor=(\d+)/.exec(path)?.[1] ?? 0);
+        const items = all.slice(cursor, cursor + 20);
+        const next = cursor + 20 < all.length ? String(cursor + 20) : null;
+        return { items, next_cursor: next } as T;
+      },
+    };
+    const facts = [60, 61].map((n) =>
+      fact(`assistant[${n}]`, "agent", "succeeded", { output: {} }),
+    );
+    const read = await readAgentLogs(api as never, RUN, facts, withAgent, null);
+    expect(read.logs).toEqual([]);
+    expect(reads).toHaveLength(2);
+    expect(read.notes).toEqual([
+      "assistant[60]'s turns aren't copied: Studio didn't find it in the first 40 activations of the agent log.",
+      "assistant[61]'s turns aren't copied: Studio didn't find it in the first 40 activations of the agent log.",
+    ]);
+  });
+
+  it("says nothing more when it reached every finished activation", async () => {
+    const api = {
+      environment: "/projects/p/environments/e",
+      request: async <T>(): Promise<T> =>
+        ({ items: [activation(1, "succeeded")], next_cursor: null }) as T,
+    };
+    const read = await readAgentLogs(
+      api as never,
+      RUN,
+      [fact("assistant[1]", "agent", "succeeded", { output: {} })],
+      withAgent,
+      null,
+    );
+    expect(read.logs).toHaveLength(1);
+    expect(read.notes).toEqual([]);
   });
 });
