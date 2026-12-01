@@ -469,12 +469,12 @@ for (const size of layoutSizes)
       // The row fits again as the window narrows and widens: Calls tools
       // gives way on a phone and comes back on a desktop.
       const field = model.locator(".choice-field");
-      await expect(field).toHaveAttribute("data-fit", "one");
+      await expect(field).toHaveAttribute("data-value-fit", "one");
       await page.setViewportSize({ width: 393, height: size.height });
-      await expect(field).toHaveAttribute("data-fit", "no-tag");
+      await expect(field).toHaveAttribute("data-value-fit", "no-tag");
       await expect(model.locator(".choice-value-detail")).toBeVisible();
       await page.setViewportSize({ width: size.width, height: size.height });
-      await expect(field).toHaveAttribute("data-fit", "one");
+      await expect(field).toHaveAttribute("data-value-fit", "one");
       await expect(model.locator(".choice-value-tag")).toBeVisible();
     });
 
@@ -529,7 +529,7 @@ for (const size of layoutSizes)
           )
           .toBe(true);
         await expect(model.locator(".choice-field")).toHaveAttribute(
-          "data-fit",
+          "data-value-fit",
           /^two/,
         );
         await expect(tag).toBeVisible({ visible: width >= 768 });
@@ -833,7 +833,7 @@ test.describe("the Model field's row", () => {
     await details.open("summarize");
     await showParameters(page, details.dialog);
     const field = details.field("model").locator(".choice-field");
-    await expect(field).toHaveAttribute("data-fit", "one");
+    await expect(field).toHaveAttribute("data-value-fit", "one");
     await expect(field).not.toHaveAttribute("title");
   });
 

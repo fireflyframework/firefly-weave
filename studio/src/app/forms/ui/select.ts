@@ -138,7 +138,7 @@ let sequence = 0;
       [class.is-disabled]="disabled()"
       [class.is-rich]="rich()"
       [class.is-searching]="rich() && open() && searchable()"
-      [attr.data-fit]="rich() ? fit() : null"
+      [attr.data-value-fit]="rich() ? fit() : null"
       [attr.title]="rich() && cut() ? wholeText() : null"
     >
       @if (leadIcon(); as lead) {
@@ -504,13 +504,13 @@ let sequence = 0;
         text-overflow: ellipsis;
         color: var(--subtle);
       }
-      [data-fit="no-tag"] .choice-value .choice-value-tag,
-      [data-fit="two"] .choice-value .choice-value-tag {
+      [data-value-fit="no-tag"] .choice-value .choice-value-tag,
+      [data-value-fit="two"] .choice-value .choice-value-tag {
         display: none;
       }
       /* Two lines: the value, with the tag at the line's end when it fits,
          then the detail on a line of its own. */
-      [data-fit^="two"] .choice-value {
+      [data-value-fit^="two"] .choice-value {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         align-content: center;
@@ -518,12 +518,12 @@ let sequence = 0;
         gap: 0;
         padding: 8px 0;
       }
-      [data-fit^="two"] .choice-value-text {
+      [data-value-fit^="two"] .choice-value-text {
         grid-area: 1 / 1;
         justify-self: start;
         max-width: 100%;
       }
-      [data-fit^="two"] .choice-value-detail {
+      [data-value-fit^="two"] .choice-value-detail {
         grid-area: 2 / 1 / 3 / 3;
         justify-self: start;
         max-width: 100%;
@@ -531,7 +531,7 @@ let sequence = 0;
         font: var(--type-caption);
       }
       /* The 22 px tag keeps the value's 18 px line, so the field stays 52 px. */
-      [data-fit="two-tag"] .choice-value-tag {
+      [data-value-fit="two-tag"] .choice-value-tag {
         grid-area: 1 / 2;
         margin-block: -2px;
         margin-left: var(--space-2);
