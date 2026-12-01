@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Changelog
 
-## Unreleased
+## 0.1.0a20
 
 ### Workflow language
 
@@ -57,7 +57,8 @@ SPDX-License-Identifier: Apache-2.0
   draft, reads them with a time of its own.
 - A diagnostic's path has at most 1,024 characters; a longer one names the
   nearest place above it.
-- Parsing keeps less memory for each node of a document.
+- Parsing keeps less memory for each node of a document, which reduces memory
+  use when reading documents.
 - In Python, `ParsedSource.locations` is a read-only mapping.
 
 ### Runs, incidents, and workers
@@ -676,6 +677,16 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Versions and schema
 
+- Bump the Python package and browser Studio bundle to `0.1.0a20` and the
+  desktop product to `0.1.0-alpha.20`; the native internal installer counter is
+  `0.1.20`.
+- Pin the Agentic and Files 0.1.12 packages to core 0.1.0a20.
+- Schema revision becomes `0050_usage_charge_per_statement`, with eight new
+  migrations, `0043_operations_logs` to `0050_usage_charge_per_statement`. One
+  role is added, `deployment_log_reader`, which `weave platform up` grants to
+  the local owner and no existing account gains. See
+  [upgrade a platform safely](docs/operations/upgrades.md) for what the upgrade
+  involves and the behavior changes to check.
 - `0050_usage_charge_per_statement` charges the usage of `step_instances` and
   `step_facts` once per statement instead of once per row. No row or counter
   changes. Replacing the two tables' triggers locks them against reads and
@@ -738,6 +749,19 @@ SPDX-License-Identifier: Apache-2.0
   its own pages; the app now refuses it.
 - Security: the desktop app updates cookie to 0.18.3 (RUSTSEC-2026-0594). The app
   doesn't use private cookies and wasn't affected.
+
+Verified on macOS (Apple silicon) on 2026-11-30, before the release pull
+request: the full local check gate (17 stages, including the unit and contract
+tests, the Agentic and Files worker suites, and building, installing, and
+checking the core and worker packages); the PostgreSQL
+integration tests that CI's integration job runs; the integration tests that
+need Keycloak, Kafka, or the release images, against those real services; the
+release acceptance profile against a real Docker platform with PostgreSQL 17
+and Keycloak 26.7.4, in a complete run with every stage passed; and Studio's
+browser tests. The desktop installers on Windows and Linux beyond their CI
+builds, Developer ID signing, and Apple notarization are **not verified** for
+this release. macOS installers remain ad-hoc signed and not notarized, and
+Windows installers remain unsigned.
 
 ## 0.1.0a19
 
