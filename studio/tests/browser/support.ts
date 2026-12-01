@@ -217,6 +217,17 @@ export async function connected(
     r.fulfill({ json: { items: [], next_cursor: null } }),
   );
   // The last registered matching route wins, so specific routes follow the catch-all.
+  // A draft's studio documents (test data, canvas): the platform holds none
+  // and answers 404, as it does for a new draft. A list here would be an
+  // answer that isn't a document, which Studio reads as a failed read.
+  await page.route("**/projects/*/drafts/*/studio/*", (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({
+          status: 404,
+          json: { status: 404, code: "WV-NOT-FOUND", message: "Not found" },
+        })
+      : r.fallback(),
+  );
   await page.route("**/studio/api/api/v1/identity", async (r) => {
     if (options.identityDelay)
       await new Promise((resolve) =>
