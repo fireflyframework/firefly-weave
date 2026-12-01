@@ -336,10 +336,16 @@ test.describe("a tool's fixed fields", () => {
     const tools = details.field("tools");
     const value = tools.getByRole("textbox", { name: "requested_by" });
     await expect(value).toBeFocused();
-    // In sight: the tool's sticky back line doesn't cover it (WCAG 2.4.11).
+    // In sight with its name: the tool's sticky back line covers neither
+    // the value nor the row that names it (WCAG 2.4.11).
     const line = (await tools.locator(".agent-tool-back").boundingBox())!;
+    const row = tools
+      .locator(".agent-fixed-row")
+      .filter({ has: page.getByRole("radiogroup", { name: "requested_by" }) });
+    const name = (await row.locator(".agent-fixed-name").boundingBox())!;
     const box = (await value.boundingBox())!;
     expect(box.y).toBeGreaterThanOrEqual(line.y + line.height);
+    expect(name.y).toBeGreaterThanOrEqual(line.y + line.height);
     await expect(value).toHaveAttribute("aria-invalid", "true");
     await expect(
       tools.locator(".agent-fixed-row").filter({ hasText: "requested_by" }),
