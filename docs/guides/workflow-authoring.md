@@ -18,9 +18,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # Author, check, and simulate a workflow
 
-A *workflow* is a versioned process definition: the data it accepts, the steps
+A _workflow_ is a versioned process definition: the data it accepts, the steps
 it runs, and the result it returns. This lab writes a small **echo** workflow in
-YAML, then teaches the authoring loop you will use for every workflow: validate
+YAML, then teaches the authoring loop you use for every workflow: validate
 the document, compile it against a catalog, read a diagnostic, repair it, and
 simulate a run, all on your own computer. Given `{"message": "Hello, Weave"}`,
 echo returns that same object.
@@ -100,20 +100,31 @@ and [schema rules](../reference/schema-profile.md) before adding more complex va
 
 ### Other kinds of steps
 
-Echo uses only a `transform`. A workflow can combine these step kinds; Studio
+Echo uses only a `transform`. A workflow can combine these 14 step kinds; Studio
 shows each one under the label in the first column:
 
 | Studio label | YAML `kind` | What it does |
 | --- | --- | --- |
 | **Call an action** | `action` | Calls a published Action, run by a connector or a worker |
-| **Transform** | `transform` | Computes a value from workflow data, with no external call |
+| **AI task** | `llm` | Asks a model for a typed result through a workflow profile; see [Run AI steps](ai-workers.md) |
+| **AI agent** | `agent` | Lets a model work in turns with tools, people, and memory; see [AI agents](../reference/ai-agents.md) |
+| **Transform** | `transform` | Computes a value from workflow data, with no external call. **Text template** is a Transform that builds text; see [Build text with templates](build-text.md) |
+| **Decision table** | `decisionTable` | Evaluates a published table of business rules; see [Decision tables](../reference/decision-tables.md) |
 | **Decision** | `switch` | Follows the first case whose condition is true, or the default path (**Otherwise**) |
 | **Parallel** | `parallel` | Runs named branches, up to a set concurrency |
+| **Loop over items** | `forEach` | Runs its steps once for each item of a list and returns one result per item; see [Loop over a list](loop-over-items.md) |
+| **Call a workflow** | `callWorkflow` | Starts an exact published version of another workflow as a child run; see [Call another workflow](call-workflows.md) |
+| **Transaction** | `transaction` | Runs its steps so that either all of them go through or what they did is undone; see [Undo steps together with a transaction](transactions.md) |
 | **Wait for time** | `wait` | Continues after a fixed duration, on a durable timer |
 | **Wait for signal** | `signal` | Waits, up to a timeout, for a named external message |
-| **Human task** | `humanTask` | Asks an assigned person to choose a decision and fill in a form |
-| **Fail** | `fail` | Stops with a business error code and a message |
+| **Human task** | `humanTask` | Asks an assigned person to choose a decision and fill in a form; see [Add human approvals](human-tasks.md) |
+| **Fail** | `fail` | Stops with a business error code and a message. The step picker lists it as **Stop with error** |
 
+**AI agent**, **Loop over items**, **Call a workflow**, and **Transaction** each
+need a language feature (`ai.agent`, `flow.forEach`, `flow.callWorkflow`, and
+`flow.transaction`), so a platform runs them only when its language manifest
+lists the feature. Most steps can also handle their own failure; see
+[Handle step errors](handle-step-errors.md).
 The [Studio step reference](studio-step-reference.md) describes every field.
 
 ## 2. Validate the document

@@ -62,7 +62,7 @@ workflow continues at once.
 ```
 
 Without `onFailure: continue`, the step returns the called workflow's output, and
-a child that fails fails the caller with the child's error code.
+a failed child fails the caller with the child's error code.
 
 ## 3. Publish and activate both
 
@@ -128,8 +128,8 @@ waiting children, and theirs; detached children keep running.
 - Calls stay in one environment, and the chain of calls is at most 8 deep.
 - A child runs under the calling run's principal, which must still hold
   `run.start` when the child starts.
-- There is no timeout on the call itself: set `timeoutSeconds` on the called
-  workflow or on the caller.
+- The call itself has no timeout: set `timeoutSeconds` on the called workflow or
+  on the caller.
 - Each waiting call costs about two recovery polls of latency; inside a loop, set
   `concurrency` to run several calls at once.
 
