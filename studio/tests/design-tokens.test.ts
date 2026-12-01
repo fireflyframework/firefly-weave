@@ -512,7 +512,6 @@ describe("design tokens", () => {
     for (const file of [
       "app/home-dashboard.css",
       "app/property-grid.css",
-      "app/designer/step-picker.ts",
       "app/integrations/action-picker.ts",
       "app/forms/ui/reference-combobox.ts",
       "app/workspace-picker.ts",
@@ -532,7 +531,6 @@ describe("design tokens", () => {
 
   it("writes group labels in sentence case", () => {
     for (const file of [
-      "app/designer/step-picker.ts",
       "app/integrations/action-picker.ts",
       "app/home-dashboard.css",
     ])

@@ -69,7 +69,6 @@ export const keepUsable = [
   ".formula-suggestions",
   "weave-modal",
   "weave-dialog-host",
-  "weave-step-picker",
   "weave-add-step-panel",
   "weave-integration-dialogs",
   "weave-ai-connection-sheet",
