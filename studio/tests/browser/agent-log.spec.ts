@@ -25,7 +25,7 @@ import { DesignerPage } from "./designer-po";
 import { acmePlatform, platformHost } from "./platform-host";
 import { NOW, VERSIONS, routeRuns, runsPage } from "./runs-po";
 import { StepDetailsPage } from "./step-details-po";
-import { allCapabilities, newWorkflow } from "./support";
+import { allCapabilities, draftDocumentNotFound, newWorkflow } from "./support";
 import { outputPane } from "./test-data-po";
 import type { AgentLog } from "../../src/app/editor/agents/agent-log-api";
 import {
@@ -59,7 +59,8 @@ test.describe("the agent log of a run", () => {
       // The mocked platform doesn't answer Studio's connection test.
       if (
         message.type() === "error" &&
-        !message.location().url.endsWith("/studio/connection/test")
+        !message.location().url.endsWith("/studio/connection/test") &&
+        !draftDocumentNotFound(message)
       )
         errors.push(`${message.text()} ${message.location().url}`);
     });

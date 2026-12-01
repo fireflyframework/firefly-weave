@@ -28,7 +28,7 @@ import {
   type RunFixture,
   type RunsPlatform,
 } from "./runs-po";
-import { type CatalogEntry } from "./support";
+import { type CatalogEntry, draftDocumentNotFound } from "./support";
 import { catalog, withManifest } from "./transaction-po";
 
 export const VERSION = "6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -337,7 +337,8 @@ async function openTransactionRuns(page: Page) {
     const url = message.location().url;
     if (
       url.includes(`/runs/${IDS.refused}/transactions`) ||
-      url.endsWith("/studio/connection/test")
+      url.endsWith("/studio/connection/test") ||
+      draftDocumentNotFound(message)
     )
       return;
     errors.push(`${message.text()} ${url}`);

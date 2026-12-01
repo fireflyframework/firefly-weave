@@ -38,7 +38,7 @@ import { CanvasPage } from "./canvas-po";
 import { hasPython, localAuthoring } from "./local-authoring";
 import { signInWaiting } from "./platform-host";
 import { yamlFile, type StepDetailsPage } from "./step-details-po";
-import { allCapabilities, command } from "./support";
+import { allCapabilities, command, draftDocumentNotFound } from "./support";
 import { showParameters } from "./step-geometry";
 import {
   RUN_ID,
@@ -1104,16 +1104,8 @@ for (const size of [
     // every error of the page's code fail the test.
     const errors: string[] = [];
     page.on("console", (message) => {
-      const url = message.location().url;
-      if (
-        message.type() === "error" &&
-        !(
-          message.text().startsWith("Failed to load resource") &&
-          message.text().includes("status of 404") &&
-          /\/drafts\/[^/?]+\/studio\/[^/?]+(?:\?|$)/.test(url)
-        )
-      )
-        errors.push(`${message.text()} ${url}`);
+      if (message.type() === "error" && !draftDocumentNotFound(message))
+        errors.push(`${message.text()} ${message.location().url}`);
     });
     const { answer, notice, turns } = await keptThenTestAnswer(page);
     await expect(notice.locator("li")).toHaveText([TURN_ONE_LEFT_OUT]);
