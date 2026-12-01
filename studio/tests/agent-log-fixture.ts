@@ -104,7 +104,7 @@ export function agentLog(extra: Partial<AgentLog> = {}): AgentLog {
   };
 }
 
-/** The recorded run of the mockup: three turns, four calls, a forced final answer. */
+/** A recorded run: three turns, four calls, a forced final answer. */
 export const RECORDED: AgentLog = agentLog({
   stop: "forced_final",
   memory: {

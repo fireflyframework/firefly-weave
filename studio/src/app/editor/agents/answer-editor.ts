@@ -858,7 +858,7 @@ export class AgentAnswerEditor {
   dismissCopied(): void {
     this.session().controller.testData.dismissCopyNotes();
   }
-  /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
+  /** The kept turns' notice when closing or reloading Studio loses them (one place for these words). */
   sessionOnly(): readonly [string, string] | null {
     const { controller, target } = this.session();
     const data = controller.testData;
