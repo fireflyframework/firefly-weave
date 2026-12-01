@@ -451,6 +451,23 @@ describe("an AI agent's people rows", () => {
   it("never preselects a reviewer or a person, even the only binding", () => {
     expect(assignmentPreselect("leads", one, [leads])).toBe("");
   });
+  it("never counts the people the person chose as chosen for them, so their row stays open", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const only = (people?: typeof leads) => ({
+      kind: "assignment",
+      key: "leads",
+      options: [{ id: binding, label: "leads · revision 1 · 1 person" }],
+      value: binding,
+      custom: false,
+      typeVersion: false,
+      ...(people ? { people } : {}),
+    });
+    picker.rows = signal([only(leads), only()] as never);
+    // A human task's only binding is Studio's choice; an agent's reviewers never are.
+    expect(picker.automaticRows()).toEqual([only()]);
+  });
   it("still chooses the only binding of a human task's name", () => {
     expect(assignmentPreselect("leads", one, [])).toBe(binding);
   });

@@ -986,8 +986,10 @@ export class ActivationPinsPicker implements OnInit {
   automaticRows() {
     return this.rows().filter((row) => this.automatic(row));
   }
+  /** Studio's own choice: an only match it selected. Who reviews or answers an agent's tools is always the person's. */
   private automatic(row: PinRow) {
     return (
+      !row.people &&
       !row.custom &&
       !row.typeVersion &&
       row.options.length === 1 &&
