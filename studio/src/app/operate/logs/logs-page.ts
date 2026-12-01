@@ -55,7 +55,11 @@ import { OperateState } from "../operate-state";
 import { Poller } from "../operate-store";
 import { RefreshStatus } from "../refresh-status";
 import { asRunViewsApi } from "../run-contracts";
-import { personLearned } from "../runs/person-scope";
+import {
+  personLearned,
+  principalChanged,
+  readsFor,
+} from "../runs/person-scope";
 import { ContainerLogs } from "./container-logs";
 import { LogEntries } from "./log-entries";
 import {
@@ -584,7 +588,10 @@ export class LogsPage implements DoCheck, OnDestroy {
   readonly ranges = rangeChoices;
   readonly store = new LogSearchStore(
     {
-      api: () => asRunViewsApi(this.host.api),
+      // Made for the person Studio knows: never answered for the next one.
+      api: () =>
+        readsFor(this.host.api, this.host.identity) ??
+        asRunViewsApi(this.host.api),
       scope: () => scopeKeyOf(this.host),
     },
     undefined,
@@ -701,6 +708,7 @@ export class LogsPage implements DoCheck, OnDestroy {
       this.store.forget();
       return Promise.resolve("dropped");
     }
+    if (!this.typedSendable()) return Promise.resolve("dropped");
     return this.store
       .search(executionLogQuery(this.route(), this.contains(), new Date()))
       .then((result) => {
@@ -719,6 +727,7 @@ export class LogsPage implements DoCheck, OnDestroy {
     if (!environmentOf(this.host) || !this.host.identity || !this.readable)
       return false;
     if (searchProblem(this.route().range, this.contains())) return false;
+    if (!this.typedSendable()) return false;
     const result = await this.store.follow(
       executionLogQuery(this.route(), this.contains(), new Date()),
     );
@@ -729,8 +738,25 @@ export class LogsPage implements DoCheck, OnDestroy {
   refreshNow() {
     void this.poller.refresh();
   }
-  /** An ended sign-in is the shell's to explain, with its own Sign in again. */
+  /**
+   * A message typed goes only in a read made for the person Studio knows,
+   * never while it doesn't know who is signed in.
+   */
+  private typedSendable() {
+    return (
+      !this.contains().trim() || !!readsFor(this.host.api, this.host.identity)
+    );
+  }
+  /**
+   * An ended sign-in is the shell's to explain, with its own Sign in again.
+   * Someone else signed in meanwhile: Studio reads who, and the page starts
+   * again for them, without what was typed.
+   */
   private signInGone(error: unknown) {
+    if (principalChanged(error)) {
+      void this.host.loadIdentity();
+      return;
+    }
     const plain = describeError(error);
     if (plain.status === 401 && !plain.code.startsWith("WV-STUDIO-"))
       this.host.fail(error);

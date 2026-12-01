@@ -101,7 +101,12 @@ import {
   withTransactionState,
   type RunsFilters,
 } from "./runs-model";
-import { personLearned } from "./person-scope";
+import {
+  personLearned,
+  principalChanged,
+  readsFor,
+  typedKeys,
+} from "./person-scope";
 import {
   instanceKey,
   type RunStepsView,
@@ -1074,6 +1079,12 @@ export class RunsPage implements DoCheck, OnInit, OnDestroy {
   }
   /** An ended sign-in is the shell's to explain, with its own Sign in again. */
   private signInGone(error: unknown) {
+    // Someone else signed in meanwhile: Studio reads who, and the page
+    // starts again for them, without the keys typed before.
+    if (principalChanged(error)) {
+      void this.host.loadIdentity();
+      return;
+    }
     const plain = describeError(error);
     if (plain.status === 401 && !plain.code.startsWith("WV-STUDIO-"))
       this.host.fail(error);
@@ -1159,11 +1170,17 @@ export class RunsPage implements DoCheck, OnInit, OnDestroy {
   private async readFirstPage(): Promise<boolean> {
     const environment = environmentOf(this.host);
     if (!environment || !this.readable) return false;
+    const query = resolveRunsQuery(this.filters, new Date());
+    // Made for the person Studio knows; keys typed go only that way.
+    const reads = readsFor(this.host.api, this.host.identity);
+    if (!reads && typedKeys(query)) return false;
     const generation = ++this.generation;
     const key = scopeKeyOf(this.host);
-    const query = resolveRunsQuery(this.filters, new Date());
     try {
-      const page = await listRunSummaries(asRunViewsApi(this.host.api), query);
+      const page = await listRunSummaries(
+        reads ?? asRunViewsApi(this.host.api),
+        query,
+      );
       if (generation !== this.generation || key !== scopeKeyOf(this.host))
         return false;
       this.runs = page.items;
@@ -1209,7 +1226,11 @@ export class RunsPage implements DoCheck, OnInit, OnDestroy {
         key !== scopeKeyOf(this.host)
       )
         return;
-      const page = await this.host.api.request<RunSummaryPage>(
+      const reads = readsFor(this.host.api, this.host.identity);
+      if (!reads && typedKeys(chain.query)) return;
+      const page = await (
+        reads ?? asRunViewsApi(this.host.api)
+      ).request<RunSummaryPage>(
         `${chain.environment}/run-summaries${runsQuery(chain.query, chain.cursor)}`,
       );
       if (
@@ -1227,8 +1248,10 @@ export class RunsPage implements DoCheck, OnInit, OnDestroy {
       this.pages++;
       this.error = null;
     } catch (error) {
-      if (key === scopeKeyOf(this.host))
+      if (key === scopeKeyOf(this.host)) {
         ({ error: this.error, forbidden: this.forbidden } = listFailure(error));
+        this.signInGone(error);
+      }
     } finally {
       this.appending = false;
       this.cdr.markForCheck();
