@@ -166,13 +166,13 @@ for (const [width, height] of [
         path: testInfo.outputPath(`activation-${width}-${scheme}.png`),
       });
     }
-    // Activate waits for the first row that needs a choice and says why;
-    // pressing it moves focus there and sends nothing.
+    // Activate waits while rows need a choice and names every one of them;
+    // pressing it moves focus to the first and sends nothing.
     const helpers = dialog.getByLabel(/^helpers/);
     const submit = dialog.getByRole("button", { name: "Activate version" });
     await expect(submit).toHaveAttribute("aria-disabled", "true");
     await expect(submit).toHaveAccessibleDescription(
-      "Choose who answers ask_helper.",
+      "Choose who answers ask_helper and who receives the leads reviews.",
     );
     // The reason sits beside the button: in the footer, start-aligned against
     // Cancel from 768 px, above the buttons below that.

@@ -556,11 +556,25 @@ export function peopleDetail(use: AssignmentUse): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Who a name needs: "who receives the leads reviews", "who answers ask_lead". */
+const peopleWanted = (use: AssignmentUse) =>
+  use.reviews.length
+    ? `who receives the ${use.name} reviews`
+    : `who answers ${listed(use.answers)}`;
+
 /** Why Activate waits for a name nobody was chosen for. */
 export function peopleMissing(use: AssignmentUse): string {
-  return use.reviews.length
-    ? `Choose who receives the ${use.name} reviews.`
-    : `Choose who answers ${listed(use.answers)}.`;
+  return `Choose ${peopleWanted(use)}.`;
+}
+
+/**
+ * Why Activate waits, naming every name nobody was chosen for: two by what
+ * they need, three or more by their names; null when none waits.
+ */
+export function peopleWaiting(uses: readonly AssignmentUse[]): string | null {
+  if (uses.length > 2)
+    return `Choose people for ${uses.length} rows: ${uses.map((use) => use.name).join(", ")}.`;
+  return uses.length ? `Choose ${uses.map(peopleWanted).join(" and ")}.` : null;
 }
 
 /**
@@ -1006,10 +1020,13 @@ export class ActivationPinsPicker implements OnInit {
     ].filter(Boolean);
     return ids.length ? ids.join(" ") : null;
   }
-  /** Why Activate waits: the first name an agent's tools use with nobody chosen; null otherwise. */
+  /** Why Activate waits: every name an agent's tools use with nobody chosen; null otherwise. */
   missing(): string | null {
-    const row = this.rows().find((item) => item.people && !item.value.trim());
-    return row?.people ? peopleMissing(row.people) : null;
+    return peopleWaiting(
+      this.rows().flatMap((row) =>
+        row.people && !row.value.trim() ? [row.people] : [],
+      ),
+    );
   }
   /** Activate was pressed while a row needs a choice: the rows take the error look. */
   readonly pressed = signal(false);

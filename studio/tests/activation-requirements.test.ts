@@ -18,8 +18,10 @@ SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { python, pythonAvailable } from "./python-path";
+import { signal } from "@angular/core";
 import { describe, expect, it } from "vitest";
 import {
+  ActivationPinsPicker,
   activationPins,
   agentToolsUnread,
   aiStepsFromExport,
@@ -373,6 +375,34 @@ describe("an AI agent's people rows", () => {
   it("asks who receives a name's reviews, or who answers when it only answers", () => {
     expect(peopleMissing(leads)).toBe("Choose who receives the leads reviews.");
     expect(peopleMissing(helpers)).toBe("Choose who answers ask_lead.");
+  });
+  it("names every row Activate waits for, not only the first", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const asks = { name: "helpers", reviews: [], answers: ["ask_helper"] };
+    const reviewers = {
+      name: "reviewers",
+      reviews: ["delete_record"],
+      answers: [],
+    };
+    const waiting = (...uses: (typeof leads)[]) => {
+      picker.rows = signal([
+        // A chosen row and a release row never wait.
+        { kind: "assignment", people: reviewers, value: binding },
+        { kind: "connector", value: "" },
+        ...uses.map((use) => ({ kind: "assignment", people: use, value: "" })),
+      ] as never);
+      return picker.missing();
+    };
+    expect(waiting()).toBeNull();
+    expect(waiting(asks)).toBe("Choose who answers ask_helper.");
+    expect(waiting(asks, leads)).toBe(
+      "Choose who answers ask_helper and who receives the leads reviews.",
+    );
+    expect(waiting(asks, leads, { ...reviewers, name: "auditors" })).toBe(
+      "Choose people for 3 rows: helpers, leads, auditors.",
+    );
   });
   const one = readAssignmentBindings([
     {
