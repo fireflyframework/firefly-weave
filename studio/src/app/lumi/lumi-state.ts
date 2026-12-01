@@ -16,7 +16,7 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { parseDocument, type Document } from "yaml";
-import type { Diagnostic } from "../api";
+import type { Validation } from "../api";
 import { AI_CONNECTOR } from "../editor/ndv/kinds/ai-task-model";
 import {
   SETUP,
@@ -242,20 +242,26 @@ export function withModelPlaceholders(
  * Only errors about the placeholder model and connection are left out.
  */
 export function proposalProblems(
-  diagnostics: readonly Diagnostic[],
+  result: Pick<Validation, "validationOk" | "errorCount" | "diagnostics">,
   placed: ModelPlaceholders,
-): { errors: string[]; setup: string[] } {
+): { errors: string[]; setup: string[]; applicable: boolean } {
   const about = (path: string) =>
     placed.placeholder.some((at) => path === at || path.startsWith(`${at}/`));
-  const errors = diagnostics
+  const listed = result.diagnostics.filter((item) => item.severity === "error");
+  const errors = listed
     .filter(
-      (item) =>
-        item.severity === "error" &&
-        !(typeof item["path"] === "string" && about(item["path"])),
+      (item) => !(typeof item["path"] === "string" && about(item["path"])),
     )
     .map((item) => item.message);
+  const dropped = listed.length - errors.length;
   return {
     errors,
     setup: placed.steps.map((stepId) => `${stepId}: ${SETUP}`),
+    // Apply only when the check listed every error it counted and each one
+    // was about the placeholder; a check that failed without one proves nothing.
+    applicable:
+      !errors.length &&
+      result.errorCount === dropped &&
+      (result.validationOk || dropped > 0),
   };
 }

@@ -83,6 +83,12 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
       metadata: { name: "support", version: "1.0.0" },
       spec: { steps, output: { literal: null }, ...spec },
     });
+  /** A check's answer that lists every error it counted. */
+  const checked = (diagnostics: ReturnType<typeof error>[]) => ({
+    validationOk: !diagnostics.length,
+    errorCount: diagnostics.length,
+    diagnostics,
+  });
   const error = (
     path: string,
     message = "Value does not satisfy the declared contract.",
@@ -125,21 +131,39 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
       workflow([agent({ profile: "gone" })]),
       "json",
     )!;
-    expect(proposalProblems([], placed)).toEqual({
+    expect(proposalProblems(checked([]), placed)).toEqual({
       errors: [],
       setup: ["assistant: Choose a model"],
+      applicable: true,
     });
     // An error about the placeholder itself is the model the editor asks for.
     expect(
       proposalProblems(
-        [
+        checked([
           error("/spec/steps/0/profile"),
           error("/spec/llmProfiles/model-to-choose"),
           error("/spec/connections/model-to-choose/connector"),
-        ],
+        ]),
         placed,
-      ).errors,
-    ).toEqual([]);
+      ),
+    ).toMatchObject({ errors: [], applicable: true });
+  });
+
+  it("blocks Apply when the check counted errors it didn't list, or failed without one", () => {
+    const placed = withModelPlaceholders(workflow([agent()]), "json")!;
+    const listed = [error("/spec/steps/0/profile")];
+    expect(
+      proposalProblems(
+        { validationOk: false, errorCount: 2, diagnostics: listed },
+        placed,
+      ),
+    ).toMatchObject({ errors: [], applicable: false });
+    expect(
+      proposalProblems(
+        { validationOk: false, errorCount: 0, diagnostics: [] },
+        placed,
+      ).applicable,
+    ).toBe(false);
   });
 
   it.each([
@@ -162,10 +186,13 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
     "keeps blocking Apply on %s in the step that has no model",
     (_, path, message) => {
       const placed = withModelPlaceholders(workflow([agent()]), "json")!;
-      expect(proposalProblems([error(path, message)], placed)).toEqual({
-        errors: [message],
-        setup: ["assistant: Choose a model"],
-      });
+      expect(proposalProblems(checked([error(path, message)]), placed)).toEqual(
+        {
+          errors: [message],
+          setup: ["assistant: Choose a model"],
+          applicable: false,
+        },
+      );
     },
   );
 

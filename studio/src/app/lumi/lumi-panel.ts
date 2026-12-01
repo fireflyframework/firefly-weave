@@ -622,14 +622,10 @@ export class LumiPanel implements DoCheck {
       if (generation !== this.conversation.generation || item.source !== source)
         return;
       if (placed) {
-        const checked = proposalProblems(result.diagnostics, placed);
+        const checked = proposalProblems(result, placed);
         item.problems = checked.errors;
         item.setup = checked.setup;
-        // A check that failed without naming an error proves nothing.
-        item.validated =
-          checked.errors.length || (!result.validationOk && !result.errorCount)
-            ? null
-            : source;
+        item.validated = checked.applicable ? source : null;
       } else {
         item.problems = result.diagnostics
           .filter((problem) => problem.severity === "error")
