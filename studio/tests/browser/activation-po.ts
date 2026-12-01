@@ -111,6 +111,8 @@ export interface Platform {
   capabilities?: string[];
   /** More compiled steps in the version's export, such as an AI agent. */
   nodes?: unknown[];
+  /** The published version's own steps in its export, such as an agent whose tool calls a workflow. */
+  steps?: unknown[];
 }
 /** Each page's activations, as its platform keeps them. */
 const kept = new WeakMap<Page, Activations>();
@@ -294,7 +296,10 @@ export async function platform(page: Page, options: Platform = {}) {
       json: {
         id: versionId,
         document: {
-          spec: { connections: { pets: { connector: "weave-http@2.0.0" } } },
+          spec: {
+            connections: { pets: { connector: "weave-http@2.0.0" } },
+            ...(options.steps ? { steps: options.steps } : {}),
+          },
         },
         artifact: {
           executable: {

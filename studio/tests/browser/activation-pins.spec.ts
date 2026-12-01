@@ -103,17 +103,14 @@ test("without release access, IDs can still be entered and are checked", async (
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const captured = await platform(page, { releases: 403, assignments: 403 });
+  // A refused list of assignment bindings is activation-agent.spec.ts's: nobody can be chosen then.
+  const captured = await platform(page, { releases: 403 });
   const dialog = await openActivation(page, captured.contracts);
   await expect(dialog).toContainText("Your account can't list releases here.");
-  await expect(dialog).toContainText(
-    "Your account can't list assignment bindings.",
-  );
-  // Lists are refused, so each pin is a text field.
+  // The release lists are refused, so each release pin is a text field.
   await dialog.getByLabel(/^weave-http@2\.0\.0/).fill(httpRelease);
   const worker = dialog.getByLabel(/^crm-lookup/);
   await worker.fill("not-an-id");
-  await dialog.getByLabel(/^reviewers/).fill(binding);
   await dialog.getByRole("button", { name: "Activate version" }).click();
   await expect(dialog.getByRole("alert")).toContainText(
     "Choose a worker release for crm-lookup",

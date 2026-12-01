@@ -851,6 +851,13 @@ export class ActivationDialog implements OnInit {
       ref.setInput("workerTaskTypes", this.workerTaskTypes());
       ref.setInput("assignments", this.assignments());
       ref.setInput("definition", this.definition());
+      // The environment as people call it ("development"), not the workspace line.
+      ref.setInput(
+        "environment",
+        this.connectionsHost()?.environmentName ||
+          this.environmentLabel() ||
+          "this environment",
+      );
       ref.instance.changed.subscribe(() => (this.problem = ""));
       this.picker.set(ref.instance);
       ref.instance.reviewAutomatic.set(this.reviewAutomatic());

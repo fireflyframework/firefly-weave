@@ -33,6 +33,8 @@ export interface CalledReference {
   reference: string;
   /** The JSON pointer of the reference, as the compiler's diagnostics point to it. */
   path: string;
+  /** An AI agent's tool calls it: the agent's step and the tool's name. */
+  tool?: { step: string; name: string };
 }
 /** A published workflow version. */
 export interface CalleeVersion {
@@ -63,6 +65,10 @@ export interface CalleeRow {
   reference: string;
   /** The activation the new activation pins; proposed rows only. */
   activationId?: string;
+  /** A version an agent's tool calls: "notify-team 1.2.0". */
+  title?: string;
+  /** A version an agent's tool calls: which tools call it, and that this version keeps calling it. */
+  detail?: string;
   text: string;
 }
 
@@ -91,6 +97,10 @@ export function calledReferenceSites(definition: unknown): CalledReference[] {
             found.push({
               reference: tool["workflow"],
               path: `${location}/tools/${number}/workflow`,
+              tool: {
+                step: typeof step["id"] === "string" ? step["id"] : "",
+                name: typeof tool["name"] === "string" ? tool["name"] : "",
+              },
             });
         });
       for (const name of UNDO) {
@@ -139,16 +149,44 @@ const shortDate = (value: string) => {
       }).format(date);
 };
 
+/** "a", "a and b", "a, b and c"; with a comma before the last "and" when a part already holds one. */
+const listed = (parts: readonly string[]) =>
+  parts.length < 2
+    ? (parts[0] ?? "")
+    : `${parts.slice(0, -1).join(", ")}${
+        parts.length === 2 && parts[0].includes(" and ") ? "," : ""
+      } and ${parts[parts.length - 1]}`;
+
+/** The agents' tools that call a version, agent by agent: "assistant's tools a and b, and helper's tool c". */
+function callers(sites: CalledReference[]): string {
+  const byStep = new Map<string, string[]>();
+  for (const { tool } of sites) {
+    if (!tool) continue;
+    const names = byStep.get(tool.step) ?? [];
+    if (!names.includes(tool.name)) names.push(tool.name);
+    byStep.set(tool.step, names);
+  }
+  return listed(
+    [...byStep].map(
+      ([step, names]) =>
+        `${step}'s ${names.length > 1 ? "tools" : "tool"} ${listed(names)}`,
+    ),
+  );
+}
+
 /**
  * One row per called version: the activation to pin, or why there is none.
  * `diagnostics` are the compiler's findings for this definition; a callee
- * that doesn't allow this caller shows the compiler's message.
+ * that doesn't allow this caller shows the compiler's message. A version an
+ * agent's tool calls names the tool, and `environment` ("development") says
+ * where it isn't active.
  */
 export function proposePins(
   references: CalledReference[],
   versions: CalleeVersion[],
   activations: CalleeActivation[],
   diagnostics: CallDiagnostic[] = [],
+  environment = "this environment",
 ): CalleeRow[] {
   const versionIds = new Map(
     versions.map((item) => [`${item.name}@${item.version}`, item.id]),
@@ -181,13 +219,31 @@ export function proposePins(
       continue;
     }
     const [name, version] = reference.split("@");
+    const tools = references.filter(
+      (site) => site.reference === reference && site.tool,
+    );
+    const called = tools.length
+      ? {
+          title: `${name} ${version}`,
+          detail: `Called by ${callers(tools)}. This version keeps calling ${version}.`,
+        }
+      : null;
     const current = latest.get(name);
     if (
       !current ||
       current.retired ||
       current.versionId !== versionIds.get(reference)
     ) {
-      rows.push({ kind: "missing", reference, text: `Activate ${name} first` });
+      rows.push(
+        called
+          ? {
+              kind: "missing",
+              reference,
+              ...called,
+              text: `${name} ${version} isn't active in ${environment}. Activate it first.`,
+            }
+          : { kind: "missing", reference, text: `Activate ${name} first` },
+      );
       continue;
     }
     const made = current.createdAt ? shortDate(current.createdAt) : undefined;
@@ -195,7 +251,11 @@ export function proposePins(
       kind: "proposed",
       reference,
       activationId: current.id,
-      text: `${name} ${version} · ${made ? `activation of ${made}` : `activation ${current.revision}`}`,
+      ...(called
+        ? { ...called, text: "Active here" }
+        : {
+            text: `${name} ${version} · ${made ? `activation of ${made}` : `activation ${current.revision}`}`,
+          }),
     });
   }
   return rows;
