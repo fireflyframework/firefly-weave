@@ -25,6 +25,7 @@ import {
   calledWorkflows,
   calleeDefinitions,
   calleeStepKind,
+  calleeTestDataHooks,
   studioCallees,
   undoDefinitions,
   type CalleesHost,
@@ -264,7 +265,13 @@ describe("what a step inside a called workflow is", () => {
       output: { literal: {} },
     },
   });
-  const opened = (lock: unknown): CalleesHost => ({
+  const opened = (
+    lock: unknown,
+    localDrafts = drafts(
+      { doc: assisting("assist", "0.1.0", "agent"), format: "yaml" },
+      { doc: assisting("support", "1.0.0", "agent"), format: "json" },
+    ),
+  ): CalleesHost => ({
     profile: {
       name: "acme",
       baseUrl: "https://weave.example",
@@ -278,15 +285,13 @@ describe("what a step inside a called workflow is", () => {
       request: async () => lock,
     } as unknown as StudioApi,
     can: () => true,
-    localDrafts: drafts(
-      { doc: assisting("assist", "0.1.0", "agent"), format: "yaml" },
-      { doc: assisting("support", "1.0.0", "agent"), format: "json" },
-    ),
+    localDrafts,
     model: { definition: calling("order-intake", "1.2.0") },
   });
 
-  it("reads a draft here, nested steps included, and names nothing it can't read", () => {
+  it("reads a draft here, nested steps included, and names nothing it can't read", async () => {
     const host = opened({ definitions: [] });
+    await calleeTestDataHooks(host).calleesRead();
     expect(calleeStepKind(host, "assist@0.1.0", "helper")).toBe("agent");
     expect(calleeStepKind(host, "assist@0.1.0", "lookup")).toBe("action");
     expect(calleeStepKind(host, "assist@0.1.0", "gone")).toBeUndefined();
@@ -305,5 +310,42 @@ describe("what a step inside a called workflow is", () => {
     });
     await calleeDefinitions(host);
     expect(calleeStepKind(host, "support@1.0.0", "helper")).toBe("action");
+  });
+
+  it("guesses no step that isn't an agent before Studio has read the published workflows", async () => {
+    let answer: (lock: unknown) => void = () => {};
+    // The stale draft here says `helper` is an action; the published copy,
+    // the one a run used, says it is an agent.
+    const host = opened(
+      new Promise((done) => (answer = done)),
+      drafts(
+        { doc: assisting("assist", "0.1.0", "agent"), format: "yaml" },
+        { doc: assisting("support", "1.0.0", "action"), format: "json" },
+      ),
+    );
+    const hooks = calleeTestDataHooks(host);
+    expect(hooks.calleeIsAgent("support@1.0.0", "helper")).toBeUndefined();
+    expect(hooks.calleeIsAgent("support@1.0.0", "lookup")).toBeUndefined();
+    expect(hooks.calleeIsAgent("billing@2.0.0", "lookup")).toBeUndefined();
+    // A draft that says agent is believed: no published copy makes it safer.
+    expect(hooks.calleeIsAgent("assist@0.1.0", "helper")).toBe(true);
+    const read = hooks.calleesRead();
+    answer({
+      definitions: [
+        {
+          document: assisting("support", "1.0.0", "agent"),
+          digest: "0".repeat(64),
+        },
+        {
+          document: assisting("billing", "2.0.0", "action"),
+          digest: "0".repeat(64),
+        },
+      ],
+    });
+    await read;
+    expect(hooks.calleeIsAgent("support@1.0.0", "helper")).toBe(true);
+    expect(hooks.calleeIsAgent("support@1.0.0", "lookup")).toBe(false);
+    expect(hooks.calleeIsAgent("billing@2.0.0", "lookup")).toBe(false);
+    expect(hooks.calleeIsAgent("assist@0.1.0", "lookup")).toBe(false);
   });
 });
