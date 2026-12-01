@@ -174,6 +174,19 @@ for (const [width, height] of [
     await expect(submit).toHaveAccessibleDescription(
       "Choose who answers ask_helper.",
     );
+    // The reason sits beside the button: in the footer, start-aligned against
+    // Cancel from 768 px, above the buttons below that.
+    const reason = dialog.locator(".dialog-footer #activation-missing");
+    await expect(reason).toBeVisible();
+    const box = (await reason.boundingBox())!;
+    const cancel = (await dialog
+      .getByRole("button", { name: "Cancel" })
+      .boundingBox())!;
+    if (width >= 768) {
+      expect(box.x + box.width).toBeLessThanOrEqual(cancel.x);
+      expect(box.y).toBeLessThan(cancel.y + cancel.height);
+      expect(box.y + box.height).toBeGreaterThan(cancel.y);
+    } else expect(box.y + box.height).toBeLessThanOrEqual(cancel.y);
     // It stays focusable (aria-disabled): pressed from the keyboard, focus moves.
     await submit.focus();
     await page.keyboard.press("Enter");
