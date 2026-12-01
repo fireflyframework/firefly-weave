@@ -1088,7 +1088,8 @@ let sequence = 0;
     @if (platformEvent()) {
       <p class="hint">
         This workflow's input is the platform event, which a Platform event
-        trigger needs. To take other fields, edit the input schema as JSON.
+        trigger needs. To take other fields, edit the input schema
+        {{ json() ? "as JSON" : "in Source" }}.
       </p>
     } @else if (!model.editable) {
       <p class="notice">{{ model.reason }}</p>
@@ -1938,12 +1939,13 @@ export class SchemaDesigner implements OnChanges {
   private loadedRevision: number | null = null;
   /** Bumped to discard an inference answer that is still on its way. */
   private inference = 0;
-  /** A workflow's input that Studio set to the platform event: nothing to warn of. */
+  /**
+   * A workflow's input that Studio set to the platform event: nothing to warn
+   * of, with or without the JSON editor (step details have none).
+   */
   platformEvent(): boolean {
     return (
-      this.purpose() === "input" &&
-      this.json() &&
-      isPlatformEventInput(this.model.source)
+      this.purpose() === "input" && isPlatformEventInput(this.model.source)
     );
   }
   /** The validity last told to the host (null: never told, taken as valid). */
