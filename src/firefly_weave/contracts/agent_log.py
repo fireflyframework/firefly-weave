@@ -92,12 +92,12 @@ _KEPT_MARKS: Final = 2
 
 
 def shown_name(text: str) -> str:
-    """A model-written tool name as every surface shows it: control, format and direction characters, lone
-    surrogates, line separators and characters that draw nothing written as ``\\uXXXX`` (``\\u{XXXXX}`` past
-    U+FFFF; a backslash as ``\\\\``), as Studio's ``escapeCharacters`` writes them, so a name never shows as another
-    tool's; combining marks stacked on one character capped at two, the rest escaped, as Studio's ``capMarks`` does,
-    so they never draw over the text around the name; at most ``SHOWN_NAME_LENGTH`` characters, never cut inside an
-    escape."""
+    """A model-written tool name as every surface shows it: control, format and direction characters, line separators
+    and characters that draw nothing written as ``\\uXXXX`` (``\\u{XXXXX}`` past U+FFFF; a backslash as ``\\\\``),
+    as Studio's ``escapeCharacters`` writes them, so a name never shows as another tool's; a lone surrogate is written
+    as ``\\uXXXX`` too, which Studio's rule leaves alone because a browser shows one as a replacement character;
+    combining marks stacked on one character capped at two, the rest escaped, as Studio's ``capMarks`` does, so they
+    never draw over the text around the name; at most ``SHOWN_NAME_LENGTH`` characters, never cut inside an escape."""
     shown: list[str] = []
     length = 0
     marks = 0

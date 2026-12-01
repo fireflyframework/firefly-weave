@@ -35,6 +35,17 @@ export const KEY_FROM_MODEL =
 export const KEY_FIXED =
   "This key is fixed text, so every run shares one conversation. Choose a field instead.";
 
+// Whitespace, separators, control and format characters, and every character
+// that draws nothing (variation selectors, fillers, the Braille blank): the
+// platform's own class for a conversation key that reads as blank.
+const BLANK =
+  /^[\p{White_Space}\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*$/u;
+
+/** Whether text shows nothing, so the platform refuses it as a conversation's key. */
+export function showsNothing(text: string): boolean {
+  return BLANK.test(text);
+}
+
 export interface KeyNote {
   /** Why the key can't be used: nothing is kept until it changes. */
   blocked?: string;
@@ -171,7 +182,7 @@ export function memoryKeyNote(workflow: Workflow, step: Step): KeyNote {
   if (!isRecord(key)) return { blocked: KEY_EMPTY };
   if ("literal" in key) {
     const text = key["literal"];
-    return typeof text !== "string" || !text.trim()
+    return typeof text !== "string" || showsNothing(text)
       ? { blocked: KEY_EMPTY }
       : { warning: KEY_FIXED };
   }

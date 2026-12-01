@@ -57,17 +57,22 @@ SPDX-License-Identifier: Apache-2.0
   `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE` or
   loading a conversation. Replay of a 0.1.0a20 run whose agent hit such a key
   now reports `WV-REPLAY-TRANSITION` at that event; runs with a usable key
-  replay unchanged.
+  replay unchanged. A fixed key like that is refused when the workflow
+  compiles, with `WV-COMP-AGENT_MEMORY`, and Studio's Memory blocks it. When
+  the key reads an input field whose value shows nothing, the run's banner
+  names the field as blank.
 - An AI agent's review of a workflow tool names the workflow version its call
   runs (`workflow` in the review task's context, added when the platform
   stores the task), and Studio's review card leads with it, for example "Runs
   the workflow notify-team 1.2.0."; without the field the card shows the
   tool's description.
-- The agent log writes the characters of a tool's name that draw nothing
-  (variation selectors, fillers, the Braille blank) and lone surrogates as
-  `\uXXXX`, and a backslash as `\\`, so a name the model wrote can't hide text.
-- A refused call's tool name in the agent log writes format characters as
-  `\uXXXX` instead of dropping them, so it can't read as another tool's name.
+- A tool's name in the agent log writes format characters (direction marks
+  and zero-width characters included) as `\uXXXX` instead of dropping them,
+  and does the same for lone surrogates and characters that draw nothing
+  (variation selectors, fillers, the Braille blank), so a name the model wrote
+  can't hide text or read as another tool's name. At most two combining marks
+  stay on one character; every later one is written as `\uXXXX`, so stacked
+  marks can't draw over the text around the name.
 - When the platform stores an AI agent's review or question task, its context
   lists the fields the platform hid whole (`hidden`), hid in part
   (`partlyHidden`), and that the tool's input schema doesn't name

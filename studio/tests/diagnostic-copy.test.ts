@@ -457,9 +457,16 @@ print(json.dumps({**{"conversation_" + k: v for k, v in CONVERSATION_MESSAGES.it
     };
     it("knows every sentence the compiler gives", () => {
       expect(Object.keys(sentences).sort()).toEqual([
+        "conversation_blank",
         "conversation_key",
         "conversation_loop",
         "run",
+      ]);
+    });
+    it("says a fixed key must show a character", () => {
+      expect(copy(sentences["conversation_blank"])).toEqual([
+        "The key must show at least one character, and this one is blank.",
+        "Choose a field that identifies the conversation, such as a sender's ID.",
       ]);
     });
     it("says a key must be text", () => {

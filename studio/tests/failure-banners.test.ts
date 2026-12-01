@@ -198,12 +198,14 @@ describe("an agent whose tool failed", () => {
 });
 
 describe("an agent whose conversation key can't be used", () => {
+  const KEY_RULE =
+    "The key must be text of 1 to 256 characters, and at least one must show.";
   it("names the input field the key read when the run's input had it empty, and opens Memory", () => {
     expect(
       shown({ code: "WV-AGENT-CONVERSATION-KEY", input: { sender_id: "" } }),
     ).toEqual([
       "The conversation's key can't be used.",
-      "sender_id was empty. The key must be text of 1 to 256 characters.",
+      `sender_id was empty. ${KEY_RULE}`,
       "WV-AGENT-CONVERSATION-KEY",
       "Open Memory",
     ]);
@@ -213,8 +215,19 @@ describe("an agent whose conversation key can't be used", () => {
         code: "WV-AGENT-CONVERSATION-KEY",
         input: { sender_id: "s-1" },
       })?.[1],
-    ).toBe("The key must be text of 1 to 256 characters.");
+    ).toBe(KEY_RULE);
   });
+  it.each(["   ", "\u200b", "\u2800 \ufe0f"])(
+    "names the input field whose value %j shows nothing as blank",
+    (value) => {
+      expect(
+        shown({
+          code: "WV-AGENT-CONVERSATION-KEY",
+          input: { sender_id: value },
+        })?.[1],
+      ).toBe(`sender_id was blank. ${KEY_RULE}`);
+    },
+  );
 });
 
 describe("a call that may have changed data", () => {

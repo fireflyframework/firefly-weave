@@ -88,6 +88,14 @@ def test_a_conversation_key_entry_lists_only_terminate_because_a_retry_reads_the
     assert INCIDENT_CODES["WV-AGENT-CONVERSATION-KEY"].decisions == ("terminate",)
 
 
+def test_a_conversation_key_entry_names_a_blank_key_among_the_keys_the_agent_refuses():
+    # Weave AI and Studio's simulation explain the incident from this text, in the reference guide's words.
+    assert INCIDENT_CODES["WV-AGENT-CONVERSATION-KEY"].meaning == (
+        "The AI agent's conversation key was empty, blank or drew nothing, longer than 256 characters, or not "
+        "text, so the agent loaded nothing and sent no turn."
+    )
+
+
 @pytest.mark.parametrize("code", ["WV-RUNTIME-LOOP-ITEMS", "WV-RUNTIME-LOOP-LIMIT", "WV-RUNTIME-LOOP-OUTPUT"])
 def test_a_loop_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)
