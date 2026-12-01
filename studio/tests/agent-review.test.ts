@@ -25,6 +25,7 @@ import {
   missingAnswers,
   reviewFormSchema,
   effectWords,
+  answerAfterExpiry,
   answerAfterRefusal,
   readAnswer,
 } from "../src/app/operations/agent-review";
@@ -472,6 +473,37 @@ describe("a task someone else has now", () => {
       "Someone else has this question now.",
       "Your answer wasn't used.",
     ]);
+  });
+});
+
+describe("after the platform says the workflow's deadline has passed", () => {
+  // The same refusal comes when the run ended: the task read then says which.
+  it("says the run ended when the task was closed with it", () => {
+    expect(answerAfterExpiry({ status: "cancelled" }, "me", "approve")).toEqual(
+      { kind: "ended" },
+    );
+  });
+  it("says the review expired while the task still shows claimed", () => {
+    expect(
+      answerAfterExpiry(
+        { status: "claimed", claimant_id: "me" },
+        "me",
+        "approve",
+      ),
+    ).toEqual({ kind: "expired" });
+  });
+  it("says what the platform recorded when an answer landed first", () => {
+    expect(
+      answerAfterExpiry(
+        {
+          status: "completed",
+          decision_actor_id: "me",
+          output: { decision: "approve" },
+        },
+        "me",
+        "approve",
+      ),
+    ).toEqual({ kind: "sent", decision: "approve", first: false });
   });
 });
 

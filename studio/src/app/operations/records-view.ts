@@ -70,6 +70,7 @@ import {
 } from "./records-model";
 import {
   agentReview,
+  answerAfterExpiry,
   answerAfterRefusal,
   answerWords,
   approvalLine,
@@ -1360,9 +1361,10 @@ export class RecordsView {
     } catch (e) {
       // A 409 changed nothing: the task is over or moved on, so read it and
       // say what it holds (the first answer may have landed meanwhile).
-      // The platform refuses an expired task at once and closes it later.
+      // The platform refuses an expired task at once and closes it later. A
+      // passed workflow deadline reads the same, so the task says which.
       if (e instanceof ApiError && e.code === "WV-HUMAN-TASK-EXPIRED")
-        this.setAnswer(id, { kind: "expired" });
+        await this.readAfterExpiry(id, describeError(e).message);
       else if (e instanceof ApiError && e.status === 409)
         await this.readAfterRefusal(id, describeError(e).message);
       // Only an answer from the platform is a refusal; anything else may have arrived.
@@ -1372,6 +1374,35 @@ export class RecordsView {
           reason: describeError(e).message,
         });
       else await this.readAgain(id);
+    }
+  }
+  /**
+   * After a 409 expiry: "Task or workflow deadline has elapsed" also comes
+   * when the run ended, so it reads the task; the task's own expiry needs no
+   * read. A read Studio can't make leaves it expired, as the platform said.
+   */
+  private async readAfterExpiry(id: string, reason: string) {
+    if (!/deadline/i.test(reason)) {
+      this.setAnswer(id, { kind: "expired" });
+      return;
+    }
+    const h = this.host();
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        answerAfterExpiry(
+          task,
+          h.identity?.principal_id,
+          this.pressedFor(id),
+          this.sentFor(id),
+        ),
+      );
+    } catch {
+      this.setAnswer(id, { kind: "expired" });
     }
   }
   /** Reads the task after a 409, taking its new revision; the refusal shows only while it still waits. */

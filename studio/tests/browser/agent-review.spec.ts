@@ -867,3 +867,26 @@ test("a review that comes back after someone else had it can be answered again",
   await approve.click();
   await expect(status).toContainText("Approved update_record.");
 });
+
+test("a refusal for a passed deadline says the run ended when it did", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await answering(
+    page,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: "WV-HUMAN-TASK-EXPIRED",
+          message: "Task or workflow deadline has elapsed",
+        },
+      }),
+    [() => ({ ...task, status: "cancelled", revision: 4 })],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("The run ended.");
+  await expect(status).toContainText("There is nothing left to review.");
+  await expect(status).not.toContainText("This review expired.");
+});

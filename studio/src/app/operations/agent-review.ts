@@ -246,6 +246,21 @@ export function answerAfterRefusal(
   return found.kind === "waiting" ? { kind: "refused", reason } : found;
 }
 
+/**
+ * What a task read after "Task or workflow deadline has elapsed" says: the
+ * platform sends it for an expired review and for a run that ended, so the
+ * read tells them apart, and the review expired while it still shows waiting.
+ */
+export function answerAfterExpiry(
+  task: unknown,
+  me: unknown,
+  pressed: string,
+  sent?: unknown,
+): AnswerState {
+  const found = readAnswer(task, me, pressed, sent);
+  return found.kind === "waiting" ? { kind: "expired" } : found;
+}
+
 /** "You aren't…" reads "you aren't…" inside a sentence, with its period. */
 const clause = (reason: string) => {
   const text = reason.trim().replace(/\.$/, "");
