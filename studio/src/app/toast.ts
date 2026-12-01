@@ -317,10 +317,28 @@ export class ToastHost implements OnDestroy {
     this.toasts.release("focus");
     // Moved on to another control: nothing to give back when the toast closes.
     const to = event.relatedTarget;
-    if (to instanceof Node && !this.host.nativeElement.contains(to)) {
-      this.focusedToast = null;
-      this.cameFrom = null;
+    if (to instanceof Node) {
+      if (!this.host.nativeElement.contains(to)) this.forgetFocus();
+      return;
     }
+    // Left for nothing (a press on an empty part of the page): nothing to
+    // give back either. The window losing focus leaves the button focused,
+    // and a toast that closes gives focus back itself (returnFocus), so
+    // neither forgets where focus came from.
+    const id = this.focusedToast;
+    queueMicrotask(() => {
+      if (
+        id !== null &&
+        this.focusedToast === id &&
+        this.toasts.current()?.id === id &&
+        document.activeElement === document.body
+      )
+        this.forgetFocus();
+    });
+  }
+  private forgetFocus() {
+    this.focusedToast = null;
+    this.cameFrom = null;
   }
   /**
    * Escape in the toast closes the toast alone: never the step details or

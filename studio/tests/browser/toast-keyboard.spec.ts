@@ -19,7 +19,8 @@ SPDX-License-Identifier: Apache-2.0
 // after the dialog's last control and Shift+Tab before its first, as the
 // page's own tab order would; from the toast, Tab goes on into the dialog.
 // Escape in the toast closes the toast alone, and when the toast closes,
-// focus goes back to the control it came from.
+// focus goes back to the control it came from, unless focus had left the
+// toast for nothing (a press on an empty part of the page).
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addCommonStep, openStepFixture } from "./step-details-po";
 
@@ -145,3 +146,32 @@ for (const size of sizes)
       expect(await focusInside(details.dialog)).toBe(true);
     });
   });
+
+test.describe("a toast that focus left for nothing", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("gives no focus back when it closes on its own", async ({ page }) => {
+    await page.clock.install();
+    const { details, toast, undo } = await removedBodyToast(page);
+    await details.dialog.focus();
+    for (let i = 0; i < 3; i++) await page.keyboard.press("Shift+Tab");
+    await markFocused(page, "last");
+    await page.keyboard.press("Tab");
+    await expect(undo).toBeFocused();
+    // A press on the toast's words: nothing there takes focus.
+    await toast.locator(".toast-text").click();
+    expect(
+      await page.evaluate(() => document.activeElement === document.body),
+    ).toBe(true);
+    // The pointer leaves, so nothing holds the toast; it closes in time.
+    await page.mouse.move(1, 1);
+    await page.clock.runFor(20_000);
+    await expect(toast).toHaveCount(0);
+    await expect(
+      details.dialog.locator('[data-focus-mark="last"]'),
+    ).not.toBeFocused();
+    expect(
+      await page.evaluate(() => document.activeElement === document.body),
+    ).toBe(true);
+  });
+});
