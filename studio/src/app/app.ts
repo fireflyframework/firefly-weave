@@ -2932,16 +2932,10 @@ export class App implements CanvasHost {
     if (this.profile)
       items.push({ label: "Save to file", run: () => void this.export() });
     if (narrow)
-      items.push(
-        {
-          label: this.showInspector ? "Hide inspector" : "Show inspector",
-          run: () => this.toggleInspector(),
-        },
-        {
-          label: "Back to workflows",
-          run: () => void this.navigate("workflows"),
-        },
-      );
+      items.push({
+        label: "Back to workflows",
+        run: () => void this.navigate("workflows"),
+      });
     const key = JSON.stringify(
       items.map((i) => [i.label, i.detail, i.disabled]),
     );
@@ -2952,11 +2946,6 @@ export class App implements CanvasHost {
     key: "",
     items: [],
   };
-  toggleInspector() {
-    if (this.showInspector) this.closeInspector();
-    else this.showInspector = true;
-    if (this.showInspector) this.revealSelected();
-  }
   /**
    * Simulating, or reading the workflow's runs: the workflow can't change
    * until the simulation stops or another view is chosen.
@@ -6397,6 +6386,8 @@ export class App implements CanvasHost {
               this.model.definition.spec.steps ?? [],
               (item) => item.id === stepId,
             )?.kind as string) === "agent",
+          // A called workflow's step, from its draft here or the published copy.
+          ...tools.calleeTestDataHooks(this),
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,

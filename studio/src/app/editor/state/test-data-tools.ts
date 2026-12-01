@@ -44,7 +44,7 @@ import { eventFields } from "../triggers/platform-event";
 import { loadFileTestData } from "./test-data-file";
 import type { Workflow } from "../../model";
 export { checkInputsOf } from "./test-data-inputs";
-export { studioCallees } from "../calls/callee-drafts";
+export { calleeTestDataHooks, studioCallees } from "../calls/callee-drafts";
 
 /**
  * Studio's definitions for its host: the drafts and copies the workflow
