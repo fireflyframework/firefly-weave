@@ -316,7 +316,7 @@ export function answerWords(
     case "taken":
       return [
         `Someone else has this ${review ? "review" : "question"} now.`,
-        "Your answer wasn't sent.",
+        "Your answer wasn't used.",
       ];
     case "expired":
       return review

@@ -616,7 +616,7 @@ test("a review reassigned to someone else says so, and no answer is left to send
   await detail.getByRole("button", { name: "Approve", exact: true }).click();
   const status = detail.locator(".review-answer");
   await expect(status).toContainText("Someone else has this review now.");
-  await expect(status).toContainText("Your answer wasn't sent.");
+  await expect(status).toContainText("Your answer wasn't used.");
   await expect(status).not.toContainText("Couldn't send your answer.");
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),

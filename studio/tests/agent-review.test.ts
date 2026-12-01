@@ -463,14 +463,14 @@ describe("a task someone else has now", () => {
       readAnswer({ ...reassigned, claimant_id: "me" }, "me", "approve"),
     ).toEqual({ kind: "waiting" });
   });
-  it("says someone else has the review or the question now, and the answer wasn't sent", () => {
+  it("says someone else has the review or the question now, and the answer wasn't used", () => {
     expect(answerWords({ kind: "taken" }, card, "")).toEqual([
       "Someone else has this review now.",
-      "Your answer wasn't sent.",
+      "Your answer wasn't used.",
     ]);
     expect(answerWords({ kind: "taken" }, question, "")).toEqual([
       "Someone else has this question now.",
-      "Your answer wasn't sent.",
+      "Your answer wasn't used.",
     ]);
   });
 });
