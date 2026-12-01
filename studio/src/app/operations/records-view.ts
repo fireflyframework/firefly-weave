@@ -645,7 +645,8 @@ const NO_ERRORS: Record<string, string> = {};
             }
           </dl>
         </section>
-        <!-- Where the answer stands: read once when it changes, never moving focus. -->
+        <!-- Where the answer stands: read once when it changes; once the answer
+             settles, focus moves to it. -->
         <div class="review-answer" role="status">
           @if (answerLines(); as lines) {
             @if (lines.length) {
