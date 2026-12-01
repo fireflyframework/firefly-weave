@@ -240,11 +240,12 @@ checks, a total deadline, and strict JSON and schema checks apply.
 
 No action retries internally, follows a redirect, or invents an idempotency
 guarantee. When Weave is too busy to check an accepted response, it checks the
-response again; it never sends the message again. A validated `retry_after` never causes a hidden sleep or resend; retry
-timing belongs to the operator or the workflow. The current failure contract
-contains only a fixed code and outcome, so it does not expose a structured retry
-delay. Do not replay unknown sends automatically: the external effect may already
-have happened. See [ResponseParameters](https://core.telegram.org/bots/api#responseparameters).
+response again; it never sends the message again. A validated `retry_after`
+never causes a hidden sleep or resend; retry timing belongs to the operator or
+the workflow. The current failure contract contains only a fixed code and
+outcome, so it does not expose a structured retry delay. Do not replay unknown
+sends automatically: the external effect may already have happened. See
+[ResponseParameters](https://core.telegram.org/bots/api#responseparameters).
 
 **Diagnostics stay value-free.** Bot-token URL paths and raw provider descriptions
 never enter action output. Owned HTTPX and httpcore diagnostics are contained by a
