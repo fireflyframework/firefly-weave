@@ -84,6 +84,10 @@ def test_an_agent_iteration_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)
 
 
+def test_a_conversation_key_entry_lists_only_terminate_because_a_retry_reads_the_same_key():
+    assert INCIDENT_CODES["WV-AGENT-CONVERSATION-KEY"].decisions == ("terminate",)
+
+
 @pytest.mark.parametrize("code", ["WV-RUNTIME-LOOP-ITEMS", "WV-RUNTIME-LOOP-LIMIT", "WV-RUNTIME-LOOP-OUTPUT"])
 def test_a_loop_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)

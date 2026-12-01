@@ -359,6 +359,13 @@
         "llm",
         "agent"
       ]
+    },
+    {
+      "code": "WV-AGENT-CONVERSATION-KEY",
+      "message": "The conversation's key can't be used.",
+      "kinds": [
+        "agent"
+      ]
     }
   ]
 }

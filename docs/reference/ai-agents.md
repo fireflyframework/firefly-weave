@@ -118,7 +118,7 @@ feature.
 ```
 
 - **The key.** It must evaluate to text of 1 to 256 characters (`WV-COMP-AGENT_MEMORY` when it can't, and
-  `WV-SCHEMA-INVALID_INSTANCE` at run time like a bad prompt). It can't read a value marked secret
+  `WV-AGENT-CONVERSATION-KEY` at run time, which fails the agent before it loads anything). It can't read a value marked secret
   (`WV-COMP-AI_SECRET_INPUT`). The platform never stores or sends the key: it keeps the SHA-256 of the workflow's
   name, a zero byte and the key's value. The hash is pseudonymous, not anonymous: anyone who can guess a key can
   compute its hash.
@@ -181,6 +181,7 @@ A run spends at most 2,000,000 tokens across all its agents.
 | `WV-AGENT-BUDGET` | A turn crossed the step's or the run's token budget. Retry grants one forced final turn. |
 | `WV-AGENT-TIMEOUT` | The agent's deadline passed. |
 | `WV-AGENT-TOOL-FAILED` | A tool failed with `onToolError: incident`. |
+| `WV-AGENT-CONVERSATION-KEY` | The conversation's key was empty, longer than 256 characters, or not text. |
 | `WV-TASK-AMBIGUOUS` | A call that changes data and is never retried may have applied. |
 
 `onError` takes the agent's failure, like any step's. A call that changes data and is never retried, still running when

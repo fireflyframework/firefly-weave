@@ -97,6 +97,7 @@ commands use [explicit mode](../guides/connect-to-api.md#scripts-and-ci-explicit
     | `WV-TASK-DEADLINE` | Nobody claimed the task before its deadline | Its time budget is spent, so another attempt cannot run: usually `terminate`, then check that an executor or worker is running and [start a linked retry](#start-a-new-run-from-a-finished-one) |
     | `WV-TASK-FAILED` | The executor or worker reported a failure | `retry_safe` only when the side effect is safe to repeat; otherwise reconcile or `terminate` |
     | `WV-AGENT-BUDGET`, `WV-AGENT-ITERATIONS`, `WV-AGENT-TIMEOUT`, `WV-AGENT-TOOL-FAILED` | An AI agent stopped without a final answer, and its step has no On error setting | See [AI agent incidents](#ai-agent-incidents) |
+    | `WV-AGENT-CONVERSATION-KEY` | An AI agent couldn't use its conversation's key, and its step has no On error setting | See [AI agent incidents](#ai-agent-incidents) |
 
     The Action's side effect decides what is safe. Studio shows it as **Side
     effect**, under **What this action needs** in the **Call an action** step's
@@ -447,6 +448,7 @@ ended.
 | --- | --- | --- | --- |
 | The agent | `WV-AGENT-BUDGET` | A turn crossed the step's `maxTotalTokens` or the run's 2,000,000 tokens. The calls that turn asked for didn't run | `retry_safe` grants one forced final turn, under the next turn's key, in which the model must answer without tools (a tool call then fails the agent with `WV-AGENT-ITERATIONS`); or `terminate` |
 | The agent | `WV-AGENT-ITERATIONS`, `WV-AGENT-TIMEOUT`, `WV-AGENT-TOOL-FAILED` | The agent used its turns, passed its `timeoutSeconds`, or a tool failed with `onToolError: incident` | `terminate` only; then change the workflow or its limits and start a linked retry |
+| The agent | `WV-AGENT-CONVERSATION-KEY` | The conversation's key was empty, longer than 256 characters, or not text, so the agent loaded nothing and sent no turn | `terminate` only, since a retry reads the same key; then fix the key's value in the run's input, or the step's `memory.key`, and start a linked retry |
 | A turn | `WV-TASK-RETRIES-EXHAUSTED` | The turn failed for good: with a code that isn't retried, such as `LLM_MODEL_NOT_FOUND`, or after its last attempt. The incident's `origin_code` is the model's own code, such as `LLM_NO_TOOL_SUPPORT`, `LLM_CONTEXT_LIMIT` or `LLM_UNREACHABLE`, and the turn's row in the agent log shows it too | Fix the cause, then `retry_safe`, which runs the turn again with the same input within its 600 seconds; or `terminate`. `accept_reconciled_result` takes an output that fits the [turn's output](worker-protocol.md#ai-agent-turn-tasks) |
 | A tool call | `WV-TASK-AMBIGUOUS` | A call of a `non_idempotent` Action may have applied: its attempt ended with an unknown outcome, or it was still running when the agent ended | Check the other system, then `accept_reconciled_result` with the Action's output, or `accept_reconciled_failure` with your evidence; or `terminate`. `retry_safe` is refused |
 
