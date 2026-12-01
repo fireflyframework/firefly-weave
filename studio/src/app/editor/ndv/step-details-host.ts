@@ -178,6 +178,8 @@ export interface StepDetailsHost {
   canvasRun?(): CanvasRun | null;
   /** Opens a run in Operate › Runs. */
   viewRun?(run: Record<string, unknown>): Promise<void>;
+  /** Opens one connection's page in Connections, by its connection ID. */
+  openConnection?(id: string): Promise<void>;
   /** Shows another view of the workflow: Back to editing selects Designer. */
   selectTab?(tab: string): Promise<boolean>;
   /** Saves a platform draft's pending edits now (closing step details); true when nothing is left. */

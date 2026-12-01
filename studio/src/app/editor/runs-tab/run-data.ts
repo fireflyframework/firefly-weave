@@ -394,6 +394,12 @@ export class RunData implements RunDataPort {
     return this.facts.get(key)?.child_run_id ?? null;
   }
 
+  connectionRevision(slot: string): string | null {
+    return Object.hasOwn(this.record.connections, slot)
+      ? this.record.connections[slot]
+      : null;
+  }
+
   label(): string {
     return `run ${shortId(this.runId)}`;
   }

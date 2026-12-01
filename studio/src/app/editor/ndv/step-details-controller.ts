@@ -711,6 +711,8 @@ export class StepDetailsController {
   readonly iteration = signal<Readonly<Record<string, string>>>({});
   /** Output shows an AI agent's log, its fourth view: step details opens Output wider for it. */
   readonly agentLogView = signal(false);
+  /** A turn the agent log opens, brings into view and focuses once it shows; null when none is asked for. */
+  readonly agentLogTurn = signal<number | null>(null);
   /**
    * The instance key run mode shows for a step: inside loops, the item the
    * Runs tab's chips show; else the chosen iteration, else the first

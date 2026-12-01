@@ -9104,6 +9104,13 @@ export class App implements CanvasHost {
     if (this.view !== "runs" || !run["id"]) return;
     await this.open(run);
   }
+  /** Opens one connection's page in Connections: the list, then that connection, as the list opens it. */
+  async openConnection(id: string) {
+    if (this.view !== "connections") await this.navigate("connections");
+    if (this.view !== "connections") return;
+    const listed = this.records.find((record) => record["id"] === id);
+    if (listed) await this.open(listed);
+  }
   applyTaskFilter(event: Event) {
     this.taskFilter = this.value(event);
     this.taskRunFilter = "";

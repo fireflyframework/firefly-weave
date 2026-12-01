@@ -1,0 +1,328 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// The Runs tab on a run whose AI agent failed: step details' Output says
+// what happened, why (from what the run recorded: the version's limits, the
+// agent log, the bound AI connection), the code, and one action that opens
+// where it is fixed.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { AgentLog } from "../../src/app/editor/agents/agent-log-api";
+import {
+  LOG_RUN,
+  agentLog,
+  call,
+  page as logPage,
+  turn,
+} from "../agent-log-fixture";
+import { WORKFLOW, agentRun, turnButton } from "./agent-log-po";
+import { allCapabilities } from "./support";
+import { openRunsTab, type RunFixture } from "./runs-po";
+import { StepDetailsPage } from "./step-details-po";
+import { outputPane } from "./test-data-po";
+
+const REVISION = "7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+const CONNECTION = "3e4f5a6b-7c8d-4e9f-8a0b-1c2d3e4f5a6b";
+
+/** The agent's run, stopped at the agent with `code`; its activation bound `ai` to ollama-local. */
+function failedRun(code: string): RunFixture {
+  const base = agentRun();
+  const view = base.view as {
+    state: Record<string, unknown>;
+    activation: { request: Record<string, unknown> };
+  };
+  const { output: _output, ...fact } = base.facts[0];
+  return {
+    ...base,
+    summary: {
+      ...base.summary,
+      status: "failed",
+      failed_step: { node_id: "assistant", instance_key: "", error_code: code },
+    },
+    view: {
+      ...base.view,
+      activation: {
+        ...view.activation,
+        request: {
+          ...view.activation.request,
+          connection_revision_ids: { ai: REVISION, records: REVISION },
+        },
+      },
+      state: { ...view.state, status: "failed", steps: {} },
+    },
+    facts: [{ ...fact, status: "failed", error_code: code }],
+  };
+}
+
+/** The Runs tab on the failed run, step details on the agent's Output. */
+async function openFailure(
+  page: Page,
+  code: string,
+  log: AgentLog,
+  capabilities: string[] = [...allCapabilities, "compile"],
+  /** More routes, after the platform's own. */
+  routes: () => Promise<void> = async () => undefined,
+): Promise<{ pane: Locator; banner: Locator; details: StepDetailsPage }> {
+  const { runs } = await openRunsTab(page, {
+    runs: [failedRun(code)],
+    workflow: WORKFLOW,
+    unavailable: false,
+    capabilities,
+    before: async () => {
+      await routes();
+      await page.route("**/projects/*/workflows/*/export", (route) =>
+        route.fulfill({ json: { id: base(), document: WORKFLOW } }),
+      );
+      await page.route("**/environments/*/runs/*/agents/**", (route) =>
+        route.fulfill({ json: logPage([log]) }),
+      );
+      await page.route("**/environments/*/bindable-connections?*", (route) =>
+        route.fulfill({
+          json: {
+            items: [
+              {
+                connection_id: CONNECTION,
+                revision_id: REVISION,
+                name: "ollama-local",
+                connector: "weave-agentic-provider@1.0.0",
+                enabled: true,
+                endpoint_origin: "http://ollama.internal:11434",
+              },
+            ],
+            next_cursor: null,
+          },
+        }),
+      );
+    },
+  });
+  await runs.row(LOG_RUN).click();
+  await expect(
+    runs.canvas.locator(".run-header").getByRole("heading"),
+  ).toHaveText(`Run ${LOG_RUN.slice(0, 8)}`);
+  const details = new StepDetailsPage(page);
+  await details.openWithKeyboard("assistant");
+  const pane = await outputPane(details);
+  return { pane, banner: pane.locator(".pane-agent-failure"), details };
+}
+const base = () => agentRun().versionId;
+
+const failedLog = (extra: Partial<AgentLog> = {}) =>
+  agentLog({ status: "failed", stop: null, ...extra });
+
+test.describe("an AI agent that failed in a run", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("a failed tool names the call and its code, and Open turn 2 shows that turn in the agent log", async ({
+    page,
+  }) => {
+    const log = failedLog({
+      error: { code: "WV-AGENT-TOOL-FAILED" },
+      turns: [
+        turn({ turn: 1, calls: [call()] }),
+        turn({
+          turn: 2,
+          calls: [
+            call({
+              instance_key: "assistant#2.1",
+              status: "failed",
+              error: { code: "HTTP_DEADLINE" },
+              output: null,
+            }),
+          ],
+        }),
+      ],
+    });
+    const { pane, banner } = await openFailure(
+      page,
+      "WV-AGENT-TOOL-FAILED",
+      log,
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "A tool the agent called failed.",
+      "look_up_record failed: HTTP_DEADLINE. The step fails when a tool fails.",
+      "WV-AGENT-TOOL-FAILED",
+    ]);
+    // One banner: the run's plain failed line doesn't stand beside it.
+    await expect(pane).not.toContainText("This step failed in run");
+    await banner.getByRole("button", { name: "Open turn 2" }).click();
+    const agentLogView = pane.locator("weave-agent-log");
+    await expect(
+      pane.getByRole("radio", { name: "Agent log" }),
+    ).toHaveAttribute("aria-checked", "true");
+    await expect(turnButton(agentLogView, 2)).toBeFocused();
+    await expect(turnButton(agentLogView, 2)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    await expect(turnButton(agentLogView, 2)).toBeInViewport();
+  });
+
+  test("the limit of turns says how many it made and Open Limits shows Turns of the version that ran", async ({
+    page,
+  }) => {
+    const { banner, details } = await openFailure(
+      page,
+      "WV-AGENT-ITERATIONS",
+      failedLog({ error: { code: "WV-AGENT-ITERATIONS" } }),
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "The agent reached its limit of turns.",
+      "It made 6 turns without a final answer.",
+      "WV-AGENT-ITERATIONS",
+    ]);
+    await banner.getByRole("button", { name: "Open Limits" }).click();
+    // The version's limits are the defaults, so Limits shows only once asked for.
+    const turns = details
+      .dialogFor("assistant")
+      .locator('[data-param="maxIterations"] input');
+    await expect(turns).toBeFocused();
+    await expect(turns).toHaveValue("6");
+    await expect(turns).toBeInViewport();
+  });
+
+  test("a model the endpoint doesn't have names it and its connection, and Open Model shows Model", async ({
+    page,
+  }) => {
+    const { banner, details } = await openFailure(
+      page,
+      "LLM_MODEL_NOT_FOUND",
+      failedLog({ error: { code: "LLM_MODEL_NOT_FOUND" } }),
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "The model is not installed on the endpoint.",
+      "qwen3:4b isn't on ollama-local.",
+      "LLM_MODEL_NOT_FOUND",
+    ]);
+    await banner.getByRole("button", { name: "Open Model" }).click();
+    // The run's version is read-only: Model shows, in the version that ran.
+    const model = details
+      .dialogFor("assistant")
+      .locator('[data-param="model"]');
+    await expect(model).toBeInViewport();
+    await expect(model.getByRole("combobox", { name: "Model" })).toBeDisabled();
+  });
+
+  test("a prompt too long asks for fewer messages, and Open Memory shows Memory", async ({
+    page,
+  }) => {
+    const { banner, details } = await openFailure(
+      page,
+      "LLM_CONTEXT_LIMIT",
+      failedLog({ error: { code: "LLM_CONTEXT_LIMIT" } }),
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "The prompt is too long for the model's context.",
+      "Keep fewer messages, or shorten the instructions.",
+      "LLM_CONTEXT_LIMIT",
+    ]);
+    const memory = details
+      .dialogFor("assistant")
+      .locator('[data-param="memory.scope"]');
+    // Memory starts below the fold of a 900 px window.
+    await expect(memory).not.toBeInViewport({ ratio: 0.5 });
+    await banner.getByRole("button", { name: "Open Memory" }).click();
+    await expect(memory).toBeInViewport({ ratio: 0.5 });
+  });
+
+  test("a call that may have changed data names it, and Open in Operate opens the run there", async ({
+    page,
+  }) => {
+    const log = failedLog({
+      turns: [
+        turn({
+          turn: 2,
+          calls: [
+            call({
+              instance_key: "assistant#2.1",
+              name: "update_record",
+              status: "running",
+              output: null,
+            }),
+          ],
+        }),
+      ],
+    });
+    const { banner } = await openFailure(page, "WV-TASK-AMBIGUOUS", log);
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "update_record may have changed data.",
+      "Nobody knows whether it finished. Someone must resolve it in Operate.",
+      "WV-TASK-AMBIGUOUS",
+    ]);
+    await banner.getByRole("button", { name: "Open in Operate" }).click();
+    await expect(page).toHaveURL(new RegExp(`/runs/${LOG_RUN}$`));
+  });
+
+  test("an endpoint that didn't answer says what to check, and Open connection opens its page in Connections", async ({
+    page,
+  }) => {
+    const ollama = {
+      id: CONNECTION,
+      name: "ollama-local",
+      connector: "weave-agentic-provider@1.0.0",
+      revision: 1,
+      enabled: true,
+    };
+    const { banner } = await openFailure(
+      page,
+      "LLM_UNREACHABLE",
+      failedLog({ error: { code: "LLM_UNREACHABLE" } }),
+      undefined,
+      async () => {
+        // Connections lists it, and opening it reads its details.
+        await page.route("**/environments/*/connections?*", (route) =>
+          route.fulfill({ json: { items: [ollama], next_cursor: null } }),
+        );
+        await page.route(
+          `**/environments/*/connections/${CONNECTION}`,
+          (route) => route.fulfill({ json: ollama }),
+        );
+      },
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "Weave could not reach the endpoint.",
+      "Check the address of ollama-local and that its server is running.",
+      "LLM_UNREACHABLE",
+    ]);
+    await banner.getByRole("button", { name: "Open connection" }).click();
+    await expect(page).toHaveURL(/\/connections$/);
+    // Its page: the list with ollama-local chosen, and its details beside it.
+    await expect(
+      page.locator('.resource-table [aria-current="true"]'),
+    ).toContainText("ollama-local");
+    await expect(page.locator(".record-detail")).toContainText(
+      "AI connections are set up and tested in Settings › AI models.",
+    );
+  });
+
+  test("without permission to manage connections, the endpoint banner asks an administrator and has no button", async ({
+    page,
+  }) => {
+    const { banner } = await openFailure(
+      page,
+      "LLM_UNREACHABLE",
+      failedLog({ error: { code: "LLM_UNREACHABLE" } }),
+      [...allCapabilities, "compile"].filter(
+        (capability) => capability !== "connection.manage",
+      ),
+    );
+    await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
+      "Weave could not reach the endpoint.",
+      "Check the address of ollama-local and that its server is running. Ask an administrator to check it.",
+      "LLM_UNREACHABLE",
+    ]);
+    await expect(banner.getByRole("button")).toHaveCount(0);
+  });
+});
