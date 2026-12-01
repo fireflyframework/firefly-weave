@@ -33,6 +33,7 @@ from pyfly.container import service
 from firefly_weave.compiler.parser import ParseFailure, parse_value
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.connections.machine_tokens import MachineProfile, MachineToken, MachineTokenService
+from firefly_weave.connectors.checks import check_input, check_output
 from firefly_weave.connectors.credential_output import contains_sensitive
 from firefly_weave.connectors.egress import EgressDenied
 from firefly_weave.connectors.http import HttpPolicy
@@ -52,7 +53,6 @@ from firefly_weave.contracts.http_profiles import (
     validate_profile_connection,
 )
 from firefly_weave.contracts.values import JsonObject, JsonValue
-from firefly_weave.operations.execution import execute_pure
 
 if TYPE_CHECKING:
     from pyfly.context import ApplicationContext
@@ -164,7 +164,7 @@ class HttpProfileConnector:
                 "write": "non_idempotent",
             }.get(invocation.action):
                 raise failure("CONFIG")
-            if await execute_pure(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
+            if await check_input(partial(validate_payload, invocation.input_schema, input, invocation.schema_bundle)):
                 raise failure("INPUT")
             url, headers, body = _request(input, operation, connection.base_url, connection.auth.header)
             timeout = (context.attempt_deadline - datetime.now(UTC)).total_seconds()
@@ -220,7 +220,7 @@ class HttpProfileConnector:
                 if _sensitive(result, secrets, token):
                     raise failure("SENSITIVE")
                 checked = partial(validate_payload, invocation.output_schema, result, invocation.schema_bundle)
-                if await execute_pure(checked):
+                if await check_output(checked):
                     raise failure("OUTPUT")
                 if datetime.now(UTC) >= context.attempt_deadline:
                     raise failure("TIMEOUT")

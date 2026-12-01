@@ -18,6 +18,26 @@ SPDX-License-Identifier: Apache-2.0
 
 # Changelog
 
+## Unreleased
+
+### AI and connections
+
+- When Weave is too busy to check a native connector's input, the attempt now
+  fails with `TRANSIENT` and the outcome `not_started`: nothing was sent, so it
+  can be tried again. Before, the HTTP connector reported `HANDLER_FAILED` with
+  the outcome `unknown`, and the HTTP profile, Kafka, PostgreSQL, Telegram, and
+  WhatsApp connectors reported an input, configuration, or failure code.
+- When Weave is too busy to check the answer to a request it sent, the HTTP,
+  HTTP profile, Telegram, and WhatsApp connectors check the answer again within
+  the attempt's deadline and never send the request again. Before, they
+  reported the delivered request or message as failed with the outcome
+  `unknown`.
+- The HTTP connector reports a destination that its destination policy refuses
+  before the request is written as `HTTP_DESTINATION` with the outcome
+  `not_started`, instead of `unknown`. A refusal after the request was written,
+  or after an earlier redirect was answered, stays `unknown`: the request may
+  have reached the destination.
+
 ## 0.1.0a20
 
 ### Workflow language

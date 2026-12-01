@@ -249,7 +249,9 @@ and after acknowledgment. The producer uses `acks=all`, producer-session
 idempotence, and a stable UUID event header derived from the operation key. These
 do not deduplicate effects across client lifetimes. A lost acknowledgment
 produces an **unknown** native task outcome and an incident, with no hidden
-new-client retry. Already-sent effects cannot be recalled after revocation.
+new-client retry. Already-sent effects cannot be recalled after revocation. When
+Weave is too busy to check the event before it connects, the task fails with
+`TRANSIENT` and outcome `not_started`: nothing was published.
 
 **Consuming.** Consumers use manual commits. One database transaction records the
 accepted transport receipt and starts the run or delivers its signal. Only after
