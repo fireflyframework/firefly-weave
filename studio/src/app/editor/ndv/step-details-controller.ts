@@ -597,12 +597,27 @@ export class StepDetailsController {
         : { value: safeInput(schema, value) };
     if ("problem" in kept) return kept.problem;
     const data = service.data();
+    // An edit of a run's input stays that run's data, so reading it still
+    // needs run.read in its environment.
+    const origin = source === "manual" ? runProvenance(data.input) : null;
     const outcome =
       kept.value === undefined
         ? await service.change(withoutInput(data, now), [])
-        : await service.change(withInput(data, kept.value, source, now), [
-            "/input",
-          ]);
+        : await service.change(
+            withInput(
+              data,
+              kept.value,
+              origin?.source ?? source,
+              now,
+              origin
+                ? {
+                    runId: origin.runId,
+                    runEnvironmentId: origin.runEnvironmentId,
+                  }
+                : {},
+            ),
+            ["/input"],
+          );
     return outcome.ok ? null : outcome.message;
   }
   /** The IDs in the test event Studio put in place of real ones, as it was entered or received. */

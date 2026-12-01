@@ -70,8 +70,9 @@ export function withInput(
   value: Json,
   source: DataSource,
   now: string,
+  provenance: Provenance = {},
 ): StudioTestData {
-  return stamped({ ...data, input: { value, source } }, now);
+  return stamped({ ...data, input: { value, source, ...provenance } }, now);
 }
 export function withoutInput(
   data: StudioTestData,

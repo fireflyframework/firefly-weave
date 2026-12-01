@@ -67,12 +67,15 @@ function setup() {
       if (path !== "/studio/local/testdata/check") return { features: [] } as T;
       const data = (body as { testData: Record<string, object | undefined> })
         .testData;
-      const entries = ["pins", "signals", "humans"].flatMap((section) =>
-        Object.keys(data[section] ?? {}).map((key) => ({
-          path: `/${section}/${escape(key)}`,
-          ok: true,
-        })),
-      );
+      const entries = [
+        ...(data["input"] ? [{ path: "/input", ok: true }] : []),
+        ...["pins", "signals", "humans"].flatMap((section) =>
+          Object.keys(data[section] ?? {}).map((key) => ({
+            path: `/${section}/${escape(key)}`,
+            ok: true,
+          })),
+        ),
+      ];
       return { entries } as T;
     },
   };
@@ -146,12 +149,20 @@ describe("edits of test data copied from a run", () => {
     await testData.change(
       {
         ...withPin(emptyTestData(AT), "lookup", pin, AT),
+        input: { value: { message: "from the run" }, ...FROM_RUN },
+        errors: { later: { code: "TIMEOUT", attempts: 1, ...FROM_RUN } },
         signals: { paid: { payload: { paid: true }, ...FROM_RUN } },
         humans: {
           approve: { decision: "approve", data: { note: "ok" }, ...FROM_RUN },
         },
       },
-      ["/pins/lookup", "/signals/paid", "/humans/approve"],
+      [
+        "/input",
+        "/pins/lookup",
+        "/signals/paid",
+        "/humans/approve",
+        "/errors/later",
+      ],
     );
   }
 
@@ -193,6 +204,16 @@ describe("edits of test data copied from a run", () => {
     expect(testData.data().humans?.["approve"]).toEqual({
       decision: "reject",
       data: { note: "no" },
+      ...FROM_RUN,
+    });
+  });
+
+  it("an edited run input stays the run's", async () => {
+    const { controller, testData } = copied();
+    await seed(testData);
+    expect(await controller.setTestEvent({ message: "edited" })).toBeNull();
+    expect(testData.data().input).toEqual({
+      value: { message: "edited" },
       ...FROM_RUN,
     });
   });
