@@ -29,7 +29,7 @@ import {
   type AgentCall,
   type AgentLog,
 } from "../agents/agent-log-api";
-import { shownText } from "../agents/agent-log-model";
+import { escapeCharacters, shownText } from "../agents/agent-log-model";
 import type { ConnectionsApi } from "../connections/connections-api";
 import { AI_CONNECTOR } from "../ndv/kinds/ai-task-model";
 import { PLATFORM_FAILURES } from "../state/failure-codes";
@@ -66,6 +66,9 @@ export async function readFailureFacts(
     revision
       ? connections.bindable(AI_CONNECTOR).then(
           (items) => {
+            // Only the exact revision the run bound counts: once someone
+            // edits that connection, its revision changes and the banner
+            // drops its name and Open connection rather than guess.
             const found = items.find((item) => item.revisionId === revision);
             return found
               ? {
@@ -107,6 +110,12 @@ export interface AgentFailureFacts {
   connection: FailureConnection | null;
   /** The person may manage connections in this environment. */
   manageConnections: boolean;
+  /**
+   * The agent's call whose WV-TASK-AMBIGUOUS incident is open, by its
+   * instance key (`assistant#2.1`); null when none. The agent keeps running
+   * while it is open, so the banner shows from the incident itself.
+   */
+  held: string | null;
 }
 /** Where the banner's action goes. */
 export type FailureAction =
@@ -145,6 +154,12 @@ function timeWords(seconds: number): string {
   if (seconds % 60 === 0) return plural(seconds / 60, "minute");
   return plural(seconds, "second");
 }
+/**
+ * A call's name as the agent log shows it: the model chose it, so its hidden
+ * and direction characters are escaped (the platform already wrote its
+ * backslashes as two).
+ */
+const callName = (call: AgentCall) => escapeCharacters(call.name);
 const calls = (log: AgentLog | null): AgentCall[] =>
   log?.turns.flatMap((turn) => turn.calls) ?? [];
 /** The last call of `status` in the log, with its turn. */
@@ -185,9 +200,10 @@ const OPEN_MEMORY = { label: "Open Memory", does: { kind: "memory" } as const };
 const OPEN_MODEL = { label: "Open Model", does: { kind: "model" } as const };
 
 /**
- * The banner of an agent the run stopped with `facts.code`; null for a code
- * it has no banner for, and for a call that may have changed data whose name
- * the agent log doesn't give: the run's own notice stands for those.
+ * The banner of an agent the run stopped with `facts.code`, or whose call in
+ * doubt holds an incident; null for a code it has no banner for (the run's
+ * own notice stands for those), and for a call in doubt the agent log
+ * doesn't name: no name is guessed.
  */
 export function agentFailure(
   facts: AgentFailureFacts,
@@ -234,7 +250,7 @@ export function agentFailure(
           seconds === null
             ? ""
             : `It didn't finish within ${timeWords(seconds)}.`,
-          waiting ? `${waiting.name} was waiting for a review.` : "",
+          waiting ? `${callName(waiting)} was waiting for a review.` : "",
         ),
         OPEN_LOG,
       );
@@ -245,7 +261,7 @@ export function agentFailure(
       return view(
         sentences(
           failed
-            ? `${failed.call.name} failed${error ? `: ${shownText(error)}` : ""}.`
+            ? `${callName(failed.call)} failed${error ? `: ${shownText(error)}` : ""}.`
             : "",
           "The step fails when a tool fails.",
         ),
@@ -269,12 +285,16 @@ export function agentFailure(
       );
     }
     case "WV-TASK-AMBIGUOUS": {
-      const held = lastCall(log, "running");
+      // The call the incident is on: with calls side by side, more than one
+      // may still be running.
+      const held = facts.held
+        ? calls(log).find((call) => call.instance_key === facts.held)
+        : undefined;
       if (!held) return null;
       return view(
         "Nobody knows whether it finished. Someone must resolve it in Operate.",
         { label: "Open in Operate", does: { kind: "operate" } },
-        `${held.call.name} may have changed data.`,
+        `${callName(held)} may have changed data.`,
       );
     }
     case "LLM_NO_TOOL_SUPPORT":
@@ -301,7 +321,8 @@ export function agentFailure(
           env && model
             ? `${env} refused ${model}${connection ? ` on ${connection.name}` : ""}.`
             : "",
-          "Ask an administrator to check its approved models and addresses, or choose another model.",
+          // "its" names the environment of the sentence before; without it, says which.
+          `Ask an administrator to check ${env && model ? "its" : "the environment's"} approved models and addresses, or choose another model.`,
         ),
         OPEN_MODEL,
       );

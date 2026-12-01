@@ -28,8 +28,6 @@ import {
   DestroyRef,
   ElementRef,
   afterEveryRender,
-  afterNextRender,
-  Injector,
   computed,
   inject,
   input,
@@ -596,8 +594,8 @@ import { SessionOnlyNotice } from "./session-only-notice";
         @defer (on immediate) {
           <weave-agent-log
             [feed]="agentLog"
-            [openTurn]="session().controller.agentLogTurn()"
-            (turnOpened)="session().controller.agentLogTurn.set(null)"
+            [openTurn]="session().controller.agentLogTurn(session().target)"
+            (turnOpened)="session().controller.agentTurnOpened()"
             (openRun)="openRun($event)"
             (openTasks)="openTasks()"
             (refused)="session().controller.run()?.refused()"
@@ -878,9 +876,10 @@ import { SessionOnlyNotice } from "./session-only-notice";
                 <p>{{ line }}</p>
               </div>
             }
-            @if (recorded.failed && agentFailure(); as banner) {
-              <!-- An AI agent that failed: what happened, why, the code,
-                   and the one action that opens where it is fixed. -->
+            @if (agentFailure(); as banner) {
+              <!-- An AI agent that failed, or holds a call in doubt: what
+                   happened, why, the code, and the one action that opens
+                   where it is fixed. -->
               <div
                 class="notice pane-run-notice pane-agent-failure"
                 data-tone="danger"
@@ -1221,7 +1220,6 @@ export class OutputPane {
   readonly radioKey = radioKey;
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
-  private readonly injector = inject(Injector);
   constructor() {
     this.lifetime.onDestroy(() => this.viewsResized.disconnect());
     // Another step opened in step details: an open edit belonged to the previous one.
@@ -1674,8 +1672,9 @@ export class OutputPane {
   );
   private readonly askedFailures = new Set<string>();
   /**
-   * The banner of an AI agent the run stopped at here; null for another
-   * step, and for a code the agent banner doesn't cover. It reads the
+   * The banner of an AI agent the run stopped at here, or of one whose call
+   * in doubt holds an incident; null for another step, and for a code the
+   * agent banner doesn't cover. It reads the
    * activation's agent log and the bound AI connection once, and says more
    * when they arrive.
    */
@@ -1684,7 +1683,13 @@ export class OutputPane {
     const run = controller.run();
     if (!run || !this.isAgent()) return null;
     const key = controller.runKey(target);
-    const code = run.state(key) === "failed" ? run.failure(target) : null;
+    // A call in doubt holds its own incident while the agent keeps running.
+    const held = run.heldCall(key);
+    const code = held
+      ? "WV-TASK-AMBIGUOUS"
+      : run.state(key) === "failed"
+        ? run.failure(target)
+        : null;
     if (!code) return null;
     const definition = run.workflow();
     const step = definition
@@ -1714,6 +1719,7 @@ export class OutputPane {
       environment: host.environmentName ?? "",
       connection: read?.connection ?? null,
       manageConnections: host.can("connection.manage"),
+      held,
     });
   }
   /** A failure banner's action: the place in step details, the agent log, Operate or Connections. */
@@ -1745,7 +1751,7 @@ export class OutputPane {
       case "log":
         return this.choose("agentLog");
       case "turn":
-        controller.agentLogTurn.set(does.turn);
+        controller.openAgentTurn(target, does.turn);
         return this.choose("agentLog");
       case "operate": {
         const run = controller.run();
@@ -1758,26 +1764,22 @@ export class OutputPane {
     }
   }
   /**
-   * Step details' Parameters on one field (`param`), brought into view. The
-   * fields of the version a run used are read-only and take no focus, so
-   * focus stays on the action and the field shows in the middle. Where
-   * Parameters isn't shown beside Output (a phone), step details show it
-   * first.
+   * Step details' Parameters on one field (`param`), brought into view.
+   * Where Parameters shows beside Output, focus stays on the action and the
+   * field shows in the middle. Where it doesn't (a phone, whose sheet hides
+   * Output and the action with it), step details shows Parameters and moves
+   * focus to the field: the version a run used is read-only, so to its label.
    */
   private reveal(param: string, focus: FocusTarget) {
     const { host, target } = this.session();
     const dialog =
       this.element.nativeElement.closest<HTMLElement>('[role="dialog"]');
-    const field = () =>
-      dialog?.querySelector<HTMLElement>(
-        `.sd-tabpanel:not([hidden]) [data-param="${CSS.escape(param)}"]`,
-      );
-    const show = () =>
-      field()?.scrollIntoView({ block: "center", inline: "nearest" });
-    if (field()?.getClientRects().length) return show();
-    void host
-      .openStepDetails(target, { tab: "parameters", focus })
-      .then(() => afterNextRender(show, { injector: this.injector }));
+    const field = dialog?.querySelector<HTMLElement>(
+      `.sd-tabpanel:not([hidden]) [data-param="${CSS.escape(param)}"]`,
+    );
+    if (field?.getClientRects().length)
+      return field.scrollIntoView({ block: "center", inline: "nearest" });
+    void host.openStepDetails(target, { tab: "parameters", focus });
   }
   /** A call step that failed in the run: its call failed, and If it fails stopped the workflow. */
   callFailure(runId: string) {

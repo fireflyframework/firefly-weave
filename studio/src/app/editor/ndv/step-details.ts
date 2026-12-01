@@ -2263,6 +2263,28 @@ export class StepDetails {
    * `open` also opens its choices (a connection's list, the data picker), and
    * `press` presses a button of the field (its document's Open).
    */
+  /**
+   * A field of the version a run used is read-only, and its control takes no
+   * focus: its label takes it instead, with the field's top in view, so focus
+   * lands on the field asked for, never on the top of Parameters or on a
+   * button a phone's sheet just hid. A label only assistive technology reads
+   * (a card's header names the field) can't show focus: the field takes it.
+   * False outside a run, where every field a jump opens has its own control.
+   */
+  private focusReadOnly(field: HTMLElement): boolean {
+    if (!this.controller().viewingRuns()) return false;
+    const label = field.querySelector<HTMLElement>(".param-label");
+    const target = label && !label.matches(".sr-only") ? label : field;
+    if (target === field && label?.id && !field.hasAttribute("role")) {
+      // Named by its label, as a group of what it holds.
+      field.setAttribute("role", "group");
+      field.setAttribute("aria-labelledby", label.id);
+    }
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    revealTop(field);
+    return true;
+  }
   focusField(
     field: PlacedSpec,
     open = false,
@@ -2313,6 +2335,7 @@ export class StepDetails {
     const control =
       controls.find((element) => !element.matches('[role="radio"]')) ??
       controls[0];
+    if (!control && this.focusReadOnly(host)) return;
     if (!control)
       return this.applyFocus({ kind: "region", region: "parameters" });
     control.focus({ preventScroll: true });
@@ -2871,9 +2894,16 @@ export class StepDetails {
         });
         return;
       }
-      found = control(
-        panel?.querySelector(`[data-param="${CSS.escape(focus.id)}"]`),
+      const asked = panel?.querySelector<HTMLElement>(
+        `[data-param="${CSS.escape(focus.id)}"]`,
       );
+      found = control(asked);
+      if (
+        asked &&
+        (!found || found.matches(':disabled, [aria-disabled="true"]')) &&
+        this.focusReadOnly(asked)
+      )
+        return;
     } else if (focus.kind === "firstRequiredEmpty")
       found = control(
         panel?.querySelector("[data-param][data-required-empty]"),

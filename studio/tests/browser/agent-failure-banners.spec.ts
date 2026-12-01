@@ -67,17 +67,57 @@ function failedRun(code: string): RunFixture {
   };
 }
 
-/** The Runs tab on the failed run, step details on the agent's Output. */
+/**
+ * The agent's run while a call of its holds a WV-TASK-AMBIGUOUS incident, as
+ * the platform keeps it: the agent still in `active` (close_agent keeps its
+ * key), the incident at the call's own key, and the run suspended.
+ */
+function heldRun(): RunFixture {
+  const base = agentRun();
+  const view = base.view as { state: Record<string, unknown> };
+  const { output: _output, ...fact } = base.facts[0];
+  return {
+    ...base,
+    summary: {
+      ...base.summary,
+      status: "suspended",
+      ended_at: null,
+      duration_ms: null,
+      failed_step: null,
+      active_incidents: 1,
+    },
+    view: {
+      ...base.view,
+      state: {
+        ...view.state,
+        status: "suspended",
+        steps: {},
+        active: ["assistant", "assistant#2.1"],
+        incidents: {
+          "assistant#2.1:0": {
+            node_id: "assistant#2.1",
+            generation: 0,
+            code: "WV-TASK-AMBIGUOUS",
+            origin_code: null,
+          },
+        },
+      },
+    },
+    facts: [{ ...fact, status: "running", ended_at: null, duration_ms: null }],
+  };
+}
+
+/** The Runs tab on the run, step details on the agent's Output. */
 async function openFailure(
   page: Page,
-  code: string,
+  run: RunFixture,
   log: AgentLog,
   capabilities: string[] = [...allCapabilities, "compile"],
   /** More routes, after the platform's own. */
   routes: () => Promise<void> = async () => undefined,
 ): Promise<{ pane: Locator; banner: Locator; details: StepDetailsPage }> {
   const { runs } = await openRunsTab(page, {
-    runs: [failedRun(code)],
+    runs: [run],
     workflow: WORKFLOW,
     unavailable: false,
     capabilities,
@@ -113,7 +153,9 @@ async function openFailure(
     runs.canvas.locator(".run-header").getByRole("heading"),
   ).toHaveText(`Run ${LOG_RUN.slice(0, 8)}`);
   const details = new StepDetailsPage(page);
-  await details.openWithKeyboard("assistant");
+  // Below 768 px, Enter on a tile of the Runs canvas doesn't open step details.
+  if ((page.viewportSize()?.width ?? 0) < 768) await details.open("assistant");
+  else await details.openWithKeyboard("assistant");
   const pane = await outputPane(details);
   return { pane, banner: pane.locator(".pane-agent-failure"), details };
 }
@@ -147,7 +189,7 @@ test.describe("an AI agent that failed in a run", () => {
     });
     const { pane, banner } = await openFailure(
       page,
-      "WV-AGENT-TOOL-FAILED",
+      failedRun("WV-AGENT-TOOL-FAILED"),
       log,
     );
     await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
@@ -175,7 +217,7 @@ test.describe("an AI agent that failed in a run", () => {
   }) => {
     const { banner, details } = await openFailure(
       page,
-      "WV-AGENT-ITERATIONS",
+      failedRun("WV-AGENT-ITERATIONS"),
       failedLog({ error: { code: "WV-AGENT-ITERATIONS" } }),
     );
     await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
@@ -198,7 +240,7 @@ test.describe("an AI agent that failed in a run", () => {
   }) => {
     const { banner, details } = await openFailure(
       page,
-      "LLM_MODEL_NOT_FOUND",
+      failedRun("LLM_MODEL_NOT_FOUND"),
       failedLog({ error: { code: "LLM_MODEL_NOT_FOUND" } }),
     );
     await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
@@ -220,7 +262,7 @@ test.describe("an AI agent that failed in a run", () => {
   }) => {
     const { banner, details } = await openFailure(
       page,
-      "LLM_CONTEXT_LIMIT",
+      failedRun("LLM_CONTEXT_LIMIT"),
       failedLog({ error: { code: "LLM_CONTEXT_LIMIT" } }),
     );
     await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
@@ -237,10 +279,14 @@ test.describe("an AI agent that failed in a run", () => {
     await expect(memory).toBeInViewport({ ratio: 0.5 });
   });
 
-  test("a call that may have changed data names it, and Open in Operate opens the run there", async ({
+  test("a call that may have changed data names it while the agent still runs, and Open in Operate opens the run there", async ({
     page,
   }) => {
-    const log = failedLog({
+    // The agent hasn't failed: it waits on the call in doubt, beside one
+    // that finished in the same turn.
+    const log = agentLog({
+      status: "running",
+      stop: null,
       turns: [
         turn({
           turn: 2,
@@ -251,11 +297,12 @@ test.describe("an AI agent that failed in a run", () => {
               status: "running",
               output: null,
             }),
+            call({ instance_key: "assistant#2.2", name: "look_up_record" }),
           ],
         }),
       ],
     });
-    const { banner } = await openFailure(page, "WV-TASK-AMBIGUOUS", log);
+    const { banner } = await openFailure(page, heldRun(), log);
     await expect(banner.locator(".pane-agent-failure-lines")).toHaveText([
       "update_record may have changed data.",
       "Nobody knows whether it finished. Someone must resolve it in Operate.",
@@ -277,7 +324,7 @@ test.describe("an AI agent that failed in a run", () => {
     };
     const { banner } = await openFailure(
       page,
-      "LLM_UNREACHABLE",
+      failedRun("LLM_UNREACHABLE"),
       failedLog({ error: { code: "LLM_UNREACHABLE" } }),
       undefined,
       async () => {
@@ -307,12 +354,60 @@ test.describe("an AI agent that failed in a run", () => {
     );
   });
 
+  test("Open connection opens a connection past the first page of Connections", async ({
+    page,
+  }) => {
+    const ollama = {
+      id: CONNECTION,
+      name: "ollama-local",
+      connector: "weave-agentic-provider@1.0.0",
+      revision: 1,
+      enabled: true,
+    };
+    const { banner } = await openFailure(
+      page,
+      failedRun("LLM_UNREACHABLE"),
+      failedLog({ error: { code: "LLM_UNREACHABLE" } }),
+      undefined,
+      async () => {
+        // The list's first page holds another connection; ollama-local is further on.
+        await page.route("**/environments/*/connections?*", (route) =>
+          route.fulfill({
+            json: {
+              items: [
+                {
+                  ...ollama,
+                  id: "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d",
+                  name: "crm-api",
+                  connector: "weave-http@1.0.0",
+                },
+              ],
+              next_cursor: "next-page",
+            },
+          }),
+        );
+        await page.route(
+          `**/environments/*/connections/${CONNECTION}`,
+          (route) => route.fulfill({ json: ollama }),
+        );
+      },
+    );
+    await banner.getByRole("button", { name: "Open connection" }).click();
+    await expect(page).toHaveURL(/\/connections$/);
+    await expect(
+      page.locator('.resource-table [aria-current="true"]'),
+    ).toContainText("ollama-local");
+    await expect(page.locator(".record-detail")).toContainText(
+      "AI connections are set up and tested in Settings › AI models.",
+    );
+  });
+
   test("without permission to manage connections, the endpoint banner asks an administrator and has no button", async ({
     page,
   }) => {
     const { banner } = await openFailure(
       page,
-      "LLM_UNREACHABLE",
+      failedRun("LLM_UNREACHABLE"),
       failedLog({ error: { code: "LLM_UNREACHABLE" } }),
       [...allCapabilities, "compile"].filter(
         (capability) => capability !== "connection.manage",
@@ -324,5 +419,64 @@ test.describe("an AI agent that failed in a run", () => {
       "LLM_UNREACHABLE",
     ]);
     await expect(banner.getByRole("button")).toHaveCount(0);
+  });
+});
+
+/** `target` holds focus, whole in the window, and nothing in step details covers it. */
+async function expectFocusShown(target: Locator) {
+  await expect(target).toBeFocused();
+  await expect(target).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      target.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        return !!hit && element.contains(hit);
+      }),
+    )
+    .toBe(true);
+}
+
+test.describe("an AI agent that failed in a run, on a phone", () => {
+  test.use({ viewport: { width: 360, height: 740 } });
+
+  test("Open Memory shows Memory in Parameters and moves focus to it", async ({
+    page,
+  }) => {
+    const { banner, details } = await openFailure(
+      page,
+      failedRun("LLM_CONTEXT_LIMIT"),
+      failedLog({ error: { code: "LLM_CONTEXT_LIMIT" } }),
+    );
+    await banner.getByRole("button", { name: "Open Memory" }).focus();
+    await page.keyboard.press("Enter");
+    // Memory's card header names the field, so its label is for assistive
+    // technology only: the read-only field itself takes focus, named by it.
+    const memory = details
+      .dialogFor("assistant")
+      .locator('[data-param="memory.scope"]');
+    await expectFocusShown(memory);
+    await expect(memory).toHaveAccessibleName("What the agent remembers");
+  });
+
+  test("Open Model shows Model in Parameters and moves focus to its label", async ({
+    page,
+  }) => {
+    const { banner, details } = await openFailure(
+      page,
+      failedRun("LLM_MODEL_NOT_FOUND"),
+      failedLog({ error: { code: "LLM_MODEL_NOT_FOUND" } }),
+    );
+    await banner.getByRole("button", { name: "Open Model" }).focus();
+    await page.keyboard.press("Enter");
+    const model = details
+      .dialogFor("assistant")
+      .locator('[data-param="model"]');
+    await expect(model).toBeInViewport({ ratio: 0.5 });
+    await expectFocusShown(model.locator(".param-label").first());
+    await expect(model.locator(".param-label").first()).toHaveText("Model");
   });
 });

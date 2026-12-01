@@ -9105,12 +9105,28 @@ export class App implements CanvasHost {
     if (this.view !== "runs" || !run["id"]) return;
     await this.open(run);
   }
-  /** Opens one connection's page in Connections: the list, then that connection, as the list opens it. */
+  /**
+   * Opens one connection's page in Connections: the list, then that
+   * connection, as the list opens it. One past the list's first page opens
+   * by its ID and joins the list with the details it read, as viewTask adds
+   * a task, so the list shows it chosen.
+   */
   async openConnection(id: string) {
     if (this.view !== "connections") await this.navigate("connections");
     if (this.view !== "connections") return;
     const listed = this.records.find((record) => record["id"] === id);
-    if (listed) await this.open(listed);
+    const unlisted = { id };
+    await this.open(listed ?? unlisted);
+    // Only details the platform returned join the list, never the bare ID.
+    const opened = this.selectedRecord;
+    if (
+      !listed &&
+      this.view === "connections" &&
+      opened !== unlisted &&
+      opened?.["id"] === id &&
+      !this.records.some((record) => record["id"] === id)
+    )
+      this.records = [opened, ...this.records];
   }
   applyTaskFilter(event: Event) {
     this.taskFilter = this.value(event);
