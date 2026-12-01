@@ -28,6 +28,10 @@ SPDX-License-Identifier: Apache-2.0
 
 ### AI and connections
 
+- A refused decision on an AI agent stopped by its token budget names
+  `retry_safe`, which grants one final turn, and a call step whose input failed
+  before it started a child run is refused with what to do instead, not as an
+  unclassified incident.
 - When Weave is too busy to check a native connector's input, the attempt now
   fails with `TRANSIENT` and the outcome `not_started`: nothing was sent, so it
   can be tried again. Before, the HTTP connector reported `HANDLER_FAILED` with
