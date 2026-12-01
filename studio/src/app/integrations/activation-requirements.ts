@@ -832,8 +832,15 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
     .cant-assign {
       margin: 0 0 var(--space-2);
     }
+    /* A row nobody can be chosen for reads like every row's label. */
     .binding-need {
-      margin: 0;
+      margin: 12px 0 0;
+      font: var(--type-label);
+    }
+    .binding-need small {
+      display: block;
+      font-weight: 400;
+      color: var(--muted);
     }
     /* Adds a row to the lists above: part of the dialog's content, so it
        scrolls with it, unlike the dialog's footer. */
