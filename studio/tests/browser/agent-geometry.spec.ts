@@ -1388,9 +1388,6 @@ for (const size of CHIP_SIZES)
     test("keep 18 to the frame of a loop whose body is one agent", async ({
       page,
     }) => {
-      // Fails today: a loop's frame keeps its 64-unit sides around an agent,
-      // so its chips sit 2 units from the border instead of 18.
-      test.fail();
       const canvas = await openStoredWorkflow(page, {
         id: "agent-chips-loop",
         source: loopSource,

@@ -34,6 +34,11 @@ export const FRAME = {
    * the last step, 40 units out.
    */
   side: 64,
+  /**
+   * The sides when the body starts or ends with an AI agent: its chips reach
+   * 62 past its tile, so they stay 18 from the border.
+   */
+  agentSide: 80,
   /** Under a step's tile: its label gap and three label lines at 60%. */
   labels: 88,
   /** Under the labels of the body's lowest step, or a nested frame's bottom. */
