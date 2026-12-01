@@ -57,7 +57,7 @@ from firefly_weave.operations.fact_reads import (
     transaction_facts,
 )
 from firefly_weave.operations.facts import task_fact_update
-from firefly_weave.operations.incident_codes import INCIDENT_CODES
+from firefly_weave.operations.incident_codes import INCIDENT_CODES, ResolutionKind
 from firefly_weave.persistence.paging import PAGE_BYTES
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.agent_tools import reconciled_schema
@@ -86,16 +86,17 @@ def retry_allowed(policy: str, ambiguous: bool) -> bool:
     return policy in SAFE_RETRY_POLICIES
 
 
-def terminate_only(code: str) -> str:
-    """Why only terminate applies to an incident whose step has nothing to run again, and what to do instead: the
-    incident guide's note for a code that takes only terminate, or the general way out."""
+def only_applies(code: str, decisions: tuple[ResolutionKind, ...] = ("terminate",)) -> str:
+    """Why a decision is refused for an incident whose step has nothing to run again or to fit a result: the
+    ``decisions`` that still apply, then the incident guide's note for a code that takes exactly those decisions, or
+    the general way out. Another code's note may advise a decision that is refused here."""
     entry = INCIDENT_CODES.get(code)
     way_out = (
         entry.note
-        if entry is not None and entry.decisions == ("terminate",) and entry.note
+        if entry is not None and entry.decisions == decisions and entry.note
         else "Fix the cause, then start a linked retry of the run."
     )
-    return f"Only terminate applies to this incident. {way_out}"
+    return f"Only {' or '.join(decisions)} applies to this incident. {way_out}"
 
 
 # The transaction records an incident view names, each called step with the run of its latest call.
@@ -373,6 +374,23 @@ class IncidentService:
                 if request.kind != "retry_safe":
                     raise CatalogError(409, "WV-RUNTIME-STATE", "The run no longer waits for this step")
                 task = await unfinished_task(repository, previous.id, incident["node_id"])
+            elif (
+                request.kind == "retry_safe"
+                and isinstance(node, AgentNode)
+                and incident["code"] == "WV-AGENT-BUDGET"
+                and "#" not in incident["node_id"]
+            ):
+                # A budget stop runs no task: the kernel grants the agent one forced final turn.
+                if incident["incident_key"] not in previous.state.incidents:
+                    raise CatalogError(409, "WV-RUNTIME-STATE", "Incident is no longer active")
+            elif request.kind != "terminate" and isinstance(node, AgentNode) and "#" not in incident["node_id"]:
+                # The agent's own key runs no task: the agent never sent turn 1, or it stopped for good. A retry would
+                # run nothing, a result has no turn to fit, and no outcome is unknown. Checked before the confirm
+                # rule, so every decision refused here names what applies: a budget stop still takes its retry.
+                applies: tuple[ResolutionKind, ...] = (
+                    ("retry_safe", "terminate") if incident["code"] == "WV-AGENT-BUDGET" else ("terminate",)
+                )
+                raise CatalogError(409, "WV-RUNTIME-RECONCILIATION_REQUIRED", only_applies(incident["code"], applies))
             elif request.kind == "accept_reconciled_failure" and (
                 isinstance(node, CallWorkflowNode) or not confirmable(incident["node_id"] or "", incident["code"])
             ):
@@ -385,19 +403,6 @@ class IncidentService:
                 )
             elif request.kind != "terminate" and isinstance(node, CallWorkflowNode):
                 call = await self._call_resolution(repository, ir, node, previous.id, incident, request, previous)
-            elif (
-                request.kind == "retry_safe"
-                and isinstance(node, AgentNode)
-                and incident["code"] == "WV-AGENT-BUDGET"
-                and "#" not in incident["node_id"]
-            ):
-                # A budget stop runs no task: the kernel grants the agent one forced final turn.
-                if incident["incident_key"] not in previous.state.incidents:
-                    raise CatalogError(409, "WV-RUNTIME-STATE", "Incident is no longer active")
-            elif request.kind != "terminate" and isinstance(node, AgentNode) and "#" not in incident["node_id"]:
-                # The agent's own key runs no task: the agent never sent turn 1, or it stopped for good. A retry would
-                # run nothing, and a result has no turn to fit.
-                raise CatalogError(409, "WV-RUNTIME-RECONCILIATION_REQUIRED", terminate_only(incident["code"]))
             elif request.kind != "terminate":
                 # An AI agent's turn and tool tasks resolve like an action's: by the action the task runs, and an
                 # accepted output must fit the turn's output or the tool's.
@@ -932,8 +937,9 @@ class IncidentService:
             node=incident["node_id"],
         )
         if not calls:
-            # The call failed before it asked for a child run (for example, invalid input): nothing to retry.
-            raise CatalogError(409, "WV-RUNTIME-RECONCILIATION_REQUIRED", "Unclassified incident can only terminate")
+            # The call failed before it asked for a child run (for example, invalid input): nothing to retry, and no
+            # child whose result could be accepted.
+            raise CatalogError(409, "WV-RUNTIME-RECONCILIATION_REQUIRED", only_applies(incident["code"]))
         if calls[0]["status"] in {"requested", "started"}:
             raise CatalogError(409, "WV-RUNTIME-STATE", "The call's child run has not ended")
         if request.kind == "accept_reconciled_result":

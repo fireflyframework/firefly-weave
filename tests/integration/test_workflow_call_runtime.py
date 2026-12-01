@@ -1061,6 +1061,43 @@ async def test_a_call_incident_refuses_a_reconciled_result_of_the_wrong_shape_an
     assert [row["generation"] for row in await calls(platform, run.id)] == [0]
 
 
+async def test_a_call_whose_input_fails_before_a_child_run_is_refused_with_the_way_out_and_terminate_ends_it(
+    platform,
+):
+    from firefly_weave.definitions.models import CatalogError
+
+    # The called workflow takes only customer ids of five characters or more: the caller's "c-1" fails at run time.
+    strict = workflow("strict", [RECORD], {"ref": "/steps/record/output"}, output_schema=NOTIFIED)
+    strict["spec"]["inputSchema"] = {
+        **INPUT,
+        "properties": {"customerId": {"type": "string", "minLength": 5, "maxLength": 200}},
+    }
+    leaf = await activate(platform, strict)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "strict@1.0.0")), strict=leaf.id)
+    )
+    assert (await state(platform, run.id))["incident"] == "WV-SCHEMA-INVALID_INSTANCE"
+    assert await calls(platform, run.id) == []
+
+    for kind, fields in (
+        ("retry_safe", {}),
+        ("accept_reconciled_result", {"output": {"customerId": "c-1", "delivered": True}, "evidence_reference": "t:7"}),
+    ):
+        with pytest.raises(CatalogError) as refused:
+            await resolve(platform, run.id, kind, **fields)
+        # No child run was asked for, so a retry would start nothing: the refusal says what to do instead.
+        assert (refused.value.status, refused.value.code) == (409, "WV-RUNTIME-RECONCILIATION_REQUIRED"), kind
+        assert refused.value.message == (
+            "Only terminate applies to this incident. Fix the cause, then start a linked retry of the run."
+        ), kind
+    assert (await state(platform, run.id))["status"] == "suspended"
+
+    await resolve(platform, run.id, "terminate")
+
+    assert (await state(platform, run.id))["status"] == "cancelled"
+    assert await calls(platform, run.id) == []
+
+
 @pytest.mark.parametrize("code", ["WV-RUNTIME-LIMIT", "WV-PAGE-LIMIT"])
 async def test_a_child_start_refused_the_same_way_every_time_rejects_the_call(platform, monkeypatch, code):
     from firefly_weave.definitions.models import CatalogError
