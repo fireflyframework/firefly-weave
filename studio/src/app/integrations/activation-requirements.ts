@@ -76,6 +76,8 @@ export interface AssignmentUse {
   name: string;
   reviews: string[];
   answers: string[];
+  /** A tool it reviews has Require a different reviewer: the run's starter can't answer that review. */
+  distinct?: true;
 }
 export interface ActivationRequirements {
   /** "artifact": exact, from the compiled export; "workflow": best effort from the editor. */
@@ -110,8 +112,9 @@ export interface AssignmentBindingView {
   name: string;
   enabled: boolean;
   revision: number;
-  principals: number;
-  groups: number;
+  /** The people it assigns, by principal ID. */
+  principal_ids: string[];
+  group_ids: string[];
 }
 export interface ConnectorVersionView {
   id: string;
@@ -291,19 +294,25 @@ export function aiStepsFromExport(exported: unknown): ExactAiStep[] | null {
  * `assignment_slots` reads them: each tool's reviewers (a tool whose calls
  * need a review carries them, its own or its step's) and the person each
  * "Ask a person" tool asks. A step-level review no tool uses is no slot.
+ * A name is `distinct` when a review it receives keeps the run's starter
+ * out, as the runtime's `exclude_run_starter` does.
  */
 function agentPeople(nodes: Json[]): AssignmentUse[] {
   const uses = new Map<string, AssignmentUse>();
   const add = (name: string, part: "reviews" | "answers", tool: string) => {
-    if (!namePattern.test(name)) return;
+    if (!namePattern.test(name)) return null;
     const use = uses.get(name) ?? { name, reviews: [], answers: [] };
     if (!use[part].includes(tool)) use[part].push(tool);
     uses.set(name, use);
+    return use;
   };
   for (const node of nodes.filter((item) => item["kind"] === "agent"))
     for (const tool of list(node["tools"]).map(record)) {
       const name = text(tool["name"]);
-      add(text(record(tool["review"])["assignment"]), "reviews", name);
+      const review = record(tool["review"]);
+      const reviewed = add(text(review["assignment"]), "reviews", name);
+      if (reviewed && review["distinctReviewer"] === true)
+        reviewed.distinct = true;
       add(text(record(tool["human"])["assignment"]), "answers", name);
     }
   return [...uses.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -397,8 +406,8 @@ export function readAssignmentBindings(
       name: text(item["name"]),
       enabled: item["enabled"] === true,
       revision: Number(item["revision"]) || 0,
-      principals: list(item["principal_ids"]).length,
-      groups: list(item["group_ids"]).length,
+      principal_ids: list(item["principal_ids"]).map(text).filter(Boolean),
+      group_ids: list(item["group_ids"]).map(text).filter(Boolean),
     }));
 }
 
@@ -659,15 +668,36 @@ export function releaseLabel(release: ReleaseView): string {
   return `${versions.length ? `Version${versions.length > 1 ? "s" : ""} ${versions.join(", ")}` : "Version unavailable"}${date ? ` · ${date}` : ""}`;
 }
 
+/**
+ * The warning on a People row when the person activating is the only one
+ * its binding assigns and a review it receives keeps the run's starter out:
+ * nobody could review the runs they start. A group may hold someone else, so
+ * a binding with a group never warns. Null otherwise.
+ */
+export function onlyReviewer(
+  use: AssignmentUse | undefined,
+  binding: AssignmentBindingView | undefined,
+  you: string | null,
+): string | null {
+  if (!use?.distinct || !binding || !you || binding.group_ids.length)
+    return null;
+  const people = new Set(binding.principal_ids);
+  return people.size === 1 && people.has(you)
+    ? "You are the only reviewer, so nobody can review the runs you start. Add another person."
+    : null;
+}
+
+/** Why the People rows can't be chosen: the person can't list the assignment bindings here. */
+export const cantAssign = (environment: string) =>
+  `You can't assign people in ${environment}. Ask an administrator.`;
+
 /** A plain label for an assignment binding in a picker. */
 export function assignmentLabel(binding: AssignmentBindingView): string {
+  const principals = binding.principal_ids.length;
+  const groups = binding.group_ids.length;
   const people = [
-    binding.principals
-      ? `${binding.principals} ${binding.principals === 1 ? "person" : "people"}`
-      : "",
-    binding.groups
-      ? `${binding.groups} ${binding.groups === 1 ? "group" : "groups"}`
-      : "",
+    principals ? `${principals} ${principals === 1 ? "person" : "people"}` : "",
+    groups ? `${groups} ${groups === 1 ? "group" : "groups"}` : "",
   ]
     .filter(Boolean)
     .join(", ");
@@ -744,6 +774,10 @@ interface PinRow {
   note: string;
   /** Assignment rows: what the name does for the agents' tools; nobody is chosen for it. */
   people?: AssignmentUse;
+  /** Assignment rows: the bindings offered, with the people each assigns. */
+  bindings?: AssignmentBindingView[];
+  /** Assignment rows: the person can't list the bindings here, so nobody can be chosen. */
+  locked?: true;
 }
 type Lookup<T> = { ok: true; value: T } | { ok: false; status: number };
 const maximumPages = 4;
@@ -791,6 +825,16 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
     .binding-row > .field-error {
       margin: 4px 0 0;
     }
+    /* Advice, never blocking: the warning tone, as a connection's advice. */
+    .binding-row > .only-reviewer {
+      color: var(--warning);
+    }
+    .cant-assign {
+      margin: 0 0 var(--space-2);
+    }
+    .binding-need {
+      margin: 0;
+    }
     /* Adds a row to the lists above: part of the dialog's content, so it
        scrolls with it, unlike the dialog's footer. */
     .pin-actions {
@@ -830,10 +874,27 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
               <weave-icon name="info" [size]="16" /><span>{{ unread }}</span>
             </p>
           }
+          @if (group[0] === "assignment" && anyLocked()) {
+            <!-- Nobody can be chosen here; the rows still name who is needed. -->
+            <p
+              class="notice cant-assign"
+              [id]="prefix + '-cant-assign'"
+              tabindex="-1"
+            >
+              <weave-icon name="warning" [size]="16" /><span>{{
+                cantAssign(environment())
+              }}</span>
+            </p>
+          }
           <div class="binding-list">
             @for (row of rowsOf(group[0]); track $index) {
+              @let locked = !!row.locked;
               <div class="binding-row">
-                @if (row.custom) {
+                @if (locked) {
+                  <p class="binding-need">
+                    {{ row.label }} <small>{{ row.detail }}</small>
+                  </p>
+                } @else if (row.custom) {
                   <input
                     [id]="pinId(row, 'key')"
                     [attr.aria-label]="
@@ -891,7 +952,7 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                       </option>
                     }
                   </select>
-                } @else {
+                } @else if (!locked) {
                   <input
                     [id]="pinId(row, 'value')"
                     [attr.aria-label]="row.custom ? idLabel(row) : null"
@@ -907,7 +968,15 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                 @if (row.note) {
                   <p class="hint" [id]="pinId(row, 'note')">{{ row.note }}</p>
                 }
-                @if (row.people && !row.value) {
+                @if (onlyYou(row); as warning) {
+                  <p
+                    class="field-error only-reviewer"
+                    [id]="pinId(row, 'only')"
+                  >
+                    <weave-icon name="warning" [size]="16" />{{ warning }}
+                  </p>
+                }
+                @if (row.people && !row.value && !locked) {
                   <!-- Quiet until Activate is pressed, then the error look. -->
                   @if (pressed()) {
                     <p class="field-error" [id]="pinId(row, 'missing')">
@@ -969,6 +1038,9 @@ export class ActivationPinsPicker implements OnInit {
   assignments = input<string[]>([]);
   /** The editor's draft: without the version's export, whether its agents have tools. */
   definition = input<unknown>(null);
+  /** The environment as a sentence names it ("development"). */
+  environment = input("this environment");
+  readonly cantAssign = cantAssign;
   /** Any pin changed, so the host can clear its problem message. */
   changed = output<void>();
   /**
@@ -1033,11 +1105,32 @@ export class ActivationPinsPicker implements OnInit {
     const ids = [
       row.note ? this.pinId(row, "note") : "",
       row.people && !row.value ? this.pinId(row, "missing") : "",
+      this.onlyYou(row) ? this.pinId(row, "only") : "",
     ].filter(Boolean);
     return ids.length ? ids.join(" ") : null;
   }
-  /** Why Activate waits: every name an agent's tools use with nobody chosen; null otherwise. */
+  /** Some People row can't be chosen: the person can't list the bindings here. */
+  anyLocked() {
+    return this.rows().some((row) => row.locked);
+  }
+  /** The chosen binding leaves the person activating as the only reviewer; null otherwise. */
+  onlyYou(row: PinRow): string | null {
+    return onlyReviewer(
+      row.people,
+      row.bindings?.find((binding) => binding.binding_id === row.value),
+      this.api().expectedPrincipal?.() ?? null,
+    );
+  }
+  /**
+   * The exact version needs people the person can't choose here: activating
+   * would be refused, so Activate waits for an administrator.
+   */
+  private cantChoose() {
+    return this.anyLocked() && this.source() === "artifact";
+  }
+  /** Why Activate waits: people nobody can choose here, or every name an agent's tools use with nobody chosen; null otherwise. */
   missing(): string | null {
+    if (this.cantChoose()) return cantAssign(this.environment());
     return peopleWaiting(
       this.rows().flatMap((row) =>
         row.people && !row.value.trim() ? [row.people] : [],
@@ -1046,9 +1139,15 @@ export class ActivationPinsPicker implements OnInit {
   }
   /** Activate was pressed while a row needs a choice: the rows take the error look. */
   readonly pressed = signal(false);
-  /** A refused Activate: focus goes to the first row that needs a choice. */
+  /** A refused Activate: focus goes to why nobody can be chosen, or to the first row that needs a choice. */
   focusMissing() {
     this.pressed.set(true);
+    if (this.cantChoose()) {
+      this.host.nativeElement
+        .querySelector<HTMLElement>(`#${this.prefix}-cant-assign`)
+        ?.focus();
+      return;
+    }
     const row = this.rows().find((item) => item.people && !item.value.trim());
     if (row)
       this.host.nativeElement
@@ -1204,6 +1303,7 @@ export class ActivationPinsPicker implements OnInit {
       ]);
       const releaseList = releases.ok ? releases.value : [];
       const versionList = versions.ok ? versions.value : [];
+      const forbidden = !bindings.ok && bindings.status === 403;
       const releaseNote = (count: number, preselect: boolean, what: string) =>
         !releases.ok
           ? releases.status === 403
@@ -1310,16 +1410,19 @@ export class ActivationPinsPicker implements OnInit {
           versionId: "",
           typeVersion: false,
           custom: false,
-          note: !bindings.ok
-            ? bindings.status === 403
-              ? "Your account can't list assignment bindings. Enter the binding ID a task manager gives you."
-              : "Studio couldn't list assignment bindings. Enter the binding ID, or try again later."
-            : value
-              ? "Selected the only enabled binding with this name."
-              : candidates.length
-                ? ""
-                : `No enabled assignment binding named ${name} exists here. A task manager creates one.`,
+          // Without permission the notice above the rows says why.
+          note: forbidden
+            ? ""
+            : !bindings.ok
+              ? "Studio couldn't list assignment bindings. Enter the binding ID, or try again later."
+              : value
+                ? "Selected the only enabled binding with this name."
+                : candidates.length
+                  ? ""
+                  : `No enabled assignment binding named ${name} exists here. A task manager creates one.`,
           ...(people ? { people } : {}),
+          bindings: candidates,
+          ...(forbidden ? { locked: true as const } : {}),
         });
       }
       this.requirements = kept;

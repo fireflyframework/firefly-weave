@@ -33,6 +33,7 @@ import {
   connectorReleaseCandidates,
   connectorVersionFor,
   onlyChoice,
+  onlyReviewer,
   peopleDetail,
   peopleMissing,
   readAssignmentBindings,
@@ -295,6 +296,38 @@ describe("an AI agent's people, read from the compiled agent", () => {
       },
     ]);
   });
+  it("marks a name whose reviews need someone other than the person who started the run", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", distinctReviewer: true },
+          }),
+          tool("delete_record", {
+            approval: "required",
+            review: { assignment: "owners", distinctReviewer: false },
+          }),
+          // A question has no reviewer to keep apart from the run's starter.
+          tool("ask_lead", {
+            target: "human",
+            human: { assignment: "leads", questionSchema: {}, formSchema: {} },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.agentAssignments).toEqual([
+      {
+        name: "leads",
+        reviews: ["update_record"],
+        answers: ["ask_lead"],
+        distinct: true,
+      },
+      { name: "owners", reviews: ["delete_record"], answers: [] },
+    ]);
+  });
   it("ignores a name that isn't an assignment name", () => {
     const requirements = requirementsFromExport(
       withNodes({
@@ -470,6 +503,93 @@ describe("an AI agent's people rows", () => {
   });
   it("still chooses the only binding of a human task's name", () => {
     expect(assignmentPreselect("leads", one, [])).toBe(binding);
+  });
+});
+
+describe("the only reviewer of reviews that need someone else", () => {
+  const you = "8c1f1c55-0000-4000-8000-000000000001";
+  const someone = "8c1f1c55-0000-4000-8000-000000000002";
+  const group = "9d2e0a11-0000-4000-8000-000000000001";
+  const leads = {
+    name: "leads",
+    reviews: ["update_record"],
+    answers: [],
+    distinct: true,
+  };
+  const bound = (principal_ids: string[], group_ids: string[] = []) =>
+    readAssignmentBindings([
+      {
+        binding_id: binding,
+        name: "leads",
+        enabled: true,
+        revision: 1,
+        principal_ids,
+        group_ids,
+      },
+    ])[0];
+  const warning =
+    "You are the only reviewer, so nobody can review the runs you start. Add another person.";
+  it("keeps who each binding assigns", () => {
+    expect(bound([you, someone], [group])).toMatchObject({
+      principal_ids: [you, someone],
+      group_ids: [group],
+    });
+  });
+  it("warns when the person activating is the only one who could review", () => {
+    expect(onlyReviewer(leads, bound([you]), you)).toBe(warning);
+    expect(onlyReviewer(leads, bound([you, you]), you)).toBe(warning);
+  });
+  it("says nothing when someone else or a group could review too", () => {
+    expect(onlyReviewer(leads, bound([you, someone]), you)).toBeNull();
+    // Studio can't see who is in a group, so it never says nobody is.
+    expect(onlyReviewer(leads, bound([you], [group]), you)).toBeNull();
+    expect(onlyReviewer(leads, bound([someone]), you)).toBeNull();
+  });
+  it("says nothing without Require a different reviewer", () => {
+    expect(
+      onlyReviewer(
+        { name: "leads", reviews: ["update_record"], answers: [] },
+        bound([you]),
+        you,
+      ),
+    ).toBeNull();
+  });
+  it("says nothing before a binding is chosen, or without knowing who is signed in", () => {
+    expect(onlyReviewer(leads, undefined, you)).toBeNull();
+    expect(onlyReviewer(leads, bound([you]), null)).toBeNull();
+  });
+});
+
+describe("a person who can't list assignment bindings", () => {
+  const leads = { name: "leads", reviews: ["update_record"], answers: [] };
+  const picker = (source: "artifact" | "workflow") => {
+    const made = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    made.environment = signal("development") as never;
+    made.source = signal(source);
+    made.rows = signal([
+      { kind: "assignment", key: "reviewers", value: "", locked: true },
+      {
+        kind: "assignment",
+        key: "leads",
+        people: leads,
+        value: "",
+        locked: true,
+      },
+    ] as never);
+    return made;
+  };
+  it("makes Activate wait, saying they can't assign people here", () => {
+    expect(picker("artifact").missing()).toBe(
+      "You can't assign people in development. Ask an administrator.",
+    );
+    // From the editor's names, the platform says what is missing.
+    const made = picker("workflow");
+    made.rows = signal([
+      { kind: "assignment", key: "reviewers", value: "", locked: true },
+    ] as never);
+    expect(made.missing()).toBeNull();
   });
 });
 
@@ -851,6 +971,45 @@ print(json.dumps({"export": {"document": document, "artifact": json.loads(result
       { name: "order-desk", reviews: [], answers: ["ask_desk"] },
       { name: "support-leads", reviews: ["cancel_order"], answers: [] },
     ]);
+  });
+  it("marks the names whose reviews the run's starter can't answer, as the runtime reads them", () => {
+    const output = execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, "tests/unit/compiler")
+from test_agent_workflows import agent, catalog, workflow
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.ir import AgentNode, WorkflowIR
+
+# Require a different reviewer on the step's review, which cancel_order takes.
+document = workflow(agent(review={"assignment": "support-leads", "distinctReviewer": True}))
+result = compile_source(document, format="object", catalog=catalog())
+assert result.artifact is not None, [d.message for d in result.diagnostics]
+ir = WorkflowIR.model_validate(result.artifact.executable)
+# The runtime keeps the run's starter out of the review when the tool's review says so.
+distinct = sorted({tool.review.assignment for node in ir.graph.nodes if isinstance(node, AgentNode)
+  for tool in node.tools if tool.review is not None and tool.review.distinct_reviewer})
+print(json.dumps({"export": {"document": document, "artifact": json.loads(result.artifact.to_bytes())},
+  "distinct": distinct}))
+`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: { ...process.env, PYTHONPATH: resolve(root, "src") },
+      },
+    );
+    const fixture = JSON.parse(output);
+    expect(fixture.distinct).toEqual(["support-leads"]);
+    expect(
+      requirementsFromExport(fixture.export)!
+        .agentAssignments.filter((use) => use.distinct)
+        .map((use) => use.name),
+    ).toEqual(fixture.distinct);
   });
 });
 

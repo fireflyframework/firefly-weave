@@ -19,14 +19,16 @@ SPDX-License-Identifier: Apache-2.0
 // asks: one People row per name the compiled tools use, nobody chosen for
 // it, and Activate waits until someone is.
 import { expect, test, type Page } from "@playwright/test";
-import { selectChoice } from "./support";
+import { allCapabilities, command, profile, selectChoice } from "./support";
 import {
+  activationsOf,
   binding,
   connectorVersion,
   httpRelease,
   openActivation,
   platform,
   source,
+  versionId,
 } from "./activation-po";
 
 const leadsBinding = "3f2a9b1c-0000-4000-8000-000000000004";
@@ -431,6 +433,329 @@ test("an AI step's connection says what activation would refuse, as advice", asy
   expect(captured.body).toMatchObject({
     connection_revision_ids: { ai: ollamaRevision },
   });
+});
+
+const teamVersion = "44444444-4444-4444-8444-444444444444";
+/** The published version's agent calls notify-team 1.2.0 through its tool notify_team. */
+const callsTeam = {
+  id: "assistant",
+  kind: "agent",
+  uses: "weave-agentic-turn@1.0.0",
+  profile: "assistant",
+  connection: "pets",
+  instructions: { literal: "Answer the request." },
+  prompt: { literal: "Hello" },
+  tools: [
+    {
+      name: "notify_team",
+      description: "Tell the team.",
+      workflow: "notify-team@1.2.0",
+    },
+  ],
+};
+/** The published versions here: notify-team 1.2.0 and this workflow's. */
+async function teamPublished(page: Page) {
+  await page.route("**/projects/project/workflows?*", (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          {
+            id: teamVersion,
+            name: "notify-team",
+            version: "1.2.0",
+            digest: "c".repeat(64),
+          },
+          {
+            id: versionId,
+            name: "pets",
+            version: "1.0.0",
+            digest: "e".repeat(64),
+          },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+}
+const teamActivation = {
+  id: "act-team",
+  name: "notify-team",
+  revision: 2,
+  retired: false,
+  request: { version_id: teamVersion },
+};
+
+test("a workflow an agent's tool calls names the tool, keeps its version and is active here", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await platform(page, { steps: [callsTeam] });
+  await teamPublished(page);
+  activationsOf(page).items.push(teamActivation);
+  const dialog = await openActivation(page, captured.contracts);
+  const row = dialog
+    .getByRole("list", { name: "Called workflows" })
+    .getByRole("listitem");
+  await expect(row).toHaveCount(1);
+  await expect(row.locator("strong")).toHaveText("notify-team 1.2.0");
+  await expect(row.locator("small")).toHaveText(
+    "Called by assistant's tool notify_team. This version keeps calling 1.2.0.",
+  );
+  await expect(row.locator(".status-pill")).toHaveText("Active here");
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await row.scrollIntoViewIfNeeded();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: testInfo.outputPath(`activation-workflow-${width}-${scheme}.png`),
+      });
+    }
+  }
+  await dialog.getByRole("button", { name: "Activate version" }).click();
+  await expect.poll(() => captured.body).not.toBeNull();
+  expect(captured.body!["workflow_activation_ids"]).toEqual({
+    "notify-team@1.2.0": "act-team",
+  });
+});
+
+test("a workflow an agent's tool calls that isn't active here holds Activate until it is", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await platform(page, { steps: [callsTeam] });
+  await teamPublished(page);
+  // Its newest activation here is retired.
+  activationsOf(page).items.push({ ...teamActivation, retired: true });
+  const dialog = await openActivation(page, captured.contracts);
+  const row = dialog
+    .getByRole("list", { name: "Called workflows" })
+    .getByRole("listitem");
+  const problem = row.locator(".callee-problem");
+  // The environment by its name; these fixtures name only the workspace.
+  await expect(problem).toHaveText(
+    /^notify-team 1\.2\.0 isn't active in (.* )?development\. Activate it first\.$/,
+  );
+  await expect(row.locator("small")).toHaveText(
+    "Called by assistant's tool notify_team. This version keeps calling 1.2.0.",
+  );
+  await expect(row.locator(".status-pill")).toHaveCount(0);
+  const submit = dialog.getByRole("button", { name: "Activate version" });
+  await expect(submit).toBeDisabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: testInfo.outputPath("activation-workflow-missing-390.png"),
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The way out: once notify-team 1.2.0 is activated here, activating again pins it.
+  activationsOf(page).items.push({
+    ...teamActivation,
+    id: "act-team-3",
+    revision: 3,
+  });
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await command(page, "Activate…");
+  await expect(row.locator(".status-pill")).toHaveText("Active here");
+  await expect(problem).toHaveCount(0);
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect.poll(() => captured.body).not.toBeNull();
+  expect(captured.body!["workflow_activation_ids"]).toEqual({
+    "notify-team@1.2.0": "act-team-3",
+  });
+});
+
+const you = "8c1f1c55-0000-4000-8000-0000000000a1";
+const someone = "8c1f1c55-0000-4000-8000-0000000000a2";
+/**
+ * Signs in as `principal`, with every capability, as the shared fixture does.
+ * The fixture already loaded Studio as its own person, so Studio loads again
+ * and reads who is signed in under this route.
+ */
+async function signedInAs(page: Page, principal: string) {
+  await page.route("**/studio/api/api/v1/identity", (r) =>
+    r.fulfill({
+      json: {
+        principal_id: principal,
+        kind: "human",
+        grants: [
+          {
+            role: "test",
+            scope: {
+              tenant_id: profile.tenantId,
+              project_id: profile.projectId,
+              environment_id: profile.environmentId,
+            },
+            resources: [],
+            capabilities: allCapabilities,
+          },
+        ],
+        workspaces: [],
+        truncated: false,
+      },
+    }),
+  );
+  const signedIn = page.waitForResponse(
+    async (response) =>
+      response.url().endsWith("/studio/api/api/v1/identity") &&
+      (await response.text()).includes(principal),
+  );
+  await page.reload();
+  await signedIn;
+}
+
+test("the only reviewer of reviews that need someone else is warned, and Activate still sends", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // update_record's reviews need someone other than the person who starts the run.
+  const captured = await platform(page, {
+    nodes: [
+      {
+        ...agent,
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", distinctReviewer: true },
+          }),
+        ],
+      },
+    ],
+  });
+  await signedInAs(page, you);
+  let leadsPeople = [you];
+  await page.route("**/environments/development/human-assignments", (r) =>
+    r.fulfill({
+      json: {
+        items: (
+          [
+            ["reviewers", binding, [someone]],
+            ["leads", leadsBinding, leadsPeople],
+          ] as [string, string, string[]][]
+        ).map(([name, id, people]) => ({
+          binding_id: id,
+          name,
+          enabled: true,
+          revision: people.length,
+          principal_ids: people,
+          group_ids: [],
+        })),
+      },
+    }),
+  );
+  const dialog = await openActivation(page, captured.contracts);
+  const warning =
+    "You are the only reviewer, so nobody can review the runs you start. Add another person.";
+  const leads = dialog.getByLabel(/^leads/);
+  // Nobody is chosen for an agent's reviews, so nothing is said yet.
+  await expect(dialog.getByText(warning)).toHaveCount(0);
+  await selectChoice(leads, leadsBinding);
+  await expect(leads).toHaveAccessibleDescription(warning);
+  // A warning, not an error: the warning tone, as a connection's advice.
+  expect(
+    await dialog.locator(".only-reviewer").evaluate((element) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--warning)";
+      element.append(probe);
+      const tone = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(element).color === tone;
+    }),
+  ).toBe(true);
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await leads.scrollIntoViewIfNeeded();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.screenshot({
+        path: testInfo.outputPath(`activation-only-you-${width}-${scheme}.png`),
+      });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const submit = dialog.getByRole("button", { name: "Activate version" });
+  // Advice only: Activate never waits for it.
+  await expect(submit).not.toHaveAttribute("aria-disabled");
+  // The way out: someone adds another person to leads; read again, the warning is gone.
+  leadsPeople = [you, someone];
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await command(page, "Activate…");
+  await selectChoice(leads, leadsBinding);
+  await expect(dialog.getByText(warning)).toHaveCount(0);
+  await expect(leads).toHaveAccessibleDescription("");
+  await submit.click();
+  await expect.poll(() => captured.body).not.toBeNull();
+  expect(captured.body).toMatchObject({
+    assignment_binding_ids: { reviewers: binding, leads: leadsBinding },
+  });
+});
+
+test("without permission to list assignment bindings, the People rows say so and Activate waits", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const captured = await withAgent(page);
+  let allowed = false;
+  await page.route("**/environments/development/human-assignments", (r) =>
+    allowed
+      ? r.fallback()
+      : r.fulfill({
+          status: 403,
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
+        }),
+  );
+  const dialog = await openActivation(page, captured.contracts);
+  // The environment by its name; these fixtures name only the workspace.
+  const sentence =
+    /^You can't assign people in (.* )?development\. Ask an administrator\.$/;
+  const notice = dialog.locator(".cant-assign");
+  await expect(notice).toHaveText(sentence);
+  // Nothing to type a binding ID into, and the rows still name who is needed.
+  await expect(dialog.getByPlaceholder("Assignment binding ID")).toHaveCount(0);
+  await expect(dialog).not.toContainText("Enter the binding ID");
+  await expect(dialog.locator(".binding-need")).toHaveText([
+    "helpers Answers ask_helper",
+    "leads Reviews update_record; answers ask_lead",
+    "reviewers Who receives these human tasks",
+  ]);
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await notice.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: testInfo.outputPath(`activation-cant-assign-${width}.png`),
+    });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // Activate waits, saying why; pressed, focus goes to the reason and nothing is sent.
+  const submit = dialog.getByRole("button", { name: "Activate version" });
+  await expect(submit).toHaveAttribute("aria-disabled", "true");
+  await expect(submit).toHaveAccessibleDescription(sentence);
+  await submit.focus();
+  await page.keyboard.press("Enter");
+  await expect(notice).toBeFocused();
+  expect(captured.body).toBeNull();
+  // The way out: once an administrator gives access, activating again lists the people.
+  allowed = true;
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await command(page, "Activate…");
+  await expect(dialog.getByLabel(/^leads/)).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect(submit).toHaveAccessibleDescription(
+    "Choose who answers ask_helper and who receives the leads reviews.",
+  );
 });
 
 test("a model list Studio couldn't read says so and never holds Activate", async ({
