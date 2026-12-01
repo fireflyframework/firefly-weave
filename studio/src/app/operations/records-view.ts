@@ -1348,7 +1348,8 @@ export class RecordsView {
         ),
       );
     } catch {
-      this.setAnswer(id, { kind: "refused", reason });
+      // Studio can't tell what the task holds now: Read it again is the way out.
+      this.setAnswer(id, { kind: "unread" });
     }
   }
   /** Reads the task again; never sends the answer again. */

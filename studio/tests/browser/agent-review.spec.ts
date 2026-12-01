@@ -652,3 +652,27 @@ test("a review whose time ran out says it expired, even before the platform clos
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
 });
+
+test("a refusal whose task can't be read offers Read it again", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const detail = await answering(
+    page,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: "WV-HUMAN-TASK-TERMINAL",
+          message: "Task or run is terminal",
+        },
+      }),
+    [() => null, () => decided("approve")],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  const again = detail.getByRole("button", { name: "Read it again" });
+  await expect(again).toBeVisible();
+  await again.click();
+  await expect(status).toContainText("Approved update_record.");
+});
