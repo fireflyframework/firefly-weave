@@ -580,6 +580,9 @@ function fixedFields(value: unknown): Record_ {
       )
     : {};
 }
+/** The names of a tool's fixed values, as its details read them, in the workflow's order. */
+export const fixedFieldNames = (tool: Record_): string[] =>
+  Object.keys(fixedFields(tool["fixed"]));
 /** `fields` with `value` at `path`, each level an object expression; a level left empty goes. */
 function placeFixed(
   fields: Record_,

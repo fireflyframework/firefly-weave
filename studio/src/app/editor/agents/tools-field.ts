@@ -37,6 +37,7 @@ import { FIXED_CHOICES, FixedChoices, type FixedChoice } from "./fixed-choice";
 import type { FieldEntry } from "../ndv/params/form-model";
 import type { FormSession } from "../ndv/params/form-session";
 import { ParamField } from "../ndv/params/param-field";
+import { Toggletip } from "../ndv/params/toggletip";
 import type { ParamSpec } from "../ndv/registry";
 import { toolsOf } from "./agent-slots";
 import {
@@ -84,7 +85,7 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
   selector: "weave-agent-tools",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [Icon, ParamField],
+  imports: [Icon, ParamField, Toggletip],
   template: `@let list = view();
     @let open = opened();
     @if (open === null) {
@@ -224,7 +225,12 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                   ) {
                     @let picked = choiceOf(field.spec);
                     @let locked = !!readOnly() || !!session().readOnly(field);
-                    <li class="agent-fixed-row">
+                    @let help =
+                      field.spec.description ? helpId(field.spec) : null;
+                    <li
+                      class="agent-fixed-row"
+                      [attr.data-fixed-path]="pathKey(field.spec)"
+                    >
                       <div class="agent-fixed-head">
                         <span class="agent-fixed-field">
                           <span class="agent-fixed-tile" aria-hidden="true">
@@ -233,15 +239,25 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                           <span class="agent-fixed-name">{{
                             field.spec.label
                           }}</span>
-                          <span class="agent-fixed-type">{{
-                            field.spec.typeTag
-                          }}</span>
+                          @if (field.spec.typeTag) {
+                            <span class="agent-fixed-type">{{
+                              field.spec.typeTag
+                            }}</span>
+                          }
+                          @if (help) {
+                            <weave-toggletip
+                              [label]="field.spec.label"
+                              [text]="field.spec.description!"
+                              [textId]="help"
+                            />
+                          }
                         </span>
                         <div
                           class="agent-fixed-choice"
                           role="radiogroup"
                           [attr.aria-label]="field.spec.label"
-                          (keydown)="choiceKey($event, field.spec)"
+                          [attr.aria-describedby]="help"
+                          (keydown)="choiceKey($event, field.spec, locked)"
                         >
                           @for (option of fixedChoices; track option.value) {
                             <button
@@ -249,8 +265,10 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                               role="radio"
                               [attr.aria-checked]="picked === option.value"
                               [attr.tabindex]="picked === option.value ? 0 : -1"
-                              [disabled]="locked"
-                              (click)="choose(field.spec, option.value, $event)"
+                              [attr.aria-disabled]="locked || null"
+                              (click)="
+                                choose(field.spec, option.value, $event, locked)
+                              "
                             >
                               {{ option.label }}
                             </button>
@@ -265,6 +283,7 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                           [spec]="field.spec"
                           [entry]="field"
                           [row]="true"
+                          [helpId]="help"
                         />
                       }
                     </li>
@@ -273,7 +292,7 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                 @if (problem) {
                   <p
                     class="param-line"
-                    role="alert"
+                    [attr.role]="line.kind === 'error' ? 'alert' : null"
                     [attr.data-kind]="line.kind"
                   >
                     <weave-icon name="warning" [size]="16" /><span
@@ -730,18 +749,20 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
       z-index: -1;
       border-radius: var(--radius-xs);
     }
-    .agent-fixed-choice button:is(:hover, [aria-checked="true"]) {
+    .agent-fixed-choice
+      button:is(:hover:not([aria-disabled="true"]), [aria-checked="true"]) {
       color: var(--text);
     }
     .agent-fixed-choice button[aria-checked="true"]::before {
       background: var(--hover);
       box-shadow: inset 0 0 0 1px var(--border-hover);
     }
-    .agent-fixed-choice button:disabled {
+    /* Can't change (a run, a locked draft): still a tab stop to read. */
+    .agent-fixed-choice button[aria-disabled="true"] {
       color: var(--disabled-ink);
       cursor: default;
     }
-    .agent-fixed-choice button:disabled[aria-checked="true"] {
+    .agent-fixed-choice button[aria-disabled="true"][aria-checked="true"] {
       color: var(--muted);
     }
     .agent-fixed-choice button:focus-visible {
@@ -845,9 +866,17 @@ export class AgentToolsField {
    * Fixed pressed moves focus to its value once it shows, unless focus has
    * moved on meanwhile.
    */
-  choose(spec: ParamSpec, choice: FixedChoice, event: Event | null): void {
-    if (this.readOnly() || !this.fixedOf().choose(spec, choice)) return;
-    if (choice !== "fixed" || !event) return;
+  choose(
+    spec: ParamSpec,
+    choice: FixedChoice,
+    event: Event | null,
+    locked = false,
+  ): void {
+    if (locked || this.readOnly()) return;
+    const at = this.rowIndex(spec);
+    if (!this.fixedOf().choose(spec, choice)) return;
+    if (choice === "model") return this.keepFocusInList(spec, at);
+    if (!event) return;
     const group = (event.currentTarget as HTMLElement).closest(
       '[role="radiogroup"]',
     );
@@ -873,12 +902,14 @@ export class AgentToolsField {
    * ← ↑ and → ↓ move through a field's two choices and check the one
    * reached; focus moves with them at once, as both are always there.
    */
-  choiceKey(event: KeyboardEvent, spec: ParamSpec): void {
+  choiceKey(event: KeyboardEvent, spec: ParamSpec, locked = false): void {
     const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
       event.key
     ];
     if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
+    // Can't change: the choice stays readable, and arrows change nothing.
+    if (locked) return;
     const at = FIXED_CHOICES.findIndex(
       (option) => option.value === this.choiceOf(spec),
     );
@@ -887,6 +918,50 @@ export class AgentToolsField {
     (event.currentTarget as HTMLElement)
       .querySelectorAll<HTMLElement>('[role="radio"]')
       [next]?.focus();
+  }
+  /** The rows of the open tool's Fixed fields, as drawn now. */
+  private fixedRows(): HTMLElement[] {
+    return [
+      ...this.element.nativeElement.querySelectorAll<HTMLElement>(
+        ".agent-fixed-list > .agent-fixed-row",
+      ),
+    ];
+  }
+  private rowIndex(spec: ParamSpec): number {
+    const key = this.pathKey(spec);
+    return this.fixedRows().findIndex(
+      (row) => row.getAttribute("data-fixed-path") === key,
+    );
+  }
+  /**
+   * The model decides on a value for a field the action no longer has takes
+   * its row away: focus that was in it goes to the choice of the row now in
+   * its place, else of the row above, else to Description.
+   */
+  private keepFocusInList(spec: ParamSpec, at: number): void {
+    if (at < 0) return;
+    const document = this.element.nativeElement.ownerDocument;
+    afterNextRender(
+      () => {
+        if (this.rowIndex(spec) >= 0) return;
+        const active = document.activeElement;
+        if (active && active !== document.body) return;
+        const rows = this.fixedRows();
+        const row = rows[Math.min(at, rows.length - 1)];
+        const radio = row?.querySelector<HTMLElement>(
+          '[role="radio"][tabindex="0"]',
+        );
+        if (radio) return radio.focus();
+        const index = this.opened();
+        if (index !== null)
+          this.session().focusPath(["tools", index, "description"]);
+      },
+      { injector: this.injector },
+    );
+  }
+  /** The ID of a fixed field's help, which describes its choice and its value. */
+  helpId(spec: ParamSpec): string {
+    return `agent-fixed-help-${spec.id.replace(/[^A-Za-z0-9_-]/g, "-")}`;
   }
   typeIcon(spec: ParamSpec): string {
     return TYPE_ICON[spec.type] ?? "typeAny";
