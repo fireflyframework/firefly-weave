@@ -18,15 +18,17 @@
 
 import asyncio
 import os
+import ssl
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import httpcore
 import httpx
 import pytest
 
 from firefly_weave import private_origins as po
 from firefly_weave.connections.secrets import ResolvedSecret
-from firefly_weave.connectors.egress import EgressDenied, EgressPolicy, SecureHttpClient
+from firefly_weave.connectors.egress import EgressDenied, EgressPolicy, SecureHttpClient, _CheckedStream
 from firefly_weave.connectors.http import HttpConnector, HttpPolicy
 from firefly_weave.connectors.http_profiles import HttpProfileConnector
 from firefly_weave.contracts.connectors import ActionContext, ConnectionRevision, ConnectorFailure, ConnectorInvocation
@@ -230,6 +232,49 @@ async def test_the_transport_says_a_refusal_after_it_wrote_the_request_may_have_
         await server.wait_closed()
     assert refused.value.unsent is False
     assert len(received) == 1 and received[0].startswith(b"POST /orders HTTP/1.1")
+
+
+class ConnectedPeer(httpcore.AsyncNetworkStream):
+    """A connected stream that records what is written to it and reports ``address`` as its peer."""
+
+    def __init__(self, address: str) -> None:
+        self.address, self.writes = address, []
+
+    def get_extra_info(self, info):
+        return (self.address, 8443) if info == "server_addr" else None
+
+    async def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+        return self
+
+    async def write(self, buffer, timeout=None):
+        self.writes.append(buffer)
+
+
+@pytest.mark.parametrize(
+    "accepted, refused, unsent",
+    [
+        pytest.param(
+            0,
+            lambda stream: stream.start_tls(ssl.create_default_context(), "127.0.0.1"),
+            True,
+            id="after-the-tls-handshake",
+        ),
+        pytest.param(0, lambda stream: stream.write(b"POST /orders HTTP/1.1\r\n"), True, id="at-the-first-write"),
+        pytest.param(1, lambda stream: stream.write(b'{"orderId": "O-1"}'), False, id="at-the-second-write"),
+    ],
+)
+async def test_the_checked_stream_reads_a_refusal_as_unsent_only_before_it_wrote_any_of_the_request(
+    accepted, refused, unsent
+):
+    url = "https://127.0.0.1:8443"
+    peer = ConnectedPeer("127.0.0.1")
+    stream = _CheckedStream(peer, EgressPolicy((url,), ("127.0.0.0/8",)), url, "127.0.0.1")
+    for _ in range(accepted):
+        await stream.write(b"POST /orders HTTP/1.1\r\n")
+    peer.address = "169.254.169.254"  # the peer is no longer the address the connection was pinned to
+    with pytest.raises(EgressDenied) as denied:
+        await refused(stream)
+    assert (denied.value.unsent, len(peer.writes)) == (unsent, accepted)
 
 
 async def test_a_write_the_policy_refuses_when_it_connects_did_not_start():
