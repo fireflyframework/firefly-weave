@@ -29,7 +29,10 @@ from collections.abc import Callable
 from firefly_weave.contracts.connectors import ConnectorFailure
 from firefly_weave.definitions.models import capacity_rejected
 from firefly_weave.operations.execution import execute_pure
-from firefly_weave.operations.loop_health import raise_if_cancelled
+
+# The SDK's copy, not operations.loop_health's: that module loads the server settings, and the agentic worker imports
+# the HTTP connector in an environment without the server's dependencies.
+from firefly_weave.sdk._retry import raise_if_cancelled
 
 
 async def check_input[Result](check: Callable[[], Result]) -> Result:
