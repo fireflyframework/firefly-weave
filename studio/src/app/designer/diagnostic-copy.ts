@@ -629,6 +629,13 @@ const byMessage: Record<string, [string, Copy, Severity?][]> = {
       },
     ],
     [
+      "A conversation's key must show at least one character; this one is blank or draws nothing.",
+      {
+        text: "The key must show at least one character, and this one is blank.",
+        hint: "Choose a field that identifies the conversation, such as a sender's ID.",
+      },
+    ],
+    [
       "Items of this loop run at the same time, so two of them with one key remember in the order they finish.",
       {
         text: "Items of this loop run at the same time, so two with the same key may save their turns out of order.",
