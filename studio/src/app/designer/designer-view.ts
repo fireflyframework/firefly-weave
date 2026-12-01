@@ -531,7 +531,7 @@ const SPLIT_MIN_WIDTH = 1024;
              doesn't name it. -->
         @let unread =
           readFailedNotice(
-            !!h.testData?.changedAfterFailedRead() && !h.sessionLost
+            !!h.testData.changedAfterFailedRead() && !h.sessionLost
           );
         <p role="status">
           <strong>{{ unread[0] }}</strong

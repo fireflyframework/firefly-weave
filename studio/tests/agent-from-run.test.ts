@@ -367,6 +367,18 @@ describe("the left-out lines one Test answer shows", () => {
     ]);
   });
 
+  it("keeps the lines about the whole step in an item's answer", () => {
+    // The agent log couldn't be read: the line is the step's, and no item has turns.
+    const unread = {
+      agent: "assistant",
+      turn: null,
+      text: "assistant's turns aren't copied: you need permission to read runs to see its agent log.",
+    };
+    expect(
+      answerLeftOut([...notes, unread], "assistant", "assistant[2]"),
+    ).toEqual(["look_up_record, turn 1 · Left out.", unread.text]);
+  });
+
   it("names each item's lines by the item when the answer is the step's", () => {
     expect(answerLeftOut(notes, "assistant", "assistant")).toEqual([
       "assistant[1]: look_up_record, turn 2 · Left out.",
@@ -379,5 +391,35 @@ describe("the left-out lines one Test answer shows", () => {
         "assistant",
       ),
     ).toEqual(["One line."]);
+  });
+
+  it("never names an item twice when its line already starts with it", () => {
+    const lines = [
+      "assistant[1] · Nothing was kept: the platform left its answer out (redacted).",
+      "assistant[60]'s turns aren't copied: Studio couldn't read its agent log.",
+    ];
+    expect(
+      answerLeftOut(
+        [
+          { agent: "assistant[1]", turn: null, text: lines[0]! },
+          { agent: "assistant[60]", turn: null, text: lines[1]! },
+        ],
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual(lines);
+  });
+
+  it("names an item whose line starts with a longer key of that item", () => {
+    // assistant[1]'s line names an inner loop's item: it still says which item it is of.
+    const text =
+      "assistant[1][2]'s result isn't copied: the platform left it out (redacted).";
+    expect(
+      answerLeftOut(
+        [{ agent: "assistant[1]", turn: 2, text }],
+        "assistant",
+        "assistant",
+      ),
+    ).toEqual([`assistant[1]: ${text}`]);
   });
 });

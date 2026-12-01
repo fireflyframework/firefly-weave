@@ -107,6 +107,8 @@ import type {
 import { sideEffectOf } from "../state/step-test-service";
 import type { SideEffect } from "../state/execution";
 import { effectToAcknowledge, withoutAsking } from "./kinds/ai-task-model";
+import { agentToolRefusal } from "../agents/agent-real";
+import { toolsOf } from "../agents/agent-slots";
 import { realEndWords, refusalWords, upstreamMissing } from "./real-words";
 import { pendingOwned } from "./owned/owned-versions";
 import { sliceStepIds } from "../state/execute-request";
@@ -160,6 +162,7 @@ import {
   type ParamSpec,
   type ParameterComponent,
   type ParameterPanes,
+  type RealQuestion,
 } from "./registry";
 import { renameHint, renameWithExtras, type RenameResult } from "./rename";
 import { reservedActionNames } from "./owned/insert-owned";
@@ -1610,7 +1613,17 @@ export class StepDetails {
     // What the step itself still needs (an action, a connection, data from
     // earlier steps) is said after trying, with the way out: working it out
     // evaluates the step's input, which the menu must not do while it draws.
-    return null;
+    // A kind that knows more without it (an AI agent's tools) says it here.
+    const id = this.target();
+    const controller = this.controller();
+    return (
+      controller
+        .descriptor(id)
+        ?.real?.blocked?.(
+          controller.ndvContext(id),
+          controller.kindContext(),
+        ) ?? null
+    );
   }
   /** The step's slot without a connection chosen in this environment, or "". */
   private missingSlot(): string {
@@ -1702,6 +1715,8 @@ export class StepDetails {
     }
     const uses = String(controller.step(id)?.["uses"] ?? "");
     const effect = sideEffectOf(controller.kindContext().actionContract(uses));
+    // An AI agent asks every time, its own question.
+    if (request.question) return this.askAgent(request.body, request.question);
     // An AI task on a local connection: a model call with no cost to name.
     const accepted = withoutAsking(request, effect);
     if (accepted) return this.runReal(request.body, accepted);
@@ -1724,6 +1739,25 @@ export class StepDetails {
       return;
     }
     await this.runReal(request.body, null);
+  }
+  /**
+   * An AI agent's question: what it calls, its tools and connections, who
+   * can read the run, its limits. Its answer acknowledges the AI effect and
+   * nothing else, whatever the turn action declares.
+   */
+  private askAgent(body: StepTestBody, asked: RealQuestion) {
+    const port = connectionsPort(this.host());
+    if (!port) return;
+    const env = port.environment.name;
+    const stepId = this.target();
+    this.realPending = { body, ack: effectToAcknowledge(body, null) };
+    this.question.set({
+      kind: "agent",
+      title: `Execute ${stepId} in ${env}?`,
+      stepId,
+      environment: env,
+      question: asked,
+    });
   }
   /** The step test a question waits on: its body and the effect it acknowledges. */
   private realPending: { body: StepTestBody; ack: SideEffect | null } | null =
@@ -1756,7 +1790,11 @@ export class StepDetails {
     const env = port.environment.name;
     const service = port.stepTests(host);
     controller.executeNotice.set(null);
-    this.say(`Executing ${id} in ${env}.`);
+    this.say(
+      body.kind === "agent"
+        ? "Running the agent."
+        : `Executing ${id} in ${env}.`,
+    );
     // The service tells the canvas which step it follows (the live border), and when it stops.
     const outcome: StepTestOutcome = await service.execute({
       stepId: id,
@@ -1791,7 +1829,11 @@ export class StepDetails {
     }
     const refusal = outcome.refusal;
     switch (refusal.kind) {
-      case "confirm":
+      case "confirm": {
+        // An AI agent asks its own question again, for the AI effect only.
+        const again = body.kind === "agent" ? this.realRequest() : null;
+        if (again && "question" in again && again.question)
+          return this.askAgent(again.body, again.question);
         this.realPending = { body, ack: refusal.sideEffect };
         this.question.set({
           kind: "real",
@@ -1800,6 +1842,7 @@ export class StepDetails {
           environment: env,
         });
         return;
+      }
       case "release":
         // No release here can run a dependency: there's nothing to choose.
         if (Object.values(refusal.choices).some((list) => !list.length)) {
@@ -1821,6 +1864,21 @@ export class StepDetails {
           label: "Fix",
           run: () => this.openConnection(),
         });
+        return;
+      }
+      case "agent-tool": {
+        // Its published version changed since Studio read it: Refresh tools
+        // reads them again, and the menu then says why it can't run.
+        const said = agentToolRefusal(refusal.tools);
+        this.realNotice(
+          said.detail ? `${said.title} ${said.detail}` : said.title,
+          said.refresh
+            ? {
+                label: "Refresh tools",
+                run: () => this.refreshTools(Object.keys(refusal.tools)),
+              }
+            : undefined,
+        );
         return;
       }
       default:
@@ -2076,10 +2134,25 @@ export class StepDetails {
     this.host().execution?.stop();
     this.say("Stopped executing.");
   }
+  /** Refresh tools: reads the named tools' actions again, then clears the refusal. */
+  private refreshTools(names: readonly string[]) {
+    const controller = this.controller();
+    const step = controller.step(this.target());
+    const kind = controller.kindContext();
+    for (const tool of step ? toolsOf(step) : [])
+      if (
+        names.includes(String(tool["name"])) &&
+        typeof tool["action"] === "string"
+      )
+        kind.retryToolRead?.("action", tool["action"]);
+    controller.executeNotice.set(null);
+    this.say("Reading the tools again.");
+  }
   /** The question's primary answer: Unpin and execute, or Run it for a step test. */
   confirmQuestion() {
     const asked = this.question();
-    if (asked?.kind !== "real") return void this.unpinAndExecute();
+    if (asked?.kind !== "real" && asked?.kind !== "agent")
+      return void this.unpinAndExecute();
     this.question.set(null);
     const pending = this.realPending;
     this.realPending = null;

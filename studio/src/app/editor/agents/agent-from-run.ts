@@ -67,7 +67,8 @@ export interface ShapedRefusal {
 
 const MEMORY = "Messages from earlier conversations aren't copied.";
 const LOOKS = "text that looks like a key or a token";
-type RunProvenance = Required<Provenance> & { source: "run" };
+/** Debug in editor copies a run's data; Keep as test data a test run's. */
+type RunProvenance = Required<Provenance> & { source: "run" | "test-call" };
 
 const usable = (value: SafeProjection | null): value is SafeProjection =>
   !!value && value.available && !value.omissions.length;
@@ -319,8 +320,9 @@ export function agentPointer(copy: AgentCopy, pointer: string): boolean {
 }
 
 /**
- * The left-out lines one Test answer shows: an item's own when it is the
- * item's answer; for the step's, every item's, each led by the item it is of.
+ * The left-out lines one Test answer shows: an item's own and the whole
+ * step's when it is the item's answer; for the step's, every item's, each
+ * led by the item it is of.
  */
 export function answerLeftOut(
   notes: readonly AgentNote[],
@@ -328,10 +330,19 @@ export function answerLeftOut(
   key: string,
 ): string[] {
   if (key !== stepId)
-    return notes.filter((note) => note.agent === key).map((note) => note.text);
+    return notes
+      .filter((note) => note.agent === key || note.agent === stepId)
+      .map((note) => note.text);
+  // A line that already starts with its item ("assistant[1] · Nothing was
+  // kept…", "assistant[1]'s turns…") isn't led by it again; one that starts
+  // with a longer key ("assistant[1][2]'s…") is.
   return notes
     .filter((note) => instanceStep(note.agent) === stepId)
     .map((note) =>
-      note.agent === stepId ? note.text : `${note.agent}: ${note.text}`,
+      note.agent === stepId ||
+      note.text.startsWith(`${note.agent} `) ||
+      note.text.startsWith(`${note.agent}'s`)
+        ? note.text
+        : `${note.agent}: ${note.text}`,
     );
 }

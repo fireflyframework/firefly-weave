@@ -1,0 +1,742 @@
+/*
+Copyright 2026 Firefly Software Foundation.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+Author: Firefly Software Foundation
+SPDX-License-Identifier: Apache-2.0
+*/
+// Execute in an environment for an AI agent, against a mocked platform: the
+// question before it runs (what it calls, each tool with its connection,
+// where the model may send data, who can read the run, its limits), the
+// request it sends (the AI effect, no tool mocks), the result, keeping its
+// turns, what keeps it from running and the platform's refusals, each with
+// its way out; and no browser storage of any kind ever holds what the run
+// returned.
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { stringify } from "yaml";
+import { agentLog, call, turn } from "../agent-log-fixture";
+import {
+  HTTP,
+  PRODUCTION,
+  bindable,
+  crmLookup,
+  openConnected,
+} from "./connections-po";
+import { executeButton, executeWorkflowIn } from "./execute-po";
+import { hasPython, localAuthoring } from "./local-authoring";
+import { yamlFile, type StepDetailsPage } from "./step-details-po";
+import { allCapabilities } from "./support";
+import { showParameters } from "./step-geometry";
+import {
+  RUN_ID,
+  accepted,
+  executeIn,
+  refusal,
+  routeStepTests,
+  sent,
+  showOutput,
+  succeeded,
+  view,
+  type StepTestScript,
+} from "./step-tests-po";
+
+/** What the run returned, each findable on its own in any storage. */
+const CANARY = {
+  answer: "canary-real-answer-6f1d",
+  result: "canary-tool-result-2b9e",
+} as const;
+const AI = {
+  connection_id: "11111111-1111-4111-8111-111111111111",
+  revision_id: "22222222-2222-4222-8222-222222222222",
+  name: "openai-dev",
+  connector: "weave-agentic-provider@1.0.0",
+  label: "OpenAI · openai-dev",
+  enabled: true,
+  provider: "openai-chat",
+  endpoint_origin: "https://api.openai.com",
+};
+const RECORDS = bindable(1, { name: "records-dev", label: "records-dev" });
+const LIMITS = {
+  maxIterations: 6,
+  maxToolCalls: 12,
+  parallelToolCalls: 4,
+  maxTotalTokens: 60000,
+  timeoutSeconds: 900,
+  onToolError: "return_to_model",
+};
+const tool = (name: string) => ({
+  name,
+  description: "Reads a customer.",
+  action: "acme.crm-lookup@1.0.0",
+  connection: "records",
+});
+function agentWorkflow(tools = [tool("look_up_record")]) {
+  return yamlFile(
+    "support-agent.yaml",
+    stringify({
+      apiVersion: "weave/v1alpha1",
+      kind: "Workflow",
+      metadata: { name: "support-agent", version: "1.0.0" },
+      spec: {
+        inputSchema: {
+          type: "object",
+          properties: { message: { type: "string" } },
+        },
+        outputSchema: {},
+        connections: {
+          ai: { connector: AI.connector, required: true },
+          records: { connector: HTTP, required: true },
+        },
+        llmProfiles: {
+          assistant: {
+            provider: "openai-chat",
+            model: "large-1",
+            outputSchema: { type: "string" },
+          },
+        },
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            uses: "weave-agentic-turn@1.0.0",
+            profile: "assistant",
+            connection: "ai",
+            instructions: { literal: "Answer from the tools." },
+            prompt: { literal: "What is the status of REF-1029?" },
+            tools,
+            memory: { scope: "step", window: 24, contextTokens: 8192 },
+            limits: LIMITS,
+          },
+        ],
+        output: { ref: "/steps/assistant/output/result" },
+      },
+    }),
+  );
+}
+const OUTPUT = {
+  result: CANARY.answer,
+  text: CANARY.answer,
+  turns: 2,
+  stopReason: "final",
+  provider: "openai-chat",
+  model: "large-1",
+  usage: { requests: 2, inputTokens: 1073, outputTokens: 81, toolCalls: 1 },
+};
+const LOG = agentLog({
+  node_id: "assistant",
+  instance_key: "",
+  turns: [
+    turn({
+      calls: [
+        call({
+          name: "look_up_record",
+          target: { kind: "action", reference: "acme.crm-lookup@1.0.0" },
+          arguments: {
+            available: true,
+            value: { customerId: "c-1042" },
+            omissions: [],
+          },
+          output: {
+            available: true,
+            value: { name: CANARY.result, open: 1 },
+            omissions: [],
+          },
+        }),
+      ],
+    }),
+    turn({
+      turn: 2,
+      final: { available: true, value: CANARY.answer, omissions: [] },
+    }),
+  ],
+});
+
+interface Options {
+  tools?: ReturnType<typeof tool>[];
+  sideEffect?: string;
+  capabilities?: string[];
+  script?: Partial<StepTestScript>;
+}
+/**
+ * Studio connected to Production with the agent open, its model and its
+ * tool's connection chosen here, the step tests and the agent log answered.
+ */
+async function openAgent(page: Page, options: Options = {}) {
+  const { details } = await openConnected(
+    page,
+    {
+      bindable: { [PRODUCTION]: [AI, RECORDS] },
+      ...(options.sideEffect ? { sideEffect: options.sideEffect } : {}),
+      ...(options.capabilities
+        ? { capabilities: options.capabilities }
+        : { capabilities: [...allCapabilities, "compile", "step.test"] }),
+    },
+    agentWorkflow(options.tools),
+  );
+  await page.route("**/environments/*/ai/models?*", (r) =>
+    r.fulfill({
+      json: {
+        approval: "served",
+        discovery: "ok",
+        discovered_at: "2026-11-30T10:00:00Z",
+        models: [
+          {
+            name: "large-1",
+            approved: true,
+            available: true,
+            tools: "yes",
+            context_tokens: 128000,
+          },
+        ],
+      },
+    }),
+  );
+  const logReads: string[] = [];
+  await page.route(`**/environments/*/runs/${RUN_ID}/agents/**`, (route) => {
+    logReads.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { items: [LOG], next_cursor: null } });
+  });
+  const steps = await routeStepTests(page, {
+    starts: [
+      { status: 202, json: { ...accepted, side_effect: "non_idempotent" } },
+    ],
+    views: [
+      succeeded(OUTPUT, { side_effect: "non_idempotent", duration_ms: 4100 }),
+    ],
+    ...options.script,
+  });
+  await details.open("assistant");
+  await showParameters(page, details.dialog);
+  await details.field("model").getByRole("combobox", { name: "Model" }).click();
+  await page
+    .getByRole("listbox", { name: "Model options" })
+    .getByRole("option", { name: /^large-1/ })
+    .click();
+  for (const [index] of (options.tools ?? [tool("look_up_record")]).entries())
+    await chooseToolConnection(page, details, index);
+  return { details, steps, logReads };
+}
+
+async function chooseToolConnection(
+  page: Page,
+  details: StepDetailsPage,
+  index: number,
+) {
+  await details.dialog.locator(".agent-tool-open").nth(index).click();
+  await details
+    .field(`tools.${index}.connection`)
+    .getByRole("combobox", { name: "Connection" })
+    .click();
+  await page
+    .getByRole("listbox", { name: "Connection options" })
+    .getByRole("option")
+    .filter({ hasText: /^records-dev/ })
+    .click();
+  await details.dialog
+    .getByRole("button", { name: "Tools", exact: true })
+    .first()
+    .click();
+}
+
+/** Every key and value of every browser storage this page can reach, whole. */
+const everything = (page: Page) =>
+  page.evaluate(async () => {
+    const found: string[] = [document.cookie];
+    for (const store of [localStorage, sessionStorage])
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i)!;
+        found.push(key, store.getItem(key) ?? "");
+      }
+    for (const info of await indexedDB.databases()) {
+      if (!info.name) continue;
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open(info.name!);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      for (const name of db.objectStoreNames) {
+        const all = await new Promise<unknown[]>((resolve) => {
+          const read = db
+            .transaction(name, "readonly")
+            .objectStore(name)
+            .getAll();
+          read.onsuccess = () => resolve(read.result);
+          read.onerror = () => resolve([]);
+        });
+        found.push(JSON.stringify(all));
+      }
+      db.close();
+    }
+    if ("caches" in self)
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const request of await cache.keys()) {
+          const answer = await cache.match(request);
+          found.push(request.url, answer ? await answer.text() : "");
+        }
+      }
+    return found.join("\n");
+  });
+async function holdsNoCanary(page: Page, when: string) {
+  const stored = await everything(page);
+  for (const canary of Object.values(CANARY))
+    expect(stored, `${canary} ${when}`).not.toContain(canary);
+}
+
+const question = (page: Page) =>
+  page.getByRole("alertdialog", { name: "Execute assistant in Production?" });
+/** Whether the whole of `locator` is inside the window. */
+async function inView(page: Page, locator: Locator) {
+  const box = (await locator.boundingBox())!;
+  const size = page.viewportSize()!;
+  return (
+    box.y >= 0 &&
+    box.x >= 0 &&
+    box.y + box.height <= size.height + 0.5 &&
+    box.x + box.width <= size.width + 0.5
+  );
+}
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no browser storage holds the run", async ({
+  page,
+}) => {
+  test.skip(
+    !hasPython,
+    "Execute workflow replays on the Studio host's Python, not found here.",
+  );
+  // It goes through a real test, a replay, and three changes of where Studio works.
+  test.setTimeout(90_000);
+  const { details, steps, logReads } = await openAgent(page);
+  // Cancel and Esc send nothing.
+  await (await executeIn(details, "Production")).click();
+  const asked = question(page);
+  await expect(asked).toBeVisible();
+  await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await (await executeIn(details, "Production")).click();
+  await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(asked).toHaveCount(0);
+  await expect(details.dialog).toBeVisible();
+  expect(steps.posts).toHaveLength(0);
+
+  await (await executeIn(details, "Production")).click();
+  await expect(asked).toContainText(
+    "This calls large-1 on OpenAI (openai-dev) and may incur cost.",
+  );
+  const tools = asked.getByRole("list", { name: "Tools the model may call" });
+  await expect(tools.getByRole("listitem")).toHaveText([
+    /look_up_record\s*records-dev/,
+  ]);
+  for (const sentence of [
+    "The model decides what to send. Read-only actions may still send data to the systems they call.",
+    "People who can read runs in Production can open this test run, its prompt and context, and its agent log.",
+    "The agent gets 6 turns and a final answer, at most 12 tool calls, and stops at about 60,000 tokens.",
+    "A test starts with an empty conversation and remembers nothing.",
+  ])
+    await expect(asked).toContainText(sentence);
+  // Described by every sentence, read in order.
+  const described = await asked.evaluate((element) =>
+    (element.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+      .join(" | "),
+  );
+  expect(described).toMatch(
+    /^This calls large-1.*\| The model decides.*\| People who can read.*\| The agent gets 6 turns.*\| A test starts/,
+  );
+  // A second press sends once.
+  const run = asked.getByRole("button", { name: "Execute in Production" });
+  await run.dblclick();
+  await sent(steps, 1);
+  const body = steps.posts[0].postDataJSON() as Record<string, unknown>;
+  expect(body).toMatchObject({
+    kind: "agent",
+    step_id: "assistant",
+    uses: "weave-agentic-turn@1.0.0",
+    profile: "assistant",
+    input: {
+      instructions: "Answer from the tools.",
+      prompt: "What is the status of REF-1029?",
+    },
+    connections: { ai: AI.revision_id, records: RECORDS["revision_id"] },
+    timeout_seconds: 900,
+    acknowledged_side_effect: "non_idempotent",
+  });
+  expect(body).not.toHaveProperty("tool_mocks");
+  expect(body).not.toHaveProperty("real_tools");
+  expect(steps.posts).toHaveLength(1);
+
+  // The result: the run it came from, how far it went, the answer.
+  const pane = await showOutput(details);
+  const pill = pane.getByRole("button", {
+    name: `Open run ${RUN_ID.slice(0, 8)}`,
+  });
+  await expect(pill).toHaveText(`From Production · run ${RUN_ID.slice(0, 8)}`);
+  await expect(pane.locator(".pane-usage")).toHaveText(
+    "2 turns · 1 tool call · 1,073 in · 81 out tokens · 4.1 s",
+  );
+  await expect(pane.locator(".pane-answer-text")).toHaveText(CANARY.answer);
+  await holdsNoCanary(page, "after a real test");
+
+  // Keep as test data: the answer and both turns, from the agent log.
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  const kept = page
+    .locator(".toast")
+    .filter({ hasText: "Kept the answer and 2 turns as test data." });
+  await expect(kept).toBeVisible();
+  await expect(kept.getByRole("button", { name: "Undo" })).toBeVisible();
+  expect(logReads).toEqual([
+    expect.stringMatching(new RegExp(`/runs/${RUN_ID}/agents/assistant/log$`)),
+  ]);
+  await holdsNoCanary(page, "after keeping the turns");
+
+  // Execute workflow replays the kept turns on the Studio host.
+  {
+    const calls = await localAuthoring(page);
+    await details.close();
+    await executeWorkflowIn(page);
+    await expect
+      .poll(() => calls.filter((c) => c.path.endsWith("/execute")).length)
+      .toBeGreaterThan(0);
+    // It replays the kept turns, marked as the test run's, and no tool mocks.
+    const sentBody = calls.find((c) => c.path.endsWith("/execute"))!.body;
+    expect(
+      (sentBody["scripts"] as { aiTurns: Record<string, unknown> }).aiTurns[
+        "assistant"
+      ],
+    ).toMatchObject({
+      turns: [
+        { toolCalls: [{ name: "look_up_record" }] },
+        { final: CANARY.answer },
+      ],
+      source: "test-call",
+      runId: RUN_ID,
+    });
+    expect(JSON.stringify(sentBody)).not.toMatch(/tool_mocks|real_tools/);
+    await expect(page.locator(".editor-bar")).not.toContainText("Executing");
+    await holdsNoCanary(page, "after Execute workflow replayed it");
+  }
+
+  // Another environment.
+  if (await details.dialog.isVisible()) await details.close();
+  await page.locator(".platform-indicator").click();
+  await page.getByRole("button", { name: "Switch workspace" }).click();
+  await page.getByRole("radio", { name: "Acme / Payments / Staging" }).check();
+  await page.getByRole("button", { name: "Start working" }).click();
+  await holdsNoCanary(page, "after an environment change");
+
+  // Another draft.
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page
+    .getByLabel("Choose a workflow file")
+    .setInputFiles(agentWorkflow([tool("find_customer")]));
+  await expect(page.locator(".editor-bar")).toBeVisible();
+  await holdsNoCanary(page, "after a draft change");
+
+  // Sign-out.
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Sign out of Acme" }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Sign out" })
+    .click();
+  await holdsNoCanary(page, "after signing out");
+});
+
+test("while it runs, the agent says so with Cancel, which cancels the test", async ({
+  page,
+}, testInfo) => {
+  let release!: () => void;
+  const holdReads = new Promise<void>((resolve) => (release = resolve));
+  const { details, steps } = await openAgent(page, {
+    script: {
+      views: [view({ side_effect: "non_idempotent" })],
+      holdReads,
+    },
+  });
+  await (await executeIn(details, "Production")).click();
+  await question(page)
+    .getByRole("button", { name: "Execute in Production" })
+    .click();
+  await sent(steps, 1);
+  const pane = await showOutput(details);
+  const running = pane.locator(".pane-agent-running");
+  await expect(running).toContainText(/Running the agent · \d+ s/);
+  await expect(running).toContainText(
+    "Its turns show in the agent log when it ends.",
+  );
+  // The seconds never speak: nothing here is a live region.
+  await expect(running.locator("[role=status], [aria-live]")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("running-1440.png") });
+  await running.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => steps.cancels).toBe(1);
+  release();
+  await expect(pane).toContainText("Canceled.");
+  await page.screenshot({ path: testInfo.outputPath("canceled-1440.png") });
+  // Its way out: the agent log of how far it got.
+  await pane.getByRole("button", { name: "Open agent log" }).click();
+  await expect(pane.getByRole("radio", { name: "Agent log" })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+});
+
+test("a tool that changes data keeps Execute in Production off and says why", async ({
+  page,
+}, testInfo) => {
+  const { details, steps } = await openAgent(page, {
+    sideEffect: "non_idempotent",
+  });
+  const item = await executeIn(details, "Production");
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText(
+    "look_up_record changes data, so Studio doesn't run it from a step test. Simulate it, or use Execute workflow in Production, where reviews are real.",
+  );
+  await page.screenshot({ path: testInfo.outputPath("blocked-1440.png") });
+  // The way out stays: Execute step simulates it.
+  await page.keyboard.press("Escape");
+  await expect(executeButton(details.dialog)).toBeEnabled();
+  expect(steps.posts).toHaveLength(0);
+});
+
+test("the platform's refusal of a changed tool offers Refresh tools, which reads it again", async ({
+  page,
+}, testInfo) => {
+  let exports = 0;
+  const { details, steps } = await openAgent(page, {
+    script: {
+      starts: [
+        refusal(422, "WV-STEPTEST-AGENT-TOOL", {
+          tools: { look_up_record: "changes_data" },
+        }),
+      ],
+    },
+  });
+  // The project published a version that changes data since Studio read it.
+  await page.route("**/projects/*/actions/h1/export", (route) => {
+    exports++;
+    return route.fulfill({
+      json: {
+        id: "h1",
+        name: "acme.crm-lookup",
+        version: "1.0.0",
+        document: {
+          ...crmLookup,
+          spec: { ...crmLookup.spec, sideEffect: "non_idempotent" },
+        },
+      },
+    });
+  });
+  await (await executeIn(details, "Production")).click();
+  await question(page)
+    .getByRole("button", { name: "Execute in Production" })
+    .click();
+  await sent(steps, 1);
+  const pane = await showOutput(details);
+  await expect(pane).toContainText(
+    "The platform didn't run this test: look_up_record changes data there. Its published version changed since Studio read it.",
+  );
+  await page.screenshot({ path: testInfo.outputPath("refused-1440.png") });
+  await pane.getByRole("button", { name: "Refresh tools" }).click();
+  await expect.poll(() => exports).toBeGreaterThan(0);
+  await expect(pane).not.toContainText("The platform didn't run this test");
+  // Studio now knows: the menu says why before anything is sent.
+  const item = await executeIn(details, "Production");
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText("look_up_record changes data");
+  expect(steps.posts).toHaveLength(1);
+});
+
+test("an older platform's refusal shows as it is, and a later Execute replaces it", async ({
+  page,
+}) => {
+  const { details, steps } = await openAgent(page, {
+    script: {
+      starts: [
+        {
+          status: 422,
+          json: {
+            code: "WV-STEPTEST-KIND",
+            message: "Steps of this kind can't run for real",
+          },
+        },
+        { status: 202, json: { ...accepted, side_effect: "non_idempotent" } },
+      ],
+    },
+  });
+  for (let n = 1; n <= 2; n++) {
+    await (await executeIn(details, "Production")).click();
+    await question(page)
+      .getByRole("button", { name: "Execute in Production" })
+      .click();
+    await sent(steps, n);
+    const pane = await showOutput(details);
+    if (n === 1)
+      await expect(pane).toContainText("Steps of this kind can't run for real");
+    else {
+      await expect(pane).not.toContainText("can't run for real");
+      await expect(pane.locator(".pane-answer-text")).toHaveText(CANARY.answer);
+    }
+  }
+});
+
+test("without permission to read runs, the run can't be opened and Keep the answer only keeps the answer", async ({
+  page,
+}, testInfo) => {
+  const { details, logReads } = await openAgent(page, {
+    capabilities: [
+      ...allCapabilities.filter((capability) => capability !== "run.read"),
+      "compile",
+      "step.test",
+    ],
+  });
+  await (await executeIn(details, "Production")).click();
+  await question(page)
+    .getByRole("button", { name: "Execute in Production" })
+    .click();
+  const pane = await showOutput(details);
+  // The pill is plain text.
+  await expect(pane.locator(".pane-real-tag")).toHaveText(
+    `From Production · run ${RUN_ID.slice(0, 8)}`,
+  );
+  await expect(pane.getByRole("button", { name: /^Open run/ })).toHaveCount(0);
+  await expect(pane).toContainText(
+    "You need permission to read runs in Production to keep this test's 2 turns.",
+  );
+  // The output pin is still offered, and so is the answer alone.
+  await expect(
+    pane.getByRole("button", { name: "Keep as test data" }),
+  ).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("no-read-1440.png") });
+  await pane.getByRole("button", { name: "Keep the answer only" }).click();
+  const kept = page
+    .locator(".toast")
+    .filter({ hasText: "Kept the answer as test data." });
+  await expect(kept).toBeVisible();
+  await expect(kept.getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(pane).not.toContainText("You need permission to read runs");
+  expect(logReads).toEqual([]);
+});
+
+for (const size of [
+  { width: 1440, height: 900, rows: 40 },
+  { width: 360, height: 640, rows: 44 },
+])
+  test(`at ${size.width}×${size.height} the question with nine tools shows every sentence and both answers`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    const names = [
+      "look_up_record",
+      "find_records",
+      "list_owners",
+      "read_history",
+      "read_notes",
+      "read_calendar",
+      "read_orders",
+      "read_invoices",
+      "read_contacts",
+    ];
+    const { details } = await openAgent(page, { tools: names.map(tool) });
+    await (await executeIn(details, "Production")).click();
+    const asked = question(page);
+    await expect(asked).toBeVisible();
+    // The list scrolls by itself, a named tab stop.
+    const list = asked.getByRole("region", {
+      name: "Tools the model may call, 9 tools",
+    });
+    await expect(list).toBeVisible();
+    await expect(asked).toContainText("9 tools");
+    expect(
+      await list.evaluate((e) => e.scrollHeight > e.clientHeight + 1),
+    ).toBe(true);
+    const row = await list.getByRole("listitem").first().boundingBox();
+    expect(Math.round(row!.height)).toBeGreaterThanOrEqual(size.rows);
+    for (const part of [
+      asked.locator("h2"),
+      asked.getByText("This calls large-1", { exact: false }),
+      asked.getByText("The model decides what to send", { exact: false }),
+      asked.getByText("People who can read runs", { exact: false }),
+      asked.getByText("The agent gets 6 turns", { exact: false }),
+      asked.getByText("A test starts with an empty conversation", {
+        exact: false,
+      }),
+      asked.getByRole("button", { name: "Cancel" }),
+      asked.getByRole("button", { name: "Execute in Production" }),
+    ])
+      expect(await inView(page, part), await part.textContent()).toBe(true);
+    // Nothing hides under the sticky title: the question itself never scrolls.
+    expect(
+      await asked.evaluate((e) => e.scrollHeight - e.clientHeight),
+    ).toBeLessThanOrEqual(1);
+    await page.screenshot({
+      path: testInfo.outputPath(`nine-tools-${size.width}.png`),
+    });
+    // ↓ scrolls the list once it has focus.
+    await list.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect
+      .poll(() => list.evaluate((e) => e.scrollTop))
+      .toBeGreaterThan(0);
+    if (size.width < 600) {
+      // On a phone, Execute over Cancel, at full width.
+      const execute = (await asked
+        .getByRole("button", { name: "Execute in Production" })
+        .boundingBox())!;
+      const cancel = (await asked
+        .getByRole("button", { name: "Cancel" })
+        .boundingBox())!;
+      expect(execute.y).toBeLessThan(cancel.y);
+      expect(Math.round(execute.height)).toBeGreaterThanOrEqual(44);
+      expect(Math.round(execute.width)).toBe(Math.round(cancel.width));
+    }
+  });
+
+for (const size of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+])
+  test(`at ${size.width} px the question and the result fit the window`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    const { details } = await openAgent(page);
+    /** No sideways scroll; a picture for the design review (Studio has one theme). */
+    const look = async (name: string) => {
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+      await page.screenshot({
+        path: testInfo.outputPath(`${name}-${size.width}.png`),
+      });
+    };
+    await (await executeIn(details, "Production")).click();
+    const asked = question(page);
+    await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
+    expect(
+      await inView(
+        page,
+        asked.getByRole("button", { name: "Execute in Production" }),
+      ),
+    ).toBe(true);
+    await look("question");
+    await asked.getByRole("button", { name: "Execute in Production" }).click();
+    const pane = await showOutput(details);
+    await expect(pane.locator(".pane-usage")).toBeVisible();
+    await look("result");
+  });

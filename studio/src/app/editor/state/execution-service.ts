@@ -199,6 +199,8 @@ export class ExecutionService {
     if (view.omitted) real.omitted = view.omitted;
     if (view.error) real.error = view.error;
     if (timeoutSeconds) real.timeoutSeconds = timeoutSeconds;
+    if (typeof view.duration_ms === "number" && view.duration_ms >= 0)
+      real.durationMs = view.duration_ms;
     const result: LastResult = {
       status: succeeded ? "completed" : "failed",
       execution,

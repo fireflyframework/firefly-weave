@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 import { OMISSION_WORDS } from "../../operate/run-contracts";
 import type { StepTestOmission, StepTestView } from "../state/execution";
 import type { StepTestRefusal } from "../state/step-test-client";
+import { agentToolRefusal } from "../agents/agent-real";
 
 /** The connector's code for an email whose delivery can't be confirmed either way. */
 export const UNCLEAR_MAIL_CODES: ReadonlySet<string> = new Set([
@@ -85,7 +86,10 @@ export function refusalWords(
     case "not-found":
       return `${environment} doesn't have what ${step} needs: its saved draft, its action or its connection. Save the workflow and check the step's action and connection.`;
     case "kind":
+    case "draft":
       return refusal.message;
+    case "agent-tool":
+      return agentToolRefusal(refusal.tools).title;
     case "input": {
       const paths = refusal.diagnostics.map((item) => item.path || "/");
       return `${step}'s input doesn't match what its action accepts (${[...new Set(paths)].join(", ")}). Fix those fields, then try again.`;

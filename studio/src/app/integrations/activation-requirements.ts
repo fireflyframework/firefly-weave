@@ -556,11 +556,39 @@ export function peopleDetail(use: AssignmentUse): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Who a name needs: "who receives the leads reviews", "who answers ask_lead". */
+const peopleWanted = (use: AssignmentUse) =>
+  use.reviews.length
+    ? `who receives the ${use.name} reviews`
+    : `who answers ${listed(use.answers)}`;
+
 /** Why Activate waits for a name nobody was chosen for. */
 export function peopleMissing(use: AssignmentUse): string {
-  return use.reviews.length
-    ? `Choose who receives the ${use.name} reviews.`
-    : `Choose who answers ${listed(use.answers)}.`;
+  return `Choose ${peopleWanted(use)}.`;
+}
+
+/** At most this many names, then "and N more": a refused Activate moves focus to the first. */
+const NAMED = 3;
+
+/**
+ * Why Activate waits, naming every name nobody was chosen for: two by what
+ * they need, three or more by their names (three at most, then how many
+ * more); null when none waits. Two needs take a comma between them when the
+ * first already lists tools with "and", so the reader sees where it ends.
+ */
+export function peopleWaiting(uses: readonly AssignmentUse[]): string | null {
+  if (uses.length > NAMED)
+    return `Choose people for ${uses
+      .slice(0, NAMED)
+      .map((use) => use.name)
+      .join(", ")} and ${uses.length - NAMED} more.`;
+  if (uses.length === NAMED)
+    return `Choose people for ${listed(uses.map((use) => use.name))}.`;
+  if (uses.length < 2)
+    return uses.length ? `Choose ${peopleWanted(uses[0]!)}.` : null;
+  const [first, second] = uses as [AssignmentUse, AssignmentUse];
+  const lists = !first.reviews.length && first.answers.length > 1;
+  return `Choose ${peopleWanted(first)}${lists ? "," : ""} and ${peopleWanted(second)}.`;
 }
 
 /**
@@ -1006,10 +1034,13 @@ export class ActivationPinsPicker implements OnInit {
     ].filter(Boolean);
     return ids.length ? ids.join(" ") : null;
   }
-  /** Why Activate waits: the first name an agent's tools use with nobody chosen; null otherwise. */
+  /** Why Activate waits: every name an agent's tools use with nobody chosen; null otherwise. */
   missing(): string | null {
-    const row = this.rows().find((item) => item.people && !item.value.trim());
-    return row?.people ? peopleMissing(row.people) : null;
+    return peopleWaiting(
+      this.rows().flatMap((row) =>
+        row.people && !row.value.trim() ? [row.people] : [],
+      ),
+    );
   }
   /** Activate was pressed while a row needs a choice: the rows take the error look. */
   readonly pressed = signal(false);

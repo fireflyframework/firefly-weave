@@ -661,9 +661,13 @@ test("a review whose time ran out says it expired, even before the platform clos
   await expect(status).not.toContainText("Couldn't send your answer.");
   // The review is still the person's own: nobody else has it.
   await expect(detail).not.toContainText("Claimed by someone else.");
-  // Nothing waits any more, and the chip says what Studio now knows.
+  // Nothing waits any more, and the chip says what Studio now knows; the
+  // task's row in the list says the same.
   await expect(detail).not.toContainText("The call waits for you.");
   await expect(detail.locator(".detail-status")).toHaveText("Expired");
+  await expect(page.locator(".resource-row .cell-status")).toHaveText(
+    "Expired",
+  );
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
@@ -927,6 +931,17 @@ test("a refusal for a passed deadline says the run ended when it did", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
+  // The refusal itself is a 409 resource load and the host's connection
+  // probe isn't part of these fixtures; any other console error fails the test.
+  const errors: string[] = [];
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      !message.text().startsWith("Failed to load resource") &&
+      !message.location().url.endsWith("/studio/connection/test")
+    )
+      errors.push(`${message.text()} ${message.location().url}`);
+  });
   const detail = await answering(
     page,
     (route) =>
@@ -946,6 +961,10 @@ test("a refusal for a passed deadline says the run ended when it did", async ({
   await expect(status).not.toContainText("This review expired.");
   await expect(detail).not.toContainText("The call waits for you.");
   await expect(detail.locator(".detail-status")).toHaveText("Run ended");
+  await expect(page.locator(".resource-row .cell-status")).toHaveText(
+    "Run ended",
+  );
+  expect(errors).toEqual([]);
 });
 
 test("a Refresh while an answer is on its way keeps the buttons waiting", async ({

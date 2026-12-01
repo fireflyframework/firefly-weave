@@ -789,6 +789,10 @@ export async function bindChosen(
   }
 }
 
+/** "OpenAI (openai-prod)" for a connection listed in this session, else its name. */
+export function connectionLabel(revisionId: string, name: string): string {
+  return listed.get(revisionId)?.label ?? name;
+}
 /** The cost sentence before a step test on a connection that may bill; null for a local one. */
 export function costNotice(
   model: string,
@@ -860,10 +864,16 @@ export function withoutAsking(
     ? AI_EFFECT
     : null;
 }
-/** The effect a confirmed step test acknowledges: the action's, or the AI action's own when not loaded yet. */
+/**
+ * The effect a confirmed step test acknowledges: the action's, or the AI
+ * action's own when not loaded yet. An AI agent's is always the AI effect:
+ * its turn action is published as idempotent, which the platform doesn't
+ * take for a test whose model chooses what it sends.
+ */
 export function effectToAcknowledge(
   body: StepTestBody,
   effect: SideEffect | null,
 ): SideEffect | null {
+  if (body.kind === "agent") return AI_EFFECT;
   return effect ?? (isAiAction(body) ? AI_EFFECT : null);
 }

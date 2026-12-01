@@ -353,6 +353,7 @@ export type ControllerHost = Pick<
   | "runNotice"
   | "openedItem"
   | "draftId"
+  | "draftRevision"
 > &
   // An agent's tool panel and slots; hosts without them open neither.
   Partial<
@@ -1023,10 +1024,15 @@ export class StepDetailsController {
       if (answer === undefined)
         return "There's no output from a real run to pin.";
       const key = this.pinKey(target);
+      const previous = this.testData.data();
       const kept = await this.keepTurn(key, answer, run);
       if (!kept.ok) return kept.message;
       // A replaced or session-only answer's toast offers Undo instead.
-      if (!kept.replaced && !kept.sessionOnly)
+      if (kept.replaced || kept.sessionOnly) return null;
+      // An AI agent keeps its answer alone only when its turns can't be read.
+      if (this.isAgent(target))
+        this.offerUndo("Kept the answer as test data.", previous);
+      else
         this.host.notify(
           `Kept this answer as test data for ${answerSubject(key)}. Execute step replays it.`,
         );
@@ -1034,6 +1040,86 @@ export class StepDetailsController {
     }
     const { source, ...provenance } = run;
     return this.pin(this.pinKey(target), data.value, source, provenance);
+  }
+  private isAgent(target: string): boolean {
+    return (this.step(instanceStep(target))?.kind as string) === "agent";
+  }
+  /**
+   * Keep as test data for an AI agent's real run: its answer and the turns
+   * its agent log shows, each call's result as the call's pin, as the test
+   * run's data. Reading the log needs permission to read runs there; without
+   * it, "no-read", and Keep the answer only stays. The account, environment,
+   * draft, its revision, the step and the run are taken before the read, and
+   * nothing is kept when one of them changed meanwhile.
+   */
+  async keepAgentRun(
+    target: string,
+  ): Promise<{ ok: true } | { ok: false; message: string } | "no-read"> {
+    const locked = this.readOnlyReason(target);
+    if (locked) return { ok: false, message: locked };
+    const run = this.testCallRun(target);
+    const real = this.realResult(target);
+    if (!run || !real)
+      return {
+        ok: false,
+        message: "There's no output from a real run to pin.",
+      };
+    if (!this.host.can("run.read")) return "no-read";
+    const host = this.host;
+    const taken = {
+      scope: host.stepDataScope,
+      environment: host.profile?.environmentId ?? null,
+      draftId: host.draftId,
+      revision: host.draftRevision,
+      runId: run.runId,
+    };
+    const holds = () =>
+      host.stepDataScope === taken.scope &&
+      (host.profile?.environmentId ?? null) === taken.environment &&
+      host.draftId === taken.draftId &&
+      host.draftRevision === taken.revision &&
+      !!this.step(target) &&
+      this.realResult(target)?.runId === taken.runId;
+    const { keepAgentTestRun } = await import("../agents/agent-keep");
+    if (!holds()) return { ok: true };
+    const outcome = await keepAgentTestRun(
+      {
+        api: host.api,
+        testData: this.testData,
+        definition: host.model.definition,
+        now: new Date().toISOString(),
+      },
+      {
+        stepId: target,
+        runId: run.runId,
+        environmentId: run.runEnvironmentId,
+        environment: real.environmentName,
+        holds,
+      },
+    );
+    switch (outcome.kind) {
+      case "stale":
+        return { ok: true };
+      case "no-read":
+        return "no-read";
+      case "refused":
+        return { ok: false, message: outcome.message };
+    }
+    const service = this.testData;
+    host.notify(
+      outcome.text,
+      {
+        label: "Undo",
+        run: () => {
+          if (!service.restore(outcome.previous, outcome.version))
+            host.notify("The test data changed since, so Undo did nothing.");
+        },
+      },
+      "neutral",
+      undefined,
+      outcome.items,
+    );
+    return { ok: true };
   }
   /** The step test whose result the step shows, as test data names its run; null when it shows none. */
   private testCallRun(target: string): RunOrigin | null {

@@ -623,16 +623,33 @@ describe("the agent logs Debug in editor reads", () => {
 });
 
 describe("the left-out lines a toast shows", () => {
-  it("shows at most three, then how many more", () => {
+  it("shows at most three, then how many more Test answer holds", () => {
     const lines = ["a.", "b.", "c.", "d.", "e."];
-    expect(leftOutItems(lines)).toEqual(["a.", "b.", "c.", "and 2 more"]);
+    expect(leftOutItems(lines)).toEqual([
+      "a.",
+      "b.",
+      "c.",
+      "and 2 more in Test answer",
+    ]);
     expect(leftOutItems(lines.slice(0, 4))).toEqual([
       "a.",
       "b.",
       "c.",
-      "and 1 more",
+      "and 1 more in Test answer",
     ]);
     expect(leftOutItems(lines.slice(0, 3))).toEqual(["a.", "b.", "c."]);
     expect(leftOutItems([])).toEqual([]);
+  });
+  it("shows one on a narrow screen, then how many more Test answer holds", () => {
+    const lines = ["a.", "b.", "c.", "d.", "e."];
+    expect(leftOutItems(lines, true)).toEqual([
+      "a.",
+      "and 4 more in Test answer",
+    ]);
+    expect(leftOutItems(lines.slice(0, 2), true)).toEqual([
+      "a.",
+      "and 1 more in Test answer",
+    ]);
+    expect(leftOutItems(lines.slice(0, 1), true)).toEqual(["a."]);
   });
 });
