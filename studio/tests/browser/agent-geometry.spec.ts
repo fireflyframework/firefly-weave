@@ -21,7 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 // whole in the list and gives way first on the back line.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { stringify } from "yaml";
-import { useNewEditor } from "./canvas-po";
+import { CanvasPage, openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
 import { connected, newWorkflow, showView, tokenColor } from "./support";
@@ -966,3 +966,204 @@ test.describe("the agent log's geometry", () => {
       await expect(items).toContainText("Item 1 of 21");
     });
 });
+
+/** Two agents side by side in a decision's paths, and a step after them. */
+const chipsSource = stringify(
+  {
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "agent-chips", version: "1.0.0" },
+    spec: {
+      inputSchema: {
+        type: "object",
+        properties: { message: { type: "string" } },
+      },
+      outputSchema: {},
+      connections: {
+        ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+      },
+      steps: [
+        {
+          id: "route",
+          kind: "switch",
+          cases: [
+            {
+              when: { literal: true },
+              steps: [{ ...chipAgent("assistant") }],
+            },
+          ],
+          default: { steps: [{ ...chipAgent("triage") }] },
+        },
+        { id: "reply", kind: "transform", value: { literal: 1 } },
+      ],
+      output: { literal: null },
+    },
+  },
+  { aliasDuplicateObjects: false },
+);
+function chipAgent(id: string) {
+  return {
+    id,
+    kind: "agent",
+    uses: "weave-agentic-turn@1.0.0",
+    profile: id,
+    connection: "ai",
+    instructions: { literal: "Answer." },
+    prompt: { ref: "/input/message" },
+    tools: [],
+    memory: { scope: "step", window: 24, contextTokens: 8192 },
+    limits: {
+      maxIterations: 6,
+      maxToolCalls: 12,
+      parallelToolCalls: 4,
+      maxTotalTokens: 60000,
+      timeoutSeconds: 900,
+      onToolError: "return_to_model",
+    },
+  };
+}
+
+/** Zooms with Ctrl and the wheel over the canvas, as a person does. */
+async function zoomTo(page: Page, canvas: CanvasPage, percent: number) {
+  const area = (await canvas.root.boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  const now = await canvas.zoomPercent();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -Math.log(percent / now) / 0.0015);
+  await page.keyboard.up("Control");
+  await expect
+    .poll(async () => Math.abs((await canvas.zoomPercent()) - percent))
+    .toBeLessThanOrEqual(1);
+}
+
+/** Every pair of boxes among the chips, tiles and labels that overlap. */
+async function overlaps(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const named = [
+      ...document.querySelectorAll<HTMLElement>(
+        ".canvas-v2 .sub-node-chip, .canvas-v2 .tile-body, .canvas-v2 .tile-label",
+      ),
+    ]
+      .filter((element) => element.getClientRects().length > 0)
+      .map((element) => ({
+        name:
+          element.dataset["chipSlot"] !== undefined
+            ? `${element.dataset["chipStep"]}:${element.dataset["chipSlot"]}`
+            : `${element.className.split(" ")[0]}:${element.closest<HTMLElement>(".tile-node")?.dataset["tile"]}`,
+        box: element.getBoundingClientRect(),
+        element,
+      }));
+    const found: string[] = [];
+    for (let i = 0; i < named.length; i++)
+      for (let j = i + 1; j < named.length; j++) {
+        const a = named[i]!;
+        const b = named[j]!;
+        if (a.element.contains(b.element) || b.element.contains(a.element))
+          continue;
+        const x =
+          Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        const y =
+          Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        if (x > 0.5 && y > 0.5) found.push(`${a.name} × ${b.name}`);
+      }
+    return found;
+  });
+}
+
+const CHIP_SIZES = [
+  { width: 1440, height: 900, touch: false },
+  { width: 600, height: 500, touch: false },
+  { width: 360, height: 640, touch: false },
+  { width: 360, height: 640, touch: true },
+];
+for (const size of CHIP_SIZES)
+  test.describe(`an agent's chips at ${size.width} px${size.touch ? " on a touchscreen" : ""}`, () => {
+    test.use({
+      viewport: { width: size.width, height: size.height },
+      hasTouch: size.touch,
+    });
+
+    test("keep their size and spacing at each zoom, overlap nothing and widen no page", async ({
+      page,
+    }) => {
+      const canvas = await openStoredWorkflow(page, {
+        id: "agent-chips-geometry",
+        source: chipsSource,
+      });
+      const chips = page.locator('.sub-node-chip[data-chip-step="assistant"]');
+      const tile = canvas.tileBody("assistant");
+      await zoomTo(page, canvas, 100);
+      // Words from 85%, the icon alone from 60% to 84%, none below.
+      for (const percent of [100, 90, 75, 50, 25]) {
+        if (percent !== 100) await zoomTo(page, canvas, percent);
+        const zoom = (await canvas.zoomPercent()) / 100;
+        const where = `${percent}%`;
+        if (percent < 60) {
+          await expect(chips.first(), where).toBeHidden();
+        } else {
+          const boxes = await chips.evaluateAll((elements) =>
+            elements.map((element) => {
+              const box = element.getBoundingClientRect();
+              const value = element.querySelector<HTMLElement>(".chip-value")!;
+              return {
+                x: box.x,
+                y: box.y,
+                width: box.width,
+                height: box.height,
+                // A cut value ends with an ellipsis; never clipped bare.
+                clipped:
+                  value.getClientRects().length > 0 &&
+                  value.scrollWidth > value.clientWidth + 0.5 &&
+                  getComputedStyle(value).textOverflow !== "ellipsis",
+                words: value.getClientRects().length > 0,
+              };
+            }),
+          );
+          expect(boxes, where).toHaveLength(4);
+          const body = (await tile.boundingBox())!;
+          for (const [index, box] of boxes.entries()) {
+            expect(box.width, `${where} chip ${index} width`).toBeCloseTo(
+              80 * zoom,
+              0,
+            );
+            // Below 768 px a chip is its own 44 px target.
+            expect(box.height, `${where} chip ${index} height`).toBeCloseTo(
+              (size.width < 768 ? 44 : 40) * zoom,
+              0,
+            );
+            expect(box.clipped, `${where} chip ${index} clipped`).toBe(false);
+            expect(box.words, `${where} chip ${index} words`).toBe(
+              percent >= 85,
+            );
+            expect(
+              box.y - (body.y + body.height),
+              `${where} chip ${index} top`,
+            ).toBeCloseTo(24 * zoom, 0);
+            if (index)
+              expect(
+                box.x - boxes[index - 1]!.x,
+                `${where} chips ${index - 1} and ${index} apart`,
+              ).toBeCloseTo(84 * zoom, 0);
+          }
+          if (size.touch) {
+            // With touch a chip's target is 44 px tall at 100%.
+            const target = await chips.first().evaluate((element) => {
+              const after = getComputedStyle(element, "::after");
+              const height = element.getBoundingClientRect().height;
+              return after.content === "none"
+                ? height
+                : height - parseFloat(after.top) - parseFloat(after.bottom);
+            });
+            expect(target, `${where} touch target`).toBeGreaterThanOrEqual(
+              44 * zoom - 0.5,
+            );
+          }
+        }
+        expect(await overlaps(page), where).toEqual([]);
+        const sideways = await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        );
+        expect(sideways, `${where} sideways scroll`).toBeLessThanOrEqual(0);
+      }
+    });
+  });

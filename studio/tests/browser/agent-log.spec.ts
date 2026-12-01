@@ -32,6 +32,7 @@ import {
   LOG_RUN,
   RECORDED,
   agentLog,
+  at,
   call,
   page as logPage,
   turn,
@@ -822,6 +823,138 @@ test.describe("the agent log of a run", () => {
     await button.click();
     await expect(items).toContainText("Item 1 of 21");
   });
+});
+
+test.describe("the agent log's words for each call and memory", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  const refused = (key: string, code: string) =>
+    call({
+      instance_key: key,
+      status: "refused",
+      started_at: null,
+      ended_at: null,
+      output: null,
+      error: { code },
+    });
+  const leftOut = (
+    key: string,
+    reason: "resource_limit" | "classification_unavailable",
+  ) =>
+    call({
+      instance_key: key,
+      output: {
+        available: false,
+        value: null,
+        omissions: [{ path: "", reason }],
+      },
+    });
+
+  test("says why each refused or unrun call didn't run, what failed, and why a value was left out", async ({
+    page,
+  }) => {
+    const { log } = await openRunLog(
+      page,
+      json(
+        logPage([
+          agentLog({
+            stop: "final",
+            turns: [
+              turn({
+                calls: [
+                  refused("assistant#1.1", "INVALID_ARGUMENTS"),
+                  refused("assistant#1.2", "REPEATED_CALL"),
+                  refused("assistant#1.3", "TOOL_BUDGET_EXHAUSTED"),
+                  call({
+                    instance_key: "assistant#1.4",
+                    status: "not_run",
+                    started_at: null,
+                    ended_at: null,
+                    output: null,
+                  }),
+                  leftOut("assistant#1.5", "resource_limit"),
+                  leftOut("assistant#1.6", "classification_unavailable"),
+                ],
+              }),
+              turn({
+                turn: 2,
+                started_at: at(2_000),
+                ended_at: at(3_000),
+                calls: [
+                  call({
+                    instance_key: "assistant#2.1",
+                    status: "failed",
+                    output: null,
+                    error: { code: "HTTP_TIMEOUT" },
+                  }),
+                ],
+              }),
+              turn({
+                turn: 3,
+                started_at: at(4_000),
+                ended_at: at(5_000),
+                final: { available: true, value: "Done.", omissions: [] },
+              }),
+            ],
+          }),
+        ]),
+      ),
+    );
+    for (const [key, words] of [
+      ["assistant#1.1", "The arguments don't fit its fields."],
+      ["assistant#1.2", "It repeats an earlier call."],
+      ["assistant#1.3", "The agent used all its tool calls."],
+      ["assistant#1.4", "The agent stopped first."],
+      ["assistant#1.5", "The platform left this out (too large)."],
+      ["assistant#1.6", "The platform left this out (no reason given)."],
+      ["assistant#2.1", "HTTP_TIMEOUT"],
+    ])
+      await expect(callRow(log, key), key).toContainText(words);
+    await expect(callRow(log, "assistant#1.4")).toContainText("Not run");
+    await expect(callRow(log, "assistant#2.1")).toContainText("Failed");
+    // A turn's line counts what went wrong in it.
+    await expect(turnButton(log, 2)).toContainText("1 tool call · 1 failed");
+    await expect(log.locator(".al-memory")).toHaveText("MemoryThis step only");
+  });
+
+  for (const [what, memory, words] of [
+    [
+      "a conversation that had expired",
+      {
+        scope: "conversation",
+        loaded: 0,
+        conversation: { key_hash: "b".repeat(64), version: 4, expired: true },
+      },
+      "The conversation had expired, so the agent started empty.",
+    ],
+    [
+      "a conversation with nothing earlier",
+      {
+        scope: "conversation",
+        loaded: 0,
+        conversation: { key_hash: "c".repeat(64), version: 1, expired: false },
+      },
+      "Loaded no messages from earlier runs.",
+    ],
+  ] as const)
+    test(`says so in its memory row for ${what}`, async ({ page }) => {
+      const { log } = await openRunLog(
+        page,
+        json(
+          logPage([
+            agentLog({
+              memory: memory as never,
+              turns: [
+                turn({
+                  final: { available: true, value: "Done.", omissions: [] },
+                }),
+              ],
+            }),
+          ]),
+        ),
+      );
+      await expect(log.locator(".al-memory")).toHaveText(`Memory${words}`);
+    });
 });
 
 test.describe("the agent log of a simulation without saved turns", () => {
