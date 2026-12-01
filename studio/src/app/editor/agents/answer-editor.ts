@@ -794,6 +794,7 @@ export class AgentAnswerEditor {
     this.initial = JSON.stringify(draft);
     const at = opening.at;
     if (at?.field === "sample") return this.generate();
+    if (at?.field === "insert") return this.insertAt(at.turn);
     if (at) {
       if (at.field === "approve")
         this.draft.update((current) => ({ ...current, autoApprove: true }));
@@ -1046,6 +1047,22 @@ export class AgentAnswerEditor {
     if (!added) return;
     this.fresh.add(added);
     this.setTurns(next.turns);
+    const index = next.turns.indexOf(added);
+    this.session().announce(`Turn ${index + 1} added.`);
+    setTimeout(() => this.focusTurn(index));
+  }
+  /**
+   * Opened to add a turn back at `place` (Keep's Add turn N, for a turn it
+   * left out): a calls turn there, to fill in; nothing is kept until Save
+   * test answer, and closing asks first.
+   */
+  private insertAt(place: number) {
+    const draft = this.draft();
+    const next = addTurn(draft, this.step()!, this.context(), "calls", place);
+    const added = next.turns.find((turn) => !draft.turns.includes(turn));
+    if (!added) return void setTimeout(() => this.focusAt(null));
+    this.fresh.add(added);
+    this.draft.set(next);
     const index = next.turns.indexOf(added);
     this.session().announce(`Turn ${index + 1} added.`);
     setTimeout(() => this.focusTurn(index));

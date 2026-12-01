@@ -104,6 +104,8 @@ export interface StepDetailsHost {
     detail?: string,
     /** Lines under the detail, one item each. */
     items?: readonly string[],
+    /** A second action, shown before `action`: what to do next beside Undo. */
+    also?: ToastAction,
   ): void;
   /** Runs a model edit: marks the workflow changed, or shows the failure. */
   perform(edit: () => void): void;

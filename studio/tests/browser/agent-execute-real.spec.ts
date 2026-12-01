@@ -317,6 +317,35 @@ async function holdsNoCanary(page: Page, when: string) {
     expect(stored, `${canary} ${when}`).not.toContain(canary);
 }
 
+/** The host's check finds text shaped like a key in turn 1's arguments. */
+async function keyShapedTurnOne(page: Page) {
+  await page.route("**/studio/local/testdata/check", async (route) => {
+    const data = (
+      route.request().postDataJSON() as {
+        testData: Record<string, Record<string, unknown> | undefined>;
+      }
+    ).testData;
+    const escape = (key: string) =>
+      key.replace(/~/g, "~0").replace(/\//g, "~1");
+    const entries = [
+      ...Object.keys(data["aiTurns"] ?? {}).map((key) =>
+        key === "assistant"
+          ? {
+              path: `/aiTurns/${escape(key)}`,
+              ok: false,
+              code: "WV-STUDIO-TESTDATA-PATTERN",
+              turns: [0],
+            }
+          : { path: `/aiTurns/${escape(key)}`, ok: true },
+      ),
+      ...Object.keys(data["pins"] ?? {}).map((key) => ({
+        path: `/pins/${escape(key)}`,
+        ok: true,
+      })),
+    ];
+    await route.fulfill({ json: { entries } });
+  });
+}
 /** Every capability but permission to read runs. */
 const NO_RUN_READ = [
   ...allCapabilities.filter((capability) => capability !== "run.read"),
@@ -923,6 +952,57 @@ test("without permission to read runs, the answer kept only lasts this session, 
   );
 });
 
+test("when Keep leaves out a turn whose arguments look like a key, its toast's Add turn 1 opens Test answer with a turn there", async ({
+  page,
+}) => {
+  const { details } = await openAgent(page);
+  await keyShapedTurnOne(page);
+  const pane = await runOnce(page, details);
+  await pane.getByRole("button", { name: "Keep as test data" }).click();
+  const kept = page.locator(".toast").filter({
+    hasText: "Kept the answer and 1 of 2 turns as test data.",
+  });
+  await expect(kept).toContainText(
+    "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.",
+  );
+  // Add turn 1 comes before Undo.
+  await expect(
+    kept.getByRole("button", { name: /^(Add turn 1|Undo)$/ }),
+  ).toHaveText(["Add turn 1", "Undo"]);
+  await kept.getByRole("button", { name: "Add turn 1" }).click();
+  // Test answer opens with turn 1 added before the answer kept, to fill in.
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  await expect(answer.locator(".sd-pane-title")).toHaveText("Test answer");
+  const turns = answer.getByRole("region", { name: /^Turn \d+$/ });
+  await expect(turns).toHaveCount(2);
+  await expect(turns.nth(0)).toContainText("look_up_record");
+  await expect(turns.nth(1)).toContainText("Final answer");
+  await expect(answer.locator(":focus")).toHaveCount(1);
+  expect(
+    await turns
+      .nth(0)
+      .evaluate((turn) => turn.contains(document.activeElement)),
+  ).toBe(true);
+  // Nothing is kept until Save test answer: closing asks first, and Discard
+  // leaves the turns as Keep kept them.
+  await details.dialog
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await page
+    .getByRole("alertdialog", {
+      name: "Save the output changes before closing?",
+    })
+    .getByRole("button", { name: "Discard" })
+    .click();
+  await expect(details.dialog).toHaveCount(0);
+  await details.open("assistant");
+  await (await showOutput(details))
+    .getByRole("button", { name: "Edit test answer" })
+    .click();
+  await expect(turns).toHaveCount(1);
+  await expect(turns.nth(0)).toContainText("Final answer");
+});
+
 test("another account signing in forgets the real result, and no browser storage holds it", async ({
   page,
 }) => {
@@ -1064,6 +1144,49 @@ for (const size of [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
 ]) {
+  test(`at ${size.width} px Keep's toast with Add turn 1 fits the window, and Add turn 1 is reached by keyboard`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    const { details } = await openAgent(page);
+    await keyShapedTurnOne(page);
+    const pane = await runOnce(page, details);
+    await pane.getByRole("button", { name: "Keep as test data" }).click();
+    const kept = page.locator(".toast").filter({
+      hasText: "Kept the answer and 1 of 2 turns as test data.",
+    });
+    const add = kept.getByRole("button", { name: "Add turn 1" });
+    const undo = kept.getByRole("button", { name: "Undo" });
+    await expect(add).toBeVisible();
+    for (const part of [kept, add, undo])
+      expect(await inView(page, part)).toBe(true);
+    // Side by side or stacked, the two never overlap.
+    const [a, u] = [(await add.boundingBox())!, (await undo.boundingBox())!];
+    expect(
+      a.x + a.width <= u.x + 0.5 ||
+        u.x + u.width <= a.x + 0.5 ||
+        a.y + a.height <= u.y + 0.5 ||
+        u.y + u.height <= a.y + 0.5,
+    ).toBe(true);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth - innerWidth,
+      ),
+    ).toBeLessThanOrEqual(0);
+    await page.screenshot({
+      path: testInfo.outputPath(`keep-add-turn-${size.width}.png`),
+    });
+    await add.focus();
+    await page.keyboard.press("Enter");
+    const answer = details.dialog.locator("weave-agent-answer-editor");
+    await expect(
+      answer.getByRole("region", { name: /^Turn \d+$/ }),
+    ).toHaveCount(2);
+    await page.screenshot({
+      path: testInfo.outputPath(`add-turn-opened-${size.width}.png`),
+    });
+  });
+
   test(`at ${size.width} px the notice without permission to read runs and the answer kept for the session fit the window`, async ({
     page,
   }, testInfo) => {

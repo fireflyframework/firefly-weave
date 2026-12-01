@@ -1115,6 +1115,9 @@ export class StepDetailsController {
         return { ok: false, message: outcome.message };
     }
     const service = this.testData;
+    // A turn left out for its arguments goes back at its own place, typed
+    // anew: the Test answer opens with it added there.
+    const place = outcome.addTurn;
     host.notify(
       outcome.text,
       {
@@ -1127,6 +1130,13 @@ export class StepDetailsController {
       "neutral",
       undefined,
       outcome.items,
+      place === null
+        ? undefined
+        : {
+            label: `Add turn ${(place + 1).toLocaleString("en-US")}`,
+            run: () =>
+              this.openAnswer(target, { turn: place, field: "insert" }),
+          },
     );
     return { ok: true };
   }

@@ -169,6 +169,7 @@ export class ToastService {
     <ng-template #body let-toast>
       <div
         class="toast"
+        [class.toast-two-actions]="!!toast.also"
         [attr.data-tone]="toast.tone === 'danger' ? 'danger' : null"
         (mouseenter)="toasts.hold('hover')"
         (mouseleave)="toasts.release('hover')"
@@ -197,33 +198,71 @@ export class ToastService {
           <span class="toast-text">{{ toast.text }}</span>
         }
         @if (toast.also; as also) {
-          <button
-            type="button"
-            [class.toast-action-box]="!!toast.detail || !!toast.items"
-            (click)="toasts.act('also')"
-          >
-            {{ also.label }}
-          </button>
+          <!-- Two actions take a row under the text, which keeps its width;
+               the dismiss stays beside the title, first in reading order. -->
+          <ng-container
+            *ngTemplateOutlet="dismiss; context: { $implicit: toast }"
+          />
+          <div class="toast-actions">
+            <button
+              type="button"
+              class="toast-action-box"
+              (click)="toasts.act('also')"
+            >
+              {{ also.label }}
+            </button>
+            @if (toast.action; as action) {
+              <button
+                type="button"
+                class="toast-action-box"
+                (click)="toasts.act()"
+              >
+                {{ action.label }}
+              </button>
+            }
+          </div>
+        } @else {
+          @if (toast.action; as action) {
+            <button
+              type="button"
+              [class.toast-action-box]="!!toast.detail || !!toast.items"
+              (click)="toasts.act()"
+            >
+              {{ action.label }}
+            </button>
+          }
+          <ng-container
+            *ngTemplateOutlet="dismiss; context: { $implicit: toast }"
+          />
         }
-        @if (toast.action; as action) {
-          <button
-            type="button"
-            [class.toast-action-box]="!!toast.detail || !!toast.items"
-            (click)="toasts.act()"
-          >
-            {{ action.label }}
-          </button>
-        }
-        <button
-          type="button"
-          class="toast-dismiss"
-          aria-label="Dismiss notification"
-          (click)="toasts.dismiss(toast.id)"
-        >
-          ×
-        </button>
       </div>
+    </ng-template>
+    <ng-template #dismiss let-toast>
+      <button
+        type="button"
+        class="toast-dismiss"
+        aria-label="Dismiss notification"
+        (click)="toasts.dismiss(toast.id)"
+      >
+        ×
+      </button>
     </ng-template>`,
+  styles: `
+    /* A toast with two actions: the text and the dismiss on the first row,
+       both actions on a row of their own under the text. */
+    .toast.toast-two-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: var(--space-3) var(--space-4);
+    }
+    .toast-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+    }
+  `,
 })
 export class ToastHost implements OnDestroy {
   toasts = inject(ToastService);
