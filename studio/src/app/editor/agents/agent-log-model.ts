@@ -120,7 +120,8 @@ export const SHOWN_BYTES = 16 * 1024;
 const LINE = 512;
 // Control, format, separator and direction characters, and every character
 // that draws nothing (variation selectors, fillers, the Braille blank), so no
-// text can hide or turn round in what the log shows.
+// text can hide or turn round in what the log shows. Stacked combining marks
+// are capped after these are escaped (capMarks).
 const UNSAFE =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 const UNSAFE_KEEPING_LINES =
@@ -131,9 +132,21 @@ function escape(character: string): string {
   const hex = point.toString(16);
   return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
 }
+// Three or more combining marks in a row (\p{Mn}, \p{Me}): stacked on one
+// character, they draw over the text around them. Two, as in "ệ", stay.
+const STACKED = /[\p{Mn}\p{Me}]{3,}/gu;
+/** A run of combining marks with every mark after the second escaped. */
+function capMarks(text: string): string {
+  return text.replace(STACKED, (run) => {
+    const marks = [...run];
+    return marks.slice(0, 2).join("") + marks.slice(2).map(escape).join("");
+  });
+}
 /** The unsafe characters escaped, backslashes as they are: JSON already writes its own as two. */
 export function escapeCharacters(text: string, keepLines = false): string {
-  return text.replace(keepLines ? UNSAFE_KEEPING_LINES : UNSAFE, escape);
+  return capMarks(
+    text.replace(keepLines ? UNSAFE_KEEPING_LINES : UNSAFE, escape),
+  );
 }
 
 /**
@@ -165,11 +178,13 @@ export function shownProse(
   pattern: RegExp | null = prosePattern(),
 ): string {
   if (!pattern) return shownText(text, true);
-  return text
-    .replace(/\\/g, "\\\\")
-    .replace(pattern, (match: string, emoji: string | undefined) =>
-      emoji === undefined ? escape(match) : emoji,
-    );
+  return capMarks(
+    text
+      .replace(/\\/g, "\\\\")
+      .replace(pattern, (match: string, emoji: string | undefined) =>
+        emoji === undefined ? escape(match) : emoji,
+      ),
+  );
 }
 
 /**
