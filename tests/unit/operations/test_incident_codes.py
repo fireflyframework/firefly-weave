@@ -94,19 +94,39 @@ def test_a_loop_entry_lists_only_terminate(code):
 
 
 @pytest.mark.parametrize(
-    ("code", "way_out"),
+    ("code", "decisions", "message"),
     [
-        ("WV-AGENT-ITERATIONS", "Change the workflow or its limits, then start a linked retry of the run."),
-        ("WV-SCHEMA-INVALID_INSTANCE", "Fix the cause, then start a linked retry of the run."),
-        ("WV-TASK-FAILED", "Fix the cause, then start a linked retry of the run."),
+        (
+            "WV-AGENT-ITERATIONS",
+            ("terminate",),
+            "Only terminate applies to this incident. "
+            "Change the workflow or its limits, then start a linked retry of the run.",
+        ),
+        (
+            "WV-SCHEMA-INVALID_INSTANCE",
+            ("terminate",),
+            "Only terminate applies to this incident. Fix the cause, then start a linked retry of the run.",
+        ),
+        (
+            "WV-TASK-FAILED",
+            ("terminate",),
+            "Only terminate applies to this incident. Fix the cause, then start a linked retry of the run.",
+        ),
+        (
+            "WV-AGENT-BUDGET",
+            ("retry_safe", "terminate"),
+            "Only retry_safe or terminate applies to this incident. "
+            "A retry grants one final turn in which the model must answer without tools.",
+        ),
     ],
-    ids=["terminate-only-code", "code-not-listed", "code-that-takes-a-retry"],
+    ids=["terminate-only-code", "code-not-listed", "code-that-takes-a-retry", "budget-stop"],
 )
-def test_a_refused_decision_names_the_way_out_the_guide_gives_for_its_code(code, way_out):
-    from firefly_weave.operations.incidents import terminate_only
+def test_a_refused_decision_names_the_way_out_the_guide_gives_for_its_code(code, decisions, message):
+    from firefly_weave.operations.incidents import only_applies
 
-    # Only a code that takes nothing but terminate lends its note: another code's note may advise a retry.
-    assert terminate_only(code) == f"Only terminate applies to this incident. {way_out}"
+    # Only a code whose listed decisions are the ones that apply lends its note: another code's note may advise a
+    # decision that is refused here.
+    assert only_applies(code, decisions) == message
 
 
 def test_glossary_text_is_plain_and_bounded():
