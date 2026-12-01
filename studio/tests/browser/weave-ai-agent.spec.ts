@@ -124,9 +124,12 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
     exact: true,
   });
   await expect(apply).toBeDisabled();
-  await panel
-    .getByRole("button", { name: "Validate proposal", exact: true })
-    .click();
+  // By keyboard: focus stays on the button while it validates and after.
+  const validate = panel.getByRole("button", { name: /^Validat/ });
+  await validate.focus();
+  await page.keyboard.press("Enter");
+  await expect(review.getByRole("status")).toBeVisible();
+  await expect(validate).toBeFocused();
   // The agent's only problem is its missing model: Studio asks for it, and Apply goes ahead.
   await expect(review.getByRole("note")).toHaveText(
     "assistant: Choose a model",

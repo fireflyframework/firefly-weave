@@ -143,9 +143,10 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               </p>
             }
             <div class="action-row">
+              <!-- aria-disabled, not disabled: focus stays on it while it validates. -->
               <button
                 type="button"
-                [disabled]="validating"
+                [attr.aria-disabled]="validating ? 'true' : null"
                 (click)="validateProposal()"
               >
                 {{ validating ? "Validating…" : "Validate proposal" }}
@@ -591,10 +592,9 @@ export class LumiPanel implements DoCheck {
   }
   async validateProposal() {
     const item = this.review;
-    if (!item) return;
+    if (!item || this.validating) return;
     const generation = this.conversation.generation;
     const source = item.source;
-    this.keepFocus();
     this.validating = true;
     try {
       const expected = {
