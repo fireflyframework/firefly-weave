@@ -35,7 +35,6 @@ import {
   signal,
   untracked,
 } from "@angular/core";
-import { toastStops } from "./toast";
 
 /** Where each side panel covers the page instead of sitting beside it. */
 export const sheetWhen = {
@@ -83,6 +82,21 @@ export const keepUsable = [
   "style",
   "link",
 ].join(", ");
+
+/**
+ * The toast's buttons Tab reaches while a modal surface is open, in their
+ * order: all of them while the toast offers an action (Undo, Add turn N),
+ * none for a toast with only its dismiss. Step details and modal sheets take
+ * them into their Tab cycle after their own last control, where the page's
+ * own tab order puts them: the toast region comes last in the page.
+ */
+export function toastStops(): HTMLElement[] {
+  const toast = document.querySelector(".toast-region .toast");
+  if (!toast?.querySelector("button:not(.toast-dismiss)")) return [];
+  return [...toast.querySelectorAll<HTMLButtonElement>("button")].filter(
+    (button) => !button.disabled && button.getClientRects().length > 0,
+  );
+}
 
 const tabbable =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]';

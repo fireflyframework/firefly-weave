@@ -121,8 +121,7 @@ import { TestEventPane } from "./panes/test-event-pane";
 import { TriggerEventPane } from "../triggers/test-event-pane";
 import { TriggerSetup } from "../triggers/trigger-setup";
 import { Icon } from "../../icon";
-import { coveredBy, keepUsable } from "../../modal-sheet";
-import { toastStops } from "../../toast";
+import { coveredBy, keepUsable, toastStops } from "../../modal-sheet";
 import {
   clearOfLine,
   PaneOffsets,
