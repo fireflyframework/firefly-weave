@@ -57,7 +57,19 @@ def test_example_shape_is_final_and_unsupported_features_are_reported(name):
 
 
 @pytest.mark.parametrize("name", ["notify-customer.workflow.yaml", "order-summary.workflow.yaml"])
-def test_the_examples_without_loops_or_calls_compile_today(name):
+def test_self_contained_examples_compile(name):
     text = (EXAMPLES / name).read_text()
     result = compile_source(text, format="yaml", catalog=CatalogSnapshot.from_definitions([]))
+    assert result.ok, [d.code for d in result.diagnostics]
+
+
+def test_order_intake_compiles_with_the_workflow_it_calls():
+    callee = load_definition(
+        parse_source((EXAMPLES / "notify-customer.workflow.yaml").read_text(), format="yaml").value
+    )
+    result = compile_source(
+        (EXAMPLES / "order-intake.workflow.yaml").read_text(),
+        format="yaml",
+        catalog=CatalogSnapshot.from_definitions([callee]),
+    )
     assert result.ok, [d.code for d in result.diagnostics]
