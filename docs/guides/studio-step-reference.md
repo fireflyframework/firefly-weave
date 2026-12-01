@@ -59,6 +59,7 @@ browser bundle does not have them; to see the same screens,
 | Call a service, system, or connector | **Call an action** | `action` | Weave schedules a published Action and its admitted implementation |
 | Apply reusable business rules | **Decision table** | `decisionTable` | Weave evaluates a versioned table with a declared matching policy and result schema |
 | Ask a model for a typed result | **AI task** | `llm` | A durable worker uses an explicit workflow profile and authorized connection |
+| Let a model work in turns with tools, people, and memory | **AI agent** | `agent` | Each turn, the model answers or calls the step's tools; Weave runs each call, after a person's review where one is needed, before the next turn |
 | Build or select data | **Transform** | `transform` | Weave evaluates an expression without an external call |
 | Take one route based on data | **Decision** | `switch` | Weave evaluates cases in order and follows the first true case, or the **Otherwise** path |
 | Run independent branches | **Parallel** | `parallel` | Weave runs named branches within the configured concurrency |
@@ -211,6 +212,7 @@ details and **Assignment binding** in the inspector.
 | Move a file | **Connection**, **Path** (**Item ID** on a drive), **Destination**, and **Name** on a drive | | **Retry on fail**, **Timeout**, **On error**, **Result on error** |
 | Decision table | **Table** (with **Edit table** and **New table**), then the table's required inputs | The table's optional inputs | **On error**, **Result on error** |
 | AI task | **Model**, chosen from the models of your AI connections, and **Prompt** | **Context**, **Structured result**, **Max output tokens**, **Temperature**, **Reasoning pattern**, **Share settings with other AI steps** | **Timeout**, **On error**, **Result on error** |
+| AI agent | **Model**, **Instructions**, **Prompt**, **Tools**, **Memory**, and **Output** once a model is chosen | **Context**, **Limits**, **Reviewers**, **Answer tokens per turn**, **Temperature** | **On error**, **Result on error** |
 | Transform | **Fields**, or **Text** for a text template (its tile and header then read **Text template**) | | **On error**, **Result on error** |
 | Decision | Each path's **Runs when** and **Path result**, then **Otherwise** | | **On error**, read-only **Stop the run** |
 | Parallel | **Branches** | **Run at most**, **Branch results** | **On error**, read-only **Stop the run** |
@@ -234,7 +236,7 @@ to use them. What the row shows depends on the step:
 | Step | On error | Line under it |
 | --- | --- | --- |
 | Call an action, Call an API, email and file steps | The three choices | On an action that changes data and is never retried: "If its outcome is unknown, the run still stops with an incident until someone checks it." |
-| AI task, Transform, Decision table | The three choices | — |
+| AI task, AI agent, Transform, Decision table | The three choices | — |
 | Call a workflow that waits | The three choices | With **If it fails** set to **Continue with the result status**: "A called run that fails continues with its result status. On error handles a call that can't start." |
 | Wait for signal | The three choices | "Applies when no signal arrives within Wait at most." |
 | Human task | The three choices | "Applies when the task expires (Expires after)." |
@@ -444,6 +446,39 @@ profile. Workflow AI profiles are separate from Weave AI's settings in
 The [AI worker guide](ai-workers.md) covers deployment, supported providers,
 credential binding and execution limits. A configured inspector alone does not
 install the action or start a worker.
+
+### AI agent
+
+**AI agent**, under **AI** in **Add a step**, lets a model work in turns. Its
+tile on the canvas has four chips, one each for the model, the memory, the
+tools, and the output, and each chip opens its part of step details. A new
+agent has no model, no tools, step memory, and the default limits, and its
+tile reads **Choose a model** until it has a model. What each field writes:
+
+| Field | Written to the step |
+| --- | --- |
+| **Model** | `profile`: AI settings in `spec.llmProfiles` that only agents share, with the model and its provider; `connection`, the AI connection slot; and `uses: weave-agentic-turn@1.0.0` |
+| **Instructions**, **Prompt**, **Context** | `instructions`, `prompt`, `context` |
+| **Tools** | `tools`, up to 32: each with `name`, `description`, and one target: `action` (with `connection` and `fixed`), `workflow`, or `human` for **Ask a person** |
+| **Ask a person to review each call** | The tool's `approval: required`; turned off, `approval` is left out |
+| **Reviewers**, a tool's own reviewers | `review` on the step, or on the tool: `assignment`, `expirySeconds`, `distinctReviewer` |
+| **Memory** | `memory.scope`: `step`, `run` with **Name** as `key`, or `conversation` with **Conversation key** as `key` and **Forget after** as `ttlSeconds`; **Messages to keep** is `window` |
+| **Output** | The AI settings' `outputSchema`: text, or the fields you describe |
+| **Limits** | `limits`: `maxIterations`, `maxToolCalls`, `parallelToolCalls`, `maxTotalTokens`, `timeoutSeconds`, `onToolError` |
+| **Answer tokens per turn**, **Temperature** | The AI settings' `options.max_tokens` and `options.temperature` |
+
+Three kinds of tool always wait for a person's review: one that changes data,
+a workflow tool, and an action that doesn't say what it does to data. Their
+details say so, with no switch. A definition pasted or typed in **Source** that
+sets such a tool to `approval: auto` shows the switch off, with an error;
+turning it on writes `approval: required`, and nothing in step details turns
+that review off again.
+
+**Execute step** replays the agent's test answer and never calls the model or
+a tool. Step details don't run an agent for real. See
+[Add an AI agent](studio.md#add-an-ai-agent) for the whole path, and
+[AI agent steps](../reference/ai-agents.md) for what the platform does with
+each field.
 
 ### Transform
 
@@ -683,6 +718,7 @@ Which steps can, and which ask first:
 | --- | --- | --- |
 | Call an action, Call an API | Yes | When the action changes data (its side effect is `non_idempotent` or `idempotency_key`) |
 | AI task | Yes | When its connection isn't marked **Local**: the question names the model and the cost (see [AI task](#ai-task)) |
+| AI agent | No: Execute step replays its test answer (see [AI agent](#ai-agent)) | — |
 | Send email, Reply to an email | Yes | Always: they send mail |
 | Write, move or delete a file | Yes | Always: they change files |
 | List, read or download files | Yes | No: they only read |

@@ -72,6 +72,10 @@ Every tool that changes data waits for a person's review before it runs: any Act
 workflow tool. Read-only Actions and questions to a person run directly. A tool that changes data can't skip its
 review (`WV-COMP-AGENT_UNREVIEWED_EFFECT`).
 
+The model decides what each call sends, and read-only Actions may still send data to the systems they call. A tool
+result can tell the model what to send to another tool. If a tool reaches a system that must not receive your prompt or
+context, fix that field, or have a person review each call.
+
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `assignment` | — | Who reviews the call, from the activation's assignment bindings. |
@@ -144,8 +148,17 @@ feature.
     Take the key from something the trigger verified, such as a signed webhook's field or an authenticated
     principal's data, never from free text a caller controls.
 
-People with `run.read` list and read conversations, and people with `run.purge` delete one or purge a workflow's;
-see the [API reference](api.md), the SDK and `weave agent-conversations`.
+A conversation has no owner: anyone who can start the workflow with its key gets its memory, and people with `run.read`
+list and read conversations. People with `run.purge` delete one or purge a workflow's, with the
+[API](api.md), the SDK, or the CLI:
+
+```sh
+printf '%s\n' "$KEY" | weave agent-conversations delete --workflow support-chat --key-stdin
+```
+
+Runs that loaded a conversation keep a copy until they are purged, so erasing one also means purging the runs the
+delete lists in `loaded_by`; [Retention](../operations/retention.md#ai-agent-conversations) has the steps. Studio
+neither reads nor deletes conversations.
 
 ## Limits
 
@@ -186,6 +199,27 @@ model task, and an undo action of a transaction step (`confirm`, `cancel` or `co
 undo runs with none of an agent's guards, so the compiler refuses that action step and that undo action too
 (`WV-COMP-AGENT_ACTION` at its `uses`): an AI model runs in an AI step or an AI agent step. A workflow version that
 pins a document it doesn't carry is refused with the same code, as what that runs can't be checked.
+
+## In Studio
+
+Studio's step details edit every field of an agent; [Add an AI agent](../guides/studio.md#add-an-ai-agent) shows the
+whole path.
+
+| Field | Where Studio shows it |
+| --- | --- |
+| `profile`, `connection`, `uses` | **Model**, and the **Model** chip on the canvas: choosing a model writes all three |
+| `instructions`, `prompt` | **Instructions** and **Prompt** |
+| `context` | **Add option › Context** |
+| `tools` | **Tools**, and the **Tools** chip: **Add a tool**, then each tool's **Name**, **Description**, **Connection**, and **Fixed fields** |
+| `tools[].approval` | The tool's review: **Ask a person to review each call** on a read-only Action, and a sentence with no switch on every tool that is always reviewed |
+| `tools[].human` | An **Ask a person** tool's **What the model asks**, **What the person answers**, and **Who answers** |
+| `review`, `tools[].review` | **Add option › Reviewers**, or a tool's own reviewers: **Who reviews**, **Expires after**, **Require a different reviewer** |
+| `memory` | **Memory**, and the **Memory** chip: **This step only**, **Share within this run** (`run`) or **Remember across runs** (`conversation`), with **Conversation key**, **Forget after**, and **Messages to keep**. `contextTokens` has no field, and Studio keeps what the definition says |
+| `limits` | **Add option › Limits**: **Turns**, **Tool calls**, **Calls at once**, **Tokens in all**, **Timeout**, **When a tool fails** |
+| The profile's `outputSchema` | **Output**, and the **Output** chip |
+| The profile's `options.max_tokens` and `options.temperature` | **Add option › Answer tokens per turn** and **Temperature** |
+| `onError`, `errorPath` | **Settings › On error** |
+| The agent log | The **Agent log** view of Output, for Execute step or a run on the Runs tab |
 
 ## Agent log
 
