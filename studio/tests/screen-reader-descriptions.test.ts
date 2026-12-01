@@ -19,14 +19,14 @@ SPDX-License-Identifier: Apache-2.0
 // pointing at a visually hidden element with the words. The desktop app on
 // macOS runs in WebKit, where VoiceOver isn't known to read aria-description,
 // so a description given that way may never be heard there.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const APP = "src/app";
+const APP = fileURLToPath(new URL("../src/app", import.meta.url));
 
 function tree(dir: string): string[] {
-  if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) return tree(path);
@@ -35,8 +35,8 @@ function tree(dir: string): string[] {
 }
 
 /** Every place a template or code sets aria-description, as "file:line". */
-function ariaDescriptions(): string[] {
-  return tree(APP).flatMap((path) =>
+function ariaDescriptions(files: string[]): string[] {
+  return files.flatMap((path) =>
     readFileSync(path, "utf8")
       .split("\n")
       .flatMap((line, index) =>
@@ -49,6 +49,9 @@ function ariaDescriptions(): string[] {
 
 describe("screen-reader descriptions", () => {
   it("are given with aria-describedby, never aria-description", () => {
-    expect(ariaDescriptions()).toEqual([]);
+    const files = tree(APP);
+    // The scan read Studio's sources, wherever the run started from.
+    expect(files).toContain(join(APP, "app.ts"));
+    expect(ariaDescriptions(files)).toEqual([]);
   });
 });
