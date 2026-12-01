@@ -354,6 +354,7 @@ carry codes only, never driver text, SQL, bind values, or credentials.
 | --- | --- | --- |
 | `SQL_CONFIG` | The Action config is invalid, the statement does not match the action, or the connection `role` does not match the action | Pair `read` with a `read` connection and commands with a `command` connection; check the statement against the grammar |
 | `SQL_INPUT` | The input is not exactly `{"parameters": {...}}` with every statement parameter, or a value fails its schema | Compare the step's input with the Action's `parameters` schemas |
+| `TRANSIENT` | Weave was too busy to check the input; the connector did not connect, so outcome `not_started` | Nothing; it is safe to run the step again, and a read's retry policy does |
 | `SQL_TLS` | `tls: disable` was used for an address outside `WEAVE_POSTGRES_PLAINTEXT_NETWORKS` | Use `verify-full`, or have the operator permit that local address |
 | `SQL_AUTH` | The stored password is empty or too long | Store a corrected value behind the same handle |
 | `SQL_ROLE` | The login has elevated attributes, a `read` login can write, or the database denied the statement | Ask the database owner to apply least-privilege grants |

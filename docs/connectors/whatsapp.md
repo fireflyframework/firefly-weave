@@ -187,9 +187,13 @@ automatic retries:
 | Result | Outcome |
 | --- | --- |
 | Invalid input, a recipient outside the allowlist, or a template that differs from the approved list | `not_started`, `WHATSAPP_INPUT` |
+| Weave too busy to check the input; nothing was sent | `not_started`, `TRANSIENT` |
 | Explicit provider 4xx rejection other than 408 | `failed`, `WHATSAPP_REJECTED` |
 | 429 rejection | `failed`, `WHATSAPP_RATE_LIMIT` |
 | Timeout or cancellation after transmission may begin, 408 or 5xx, redirects, response limits, malformed success | `unknown` |
+
+When Weave is too busy to check an accepted response, it checks the response
+again; it never sends the message again.
 
 Credentials, text, provider error bodies, and diagnostic response headers are
 never ordinary outputs. An operation key is not provider idempotency. Retry

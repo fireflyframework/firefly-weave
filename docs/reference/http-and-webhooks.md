@@ -320,6 +320,11 @@ headers. The output is `{status, body}`; response headers are never returned.
 Decoded JSON keys and string values are checked for echoed credentials, and a
 detected echo fails without storing the response.
 
+**When Weave is busy.** If Weave is too busy to check the input, the task fails
+with `TRANSIENT` and outcome `not_started` before anything is sent, so it is safe
+to try again. If it is too busy to check the response, it checks the response
+again; it never sends the request a second time.
+
 **Integration connection.** The connection config is `{baseUrl, auth}`.
 `baseUrl` is an HTTP or HTTPS origin with no user information, query, or path.
 `auth` is `none` or `bearer`. A bearer connection requires exactly
@@ -345,7 +350,10 @@ These rules belong to the v1 adapter; v2 shares the same destination policy, and
   and Kubernetes service hostnames stay denied even under broad CIDRs.
 - **Connections.** Each request has its own connection pool. DNS resolves once to
   validated addresses; the actual peer is checked before anything is written, and
-  TLS verifies the original hostname. Ambient proxies are ignored
+  TLS verifies the original hostname. A destination refused before anything is
+  written fails with `HTTP_DESTINATION` and outcome `not_started`; a refusal after
+  the request, or an earlier redirect, may have reached it stays `unknown`.
+  Ambient proxies are ignored
   (`trust_env=False`). There is no option to disable TLS checks; the image's CA
   store is used.
 - **Size and time.** Only identity content encoding is accepted. Retained
