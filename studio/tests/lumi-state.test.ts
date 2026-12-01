@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, it, expect } from "vitest";
 import { parse } from "yaml";
+import { StructuredCanvasAdapter } from "../src/app/model";
 import {
   LumiConversation,
   proposalProblems,
@@ -215,38 +216,90 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
     expect(withModelPlaceholders("spec: [1", "yaml")).toBeNull();
   });
 
-  it.each([
-    [
-      "an alias",
-      "output: {literal: &kept {a: 1}}\n  outputSchema: *kept",
-      ["&kept", "*kept"],
-    ],
-    ["a custom tag", "output: {literal: !custom null}", ["!custom"]],
-  ])(
-    "keeps a YAML proposal's %s in its copy, checked as YAML",
-    (_, extra, kept) => {
-      const source = `apiVersion: weave/v1alpha1
+  /** A YAML proposal with `step` lines in its agent and `before` lines ahead of spec, where an anchor comes before its alias. */
+  const yamlProposal = (
+    step: string,
+    before = "",
+  ) => `apiVersion: weave/v1alpha1
 kind: Workflow
 metadata: {name: support, version: 1.0.0}
-spec:
+${before}spec:
   steps:
     - id: assistant
       kind: agent
       uses: weave-agentic-turn@1.0.0
       instructions: {literal: Answer.}
-  ${extra}
+${step}  output: {literal: null}
 `;
-      const placed = withModelPlaceholders(source, "yaml")!;
-      expect(placed.format).toBe("yaml");
-      for (const text of kept) expect(placed.source).toContain(text);
-      const copy = parse(placed.source, { customTags: [], logLevel: "silent" });
-      expect(copy.spec.steps[0]).toMatchObject({
-        profile: "model-to-choose",
-        connection: "model-to-choose",
-      });
-      expect(copy.spec.llmProfiles["model-to-choose"].provider).toBe(
-        "openai-chat",
-      );
+  const refusedSources: [string, string, "yaml" | "json"][] = [
+    [
+      "a JSON duplicate key",
+      '{"apiVersion":"weave/v1alpha1","kind":"Workflow","kind":"Workflow","metadata":{"name":"s","version":"1.0.0"},"spec":{"steps":[{"id":"assistant","kind":"agent","uses":"weave-agentic-turn@1.0.0"}],"output":{"literal":null}}}',
+      "json",
+    ],
+    [
+      "an alias at the step's profile",
+      yamlProposal("      profile: *p\n", "x: &p kept\n"),
+      "yaml",
+    ],
+    [
+      "a custom tag at the step's profile",
+      yamlProposal("      profile: !custom x\n"),
+      "yaml",
+    ],
+    [
+      "an alias in the result",
+      yamlProposal("", "x: &p kept\n").replace("literal: null", "literal: *p"),
+      "yaml",
+    ],
+    [
+      "a custom tag in the result",
+      yamlProposal("").replace("literal: null", "literal: !custom null"),
+      "yaml",
+    ],
+    [
+      "a step behind an alias",
+      `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: support, version: 1.0.0}
+x: &step {id: assistant, kind: agent, uses: weave-agentic-turn@1.0.0}
+spec:
+  steps: [*step]
+  output: {literal: null}
+`,
+      "yaml",
+    ],
+  ];
+
+  it("checks a YAML proposal's copy as YAML", () => {
+    const placed = withModelPlaceholders(yamlProposal(""), "yaml")!;
+    expect(placed.format).toBe("yaml");
+    const copy = parse(placed.source);
+    expect(copy.spec.steps[0]).toMatchObject({
+      profile: "model-to-choose",
+      connection: "model-to-choose",
+    });
+    expect(copy.spec.llmProfiles["model-to-choose"].provider).toBe(
+      "openai-chat",
+    );
+  });
+
+  it.each(refusedSources)(
+    "leaves a proposal with %s to the original's check",
+    (_, source, format) => {
+      expect(withModelPlaceholders(source, format)).toBeNull();
+    },
+  );
+
+  it.each(refusedSources)(
+    "makes no copy of a source that the editor's setSource refuses: %s",
+    (_, source, format) => {
+      const model = new StructuredCanvasAdapter();
+      model.setSource(source, format);
+      if (model.error) expect(withModelPlaceholders(source, format)).toBeNull();
+      model.setSource(yamlProposal(""), "yaml");
+      expect(model.error).toBe("");
+      expect(withModelPlaceholders(yamlProposal(""), "yaml")).not.toBeNull();
     },
   );
 

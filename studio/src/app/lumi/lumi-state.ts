@@ -137,16 +137,18 @@ export function withModelPlaceholders(
   source: string,
   format: "yaml" | "json",
 ): ModelPlaceholders | null {
-  // A YAML proposal's copy stays YAML, edited in place: its aliases and tags
-  // reach the check as written, which refuses them as it would the original.
+  // Read as the editor's setSource reads a source: a duplicate key, an
+  // alias or a tag it doesn't know leaves no copy, and the original's check
+  // refuses it. A YAML proposal's copy stays YAML, edited in place.
   let document: unknown;
   let yamlDocument: Document | null = null;
   try {
+    const parsed = parseDocument(source, { uniqueKeys: true });
+    if (parsed.errors.length || parsed.warnings.length) return null;
     if (format === "json") document = JSON.parse(source);
     else {
-      yamlDocument = parseDocument(source);
-      if (yamlDocument.errors.length) return null;
-      document = yamlDocument.toJS();
+      yamlDocument = parsed;
+      document = parsed.toJS({ maxAliasCount: 0 });
     }
   } catch {
     return null;
@@ -204,18 +206,13 @@ export function withModelPlaceholders(
   placeholder.push(`/spec/llmProfiles/${name}`, `/spec/connections/${name}`);
   let copied: string;
   if (yamlDocument) {
-    try {
-      for (const path of places) {
-        yamlDocument.setIn([...path, "profile"], name);
-        yamlDocument.setIn([...path, "connection"], name);
-      }
-      yamlDocument.setIn(["spec", "llmProfiles", name], profile);
-      yamlDocument.setIn(["spec", "connections", name], slot);
-      copied = yamlDocument.toString();
-    } catch {
-      // A step behind an alias can't be edited in place: check the original.
-      return null;
+    for (const path of places) {
+      yamlDocument.setIn([...path, "profile"], name);
+      yamlDocument.setIn([...path, "connection"], name);
     }
+    yamlDocument.setIn(["spec", "llmProfiles", name], profile);
+    yamlDocument.setIn(["spec", "connections", name], slot);
+    copied = yamlDocument.toString();
   } else {
     for (const path of places) {
       let step: unknown = document;
