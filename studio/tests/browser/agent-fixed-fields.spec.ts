@@ -22,8 +22,11 @@ SPDX-License-Identifier: Apache-2.0
 // 1440, 768 and 360 px.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse, stringify } from "yaml";
+import { LOG_RUN } from "../agent-log-fixture";
+import { agentRun, WORKFLOW } from "./agent-log-po";
 import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
+import { openRunsTab, VERSIONS } from "./runs-po";
 import { StepDetailsPage } from "./step-details-po";
 import { connected, newWorkflow, showView, sourceText } from "./support";
 
@@ -39,7 +42,10 @@ const UPDATE = {
       type: "object",
       required: ["record_id", "status"],
       properties: {
-        record_id: { type: "string" },
+        record_id: {
+          type: "string",
+          description: "The record to update, as the CRM names it.",
+        },
         status: { type: "string", enum: ["open", "closed"] },
         include_history: { type: "boolean", default: false },
         requested_by: { type: "string" },
@@ -49,65 +55,75 @@ const UPDATE = {
     connection: { connector: "weave-http@2.0.0" },
   },
 };
-const source = stringify({
-  apiVersion: "weave/v1alpha1",
-  kind: "Workflow",
-  metadata: { name: "agent-fixed", version: "1.0.0" },
-  spec: {
-    inputSchema: {
-      type: "object",
-      properties: { message: { type: "string" } },
-    },
-    outputSchema: {},
-    connections: {
-      ai: { connector: "weave-agentic-provider@1.0.0", required: true },
-      records: { connector: "weave-http@2.0.0", required: true },
-    },
-    steps: [
-      {
-        id: "assistant",
-        kind: "agent",
-        uses: "weave-agentic-turn@1.0.0",
-        profile: "assistant",
-        connection: "ai",
-        instructions: { literal: "Answer from the tools." },
-        prompt: { ref: "/input/message" },
-        review: {
-          assignment: "leads",
-          expirySeconds: 86400,
-          distinctReviewer: false,
-        },
-        tools: [
-          {
-            name: "update_record",
-            description: "Updates a record.",
-            action: "records.update@1.0.0",
-            connection: "records",
-            fixed: { object: { requested_by: { literal: "assistant" } } },
-          },
-        ],
-        memory: { scope: "step", window: 24, contextTokens: 8192 },
-        limits: {
-          maxIterations: 6,
-          maxToolCalls: 12,
-          parallelToolCalls: 4,
-          maxTotalTokens: 60000,
-          timeoutSeconds: 900,
-          onToolError: "return_to_model",
-        },
+const FIXED = { object: { requested_by: { literal: "assistant" } } };
+const sourceWith = (fixed: unknown) =>
+  stringify({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "agent-fixed", version: "1.0.0" },
+    spec: {
+      inputSchema: {
+        type: "object",
+        properties: { message: { type: "string" } },
       },
-    ],
-    output: { literal: null },
-  },
-});
+      outputSchema: {},
+      connections: {
+        ai: { connector: "weave-agentic-provider@1.0.0", required: true },
+        records: { connector: "weave-http@2.0.0", required: true },
+      },
+      steps: [
+        {
+          id: "assistant",
+          kind: "agent",
+          uses: "weave-agentic-turn@1.0.0",
+          profile: "assistant",
+          connection: "ai",
+          instructions: { literal: "Answer from the tools." },
+          prompt: { ref: "/input/message" },
+          review: {
+            assignment: "leads",
+            expirySeconds: 86400,
+            distinctReviewer: false,
+          },
+          tools: [
+            {
+              name: "update_record",
+              description: "Updates a record.",
+              action: "records.update@1.0.0",
+              connection: "records",
+              fixed,
+            },
+          ],
+          memory: { scope: "step", window: 24, contextTokens: 8192 },
+          limits: {
+            maxIterations: 6,
+            maxToolCalls: 12,
+            parallelToolCalls: 4,
+            maxTotalTokens: 60000,
+            timeoutSeconds: 900,
+            onToolError: "return_to_model",
+          },
+        },
+      ],
+      output: { literal: null },
+    },
+  });
 
-async function openTool(page: Page, size = { width: 1440, height: 900 }) {
+/** Step details on the agent, with the tool list showing. */
+async function openStep(
+  page: Page,
+  size = { width: 1440, height: 900 },
+  fixed: unknown = FIXED,
+  /** After the platform's routes, so its own answers win (the after-edit check). */
+  before?: () => Promise<unknown>,
+) {
   await useNewEditor(page);
   await connected(page, {
     catalog: [{ id: "act-update", document: UPDATE }] as never,
   });
+  await before?.();
   await newWorkflow(page);
-  await applySource(page, source);
+  await applySource(page, sourceWith(fixed));
   await page.setViewportSize(size);
   const details = new StepDetailsPage(page);
   if (size.width < 768) {
@@ -119,7 +135,15 @@ async function openTool(page: Page, size = { width: 1440, height: 900 }) {
       .getByRole("button", { name: "Open step details", exact: true })
       .click();
   } else await details.open("assistant");
-  const tools = details.field("tools");
+  return details;
+}
+
+async function openTool(
+  page: Page,
+  size = { width: 1440, height: 900 },
+  fixed: unknown = FIXED,
+) {
+  const tools = (await openStep(page, size, fixed)).field("tools");
   await tools.getByRole("button", { name: /^update_record, / }).click();
   await expect(
     tools.getByRole("radiogroup", { name: "record_id", exact: true }),
@@ -134,6 +158,9 @@ async function fixedOf(page: Page): Promise<unknown> {
   return definition.spec.steps[0].tools[0].fixed;
 }
 
+const DESCRIPTION = "The record to update, as the CRM names it.";
+const DOESNT_FIT =
+  "This fixed value doesn't fit the tool: its field is gone, or the value has another type.";
 const choice = (tools: Locator, field: string) =>
   tools.getByRole("radiogroup", { name: field, exact: true });
 const option = (tools: Locator, field: string, name: string) =>
@@ -242,6 +269,172 @@ test.describe("a tool's fixed fields", () => {
       object: { requested_by: { literal: "assistant" } },
     });
   });
+
+  test("a field's help is there whether the model decides it or it is fixed", async ({
+    page,
+  }) => {
+    const tools = await openTool(page);
+    const help = tools.getByRole("button", {
+      name: "record_id: help",
+      exact: true,
+    });
+    // The model decides: the help that tells the two apart is one press away.
+    await expect(option(tools, "record_id", "The model decides")).toBeChecked();
+    await help.click();
+    await expect(help).toHaveAttribute("aria-expanded", "true");
+    await expect(tools.getByText(DESCRIPTION)).toBeVisible();
+    // The choice is described by it too, as the value is once it is fixed.
+    await expect(choice(tools, "record_id")).toHaveAccessibleDescription(
+      DESCRIPTION,
+    );
+    // Fixed: the same help, in the same place, once.
+    await option(tools, "record_id", "Fixed").click();
+    await expect(
+      tools.getByRole("textbox", { name: "record_id" }),
+    ).toBeFocused();
+    await expect(help).toHaveCount(1);
+    await expect(
+      tools.getByRole("textbox", { name: "record_id" }),
+    ).toHaveAccessibleDescription(DESCRIPTION);
+    // A field the action doesn't describe has no help.
+    await expect(
+      tools.getByRole("button", { name: "requested_by: help", exact: true }),
+    ).toHaveCount(0);
+  });
+
+  test("a compiler finding on a fixed value shows under its field, and the step's issues go to it", async ({
+    page,
+  }) => {
+    const finding = () =>
+      page.route("**/studio/local/validate", (route) =>
+        route.fulfill({
+          json: {
+            validationOk: false,
+            errorCount: 1,
+            diagnostics: [
+              {
+                code: "WV-COMP-AGENT_TOOL_FIXED",
+                severity: "error",
+                path: "/spec/steps/0/tools/0/fixed/object/requested_by",
+                message:
+                  "A fixed value must name one of the tool's input fields and fit that field.",
+              },
+            ],
+          },
+        }),
+      );
+    const details = await openStep(page, undefined, FIXED, finding);
+    // From the tool list, the issue names the field, and Go to opens the
+    // tool with focus on its value.
+    await page.getByRole("button", { name: /\d+ issues?/ }).click();
+    const entry = page
+      .getByRole("menuitem")
+      .filter({ hasText: DOESNT_FIT })
+      .filter({ hasText: "requested_by" });
+    await expect(entry).toHaveCount(1);
+    await entry.click();
+    const tools = details.field("tools");
+    const value = tools.getByRole("textbox", { name: "requested_by" });
+    await expect(value).toBeFocused();
+    // In sight with its name: the tool's sticky back line covers neither
+    // the value nor the row that names it (WCAG 2.4.11).
+    const line = (await tools.locator(".agent-tool-back").boundingBox())!;
+    const row = tools
+      .locator(".agent-fixed-row")
+      .filter({ has: page.getByRole("radiogroup", { name: "requested_by" }) });
+    const name = (await row.locator(".agent-fixed-name").boundingBox())!;
+    const box = (await value.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(line.y + line.height);
+    expect(name.y).toBeGreaterThanOrEqual(line.y + line.height);
+    await expect(value).toHaveAttribute("aria-invalid", "true");
+    await expect(
+      tools.locator(".agent-fixed-row").filter({ hasText: "requested_by" }),
+    ).toContainText(DOESNT_FIT);
+  });
+
+  test("a fixed value for a field the action no longer has shows as its own row, and The model decides removes it", async ({
+    page,
+  }) => {
+    const tools = await openTool(page, undefined, {
+      object: {
+        requested_by: { literal: "assistant" },
+        legacy_id: { literal: "L-1" },
+      },
+    });
+    const rows = tools.locator(".agent-fixed-row");
+    await expect(rows.locator(".agent-fixed-name")).toHaveText([
+      "record_id",
+      "status",
+      "include_history",
+      "requested_by",
+      "legacy_id",
+    ]);
+    const gone = rows.filter({
+      has: page.getByRole("radiogroup", { name: "legacy_id", exact: true }),
+    });
+    // Fixed, with the value it holds and why it doesn't fit.
+    await expect(option(tools, "legacy_id", "Fixed")).toBeChecked();
+    await expect(gone.getByRole("textbox", { name: "legacy_id" })).toHaveValue(
+      /L-1/,
+    );
+    await expect(gone).toContainText(DOESNT_FIT);
+    // From the keyboard, The model decides drops it; focus stays in the list.
+    await option(tools, "legacy_id", "Fixed").focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(choice(tools, "legacy_id")).toHaveCount(0);
+    await expect(option(tools, "requested_by", "Fixed")).toBeFocused();
+    await expect(rows).toHaveCount(4);
+    expect(await fixedOf(page)).toEqual(FIXED);
+  });
+
+  test("in a run the choice can be read from the keyboard, and pressing it changes nothing", async ({
+    page,
+  }) => {
+    // The run's version holds a fixed value; the run can't change it.
+    const workflow = structuredClone(WORKFLOW) as typeof WORKFLOW;
+    const agent = workflow.spec.steps[0] as {
+      tools: Record<string, unknown>[];
+    };
+    agent.tools[1]["fixed"] = FIXED;
+    const { runs } = await openRunsTab(page, {
+      runs: [agentRun()],
+      workflow,
+      unavailable: false,
+      catalog: [{ id: "act-update", document: UPDATE }] as never,
+      before: () =>
+        page.route("**/projects/*/workflows/*/export", (route) =>
+          route.fulfill({
+            json: { id: VERSIONS.current, document: workflow },
+          }),
+        ),
+    });
+    await runs.row(LOG_RUN).click();
+    await expect(
+      runs.canvas.locator(".run-header").getByRole("heading"),
+    ).toHaveText(`Run ${LOG_RUN.slice(0, 8)}`);
+    const details = new StepDetailsPage(page);
+    await details.openWithKeyboard("assistant");
+    const tools = details.field("tools");
+    await tools.getByRole("button", { name: /^update_record, / }).click();
+    const fixed = option(tools, "requested_by", "Fixed");
+    const decides = option(tools, "requested_by", "The model decides");
+    await expect(fixed).toBeChecked();
+    // Unavailable, yet still its group's tab stop.
+    await expect(fixed).toHaveAttribute("aria-disabled", "true");
+    await expect(fixed).toHaveAttribute("tabindex", "0");
+    await fixed.focus();
+    await expect(fixed).toBeFocused();
+    // Neither an arrow nor a press changes it.
+    await page.keyboard.press("ArrowLeft");
+    await expect(fixed).toBeChecked();
+    await expect(fixed).toBeFocused();
+    // A press goes through to the page: Playwright won't press what reads as unavailable.
+    await decides.click({ force: true });
+    await expect(fixed).toBeChecked();
+    await expect(
+      tools.getByRole("textbox", { name: "requested_by" }),
+    ).toHaveValue("assistant");
+  });
 });
 
 const SIZES = [
@@ -315,6 +508,15 @@ for (const size of SIZES)
       .getByRole("textbox", { name: "requested_by" })
       .boundingBox();
     expect(value!.y).toBeGreaterThanOrEqual(head!.y + head!.height);
+    // A field's help opens inside the list, whatever the width.
+    await tools
+      .getByRole("button", { name: "record_id: help", exact: true })
+      .click();
+    await expect(tools.getByText(DESCRIPTION)).toBeVisible();
+    const help = await tools.getByText(DESCRIPTION).boundingBox();
+    const list = await tools.locator(".agent-fixed-list").boundingBox();
+    expect(help!.x).toBeGreaterThanOrEqual(list!.x);
+    expect(help!.x + help!.width).toBeLessThanOrEqual(list!.x + list!.width);
     const scroll = await page.evaluate(() => ({
       width: document.documentElement.scrollWidth,
       viewport: window.innerWidth,

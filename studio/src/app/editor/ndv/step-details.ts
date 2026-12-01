@@ -242,24 +242,33 @@ const inView = (element: HTMLElement): boolean => {
  * tool's sticky back line, or less than 8 px below it, brings the whole
  * field, label included, to 8 px below the line when it fits there (WCAG
  * 2.4.11). The browser scrolls a text box's caret into view, not its field,
- * and a control's scroll margin leaves out a hint line above it. A field
- * taller than the room keeps the browser's own scroll.
+ * and a control's scroll margin leaves out a hint line above it. A fixed
+ * field is named on its row, above its choice and value: the row comes
+ * into view when it fits, else the value's own field. A field taller than
+ * the room keeps the browser's own scroll.
  */
 function clearOfBackLine(control: HTMLElement) {
   const details = control.closest<HTMLElement>(".agent-tool-details");
-  const field = control.closest<HTMLElement>(".param");
   const line = details?.parentElement?.querySelector<HTMLElement>(
     ":scope > .agent-tool-back",
   );
-  if (!details || !field || !line || !details.contains(field)) return;
-  const scroller = scrollingParent(field);
-  if (!scroller) return;
-  const move = clearOfLine(
-    field.getBoundingClientRect(),
-    line.getBoundingClientRect().bottom,
-    Math.min(visibleBox(scroller).bottom, window.innerHeight),
-  );
-  if (move !== null) scroller.scrollTop += move;
+  if (!details || !line) return;
+  for (const field of [
+    control.closest<HTMLElement>(".agent-fixed-row"),
+    control.closest<HTMLElement>(".param"),
+  ]) {
+    if (!field || !details.contains(field)) continue;
+    const scroller = scrollingParent(field);
+    if (!scroller) return;
+    const box = field.getBoundingClientRect();
+    const top = line.getBoundingClientRect().bottom;
+    const bottom = Math.min(visibleBox(scroller).bottom, window.innerHeight);
+    const move = clearOfLine(box, top, bottom);
+    if (move !== null) scroller.scrollTop += move;
+    // Placed, or already clear of the line; only a field too tall for the
+    // room gives way to the smaller one inside it.
+    if (move !== null || box.top >= top + 8 - 0.5) return;
+  }
 }
 
 const FOCUSABLE =
@@ -2342,6 +2351,9 @@ export class StepDetails {
     revealTop(host);
     if (!inView(control))
       control.scrollIntoView({ block: "center", inline: "nearest" });
+    // Revealed at the pane's top, a field of an open tool sits under the
+    // tool's sticky back line: it moves clear of it.
+    clearOfBackLine(control);
     if (open) this.openChoices(host, control);
     if (press) this.pressInside(host, press);
   }

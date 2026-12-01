@@ -51,6 +51,8 @@ const READ_ONLY_ACTION = {
       properties: {
         id: { type: "string" },
         note: { type: "string", default: "none" },
+        // A form never writes a secret, so it shows no field for it.
+        token: { type: "string", "x-secret": true },
       },
     },
     connection: { connector: "weave-http@2.0.0", required: true },
@@ -363,6 +365,125 @@ describe("a tool's fixed field", () => {
     expect(f.choices.choose(id, "model")).toBe(true);
     expect(f.choices.choice(id)).toBe("model");
     expect(stringify(f.model.definition)).toBe(before);
+  });
+  /** The compiler's findings at these pointers of the agent's step. */
+  const findings = (
+    f: ReturnType<typeof openTool>,
+    ...at: { code: string; path: string }[]
+  ) => {
+    const host = f.form.host as unknown as Record<string, unknown>;
+    host["diagnosticsDefinition"] = f.model.definition;
+    host["diagnostics"] = {
+      diagnostics: at.map(({ code, path }) => ({
+        code,
+        severity: "error",
+        path: `/spec/steps/0${path}`,
+        message: "A fixed value must name one of the tool's input fields.",
+      })),
+    };
+  };
+  const DOESNT_FIT =
+    "This fixed value doesn't fit the tool: its field is gone, or the value has another type.";
+
+  it("shows the compiler's finding on a fixed value under that field, and lists it there", () => {
+    const f = openTool({ object: { id: { literal: 7 } } });
+    findings(f, {
+      code: "WV-COMP-AGENT_TOOL_FIXED",
+      path: "/tools/0/fixed/object/id",
+    });
+    const id = f.spec("tools.0.fixed.id");
+    expect(f.form.line(id, null)).toMatchObject({
+      kind: "error",
+      text: DOESNT_FIT,
+    });
+    // The step's issues name the field, so Go to opens the tool on it.
+    const issue = f.form.issues().find((item) => item.message === DOESNT_FIT);
+    expect(issue?.field?.spec).toMatchObject({ id: id.id, path: id.path });
+    expect(f.form.line(f.spec("tools.0.fixed.note"), null).text).not.toBe(
+      DOESNT_FIT,
+    );
+  });
+  it("shows a fixed value for a field the action no longer has as its own row, and says why", () => {
+    const f = openTool({
+      object: {
+        id: { literal: "r-1" },
+        legacy_id: { literal: "L-1" },
+        token: { literal: "t" },
+      },
+    });
+    const gone = f.spec("tools.0.fixed.legacy_id");
+    // A field the form doesn't show (a secret) is still the action's: no row.
+    expect(() => f.spec("tools.0.fixed.token")).toThrow();
+    // Named as the model knew it, Fixed, with the value it holds.
+    expect(gone).toMatchObject({ label: "legacy_id", noModeSwitch: true });
+    expect(f.choices.choice(gone)).toBe("fixed");
+    expect(f.form.read(gone)).toMatchObject({ mode: "fixed", value: "L-1" });
+    expect(f.form.line(gone, null)).toEqual({
+      kind: "error",
+      text: DOESNT_FIT,
+    });
+    // A field the action has says nothing of the kind.
+    expect(f.form.line(f.spec("tools.0.fixed.id"), null).text).not.toBe(
+      DOESNT_FIT,
+    );
+    // The compiler's finding on it is that row's, once, in the same words.
+    findings(f, {
+      code: "WV-COMP-AGENT_TOOL_FIXED",
+      path: "/tools/0/fixed/object/legacy_id",
+    });
+    const listed = f.form
+      .issues()
+      .filter((item) => item.message === DOESNT_FIT);
+    expect(listed.map((item) => item.field?.spec.id)).toEqual([
+      "tools.0.fixed.legacy_id",
+    ]);
+  });
+  it("The model decides on a field the action no longer has drops it from the fixed values, as one undo step", () => {
+    const f = openTool({
+      object: { id: { literal: "r-1" }, legacy_id: { literal: "L-1" } },
+    });
+    const before = stringify(f.model.definition);
+    expect(f.choices.choose(f.spec("tools.0.fixed.legacy_id"), "model")).toBe(
+      true,
+    );
+    expect(toolOf(f)["fixed"]).toEqual({
+      object: { id: { literal: "r-1" } },
+    });
+    // Its row goes with it.
+    expect(() => f.spec("tools.0.fixed.legacy_id")).toThrow();
+    f.model.undo();
+    expect(stringify(f.model.definition)).toBe(before);
+    expect(f.choices.choice(f.spec("tools.0.fixed.legacy_id"))).toBe("fixed");
+  });
+  it("drops the tool's fixed values when the one left was for a field the action no longer has", () => {
+    const f = openTool({ object: { legacy_id: { literal: "L-1" } } });
+    f.choices.choose(f.spec("tools.0.fixed.legacy_id"), "model");
+    expect(toolOf(f)).not.toHaveProperty("fixed");
+  });
+  it("keeps an empty Fixed choice with its own tool when an earlier tool is removed", () => {
+    const tool = (name: string) => ({
+      name,
+      description: "Reads a record.",
+      action: "records.get@1.0.0",
+      connection: "records",
+    });
+    const base = workflowWith({
+      ...AGENT_DEFINITIONS[Object.keys(AGENT_DEFINITIONS)[0]],
+      tools: [tool("look_up"), tool("look_up_again")],
+    });
+    const f = open(base, String(base.spec.steps[0].id));
+    const choices = new FixedChoices(f.form);
+    expect(choices.choose(f.spec("tools.0.fixed.id"), "fixed")).toBe(true);
+    // look_up goes: look_up_again takes its place, and its field is the model's.
+    f.form.commit(
+      [{ scope: "step", path: ["tools"], value: [tool("look_up_again")] }],
+      "tools:remove:0",
+    );
+    expect(choices.choice(f.spec("tools.0.fixed.id"))).toBe("model");
+    // Undo brings look_up back, with the choice it had.
+    f.model.undo();
+    expect(choices.choice(f.spec("tools.0.fixed.id"))).toBe("fixed");
+    expect(choices.choice(f.spec("tools.1.fixed.id"))).toBe("model");
   });
   it("changes nothing while the step can't be edited", () => {
     const f = openTool({ object: { id: { literal: "r-1" } } });

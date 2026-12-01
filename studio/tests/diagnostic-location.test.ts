@@ -105,6 +105,38 @@ describe("diagnostic pointers resolve to the step and field to open", () => {
         dataPath: ["tags", "2"],
       },
     ],
+    // An agent tool's fixed value is its field's, by the name the model
+    // knows; the fixed object as a whole is the tool's Fixed fields.
+    [
+      "/spec/steps/0/tools/1/fixed/object/record_id",
+      {
+        stepId: "check",
+        fieldPath: "/tools/1/fixed/object/record_id",
+        field: ["tools", 1, "fixed"],
+        dataPath: ["record_id"],
+      },
+    ],
+    [
+      "/spec/steps/0/tools/0/fixed/object/note/ref",
+      {
+        stepId: "check",
+        fieldPath: "/tools/0/fixed/object/note/ref",
+        field: ["tools", 0, "fixed"],
+        dataPath: ["note"],
+      },
+    ],
+    [
+      "/spec/steps/0/tools/0/fixed",
+      {
+        stepId: "check",
+        fieldPath: "/tools/0/fixed",
+        field: ["tools", 0, "fixed"],
+      },
+    ],
+    [
+      "/spec/steps/0/tools/0/approval",
+      { stepId: "check", fieldPath: "/tools/0/approval", field: ["tools"] },
+    ],
     [
       "/spec/steps/0/with/object/items/array/1/op/args/0",
       {

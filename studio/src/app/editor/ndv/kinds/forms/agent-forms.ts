@@ -21,6 +21,8 @@ SPDX-License-Identifier: Apache-2.0
 // model's own settings. The model's settings live in the workflow
 // (`llmProfiles`), so the options that tune them wait until a model is
 // chosen. An agent has no Retry setting: the platform retries a turn itself.
+import { describeDiagnostic } from "../../../../designer/diagnostic-copy";
+import { fieldsOf } from "../../../../forms/core/resolve";
 import { typeLabels } from "../../../../forms/core/type-labels";
 import type { Step } from "../../../../model";
 import { memoryKeyNote } from "../../../agents/agent-memory";
@@ -40,6 +42,7 @@ import {
   reviewerOf,
   reviewersStatus,
   setAgentReview,
+  fixedFieldNames,
   setApproval,
   setFixed,
   setReview,
@@ -468,6 +471,23 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
       const children = [...fields.fields, ...(fields.options ?? [])].map(
         fixedField,
       );
+      // A fixed value for a field the action no longer has: a row of its
+      // own, by the name the model knew, with the compiler's words, so The
+      // model decides can drop it. A field the form doesn't show (a secret)
+      // is still the action's.
+      const known = new Set(fieldsOf(input).map((info) => info.key));
+      for (const name of fixedFieldNames(tool)) {
+        if (known.has(name)) continue;
+        const gone = fixedField({
+          id: `${id}.fixed.${name}`,
+          path: [...base, "fixed", name],
+          type: "json",
+          label: name,
+          mapping: "both",
+        });
+        delete gone.typeTag;
+        children.push({ ...gone, note: () => FIELD_GONE });
+      }
       specs.push({
         id: `${id}.fixed`,
         path: [...base, "fixed"],
@@ -512,6 +532,12 @@ function toolDetails(step: Step, ctx: KindContext, index: number): ParamSpec[] {
   specs.push(...toolReview(step, ctx, tool, index));
   return specs;
 }
+
+/** What a fixed value for a field the action no longer has says: the compiler's finding, before Validate finds it. */
+const FIELD_GONE = {
+  kind: "error",
+  text: describeDiagnostic({ code: "WV-COMP-AGENT_TOOL_FIXED" }).text,
+} as const;
 
 /** The type word of a tool's fixed field, as Studio's schemas name types. */
 const FIXED_TYPE: Partial<Record<ParamSpec["type"], string>> = {

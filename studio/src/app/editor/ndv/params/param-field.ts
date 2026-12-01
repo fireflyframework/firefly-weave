@@ -151,6 +151,12 @@ export class ParamField implements OnInit {
    * is for assistive technology only, and its hint opens the card's body.
    */
   card = input(false);
+  /**
+   * The ID of the field's help where its row shows it, outside the field (a
+   * tool's fixed field, whose "?" shows in both of its choices): no "?" of
+   * its own, and the control is described by that text.
+   */
+  helpId = input<string | null>(null);
   /** Edit formula is open for this field. */
   readonly formulaDialog = signal(false);
   /** Add actions of the group around this field, shown on its own add line (a path's options after Add condition). */
@@ -457,7 +463,10 @@ export class ParamField implements OnInit {
   }
   describedBy(): string {
     const ids = this.ids();
-    return [ids.line, this.spec().description ? ids.help : ""]
+    return [
+      ids.line,
+      this.spec().description ? (this.helpId() ?? ids.help) : "",
+    ]
       .filter(Boolean)
       .join(" ");
   }

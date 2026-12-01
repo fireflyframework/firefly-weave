@@ -26,6 +26,7 @@ import { canonicalJson } from "../../forms/core/json";
 import type { FormSession } from "../ndv/params/form-session";
 import { ABSENT } from "../ndv/params/value-io";
 import type { ParamSpec } from "../ndv/registry";
+import { toolsOf } from "./agent-slots";
 
 export type FixedChoice = "model" | "fixed";
 
@@ -40,8 +41,16 @@ export class FixedChoices {
 
   constructor(readonly session: FormSession) {}
 
+  /**
+   * A field by its tool's name and its place in the tool's fixed object
+   * (`["tools", 0, "fixed", "record_id"]`), so the choice stays with its
+   * tool when an earlier one is removed or the tools move.
+   */
   private key(spec: ParamSpec): string {
-    return canonicalJson([spec.id, spec.path]);
+    const [, index, , ...field] = spec.path;
+    const step = this.session.controller.step(this.session.target);
+    const tool = step ? toolsOf(step)[Number(index)] : undefined;
+    return canonicalJson([tool?.["name"] ?? null, field]);
   }
   /** The choice a field shows: Fixed while it holds a value or Fixed was chosen. */
   choice(spec: ParamSpec): FixedChoice {
