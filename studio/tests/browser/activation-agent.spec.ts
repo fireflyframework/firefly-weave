@@ -187,10 +187,16 @@ for (const [width, height] of [
       expect(box.y).toBeLessThan(cancel.y + cancel.height);
       expect(box.y + box.height).toBeGreaterThan(cancel.y);
     } else expect(box.y + box.height).toBeLessThanOrEqual(cancel.y);
+    // Before Activate is pressed, the rows say what they need quietly.
+    await expect(helpers).not.toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.locator(".binding-row .field-error")).toHaveCount(0);
     // It stays focusable (aria-disabled): pressed from the keyboard, focus moves.
     await submit.focus();
     await page.keyboard.press("Enter");
     await expect(helpers).toBeFocused();
+    // Then the rows that need a choice take the error look.
+    await expect(helpers).toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.locator(".binding-row .field-error")).toHaveCount(2);
     expect(captured.body).toBeNull();
     await selectChoice(helpers, helpersBinding);
     await expect(submit).toHaveAccessibleDescription(
