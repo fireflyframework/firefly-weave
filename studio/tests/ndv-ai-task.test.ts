@@ -906,7 +906,7 @@ describe("an answer kept for this session only", () => {
     expect(testData.toPlatform().document.aiTurns).toBeUndefined();
     expect(controller.answerNotice("summarize")).toEqual([
       "This answer stays only until you close or reload Studio.",
-      "Without permission to read runs, Studio can't save it as test data.",
+      "Without permission to read runs in development, Studio can't save it as test data.",
     ]);
     // Its way out: Undo takes the answer back.
     actions.get(kept)!.run();

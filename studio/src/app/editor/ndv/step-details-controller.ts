@@ -1255,7 +1255,23 @@ export class StepDetailsController {
     return sessionOnlyNotice(
       this.keptAnswer(target) ? "answer" : "kept answer",
       reason,
+      this.entryEnvironmentName(target, this.testData.data().aiTurns?.[held]),
     );
+  }
+  /**
+   * The name of the environment the run behind a kept entry ran in, for the
+   * words that say which permission to ask for: the step's last real result
+   * names it, else the connected environment when it is that one; null when
+   * Studio can't name it.
+   */
+  entryEnvironmentName(target: string, entry: unknown): string | null {
+    const environmentId = runOf(entry)?.runEnvironmentId;
+    if (!environmentId) return null;
+    const real = this.lastResult(target)?.real;
+    if (real?.environmentId === environmentId) return real.environmentName;
+    return this.host.profile?.environmentId === environmentId
+      ? (this.host.environmentName ?? null)
+      : null;
   }
   /** Removes the saved turn that holds the answer shown, with an Undo toast; true once removed. */
   async forgetAnswer(target: string): Promise<boolean> {

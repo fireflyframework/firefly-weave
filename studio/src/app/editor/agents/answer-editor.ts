@@ -860,14 +860,19 @@ export class AgentAnswerEditor {
   }
   /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
   sessionOnly(): readonly [string, string] | null {
-    const data = this.session().controller.testData;
-    const held = answerEntry(data.data(), this.key())?.key;
-    const reason = held
-      ? data.sessionOnly(formatPointer(["aiTurns", held]))
+    const { controller, target } = this.session();
+    const data = controller.testData;
+    const found = answerEntry(data.data(), this.key());
+    const reason = found
+      ? data.sessionOnly(formatPointer(["aiTurns", found.key]))
       : null;
-    if (!reason) return null;
+    if (!found || !reason) return null;
     // Kept without permission to read runs, the entry holds the answer alone.
-    return sessionOnlyNotice(reason === "no-read" ? "answer" : "turns", reason);
+    return sessionOnlyNotice(
+      reason === "no-read" ? "answer" : "turns",
+      reason,
+      controller.entryEnvironmentName(target, found.entry),
+    );
   }
   readonly remembers = computed(() => {
     const memory = this.step()?.["memory"];

@@ -185,7 +185,13 @@ for (const size of [
       const output = await showOutput(details);
       const tag = output.locator(".pane-real-tag");
       await expect(tag).toBeVisible();
-      await expect(tag).toHaveAccessibleName(new RegExp(RUN_ID));
+      // Named by its visible text, described by where it goes.
+      await expect(tag).toHaveAccessibleName(
+        `From Production · run ${RUN_ID.slice(0, 8)}`,
+      );
+      await expect(tag).toHaveAccessibleDescription(
+        "Opens this run in Operate.",
+      );
       await expect(tag.locator("weave-icon")).toHaveCount(1);
       // The run's 8-character ID shows whole at every width: where the pill
       // is short of room, its words shorten, never the ID.

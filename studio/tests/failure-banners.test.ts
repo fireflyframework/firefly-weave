@@ -254,15 +254,39 @@ describe("a call that may have changed data", () => {
     });
   });
 
-  it("shows nothing while the agent log doesn't name the call", () => {
-    for (const read of [
-      { log: null, held: "assistant#2.1" },
-      { log, held: "assistant#3.1" },
-      { log, held: null },
-    ])
-      expect(agentFailure(facts({ code: "WV-TASK-AMBIGUOUS", ...read }))).toBe(
-        null,
-      );
+  it("names the agent, not the call, while the agent log can't name the call, and still opens the run in Operate", () => {
+    const fallback = {
+      title: "One of assistant's tool calls may have changed data.",
+      detail:
+        "Nobody knows whether it finished. Someone must resolve it in Operate.",
+      code: "WV-TASK-AMBIGUOUS",
+      action: { label: "Open in Operate", does: { kind: "operate" } },
+    };
+    // The log couldn't be read, or holds no such call yet.
+    expect(
+      agentFailure(
+        facts({ code: "WV-TASK-AMBIGUOUS", log: null, held: "assistant#2.1" }),
+      ),
+    ).toEqual(fallback);
+    expect(
+      agentFailure(
+        facts({ code: "WV-TASK-AMBIGUOUS", log, held: "assistant#3.1" }),
+      ),
+    ).toEqual(fallback);
+    // An agent in a loop is named by its step, not its instance key.
+    expect(
+      agentFailure(
+        facts({
+          code: "WV-TASK-AMBIGUOUS",
+          log: null,
+          held: "assistant[2]#1.1",
+        }),
+      )?.title,
+    ).toBe("One of assistant's tool calls may have changed data.");
+    // Without a call holding an incident, there is nothing to stand in for.
+    expect(
+      agentFailure(facts({ code: "WV-TASK-AMBIGUOUS", log, held: null })),
+    ).toBe(null);
   });
 
   it("shows a call name the model chose with its hidden and direction characters escaped, as the agent log does", () => {

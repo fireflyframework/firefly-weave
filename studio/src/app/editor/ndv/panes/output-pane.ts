@@ -354,19 +354,12 @@ import { SessionOnlyNotice } from "./session-only-notice";
             ></span
           >
         } @else if (real) {
+          <!-- Named by its visible text (WCAG 2.5.3); where it goes is its description. -->
           <button
             type="button"
             class="pill pane-source-tag pane-real-tag"
             data-tone="info"
-            [attr.aria-label]="
-              isAgent()
-                ? 'Open run ' + short(real.runId)
-                : 'From ' +
-                  real.environmentName +
-                  ', run ' +
-                  real.runId +
-                  '. Open it in Operate'
-            "
+            [attr.aria-describedby]="realHintId"
             (click)="openRun(real.runId)"
           >
             <!-- Short of room, the words shorten, never the run's ID. -->
@@ -375,6 +368,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
             >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
+          <span hidden [id]="realHintId">Opens this run in Operate.</span>
         } @else if (ran) {
           <span class="pill pane-source-tag">{{ simulatedWords() }}</span>
         } @else if (draftEvent()) {
@@ -462,13 +456,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
       <div class="notice pane-run-notice pane-no-read" data-tone="info">
         <weave-icon name="lock" [size]="16" />
         <div>
-          <p>
-            You need permission to read runs in
-            {{ realOf()?.environmentName }} to keep this test's {{ turns }}.
-          </p>
-          @if (noReadOffer(); as offer) {
-            <p>{{ offer }}</p>
-          }
+          <p>{{ noReadWords(turns) }}</p>
           <div class="pane-empty-actions">
             <button type="button" class="sm" (click)="keepAnswerOnly()">
               Keep the answer only
@@ -1322,18 +1310,24 @@ export class OutputPane {
     return `${count.toLocaleString("en-US")} ${count === 1 ? "turn" : "turns"}`;
   }
   /**
-   * What Keep the answer only does on a platform draft, where the platform
-   * saves data from a run only for people who may read it; null elsewhere.
+   * Whether the notice says what Keep the answer only keeps: on a platform
+   * draft, where the platform saves data from a run only for people who may
+   * read it.
    */
-  readonly noReadOffer = computed(() => {
+  private readonly offersAnswerOnly = computed(() => {
     const { controller } = this.session();
     // Opening another draft bumps the version: where it is kept is read again.
     controller.testData.version();
-    const environment = this.realOf()?.environmentName;
-    return environment && controller.testData.place().kind === "connected"
-      ? noReadOffer(environment)
-      : null;
+    return controller.testData.place().kind === "connected";
   });
+  /** The notice that this test's turns (`turns`: "2 turns") can't be kept, and what can. */
+  noReadWords(turns: string): string {
+    return noReadOffer(
+      this.realOf()?.environmentName ?? "",
+      turns,
+      this.offersAnswerOnly(),
+    );
+  }
   /**
    * Keep the answer only: the agent's answer as its one saved turn, without
    * the turns, for this session only, since the person can't read the run.
@@ -1891,7 +1885,13 @@ export class OutputPane {
     const pin = this.pinned();
     if (pin) {
       const reason = data.sessionOnly(formatPointer(["pins", pin.key]));
-      return reason ? sessionOnlyNotice("output", reason) : null;
+      return reason
+        ? sessionOnlyNotice(
+            "output",
+            reason,
+            controller.entryEnvironmentName(target, pin.entry),
+          )
+        : null;
     }
     return controller.viewingRuns() ? null : controller.answerNotice(target);
   }
@@ -1912,6 +1912,8 @@ export class OutputPane {
       : null;
   }
   readonly answerId = `pane-answer-${++answerSequence}`;
+  /** The result pill's description: where it goes. */
+  readonly realHintId = `pane-real-hint-${answerSequence}`;
   /** The answer shown in full (Show all), until another answer shows. */
   readonly answerOpen = signal<string | null>(null);
   /** The clamped answer has more lines than it shows. */
