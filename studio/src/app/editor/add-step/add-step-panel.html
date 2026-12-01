@@ -19,10 +19,11 @@ SPDX-License-Identifier: Apache-2.0
 <section
   class="add-step-panel"
   role="dialog"
+  [class.over-step-details]="overStepDetails()"
   [attr.aria-labelledby]="prefix + '-title'"
   [attr.aria-describedby]="prefix + '-place'"
   [weaveModalSheet]="true"
-  [sheetWhen]="sheetWhen.addStep"
+  [sheetWhen]="overStepDetails() ? sheetAlways : sheetWhen.addStep"
   sheetInitialFocus=".add-step-search input"
   (sheetDismiss)="close(true)"
   (keydown)="key($event)"
