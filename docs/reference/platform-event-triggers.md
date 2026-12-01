@@ -29,8 +29,9 @@ use the **Platform event** trigger in Studio
 
 Platform-event triggers need a platform whose language manifest lists
 `flow.eventTrigger`, first in 0.1.0a19 (`weave remote capabilities` shows
-`language_features`). The feature doesn't change a workflow's compiled
-executable; see [Language versions and features](../contracts.md#language-versions-and-features).
+`language_features`). The compiled executable doesn't list this feature, so the
+feature check at publish doesn't catch it: check `language_features` before you
+create a trigger. See [Language versions and features](../contracts.md#language-versions-and-features).
 
 ## The `eventTrigger` field
 
@@ -201,8 +202,9 @@ is stuck:
 
 ### The trigger
 
-Create, read, list, retarget, and stop answer with the trigger: the request's
-fields, with `source_workflows` as the trigger applies them, and these:
+Create, read, list, retarget, and disable (stop) answer with the trigger: the
+request's fields, with `source_workflows` as the trigger applies them, and
+these:
 
 | Field | Meaning |
 | --- | --- |
@@ -264,9 +266,9 @@ these rules bound each chain:
 
 - **Depth.** A run that a platform event started is one reaction deep; a run it
   calls, or a retry of it, stays at that depth.
-- **Budget.** A chain makes at most 64 starts in all, counted by the event that
-  began it, so a run that sends E transaction events can cause up to 64 × E
-  reactions. A start counts while it waits and once it started its run. When an
+- **Budget.** A chain makes at most 64 starts in all. The budget belongs to the
+  event that began the chain, so a run that sends E transaction events begins E
+  chains and can cause up to 64 × E starts. A start counts while it waits and once it started its run. When an
   event would pass the budget, the triggers with the lowest IDs get the starts
   left and the rest are skipped.
 - **Outside systems.** A reaction whose effect comes back through another
@@ -300,7 +302,7 @@ these rules bound each chain:
 
 | What you do | Capabilities | Roles that grant them |
 | --- | --- | --- |
-| Create a trigger | `trigger.manage`, `run.start`, and `run.read`; also `transaction.reconcile` with `may_reconcile` | `deployer`, `operator`, and `viewer`; `transaction_reconciler` |
+| Create a trigger | `trigger.manage`, `run.start`, and `run.read`; also `transaction.reconcile` with `may_reconcile` | All three: `deployer` (`trigger.manage`), `operator` (`run.start`), and `viewer` (`run.read`); with `may_reconcile`, also `transaction_reconciler` |
 | List or read triggers | `trigger.manage` | `deployer` |
 | Stop a trigger | `trigger.manage` | `deployer` |
 | Move a trigger to another version | Every capability creating it needs, as for create | As for create |

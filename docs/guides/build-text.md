@@ -39,7 +39,7 @@ features (`weave remote capabilities` shows them in `language_features`); an
 older platform refuses to publish, import, or activate it with
 `WV-IR-UNSUPPORTED`.
 
-## 1. Join values into a sentence
+## 1. Put values one after another with `concat`
 
 `concat` takes one or more values and writes them one after the other, with
 nothing between them. Put fixed words, spaces included, in `literal` values:
@@ -62,7 +62,7 @@ nothing between them. Put fixed words, spaces included, in `literal` values:
 Each value can be text, a number, or a Boolean. Here `number` is text, `total`
 a number, and `express` a Boolean.
 
-## 2. List the items of a list
+## 2. Join a list's items with `join`
 
 `join` takes exactly two values: a list, then the separator to put between its
 items. Each item can be text, a number, or a Boolean. An empty list gives `""`.

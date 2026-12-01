@@ -103,8 +103,8 @@ The loop step `remind` has these fields:
 | `collect` | No, default `all` | `all` keeps one result per item; `nonNull` leaves out the results that are `null`. |
 
 The loop starts the items in list order, never more than `concurrency` at a
-time, and starts the next one as each finishes. The stored document always has
-the three optional fields: the compiler writes in their defaults.
+time, and starts the next one as each finishes. You can leave out
+`concurrency`, `maxItems`, and `collect`: the compiler fills in their defaults.
 
 In Studio, choose **Loop over items** under **Flow** in the step picker. Its
 **Items**, **At a time**, **Up to**, **Results**, and **Result per item** are
@@ -241,7 +241,7 @@ In `overdue-reminders`, the workflow's `output` returns that list as
 
 ## 5. Let one item fail without stopping the run
 
-By default, a step that fails for good inside a loop stops the whole run behind
+By default, a step that fails after its last retry inside a loop stops the whole run behind
 an incident. The results of the other items are kept and used once a person
 resolves the incident. A **Stop with error** step in any item fails the run and
 cancels the items still running.

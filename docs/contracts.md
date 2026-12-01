@@ -487,8 +487,9 @@ schema as `language-manifest.schema.json`.
 ## Language versions and features
 
 Use this section to check whether a platform runs a workflow before you publish
-it there. Three versions describe the language, and none of them changed when
-the features below arrived:
+it there. Three versions describe the language. The definition and manifest
+versions did not change when the features below arrived; the IR version did:
+`weave/ir-v1alpha4` came in 0.1.0a15 with `text.concat` and `text.join`.
 
 - **`apiVersion: weave/v1alpha1`** is the version of every definition document.
 - **`weave/language-manifest-v1`** is the version of the
@@ -514,8 +515,15 @@ runs the constructs that need it:
 | `text.concat` | The `concat` operator in any expression | `weave/ir-v1alpha4` | 0.1.0a15 |
 | `text.join` | The `join` operator in any expression | `weave/ir-v1alpha4` | 0.1.0a15 |
 
-The workflow fields `callable` and `eventTrigger` need their feature when the
-workflow compiles, but the executable never lists them: a workflow that only
+To check one workflow, compile it and compare the `features` in the artifact's
+`executable` with `language_features` in `weave remote capabilities`: the
+platform runs the workflow only when it lists every one. A workflow that
+declares `callable` or `eventTrigger` also needs `flow.callWorkflow` or
+`flow.eventTrigger` in that list, though the artifact doesn't name them.
+
+The compiler checks the workflow fields `callable` and `eventTrigger`: a
+compiler that doesn't support `flow.callWorkflow` or `flow.eventTrigger` refuses
+them. The executable never lists these two features, so a workflow that only
 declares one of them keeps its IR version. Studio reads the same manifest: its
 step picker shows a step whose feature the platform doesn't list as **Needs a
 platform with …** and doesn't add it.
