@@ -54,7 +54,7 @@ export interface AgentReviewCard {
    * "The call waits for you."; "" for a question.
    */
   lead: string;
-  /** The tool's description alone, as text. */
+  /** The lead without "The call waits for you.": the workflow line or the tool's description, as text. */
   description: string;
   arguments: ReviewArgument[];
   /** The platform hid the whole input: nothing of what the call sends shows here. */
