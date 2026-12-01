@@ -16,6 +16,8 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   LOCAL_PREFIX,
@@ -243,6 +245,31 @@ describe("the classic designer's stored choice", () => {
       kept: 0,
     });
     expect(host.items.get("ui:weave.editorNext")).toBe("false");
+  });
+
+  it("is named in Studio's code only where the key cleanup deletes it", () => {
+    const root = join(__dirname, "../src");
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? files(join(dir, entry.name))
+          : /\.(ts|html)$/.test(entry.name)
+            ? [join(dir, entry.name)]
+            : [],
+      );
+    const hits: string[] = [];
+    for (const file of files(root))
+      readFileSync(file, "utf8")
+        .split("\n")
+        .forEach((line) => {
+          // The classic editor's switch and query, and the platform's debug
+          // sessions only the classic Simulate called (Execute uses the host's).
+          if (/editorNext|[?&]editor=|api\.project\}\/debug\//.test(line))
+            hits.push(`${file.slice(root.length + 1)}: ${line.trim()}`);
+        });
+    expect(hits).toEqual([
+      'app/editor/state/browser-store.ts: retired: [uiKey("weave.editorNext")],',
+    ]);
   });
 
   it("is no longer read or written by any per-viewer helper", () => {

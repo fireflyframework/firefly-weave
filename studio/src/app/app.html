@@ -379,7 +379,7 @@ SPDX-License-Identifier: Apache-2.0
                     : 'Local authoring'
                 "
                 (createWorkflow)="newWorkflow()"
-                [pairsCanvas]="editorNext"
+                [pairsCanvas]="true"
                 (importWorkflow)="importWorkflow($event)"
                 (importWithCanvas)="
                   importWorkflow(
@@ -649,19 +649,6 @@ SPDX-License-Identifier: Apache-2.0
             </button>
           </div>
         </weave-modal>
-      }
-      @if (picker && view === "designer") {
-        @defer (on immediate) {
-          <weave-step-picker
-            [anchor]="picker.anchor"
-            [label]="picker.target.label"
-            [actions]="pickerActions"
-            [actionsLoading]="!!profile && catalogState === 'loading'"
-            [actionsNote]="pickerActionsNote"
-            (choose)="insertFromPicker($event)"
-            (dismiss)="picker = null"
-          />
-        }
       }
       @if (apiBuilder || connectionDialog || showTemplates) {
         @defer (on immediate) {

@@ -71,8 +71,6 @@ export interface StepDetailsHost {
   readonly runAccount?: AccountScope | null;
   /** True while a simulation runs: the workflow can't change. */
   readonly editingLocked: boolean;
-  /** "Use the new editor", once the shell keeps it itself. */
-  readonly editorNext?: boolean;
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly decisionContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly actionVersions: Record<string, unknown>[];
@@ -212,6 +210,3 @@ export interface StepDetailsHost {
   openToolPanel?(request: ToolPanelRequest, anchor: HTMLElement | null): void;
 }
 
-/** Step details are on unless a host says otherwise. */
-export const stepDetailsEnabled = (host: { editorNext?: boolean }): boolean =>
-  host.editorNext ?? true;

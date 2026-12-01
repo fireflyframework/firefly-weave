@@ -31,7 +31,6 @@ import {
   type ControllerHost,
 } from "../src/app/editor/ndv/step-details-controller";
 import { NO_PREVIEW } from "../src/app/editor/ndv/params/preview";
-import { stepDetailsEnabled } from "../src/app/editor/ndv/step-details-host";
 import { CANVAS_MAX_BYTES } from "../src/app/editor/state/test-data";
 import { CANVAS_TOO_BIG } from "../src/app/editor/state/canvas-sidecar";
 import {
@@ -416,10 +415,6 @@ describe("step details requests", () => {
     expect(service.request()).toBeNull();
     service.closeWorkflowSettings();
     expect(service.isOpen()).toBe(false);
-  });
-  it("uses the host's editor preference when provided", () => {
-    expect(stepDetailsEnabled({ editorNext: true })).toBe(true);
-    expect(stepDetailsEnabled({ editorNext: false })).toBe(false);
   });
   it("has no resolved preview before a preview provider is connected", () => {
     expect(

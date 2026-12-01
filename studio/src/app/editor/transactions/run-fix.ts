@@ -40,7 +40,6 @@ export interface FixHost {
   /** A simulation runs: nothing changes meanwhile. */
   readonly editingLocked?: boolean;
   readonly error: string;
-  readonly editorNext?: boolean;
   ensureApplied(): Promise<boolean>;
   perform(edit: () => void): void;
   notify(text: string, action?: ToastAction): void;
@@ -50,7 +49,6 @@ export interface FixHost {
     target: string,
     request?: Partial<StepDetailsRequest>,
   ): Promise<boolean>;
-  openDiagnostic(at: DiagnosticLocation): Promise<void>;
   openWorkflow?(uses: string): void;
 }
 
@@ -101,8 +99,6 @@ export async function runProblemFix(
     path: [...location.field, ...location.dataPath],
   });
   if (!focus) return;
-  // The classic inspector has no How it's undone: it shows the step.
-  if (host.editorNext === false) return host.openDiagnostic(location);
   const { stepId, path, open } = focus;
   await host.openStepDetails(stepId, {
     revealAll: true,
