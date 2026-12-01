@@ -37,7 +37,7 @@ import { CanvasPage } from "./canvas-po";
 import { hasPython, localAuthoring } from "./local-authoring";
 import { signInWaiting } from "./platform-host";
 import { yamlFile, type StepDetailsPage } from "./step-details-po";
-import { allCapabilities } from "./support";
+import { allCapabilities, command } from "./support";
 import { showParameters } from "./step-geometry";
 import {
   RUN_ID,
@@ -317,6 +317,15 @@ async function holdsNoCanary(page: Page, when: string) {
     expect(stored, `${canary} ${when}`).not.toContain(canary);
 }
 
+/** Every capability but permission to read runs. */
+const NO_RUN_READ = [
+  ...allCapabilities.filter((capability) => capability !== "run.read"),
+  "compile",
+  "step.test",
+];
+/** What Keep the answer only does for a person who can't read runs in Production. */
+const NO_READ_OFFER =
+  "Keep the answer only keeps it until you close or reload Studio, since Studio can't save it as test data without permission to read runs in Production.";
 const question = (page: Page) =>
   page.getByRole("alertdialog", { name: "Execute assistant in Production?" });
 /** Whether the whole of `locator` is inside the window. */
@@ -771,7 +780,9 @@ test("when the agent log refuses a person who may read runs, Keep the answer onl
   );
   await pane.getByRole("button", { name: "Keep the answer only" }).click();
   await expect(
-    page.locator(".toast").filter({ hasText: "Kept the answer as test data." }),
+    page.locator(".toast").filter({
+      hasText: "Kept the answer until you close or reload Studio.",
+    }),
   ).toBeVisible();
   await expect(pane).not.toContainText("You need permission to read runs");
 });
@@ -833,18 +844,83 @@ test("without permission to read runs, the run can't be opened and Keep the answ
   await expect(
     pane.getByRole("button", { name: "Keep as test data" }),
   ).toBeVisible();
+  await expect(pane.locator(".pane-no-read")).toContainText(NO_READ_OFFER);
   await page.screenshot({ path: testInfo.outputPath("no-read-1440.png") });
   const beforeKeep = await testDataStamps(page);
   await pane.getByRole("button", { name: "Keep the answer only" }).click();
   const kept = page
     .locator(".toast")
-    .filter({ hasText: "Kept the answer as test data." });
+    .filter({ hasText: "Kept the answer until you close or reload Studio." });
   await expect(kept).toBeVisible();
   await expect(kept.getByRole("button", { name: "Undo" })).toBeVisible();
   await expect(pane).not.toContainText("You need permission to read runs");
   expect(logReads).toEqual([]);
   await expect.poll(() => testDataStamps(page)).not.toBe(beforeKeep);
   await holdsNoCanary(page, "after keeping the answer only");
+});
+
+test("without permission to read runs, the answer kept only lasts this session, and the draft still saves where the platform refuses run data", async ({
+  page,
+}, testInfo) => {
+  const { details, steps } = await openAgent(page, {
+    capabilities: NO_RUN_READ,
+  });
+  // The platform saves data from a run only for people who may read that
+  // run: a save of test data holding one answers 403, as WV-FORBIDDEN.
+  const refused: string[] = [];
+  await page.route("**/projects/*/drafts/*/studio/test-data", (route) => {
+    const request = route.request();
+    const body = request.postData() ?? "";
+    if (request.method() !== "PUT" || !body.includes('"test-call"'))
+      return route.fallback();
+    refused.push(body);
+    return route.fulfill({
+      status: 403,
+      json: { code: "WV-FORBIDDEN", message: "Access denied" },
+    });
+  });
+  // Opened again from the platform, the draft reads its test data there,
+  // so a change to test data saves there too.
+  await expect.poll(() => steps.drafts.length).toBeGreaterThan(0);
+  await details.close();
+  await page.reload();
+  await new CanvasPage(page).ready();
+  await details.open("assistant");
+  const pane = await runOnce(page, details);
+  await expect(pane.locator(".pane-no-read")).toContainText(NO_READ_OFFER);
+  await pane.getByRole("button", { name: "Keep the answer only" }).click();
+  const kept = page.locator(".toast").filter({
+    hasText: "Kept the answer until you close or reload Studio.",
+  });
+  await expect(kept.getByRole("button", { name: "Undo" })).toBeVisible();
+  // The pane says it lasts this session only, and why.
+  const notice = pane.locator(".session-only-notice");
+  await expect(notice).toContainText(
+    "This answer stays only until you close or reload Studio.",
+  );
+  await expect(notice).toContainText(
+    "Without permission to read runs, Studio can't save it as test data.",
+  );
+  await page.screenshot({
+    path: testInfo.outputPath("no-read-kept-1440.png"),
+  });
+  // Its way out: the draft saves, without the answer, and nothing is refused.
+  await details.close();
+  await command(page, "Save draft");
+  await expect(page.locator(".toast-region")).toContainText("Draft saved.");
+  await expect(page.locator(".editor-identity .status-chip")).toHaveText(
+    /^Saved \d{2}:\d{2}$/,
+  );
+  expect(refused).toEqual([]);
+  for (const request of steps.documents)
+    expect(request.postData() ?? "").not.toContain(CANARY.answer);
+  await holdsNoCanary(page, "after saving the draft");
+  // The answer is still kept for this session.
+  await details.open("assistant");
+  const after = await showOutput(details);
+  await expect(after.locator(".session-only-notice")).toContainText(
+    "This answer stays only until you close or reload Studio.",
+  );
 });
 
 test("another account signing in forgets the real result, and no browser storage holds it", async ({
@@ -983,3 +1059,37 @@ for (const size of [
     await expect(pane.locator(".pane-usage")).toBeVisible();
     await look("result");
   });
+
+for (const size of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  test(`at ${size.width} px the notice without permission to read runs and the answer kept for the session fit the window`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(size);
+    const { details } = await openAgent(page, { capabilities: NO_RUN_READ });
+    const pane = await runOnce(page, details);
+    const notice = pane.locator(".pane-no-read");
+    const offer = notice.getByText(NO_READ_OFFER);
+    await offer.scrollIntoViewIfNeeded();
+    for (const part of [offer, notice.getByRole("button")])
+      expect(await inView(page, part)).toBe(true);
+    expect(
+      await notice.evaluate((e) => e.scrollWidth - e.clientWidth),
+    ).toBeLessThanOrEqual(0);
+    await page.screenshot({
+      path: testInfo.outputPath(`no-read-offer-${size.width}.png`),
+    });
+    await notice.getByRole("button", { name: "Keep the answer only" }).click();
+    const lines = pane.locator(".session-only-notice");
+    await expect(lines).toContainText(
+      "Without permission to read runs, Studio can't save it as test data.",
+    );
+    await lines.scrollIntoViewIfNeeded();
+    expect(await inView(page, lines)).toBe(true);
+    await page.screenshot({
+      path: testInfo.outputPath(`no-read-kept-${size.width}.png`),
+    });
+  });
+}

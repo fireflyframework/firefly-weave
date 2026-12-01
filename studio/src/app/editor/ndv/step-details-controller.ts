@@ -1013,12 +1013,19 @@ export class StepDetailsController {
    * Pin output on a real result: kept as test data that came from a run, with
    * the run and its environment, so the platform reads it back only for
    * people who may read that run. Null when pinned, else why not. An AI
-   * task's answer becomes the turn Execute step replays instead.
+   * task's answer becomes the turn Execute step replays instead. Without
+   * permission to read runs there (`cantReadRuns`: the agent log refused
+   * it), the platform won't save it, so it lasts this session only.
    */
-  async pinReal(target: string): Promise<string | null> {
+  async pinReal(
+    target: string,
+    options: { cantReadRuns?: boolean } = {},
+  ): Promise<string | null> {
     const run = this.testCallRun(target);
     const data = this.pickedStepData(target);
     if (!run || !data) return "There's no output from a real run to pin.";
+    if (options.cantReadRuns || !this.host.can("run.read"))
+      this.testData.cantReadRuns(run.runEnvironmentId);
     if (this.answerSection(target) === "aiTurns") {
       const answer = isJsonObject(data.value)
         ? data.value["result"]
@@ -1200,7 +1207,9 @@ export class StepDetailsController {
     const reason = this.testData.sessionOnly(formatPointer(["aiTurns", held]));
     if (!reason) return null;
     const agent = (this.step(instanceStep(key))?.kind as string) === "agent";
-    if (agent) return sessionOnlyNotice("turns", reason);
+    // An agent's entry kept without permission to read runs holds its answer alone.
+    if (agent && reason !== "no-read")
+      return sessionOnlyNotice("turns", reason);
     // A plain AI task's one answer: "This answer" only while it is the output shown.
     return sessionOnlyNotice(
       this.keptAnswer(target) ? "answer" : "kept answer",

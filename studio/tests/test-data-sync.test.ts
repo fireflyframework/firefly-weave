@@ -133,6 +133,47 @@ describe("test data on the platform", () => {
     await reopened.open({ kind: "connected", scope: SCOPE, draftId: "d-1" });
     expect([...reopened.localOnly()]).toEqual(["/pins/lookup"]);
   });
+  it("data from a run this account can't read lasts this session only and is never sent", async () => {
+    const { value, values } = host();
+    const service = new TestDataService(value);
+    await service.open({ kind: "connected", scope: SCOPE, draftId: "d-1" });
+    service.syncFrom(null);
+    const fromRun = (environment: string, output: unknown): PinEntry => ({
+      ...pin(output),
+      source: "test-call",
+      runId: "r-1",
+      runEnvironmentId: environment,
+    });
+    let local = withInput(emptyTestData(ISO), { a: 1 }, "manual", ISO);
+    local = withPin(local, "lookup", fromRun("production", "canary-p"), ISO);
+    local = withPin(local, "notify", fromRun("staging", "canary-s"), ISO);
+    service.cantReadRuns("production");
+    await service.change(local, ["/input", "/pins/lookup", "/pins/notify"]);
+    expect(service.sessionOnly("/pins/lookup")).toBe("no-read");
+    // A run in an environment it can read saves as usual.
+    expect(service.sessionOnly("/pins/notify")).toBeNull();
+    expect(service.sessionOnlyWork()).toBe(true);
+    expect(
+      entriesOf(service.toPlatform().document).map((entry) => entry.path),
+    ).toEqual(["/input", "/pins/notify"]);
+    // A read of the platform's copy keeps it here for the session.
+    service.syncFrom(
+      platformDocument(
+        withInput(emptyTestData(ISO), { theirs: true }, "manual", ISO),
+      ),
+    );
+    expect(service.data().pins?.["lookup"]?.output).toBe("canary-p");
+    await service.flush();
+    expect([...values.values()].join("")).not.toContain("canary-p");
+    // Another opening forgets which runs couldn't be read.
+    await service.open({ kind: "connected", scope: SCOPE, draftId: "d-2" });
+    service.syncFrom(null);
+    await service.change(
+      withPin(service.data(), "lookup", fromRun("production", "again"), ISO),
+      ["/pins/lookup"],
+    );
+    expect(service.sessionOnly("/pins/lookup")).toBeNull();
+  });
   it("a value the platform refuses as secret leaves every copy on this computer", async () => {
     const { value, values } = host();
     const service = new TestDataService(value);

@@ -864,7 +864,9 @@ export class AgentAnswerEditor {
     const reason = held
       ? data.sessionOnly(formatPointer(["aiTurns", held]))
       : null;
-    return reason ? sessionOnlyNotice("turns", reason) : null;
+    if (!reason) return null;
+    // Kept without permission to read runs, the entry holds the answer alone.
+    return sessionOnlyNotice(reason === "no-read" ? "answer" : "turns", reason);
   }
   readonly remembers = computed(() => {
     const memory = this.step()?.["memory"];
