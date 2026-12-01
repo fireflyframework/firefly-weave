@@ -144,6 +144,11 @@ class ToolTarget(Protocol):
         """The digest of the workflow a call of this tool starts, for call delivery; None for any other target."""
         ...
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        """The ``name@version`` of the workflow a call of this tool starts, as its review names it; None for any other
+        target."""
+        ...
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         """What a call may change, as its review shows it first: an action's own side effect, ``workflow`` for a
         child run (whatever it changes), ``read_only`` for a question to a person."""
@@ -185,6 +190,9 @@ class _ActionTarget:
         return tool.approval == "required" or _document(ir, "Action", tool).get("sideEffect") != "read_only"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -249,6 +257,10 @@ class _WorkflowTarget:
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return tool.dependency
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        # The pinned dependency's reference is its metadata's name@version: the IR refuses one that differs.
+        return _dependency(ir, "Workflow", tool).reference
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         return "workflow"
 
@@ -308,6 +320,9 @@ class _HumanTarget:
         return tool.approval == "required"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -385,9 +400,10 @@ def review_form() -> JsonObject:
 def review_intent(
     ir: WorkflowIR, node: AgentNode, tool: AgentToolIR, key: str, value: JsonObject, digest: str, expires_at: datetime
 ) -> HumanTaskIntent:
-    """The review of one changing call at ``key``: the side effect first, then the tool and the stored input, shown
-    classified by the target's input schema and marked as written by AI. The assignee and the distinct-reviewer rule
-    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match."""
+    """The review of one changing call at ``key``: the side effect first, then the tool (with the workflow version it
+    starts, for a workflow tool) and the stored input, shown classified by the target's input schema and marked as
+    written by AI. The assignee and the distinct-reviewer rule come from the pinned IR only, never from the call;
+    ``digest`` is the stored input's, which approval must match."""
     if tool.review is None:
         # A changing tool the IR left without a reviewer: nothing may run it (activation refuses such an IR).
         from firefly_weave.runtime.kernel import KernelError
@@ -395,6 +411,7 @@ def review_intent(
         raise KernelError("WV-RUNTIME-ACTIVATION")
     target = TOOL_TARGETS[tool.target]
     shown = redact(target.input_schema(ir, tool), value, _bundle(ir), RULE_PATTERNS[node.rules])
+    callee = target.callee_reference(ir, tool)
     return HumanTaskIntent(
         node_id=key,
         assignment=tool.review.assignment,
@@ -402,6 +419,8 @@ def review_intent(
         context={
             "sideEffect": target.side_effect(ir, tool),
             "tool": tool.name,
+            # The reviewer may not be allowed to read the run or its version, so the review names what the call starts.
+            **({} if callee is None else {"workflow": callee}),
             "description": tool.description,
             "arguments": shown,
             # The workflow set these arguments, not the model.

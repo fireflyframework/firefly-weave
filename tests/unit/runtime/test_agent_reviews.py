@@ -229,6 +229,22 @@ def test_text_the_model_wrote_is_marked_and_the_side_effect_comes_first():
     assert person.context["aiWritten"] is True and person.context["question"] == {"question": "Is A-17 late?"}
 
 
+def test_a_workflow_tools_review_names_the_pinned_workflow_and_an_actions_doesnt():
+    notify = {
+        "name": "notify_customer",
+        "description": "Send the customer a status message.",
+        "workflow": "notify-customer@1.0.0",
+        "review": {"assignment": "support-leads"},
+    }
+    run = reviewed(LOOKUP, CANCEL, notify)
+
+    reviews = humans(asked(run, ("cancel_order", {"id": "A-17"}), ("notify_customer", {"message": "On its way."})))
+
+    assert reviews["support#1.2.review"].context["workflow"] == "notify-customer@1.0.0"
+    assert reviews["support#1.2.review"].context["sideEffect"] == "workflow"
+    assert "workflow" not in reviews["support#1.1.review"].context
+
+
 def test_the_reviewer_sees_which_arguments_the_workflow_fixed():
     # The author fixed cancel_order's region: it shows among the arguments, but the model didn't write it.
     review = humans(asked(reviewed()))[REVIEW]
