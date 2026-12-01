@@ -44,12 +44,7 @@ import { enclosingTransaction } from "../transactions/group";
 import { keyPlatform } from "../state/canvas-commands";
 import { commandFor, eventCombo } from "../state/keymap";
 import type { AddStepHost, AddStepRequest } from "./add-step-host";
-import {
-  catalogScope,
-  loadConnectors,
-  loadLanguage,
-  toolCatalogStatus,
-} from "./catalog-sources";
+import { catalogScope, loadConnectors, loadLanguage } from "./catalog-sources";
 import {
   buildCatalog,
   type Catalog,
@@ -196,11 +191,7 @@ export class AddStepPanel implements OnInit, DoCheck {
     const h = this.host();
     const source = h.addStep?.tools?.source();
     return source
-      ? this.toolMemo(
-          toolCatalogStatus(source.status, h.catalogError),
-          source.catalog,
-          source.step,
-        )
+      ? this.toolMemo(source.status, source.catalog, source.step)
       : null;
   }
   private readonly toolShownMemo = memo(toolShown);
