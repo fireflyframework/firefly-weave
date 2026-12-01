@@ -370,3 +370,29 @@ test.describe("step details tabs in forced colors", () => {
       }
     });
 });
+
+// A touch screen shows a field's menu once focus is in its field; the menu's
+// items take taps like any button.
+test.describe("a field menu on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test("an item of a field's menu takes a tap", async ({ page }) => {
+    const details = await openStepFixture(page);
+    await details.open("reject-order");
+    const code = details
+      .field("code")
+      .getByRole("textbox", { name: "Error code" });
+    await expect(code).toHaveValue("order-rejected");
+    await code.tap();
+    await details
+      .field("code")
+      .getByRole("button", {
+        name: "Field menu for Error code",
+      })
+      .tap();
+    const menu = page.getByRole("menu", { name: "Field menu for Error code" });
+    await expect(menu).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Reset to default" }).tap();
+    await expect(menu).toHaveCount(0);
+    await expect(code).toHaveValue("business-error");
+  });
+});
