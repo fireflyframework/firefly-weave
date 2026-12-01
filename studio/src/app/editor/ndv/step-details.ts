@@ -121,7 +121,7 @@ import { TestEventPane } from "./panes/test-event-pane";
 import { TriggerEventPane } from "../triggers/test-event-pane";
 import { TriggerSetup } from "../triggers/trigger-setup";
 import { Icon } from "../../icon";
-import { coveredBy, keepUsable } from "../../modal-sheet";
+import { coveredBy, keepUsable, toastStops } from "../../modal-sheet";
 import {
   clearOfLine,
   PaneOffsets,
@@ -424,6 +424,7 @@ const visible = (element: HTMLElement): boolean =>
   styleUrls: ["./step-details.css", "./panes/panes.css"],
   host: {
     "(document:focusin)": "focusIn($event)",
+    "(document:keydown)": "toastKey($event)",
     "(document:pointerdown)": "pressing = true",
     "(document:pointercancel)": "pressing = false",
   },
@@ -2974,20 +2975,38 @@ export class StepDetails {
   }
   private trapTab(event: KeyboardEvent) {
     const root = this.dialog().nativeElement;
-    const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    const inside = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
       visible,
     );
+    // A toast's actions come after the last control, as in the page's own
+    // tab order: the toast region comes last in the page.
+    const toast = toastStops();
+    const items = [...inside, ...toast];
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === root)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    let next: HTMLElement | undefined;
+    if (event.shiftKey) {
+      if (active === first || active === root) next = last;
+      else if (toast.length && active === toast[0]) next = inside.at(-1);
+    } else if (active === last) next = first;
+    else if (toast.length && active === inside.at(-1)) next = toast[0];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  }
+  /** Tab in a toast over step details goes on in their Tab cycle. */
+  toastKey(event: KeyboardEvent) {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    if (!(event.target as Element | null)?.closest?.(".toast-region")) return;
+    // A confirmation or a modal sheet over step details has its own cycle.
+    if (
+      this.dialog().nativeElement.closest("[inert]") ||
+      document.querySelector(".modal-panel, .sheet-modal")
+    )
+      return;
+    this.trapTab(event);
   }
   focusIn(event: FocusEvent) {
     const target = event.target as HTMLElement | null;

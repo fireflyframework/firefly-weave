@@ -173,8 +173,9 @@ export class ToastService {
         [attr.data-tone]="toast.tone === 'danger' ? 'danger' : null"
         (mouseenter)="toasts.hold('hover')"
         (mouseleave)="toasts.release('hover')"
-        (focusin)="toasts.hold('focus')"
-        (focusout)="toasts.release('focus')"
+        (focusin)="focusIn($event, toast.id)"
+        (focusout)="focusOut($event)"
+        (keydown.escape)="escape($event, toast.id)"
       >
         @if (toast.items; as items) {
           <!-- Lines a list reads best as: one item each, under the title. -->
@@ -278,6 +279,10 @@ export class ToastHost implements OnDestroy {
           this.avoidFocus();
         });
   private observed: Element | null = null;
+  /** The toast that has focus, while it has it or until it closes. */
+  private focusedToast: number | null = null;
+  /** Where focus was before it moved into that toast. */
+  private cameFrom: HTMLElement | null = null;
   /** The current toast when it belongs in the region of this tone. */
   shown(tone: "neutral" | "danger"): Toast[] {
     const toast = this.toasts.current();
@@ -296,8 +301,63 @@ export class ToastHost implements OnDestroy {
     // problems, moves a canvas's view tools. The toast's place follows after
     // every render, before the frame is painted.
     afterEveryRender(() => {
+      this.returnFocus();
       if (this.toasts.current() && this.measure()) this.avoidFocus();
     });
+  }
+  /** Focus in the toast holds it, and remembers where it came from. */
+  focusIn(event: FocusEvent, id: number) {
+    this.toasts.hold("focus");
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !this.host.nativeElement.contains(from))
+      this.cameFrom = from;
+    this.focusedToast = id;
+  }
+  focusOut(event: FocusEvent) {
+    this.toasts.release("focus");
+    // Moved on to another control: nothing to give back when the toast closes.
+    const to = event.relatedTarget;
+    if (to instanceof Node && !this.host.nativeElement.contains(to)) {
+      this.focusedToast = null;
+      this.cameFrom = null;
+    }
+  }
+  /**
+   * Escape in the toast closes the toast alone: never the step details or
+   * sheet under it, and nothing behind them.
+   */
+  escape(event: Event, id: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.toasts.dismiss(id);
+  }
+  /**
+   * Once the toast that had focus is gone (its action, its dismiss, Escape,
+   * or a newer toast), focus goes back to the control it came from, unless
+   * the action took it somewhere else; else to the open modal surface.
+   */
+  private returnFocus() {
+    if (
+      this.focusedToast === null ||
+      this.toasts.current()?.id === this.focusedToast
+    )
+      return;
+    const back = this.cameFrom;
+    this.focusedToast = null;
+    this.cameFrom = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const usable = (element: HTMLElement | null | undefined) =>
+      !!element &&
+      element.isConnected &&
+      !element.closest("[inert]") &&
+      element.getClientRects().length > 0;
+    const surface = [
+      ...document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
+    ]
+      .filter(usable)
+      .at(-1);
+    (usable(back) ? back : surface)?.focus({ preventScroll: true });
   }
   /** Checks again once the browser has scrolled the control into view. */
   focusMoved() {

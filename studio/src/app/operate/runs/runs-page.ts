@@ -376,10 +376,12 @@ interface BulkResult {
             <label class="checkbox-field"
               ><input
                 type="checkbox"
-                aria-description="Runs with a transaction in doubt"
+                aria-describedby="runs-attention-hint"
                 [checked]="attention()"
                 (change)="setNeedsAttention(checked($event))"
               />Needs attention</label
+            ><span class="sr-only" id="runs-attention-hint"
+              >Runs with a transaction in doubt</span
             >
             <button
               type="button"

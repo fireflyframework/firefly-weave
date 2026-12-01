@@ -650,7 +650,7 @@ const SPLIT_MIN_WIDTH = 1024;
                   class="palette-step"
                   [draggable]="!h.model.readonly"
                   [attr.title]="h.description(kind)"
-                  [attr.aria-description]="h.description(kind)"
+                  [attr.aria-describedby]="'palette-hint-' + kind"
                   (dragstart)="h.dragPalette($event, kind)"
                   (dragend)="h.dragPreview = null"
                   (click)="h.insert(kind)"
@@ -662,6 +662,9 @@ const SPLIT_MIN_WIDTH = 1024;
                     ><weave-icon name="menu" [size]="16"
                   /></span>
                 </button>
+                <span class="sr-only" [id]="'palette-hint-' + kind">{{
+                  h.description(kind)
+                }}</span>
               }
               @if (group.label === "Actions") {
                 @defer (on immediate) {
