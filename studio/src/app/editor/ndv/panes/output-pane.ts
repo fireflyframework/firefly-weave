@@ -359,7 +359,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
             type="button"
             class="pill pane-source-tag pane-real-tag"
             data-tone="info"
-            [attr.aria-describedby]="realHintId"
+            aria-description="Opens this run in Operate."
             (click)="openRun(real.runId)"
           >
             <!-- Short of room, the words shorten, never the run's ID. -->
@@ -368,7 +368,6 @@ import { SessionOnlyNotice } from "./session-only-notice";
             >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
-          <span hidden [id]="realHintId">Opens this run in Operate.</span>
         } @else if (ran) {
           <span class="pill pane-source-tag">{{ simulatedWords() }}</span>
         } @else if (draftEvent()) {
@@ -1912,8 +1911,6 @@ export class OutputPane {
       : null;
   }
   readonly answerId = `pane-answer-${++answerSequence}`;
-  /** The result pill's description: where it goes. */
-  readonly realHintId = `pane-real-hint-${answerSequence}`;
   /** The answer shown in full (Show all), until another answer shows. */
   readonly answerOpen = signal<string | null>(null);
   /** The clamped answer has more lines than it shows. */
