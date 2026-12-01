@@ -1873,8 +1873,8 @@ call's result as the agent's test answer, so **Execute step** replays them:
 as it checks what **Debug in editor** copies, so a turn whose arguments hold
 text that looks like a key or a token is left out. The message then also
 offers **Add turn 1**, which opens Test answer with a new turn in its place;
-nothing changes until **Save test answer**. Test answer keeps that offer after
-the message closes: it lists what Keep left out under **Left out when kept
+nothing changes until **Save test answer**. Test answer keeps that offer:
+opening it closes the message, and it lists what Keep left out under **Left out when kept
 from run 7d20b5c1**, with **Add turn 1** and **Dismiss**, as described in
 [Agents in recorded runs](#agents-in-recorded-runs). When you switch account,
 environment, or draft while Studio reads the test run, it keeps nothing.
@@ -1962,7 +1962,10 @@ its arguments, the line reads "look_up_record, turn 2 · Left out: these
 arguments hold text that looks like a key or a token." and the button reads
 **Add turn 1**. The button goes once
 you use it or save the agent's turns again, and the list stays until
-**Dismiss**. The platform keeps the copied turns with the draft, and only
+**Dismiss**. Each agent keeps the list from the latest copy or Keep that wrote
+its turns, so Keep for one agent leaves the others' lists, and a step whose
+items came from different runs shows a list for each run. **Dismiss** moves you
+to the first turn. The platform keeps the copied turns with the draft, and only
 people who can read that run can read them; Studio never keeps them in its
 copy on this computer.
 
