@@ -232,6 +232,52 @@ test.describe("Add a tool at 1440 × 900", () => {
       "records_get",
     );
   });
+
+  test("connected, a platform that refuses the action list gets the no-permission state, and opening the panel once allowed lists the actions", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, {
+      catalog: [{ id: "act-get", document: lookUp }] as never,
+    });
+    // The platform refuses this account the project's action list, as its
+    // API answers a request it doesn't authorize.
+    let refused = true;
+    await page.route("**/projects/*/actions?*", (route) =>
+      refused
+        ? route.fulfill({
+            status: 403,
+            json: { code: "WV-FORBIDDEN", message: "Access denied" },
+          })
+        : route.fallback(),
+    );
+    await newWorkflow(page);
+    await applySource(page, source("agent-tool-panel-refused"));
+    const details = await openAgent(page);
+    await addATool(details).click();
+    const panel = toolPanel(page);
+    await expect(search(panel)).toBeFocused();
+    await expect(panel).toContainText(
+      "Your account can't read this project's actions and workflows. Ask a person works without them.",
+    );
+    // Reading again can't succeed until someone gives the account access.
+    await expect(panel.getByRole("option", { name: /^Try again/ })).toHaveCount(
+      0,
+    );
+    await expect(panel).not.toContainText("Couldn't read");
+    await expect(
+      panel.getByRole("option", { name: "Ask a person", exact: true }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    // Once the account may read them, opening the panel reads them again.
+    refused = false;
+    await addATool(details).click();
+    await expect(
+      panel.getByRole("option", { name: "records.get", exact: true }),
+    ).toBeVisible();
+    await expect(panel).not.toContainText("Your account can't read");
+  });
 });
 
 for (const size of [

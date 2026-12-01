@@ -56,6 +56,8 @@ export interface AddStepHost {
   readonly actionVersions: Record<string, unknown>[];
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
+  /** Why the last read of the project's action list failed; null when it didn't. */
+  readonly catalogError: { readonly status: number } | null;
   readonly actionNextCursor: string | null;
   closePicker(): void;
   /** Loads published actions' contracts: they say which app each action uses. */

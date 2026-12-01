@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 // are the common actions step details edits as one form. Pure: the panel
 // draws a catalog and search.ts searches it. Entries the target can't run
 // stay listed, disabled, with the reason.
+import { describeDiagnostic } from "../../designer/diagnostic-copy";
 import {
   compareActionVersions,
   latestActions,
@@ -362,6 +363,14 @@ const CALL_AN_ACTION: StepSpec = {
   drag: true,
   section: "actions",
 };
+/**
+ * The kinds a transaction can't hold, each with the platform's rule in the
+ * words its compiler finding uses, so the entry and the finding agree.
+ */
+const NOT_IN_TRANSACTION: ReadonlyMap<string, string> = new Map([
+  ["transaction", NESTED_TRANSACTION],
+  ["agent", describeDiagnostic({ code: "WV-COMP-TXN_AGENT" }).text],
+]);
 
 function stepEntry(spec: StepSpec, input: CatalogInput): PanelEntry {
   const info = input.kinds.find((kind) => kind.kind === spec.kind);
@@ -374,9 +383,7 @@ function stepEntry(spec: StepSpec, input: CatalogInput): PanelEntry {
       input.language,
       spec.noun ?? label.toLowerCase(),
     ) ??
-    (spec.kind === "transaction" && input.insideTransaction
-      ? NESTED_TRANSACTION
-      : null);
+    ((input.insideTransaction && NOT_IN_TRANSACTION.get(spec.kind)) || null);
   return entry({
     id: spec.id,
     label,
