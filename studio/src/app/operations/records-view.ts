@@ -806,8 +806,14 @@ const icons: Record<ShownView, string> = {
         </form>
         @if (h.can("human_task.release", text(record["id"]))) {
           <div class="action-row">
+            <!-- Not while Studio doesn't know whether an answer arrived. -->
             <button
-              [disabled]="h.busy !== '' || h.unknownCommand || h.taskConflict"
+              [disabled]="
+                h.busy !== '' ||
+                h.unknownCommand ||
+                h.taskConflict ||
+                answering()
+              "
               (click)="h.taskCommand('release')"
             >
               Release task

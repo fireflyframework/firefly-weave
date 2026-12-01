@@ -55,7 +55,11 @@ const task = {
 
 async function openReview(page: Page, shown: Record<string, unknown> = task) {
   await connected(page, {
-    capabilities: [...allCapabilities, "human_task.complete"],
+    capabilities: [
+      ...allCapabilities,
+      "human_task.complete",
+      "human_task.release",
+    ],
   });
   await page.route("**/human-tasks?*", (route) =>
     route.fulfill({ json: { items: [shown], next_cursor: null } }),
@@ -259,6 +263,10 @@ test("when the task can't be read either, the buttons wait and Read it again fin
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveAttribute("aria-disabled", "true");
+  // Releasing a task whose answer may have arrived would hand it on unknown.
+  await expect(
+    detail.getByRole("button", { name: "Release task" }),
+  ).toBeDisabled();
   for (const [width, height] of [
     [1440, 900],
     [390, 844],
