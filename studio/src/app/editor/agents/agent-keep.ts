@@ -41,6 +41,9 @@ import { leftOutText } from "../runs-tab/debug-from-run";
 
 /** The host's check found text shaped like a key or a token. */
 const PATTERN = "WV-STUDIO-TESTDATA-PATTERN";
+/** The agent log holds no turns for the step: its line sits under a result that counts them. */
+const NO_TURNS =
+  "The agent log has no turns for this step, so nothing was kept.";
 
 export interface KeepRunHost {
   api: RunViewsApi;
@@ -97,10 +100,13 @@ export async function keepAgentTestRun(
     if (!request.holds()) return { kind: "stale" };
     return logFailure(error).kind === "refused"
       ? { kind: "no-read" }
-      : { kind: "refused", message: "Couldn't read the agent log." };
+      : {
+          kind: "refused",
+          message: "Couldn't read the agent log, so nothing was kept.",
+        };
   }
   if (!request.holds()) return { kind: "stale" };
-  if (!log) return { kind: "refused", message: "This run has no turns." };
+  if (!log) return { kind: "refused", message: NO_TURNS };
   const copy = agentDataFromLogs(
     [log],
     host.definition,
@@ -115,9 +121,7 @@ export async function keepAgentTestRun(
   if (!entry)
     return {
       kind: "refused",
-      message:
-        copy.notes.map((note) => note.text).join(" ") ||
-        "This run has no turns.",
+      message: copy.notes.map((note) => note.text).join(" ") || NO_TURNS,
     };
   const previous = host.testData.data();
   // The test run's turns replace the agent's, and its calls' results theirs.

@@ -26,6 +26,7 @@ import {
   agentToolRefusal,
   agentUsageLine,
 } from "../src/app/editor/agents/agent-real";
+import type { ToolRead } from "../src/app/editor/agents/agent-tools";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import {
   AI_EFFECT,
@@ -120,6 +121,24 @@ const kindOf = (
   actionContract: (uses) => (effects[uses] ? action(effects[uses]!) : null),
   tableContract: () => null,
   workflowContract: () => null,
+});
+
+/** A kind whose host reads each action: these states by reference, a read-only action otherwise. */
+const readsOf = (
+  workflow: Workflow,
+  states: Record<string, ToolRead>,
+): KindContext => ({
+  ...kindOf(workflow, {
+    "records.get@1.0.0": "read_only",
+    "records.update@1.0.0": "idempotent",
+  }),
+  toolRead: (_kind, uses) =>
+    states[uses] ?? {
+      state: "read",
+      document: action(
+        uses === "records.update@1.0.0" ? "idempotent" : "read_only",
+      ),
+    },
 });
 
 /** Literals and objects of them work out; a reference needs earlier steps' data. */
@@ -251,6 +270,63 @@ describe("what keeps an AI agent from running in an environment", () => {
   it("needs nothing chosen for a tool that uses no connection", () => {
     const { connection: _, ...none } = lookUp;
     expect(blocked(agent({ tools: [none] }))).toBeNull();
+  });
+  it("waits for a tool Studio is still reading only when nothing lasting keeps the agent from running", () => {
+    const update = {
+      ...lookUp,
+      name: "update_record",
+      action: "records.update@1.0.0",
+    };
+    const reading = (made: { workflow: Workflow; step: Step }) =>
+      readsOf(made.workflow, { "records.get@1.0.0": { state: "reading" } });
+    const alone = agent();
+    expect(blocked(alone, reading(alone))).toBe(
+      "Studio is still reading what this agent's tools do. Try again in a moment.",
+    );
+    // Another tool's reason comes first, and the tool being read isn't counted.
+    const both = agent({ tools: [lookUp, update] });
+    expect(blocked(both, reading(both))).toBe(
+      "update_record changes data, so Studio doesn't run it from a step test." +
+        ENDING,
+    );
+    const noModel = agent({}, false);
+    expect(blocked(noModel, reading(noModel))).toBe("Choose a model first.");
+    // A tool set to ask for a review needs one whatever the read says.
+    const reviewed = agent({ tools: [{ ...lookUp, approval: "required" }] });
+    expect(blocked(reviewed, reading(reviewed))).toBe(
+      "look_up_record needs a review, so Studio doesn't run it from a step test." +
+        ENDING,
+    );
+  });
+  it("says a version the project doesn't have in tool details' words alone", () => {
+    const update = {
+      ...lookUp,
+      name: "update_record",
+      action: "records.update@1.0.0",
+    };
+    const made = agent({ tools: [lookUp, update] });
+    expect(
+      blocked(
+        made,
+        readsOf(made.workflow, { "records.get@1.0.0": { state: "missing" } }),
+      ),
+    ).toBe(
+      "look_up_record uses a version the project doesn't have. Remove the tool and add it again from Add a tool.",
+    );
+  });
+  it("names a tool whose action Studio couldn't read or didn't find", () => {
+    const made = agent();
+    for (const read of [
+      { state: "failed", cause: "unavailable" },
+      { state: "unfound" },
+    ] as const)
+      expect(
+        blocked(made, readsOf(made.workflow, { "records.get@1.0.0": read })),
+        read.state,
+      ).toBe(
+        "look_up_record has an action Studio couldn't read, so Studio doesn't run it from a step test." +
+          ENDING,
+      );
   });
 });
 
@@ -478,6 +554,14 @@ describe("the platform's refusals of an AI agent's test", () => {
       title: "The platform didn't run this test: notify_team is a workflow.",
       detail: null,
       refresh: false,
+    });
+  });
+  it("says a tool's action version isn't there when the platform found none", () => {
+    expect(agentToolRefusal({ look_up_record: "unresolved" })).toEqual({
+      title:
+        "The platform didn't run this test: look_up_record uses a version of its action that isn't there.",
+      detail: "Its published version changed since Studio read it.",
+      refresh: true,
     });
   });
 });

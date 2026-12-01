@@ -51,7 +51,11 @@ const plural = (n: number, word: string) =>
 const slotOf = (tool: Record_): string =>
   typeof tool["connection"] === "string" ? tool["connection"] : "";
 
-/** Why one tool keeps the agent from running: the words after its name, or null when it may run. */
+/** A tool Studio is still reading: no reason yet, as the read ends in about a second. */
+const READING = "reading";
+/** A tool whose version the project doesn't have: tool details' own fix, said alone. */
+const MISSING = "missing";
+/** Why one tool keeps the agent from running: the words after its name, a marker above, or null when it may run. */
 function toolClause(
   tool: Record_,
   kind: Pick<KindContext, "actionContract" | "workflowContract" | "toolRead">,
@@ -66,29 +70,39 @@ function toolClause(
     case "unknown":
       return "may change data";
     case "reading":
-      return "is still being read";
+      // A tool set to ask for a review needs one whatever the read says.
+      return tool["approval"] === "required" ? "needs a review" : READING;
     case "unreadable":
+      return "has an action Studio couldn't read";
     case "missing":
-      return "couldn't be read";
+      return MISSING;
     default:
       return reviewedOn(tool, basis) ? "needs a review" : null;
   }
 }
 
-/** The sentence for the tools that can't run in a step test; null when every tool can. */
+/**
+ * Why the tools keep the agent from running: the first lasting reason and
+ * how many more tools have one; "reading" when Studio still reads a tool
+ * and nothing lasting stands; null when every tool can run.
+ */
 function toolsBlocked(
   step: Step,
   kind: Pick<KindContext, "actionContract" | "workflowContract" | "toolRead">,
   environment: string,
-): string | null {
-  const refused = toolsOf(step).flatMap((tool) => {
+): string | typeof READING | null {
+  const clauses = toolsOf(step).flatMap((tool) => {
     const clause = toolClause(tool, kind);
-    return clause ? [`${String(tool["name"] ?? "")} ${clause}`] : [];
+    return clause ? [{ name: String(tool["name"] ?? ""), clause }] : [];
   });
-  if (!refused.length) return null;
-  const more = refused.length - 1;
+  const lasting = clauses.filter(({ clause }) => clause !== READING);
+  if (!lasting.length) return clauses.length ? READING : null;
+  const first = lasting[0]!;
+  if (first.clause === MISSING)
+    return `${first.name} uses a version the project doesn't have. Remove the tool and add it again from Add a tool.`;
+  const more = lasting.length - 1;
   return [
-    `${refused[0]}, so Studio doesn't run it from a step test.`,
+    `${first.name} ${first.clause}, so Studio doesn't run it from a step test.`,
     more ? `${plural(more, "more tool")} can't run here either.` : "",
     `Simulate it, or use Execute workflow in ${environment}, where reviews are real.`,
   ]
@@ -103,9 +117,10 @@ const modelOf = (ctx: Pick<NdvContext, "workflow" | "step">): string => {
 
 /**
  * Why the agent can't run in the environment, known before a click: a tool
- * that isn't a read-only action nobody reviews, no model, or a tool's
- * connection not chosen here. Null when it can try; the model's own
- * connection and the data its texts read are said after trying.
+ * that isn't a read-only action nobody reviews, no model, a tool's
+ * connection not chosen here, and last a tool Studio is still reading. Null
+ * when it can try; the model's own connection and the data its texts read
+ * are said after trying.
  */
 export function agentRealBlocked(
   ctx: NdvContext,
@@ -113,14 +128,16 @@ export function agentRealBlocked(
 ): string | null {
   const environment = ctx.environment?.name ?? "";
   const tools = toolsBlocked(ctx.step, kind, environment);
-  if (tools) return tools;
+  if (tools && tools !== READING) return tools;
   if (!modelOf(ctx)) return CHOOSE_MODEL;
   for (const tool of toolsOf(ctx.step)) {
     const slot = slotOf(tool);
     if (slot && !ctx.connections.devBinding(slot))
       return `Choose the connection ${String(tool["name"] ?? "")} uses in ${environment}.`;
   }
-  return null;
+  return tools
+    ? "Studio is still reading what this agent's tools do. Try again in a moment."
+    : null;
 }
 
 /** A limit the draft sets, else its default. */
@@ -250,7 +267,7 @@ const REFUSED: Record<string, string> = {
   reviewed: "needs a review there",
   workflow: "is a workflow",
   person: "asks a person",
-  unresolved: "couldn't be read there",
+  unresolved: "uses a version of its action that isn't there",
 };
 /** Reasons a newer published version, or one Studio hasn't read, explains: Refresh tools reads them again. */
 const STALE = new Set(["changes_data", "reviewed", "unresolved"]);

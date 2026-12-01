@@ -237,8 +237,19 @@ describe("keeping an AI agent's real run as test data", () => {
     });
     expect(await keep(made)).toEqual({
       kind: "refused",
-      message: "Couldn't read the agent log.",
+      message: "Couldn't read the agent log, so nothing was kept.",
     });
+  });
+  it("says nothing was kept when the agent log has no turns for the step", async () => {
+    for (const items of [
+      [],
+      [agentLog({ node_id: "other", instance_key: "" })],
+    ])
+      expect(await keep(setup({ log: { items, next_cursor: null } }))).toEqual({
+        kind: "refused",
+        message:
+          "The agent log has no turns for this step, so nothing was kept.",
+      });
   });
   it("keeps nothing when what it was asked for changed while it read", async () => {
     const made = setup();
