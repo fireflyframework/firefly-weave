@@ -199,3 +199,37 @@ def test_kernel_rejects_wrong_result_or_profile_metadata_without_advancing(bad):
     assert failed.state.status == "suspended"
     assert "summarize" not in failed.state.steps
     assert not failed.commands
+
+
+def test_a_retry_of_an_ai_step_whose_input_never_evaluated_is_refused():
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from firefly_weave.runtime.kernel import transition
+    from firefly_weave.runtime.models import RunState, RuntimeEvent
+
+    # The prompt reads an input field of any type, and the action takes only a text prompt: 42 fails at run time.
+    source, _, _ = documents()
+    source["spec"]["inputSchema"]["properties"] = {"text": {}}
+    source["spec"]["steps"][0]["prompt"] = {"ref": "/input/text"}
+    text_prompt = {"inputSchema": {"type": "object", "properties": {"prompt": {"type": "string"}}}}
+    artifact = compile_flow(source, text_prompt).artifact
+    assert artifact is not None
+
+    def event(kind, seq, data):
+        return RuntimeEvent(id=uuid4(), type=kind, sequence=seq, timestamp=datetime(2026, 10, 3, tzinfo=UTC), data=data)
+
+    opened = transition(RunState(input={"text": 42}), event("started", 1, {}), artifact)
+    assert {key: item.code for key, item in opened.state.incidents.items()} == {
+        "summarize:0": "WV-SCHEMA-INVALID_INSTANCE"
+    }
+    retry = {"incident_key": "summarize:0", "node_id": "summarize", "generation": 0, "kind": "retry_safe"}
+
+    retried = transition(opened.state, event("incident_resolved", 2, retry), artifact)
+
+    # The step never started, so no task waits to run again: the incident stays open and nothing is sent.
+    assert (retried.state.status, retried.state.active) == ("suspended", [])
+    assert {key: item.code for key, item in retried.state.incidents.items()} == {
+        "summarize:0": "WV-SCHEMA-INVALID_INSTANCE"
+    }
+    assert retried.commands == [] and retried.steps == []
