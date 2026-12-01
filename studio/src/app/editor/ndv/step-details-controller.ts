@@ -3241,6 +3241,10 @@ export class StepDetailsController {
     const model = host.model;
     const opened = model.opened;
     const none = { state: "none" as const };
+    // Where the output the port last handed out came from, read as it was
+    // handed out: an edit of it keeps that origin, even when an execution
+    // finished meanwhile. Undefined until it hands one out.
+    let shownFrom: RunOrigin | null | undefined;
     const ctx: NdvContext = {
       version: 2,
       step,
@@ -3317,6 +3321,7 @@ export class StepDetailsController {
         },
         output: () => {
           const data = this.stepData(target);
+          shownFrom = data ? this.shownRun(target) : null;
           return data ? { state: "available" as const, ...data } : none;
         },
         setPin: async (value) => {
@@ -3324,7 +3329,7 @@ export class StepDetailsController {
           const message = await this.pinByHand(
             this.pinKey(target),
             value,
-            this.shownRun(target),
+            shownFrom === undefined ? this.shownRun(target) : shownFrom,
           );
           return message === null ? { ok: true } : { ok: false, message };
         },

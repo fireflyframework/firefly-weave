@@ -294,6 +294,19 @@ describe("edits of an output Execute made from a run's data", () => {
     expect(testData.data().pins?.["later"]).not.toHaveProperty("runId");
   });
 
+  it("refuses an edit through the step's data port of the output it showed, after an execution without run data", async () => {
+    const { controller, testData, results } = withResults(true);
+    const sample = controller.ndvContext("later").sample;
+    expect(sample.output()).toMatchObject({ value: { customerId: "c-9" } });
+    // An execution without run data finishes while the edit is open.
+    results.set(executed(false));
+    expect(await sample.setPin({ customerId: "c-10" })).toEqual({
+      ok: false,
+      message: MADE_FROM_RUN,
+    });
+    expect(testData.data().pins).toBeUndefined();
+  });
+
   it("pins an edit of an output Execute made without a run's data as the builder's", async () => {
     const { controller, testData } = withResults(false);
     expect(controller.shownRun("later")).toBeNull();
