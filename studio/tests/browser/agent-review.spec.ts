@@ -57,6 +57,7 @@ async function openReview(page: Page, shown: Record<string, unknown> = task) {
   await connected(page, {
     capabilities: [
       ...allCapabilities,
+      "human_task.claim",
       "human_task.complete",
       "human_task.release",
     ],
@@ -714,3 +715,109 @@ test("Choose an answer. stays with its own question", async ({ page }) => {
   await rows.nth(0).click();
   await expect(choice).toHaveAccessibleDescription("Choose an answer.");
 });
+
+// Every 409 the platform's human task service sends on an answer
+// (src/firefly_weave/human_tasks/service.py and the idempotency guard), with
+// what a read of the task then holds. Each must end in a real state, or in a
+// refusal that leaves a way out: Approve again, Claim task or Read it again.
+// No refusal may leave the person with nothing to do.
+const conflicts: {
+  code: string;
+  message: string;
+  read: Record<string, unknown> | null;
+  ends: string;
+}[] = [
+  {
+    code: "WV-HUMAN-TASK-TERMINAL",
+    message: "Task or run is terminal",
+    read: decided("approve"),
+    ends: "Approved update_record.",
+  },
+  {
+    code: "WV-HUMAN-TASK-TERMINAL",
+    message: "Task or run is terminal",
+    read: { ...task, status: "cancelled" },
+    ends: "The run ended.",
+  },
+  {
+    code: "WV-HUMAN-TASK-TERMINAL",
+    message: "Task or run is terminal",
+    read: null,
+    ends: "It couldn't read the task again either.",
+  },
+  {
+    code: "WV-HUMAN-TASK-REVISION",
+    message: "Task revision changed",
+    read: { ...task, revision: 5 },
+    ends: "The platform refused it: task revision changed.",
+  },
+  {
+    code: "WV-HUMAN-TASK-REVISION",
+    message: "Task revision changed",
+    read: { ...task, revision: 5, claimant_id: "lead-2" },
+    ends: "Someone else has this review now.",
+  },
+  {
+    code: "WV-HUMAN-TASK-EXPIRED",
+    message: "Task expiry has elapsed",
+    read: task,
+    ends: "This review expired.",
+  },
+  {
+    code: "WV-HUMAN-TASK-EXPIRED",
+    message: "Task or workflow deadline has elapsed",
+    read: task,
+    ends: "This review expired.",
+  },
+  {
+    code: "WV-HUMAN-TASK-OWNER",
+    message: "Claim ownership is required",
+    read: { ...task, revision: 4, status: "ready", claimant_id: null },
+    ends: "The platform refused it: claim ownership is required.",
+  },
+  {
+    code: "WV-HUMAN-TASK-OWNER",
+    message: "Claim ownership is required",
+    read: { ...task, revision: 4, claimant_id: "lead-2" },
+    ends: "Someone else has this review now.",
+  },
+  {
+    code: "WV-IDEMPOTENCY-CONFLICT",
+    message: "Idempotency key was used for another request",
+    read: task,
+    ends: "The platform refused it: idempotency key was used for another request.",
+  },
+];
+for (const { code, message, read, ends } of conflicts)
+  test(`a 409 ${code} ("${message}") ends in "${ends}" with a way out`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const detail = await answering(
+      page,
+      (route) => route.fulfill({ status: 409, json: { code, message } }),
+      [() => read],
+    );
+    await detail.getByRole("button", { name: "Approve", exact: true }).click();
+    const status = detail.locator(".review-answer");
+    await expect(status).toContainText(ends);
+    const approve = detail.getByRole("button", {
+      name: "Approve",
+      exact: true,
+    });
+    const refused = await status
+      .getByText("Couldn't send your answer.")
+      .isVisible();
+    const unread = await detail
+      .getByRole("button", { name: "Read it again" })
+      .isVisible();
+    if (refused) {
+      // A refusal leaves a way out: Approve again, or claim the task first.
+      const claim = detail.getByRole("button", { name: "Claim task" });
+      if ((await approve.count()) > 0)
+        await expect(approve).not.toHaveAttribute("aria-disabled");
+      else await expect(claim).toBeEnabled();
+    } else if (!unread)
+      // A real end: nothing is left to send.
+      await expect(approve).toHaveCount(0);
+  });
