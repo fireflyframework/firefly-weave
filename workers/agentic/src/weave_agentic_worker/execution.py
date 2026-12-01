@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, cast
 
 from firefly_weave.compiler.expressions import measure_value
@@ -49,6 +50,20 @@ def private_framework_logging() -> None:
         logger.handlers = [logging.NullHandler()]
         logger.propagate = False
         logger.setLevel(logging.CRITICAL)
+
+
+@dataclass
+class Meter:
+    """What one task attempt's model requests counted so far, kept when the attempt fails: its usage entry."""
+
+    requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+    def add(self, requests: int, input_tokens: int, output_tokens: int) -> None:
+        self.requests += requests
+        self.input_tokens += input_tokens
+        self.output_tokens += output_tokens
 
 
 class _BoundedAgent(FireflyAgent[Any, Any]):
@@ -235,9 +250,11 @@ async def run_model(
     context_tokens: int | None = None,
     output_mode: str = "tool",
     ollama: bool = False,
+    meter: Meter | None = None,
 ) -> JsonValue:
     """On an Ollama endpoint (`ollama`), which cuts a long prompt silently, the prompt is counted conservatively and
-    an answer whose prompt count shows the model saw only part of it is refused."""
+    an answer whose prompt count shows the model saw only part of it is refused. ``meter`` counts every request,
+    whether the call answers or fails."""
     private_framework_logging()
     prompt = json.dumps({"prompt": user_prompt, "context": context}, ensure_ascii=False)
     estimate = 0
@@ -250,7 +267,14 @@ async def run_model(
     try:
         async with asyncio.timeout(profile.timeout_seconds):
             output = await _run_model(
-                profile, user_prompt, context, model, settings, instructions=instructions, output_mode=output_mode
+                profile,
+                user_prompt,
+                context,
+                model,
+                settings,
+                instructions=instructions,
+                output_mode=output_mode,
+                meter=meter,
             )
     except TimeoutError:
         raise ConnectorFailure("LLM_TIMEOUT", "unknown") from None
@@ -272,7 +296,9 @@ async def _run_model(
     *,
     instructions: str = "",
     output_mode: str = "tool",
+    meter: Meter | None = None,
 ) -> JsonValue:
+    agent: _BoundedAgent | None = None
     try:
         agent = _BoundedAgent(model, profile, settings, instructions)
         prompt = json.dumps({"prompt": user_prompt, "context": context}, ensure_ascii=False)
@@ -335,3 +361,7 @@ async def _run_model(
         raise
     except Exception as error:
         raise classify(error) from None
+    finally:
+        if meter is not None and agent is not None:
+            used = agent.shared_usage
+            meter.add(used.requests, used.input_tokens, used.output_tokens)

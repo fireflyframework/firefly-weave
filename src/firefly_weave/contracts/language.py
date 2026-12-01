@@ -232,8 +232,8 @@ OPERATORS: Final[tuple[ManifestOperator, ...]] = (
     _operator("notIn", (2, 2), [_ANY, ["array"]], _BOOLEAN, "Is not in list"),
     _operator("startsWith", (2, 2), [["string"], ["string"]], _BOOLEAN, "Starts with"),
     _operator("endsWith", (2, 2), [["string"], ["string"]], _BOOLEAN, "Ends with"),
-    _operator("concat", (1, None), [_TEXT_PARTS], _STRING, "Combine text", repeat_last=True, studio="pending"),
-    _operator("join", (2, 2), [["array"], ["string"]], _STRING, "Join list", item_types=_TEXT_PARTS, studio="pending"),
+    _operator("concat", (1, None), [_TEXT_PARTS], _STRING, "Combine text", repeat_last=True),
+    _operator("join", (2, 2), [["array"], ["string"]], _STRING, "Join list", item_types=_TEXT_PARTS),
 )
 
 _WORKFLOW_FIELD_MARKS: Final[tuple[tuple[str, StudioMark], ...]] = (

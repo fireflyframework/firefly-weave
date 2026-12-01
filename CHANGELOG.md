@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 
 # Changelog
 
-## Unreleased
+## 0.1.0a20
 
 ### Workflow language
 
@@ -39,9 +39,43 @@ SPDX-License-Identifier: Apache-2.0
   still can't finish, such as one on a long string in a process that is busy
   running Python, is refused as before. A runaway pattern is still refused, with
   the same code and message.
+- Two schema limits are new: the size of one match, which is the length of its
+  pattern times the length of its string (`max_pattern_search`, 67,108,864), and
+  the CPU time of all the matches of one compile (`max_compile_regex_seconds`). A
+  match over the size isn't started; a string of at most 10,922 characters is
+  always within it. One compile, saved draft, or debug request has a budget of
+  one second, and a payload's secret check and schema check share one budget of
+  100 ms. A check that reaches a limit answers `WV-SCHEMA-RESOURCE_LIMIT`, as
+  before, and a type check that reaches one while it checks a value is the error
+  `WV-COMP-RESOURCE_LIMIT`. Published versions load without the budget of a
+  compile. The values that they check have the size limit too, so a large one can
+  be refused.
+- A page of drafts and a draft's export share one CPU time,
+  `max_compile_cpu_seconds`, for all the drafts or revisions they read. The
+  drafts of a page after it is spent are listed as unavailable, and so are the
+  older revisions of an export. A page that starts after them, or a read of the
+  draft, reads them with a time of its own.
+- A diagnostic's path has at most 1,024 characters; a longer one names the
+  nearest place above it.
+- Parsing keeps less memory for each node of a document, which reduces memory
+  use when reading documents.
+- In Python, `ParsedSource.locations` is a read-only mapping.
 
 ### Runs, incidents, and workers
 
+- A loop of a few thousand items that runs after a wait now finishes in the
+  recovery cycle that resumes it. Writing a transition's steps charged usage
+  once for each step, and each step fact also refreshed its run's reservation,
+  so a 2,000-item loop spent 7 to 15 s in PostgreSQL, past the 5 s a recovery
+  scan may take. A transition's steps are now written and charged once per
+  statement, and the same loop's writes take under 0.5 s. The usage charged and
+  the refusals stay the same, except that a write whose rows both grow and
+  shrink is checked against the usage limit with its net total.
+- Two step tests one person starts at the same time in one environment wait for
+  each other, up to 2 s, instead of the second being refused for capacity
+  (`WV-OPERATION-CAPACITY`) while the first is written and started. The second
+  is then counted and refused as `WV-STEPTEST-BUSY` when the person's limit is
+  reached.
 - Undoing a transaction with **Continue** whose block can never complete,
   because every way through it reaches a Fail step, now fails the run with
   `WV-TXN-ROLLED-BACK`, as without the setting. Continue has nothing to go on
@@ -58,6 +92,17 @@ SPDX-License-Identifier: Apache-2.0
   code, and line, counts it in the new `weave.recovery_failures` metric, and
   tries it again after 5 seconds, doubling up to 5 minutes. The loop's health
   doesn't show these failures, so alert on the metric.
+- Run input, signal payloads, webhook payloads, and a worker's result and lease
+  are checked in a worker thread, and so are the schemas of a new webhook
+  trigger, Kafka trigger, or worker release. Another request that changes the
+  same project while a check runs waits up to 250 ms, then answers HTTP 429
+  `WV-OPERATION-CAPACITY`, and can be sent again.
+- These now run their checks and their JSON work in a worker thread: draft
+  saves, reads, lists and exports; a project's catalog; published definitions;
+  step tests; schedules; human task decisions; incident resolutions; provider
+  and Kafka events; trigger and source changes; connection checks; the native
+  connectors' payload checks; the reads of a run in requests and in recovery;
+  and what a transition writes.
 - Two decisions sent at once on one incident no longer answer HTTP 429
   `WV-OPERATION-CAPACITY` when the first takes more than 250 ms: the later one
   waits up to 2 seconds for it, then answers HTTP 409 `WV-INCIDENT-REVISION`. A
@@ -183,6 +228,8 @@ SPDX-License-Identifier: Apache-2.0
   `runs.transactions` resolution applied by a workflow run's resolve step
   carries `workflow_run_id`, as the incident's resolution does; a resolution by
   a person leaves it out.
+- Webhooks check a route's `max_body_bytes` after the signature and before
+  reading the body.
 
 ### Operations
 
@@ -271,9 +318,42 @@ SPDX-License-Identifier: Apache-2.0
   `LLM_UNREACHABLE`: it is the incident's `origin_code` ("First reported as" in
   Studio) and the turn's `error` in the Agent log. The incident's `code` is
   unchanged.
+- A connection secret whose value has no printable character other than white
+  space counts as missing.
 
 ### Studio, desktop app, and CLI
 
+- After a step test, Execute no longer reuses the output it returned; pin the
+  output to use it in Execute. Editing a pinned output keeps the run it came
+  from.
+- Studio shows a Text template step as "Text template" with a text cursor icon
+  on its tile, in the step details header, the run log, the data pickers, the
+  Input pane and the transaction group dialog. An empty Text field says how to
+  add data from earlier steps.
+- The output of a text template or a joined list shows as Text, not Yes/No, in
+  the data picker and in formula checks.
+- On a platform without text templates, a field that takes templates says why
+  `{{` stays as typed and why a saved template shows no result, with an Update
+  the platform link.
+- On the Runs tab, step details show a step's fields and Settings as the version
+  the run used set them, including a transaction's hold and undo settings. For a
+  step that version doesn't have, or a run whose version Studio can't read, they
+  show the draft's values, and the note above them says so.
+- A run's header caption wraps between its parts instead of cutting them. A
+  failed run's step and code, when it started, and how long it took stay whole
+  on a desktop and a phone.
+- A run on hold says how long it has been on hold ("on hold for 12 min 1 s")
+  instead of "running for".
+- A toast over the canvas, such as "Loaded the test data", sits 16 px above the
+  zoom and Fit view tools instead of covering them.
+- On a canvas under 768 px, a recorded run whose transaction ends the workflow
+  opens without empty room after it, and a tall workflow that fits across opens
+  centered.
+- A call step's business key, like a transaction's, never shows what it resolves
+  to with test data or in a recorded run.
+- Studio lets a refusal stand, instead of sending the request again, when its
+  `Retry-After` asks for more than 5 seconds or can't be read (an HTTP date, an
+  empty value, or a negative number), as the SDK does.
 - Studio builds transactions. **Add a step › Flow › Transaction** draws a frame
   where the platform lists `flow.transaction`, and **Group in a transaction**
   turns steps next to each other into one in one undo step, after listing the
@@ -543,6 +623,12 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Development and testing
 
+- CI runs the unit and contract tests in four parts, each on its own runner
+  with one pytest worker, and the other offline checks on a fifth; the
+  `offline` check passes only when all five pass. `scripts/check.py
+  --unit-part N/4` runs one part and `--skip-unit-tests` the rest, and a stage
+  that runs past its time limit now says so: "Stage <name> failed: it reached
+  its limit of <time> and was stopped."
 - A unit or contract test that hangs ends the local gate and CI after 10 minutes,
   named as `FAILED`, with the files, lines, and functions where its threads wait,
   instead of holding the stage for an hour without a name. The stage also fails
@@ -581,8 +667,8 @@ SPDX-License-Identifier: Apache-2.0
   the files and the new commits, and trivy over the lockfiles (development
   dependencies included), Dockerfiles and Kubernetes manifests, both pinned to
   checksummed releases. A high or critical finding fails it; the reviewed false
-  positives are listed in `.github/gitleaks.toml`, each anchored to its exact
-  block.
+  positives are listed in `.gitleaks.toml` at the repository root, each anchored
+  to its exact block, so local scans and pre-commit hooks read them too.
 - Every third-party action is pinned by commit, each job gets only the token
   permissions it needs, and the release gate runs in its own workflow, started by
   hand.
@@ -591,6 +677,21 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Versions and schema
 
+- Bump the Python package and browser Studio bundle to `0.1.0a20` and the
+  desktop product to `0.1.0-alpha.20`; the native internal installer counter is
+  `0.1.20`.
+- Pin the Agentic and Files 0.1.12 packages to core 0.1.0a20.
+- Schema revision becomes `0050_usage_charge_per_statement`, with eight new
+  migrations, `0043_operations_logs` to `0050_usage_charge_per_statement`. One
+  role is added, `deployment_log_reader`, which `weave platform up` grants to
+  the local owner and no existing account gains. See
+  [upgrade a platform safely](docs/operations/upgrades.md) for what the upgrade
+  involves and the behavior changes to check.
+- `0050_usage_charge_per_statement` charges the usage of `step_instances` and
+  `step_facts` once per statement instead of once per row. No row or counter
+  changes. Replacing the two tables' triggers locks them against reads and
+  writes until the upgrade commits; on a copy with 1,000,000 step facts and
+  200,000 step instances it took 0.15 to 0.32 s.
 - `0047_event_trigger_purge` adds indexes on
   `event_trigger_payloads(source_run_id)` and `event_trigger_starts(event_id)`
   and removes, once, the trigger rows left by runs purged before it; like
@@ -648,6 +749,19 @@ SPDX-License-Identifier: Apache-2.0
   its own pages; the app now refuses it.
 - Security: the desktop app updates cookie to 0.18.3 (RUSTSEC-2026-0594). The app
   doesn't use private cookies and wasn't affected.
+
+Verified on macOS (Apple silicon) on 2026-11-30, before the release pull
+request: the full local check gate (17 stages, including the unit and contract
+tests, the Agentic and Files worker suites, and building, installing, and
+checking the core and worker packages); the PostgreSQL
+integration tests that CI's integration job runs; the integration tests that
+need Keycloak, Kafka, or the release images, against those real services; the
+release acceptance profile against a real Docker platform with PostgreSQL 17
+and Keycloak 26.7.4, in a complete run with every stage passed; and Studio's
+browser tests. The desktop installers on Windows and Linux beyond their CI
+builds, Developer ID signing, and Apple notarization are **not verified** for
+this release. macOS installers remain ad-hoc signed and not notarized, and
+Windows installers remain unsigned.
 
 ## 0.1.0a19
 

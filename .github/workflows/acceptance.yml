@@ -75,10 +75,61 @@ jobs:
         run: |
           KEYRING_PASSWORD="$(openssl rand -hex 24)"
           export KEYRING_PASSWORD
-          # Single quotes on purpose: the inner shell expands the variables, so the password never
-          # appears on a command line.
+          # gnome-keyring-daemon 46.1 aborts when a client leaves before it answers a property read, and D-Bus
+          # then starts a locked keyring that no Studio sign-in can use. So the session's shell runs the keyring
+          # in the foreground as its own job, waits until it owns the Secret Service name with the login keyring
+          # unlocked, ends a locked keyring that D-Bus started while none ran, and starts it again whenever it
+          # ends, saying how it ended. Single quotes on purpose: the inner shell expands the variables, so the
+          # password never appears on a command line.
           # shellcheck disable=SC2016
-          dbus-run-session -- bash -c 'printf %s "$KEYRING_PASSWORD" | gnome-keyring-daemon --unlock --components=secrets >/dev/null && uv run --no-sync python scripts/acceptance.py --profile pr --docker-context default --block-egress'
+          dbus-run-session -- bash -c '
+            bus() { busctl --address="$DBUS_SESSION_BUS_ADDRESS" --auto-start=no call "$@" 2>/dev/null; }
+            ready="$(mktemp -u)"
+            (
+              trap "kill \"\$daemon\" 2>/dev/null; exit 0" TERM
+              failed=0
+              while :; do
+                printf %s "$KEYRING_PASSWORD" |
+                  gnome-keyring-daemon --replace --foreground --unlock --components=secrets >/dev/null &
+                daemon=$!
+                serving=no
+                for _ in $(seq 150); do
+                  owner="$(bus org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+                    GetConnectionUnixProcessID s org.freedesktop.secrets)"
+                  if [ "$owner" = "u $daemon" ]; then
+                    locked="$(bus org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+                      org.freedesktop.DBus.Properties Get ss org.freedesktop.Secret.Collection Locked)"
+                    [ "$locked" = "v b false" ] && serving=yes && break
+                  elif [ -n "$owner" ]; then
+                    kill "${owner#u }" 2>/dev/null
+                  fi
+                  kill -0 "$daemon" 2>/dev/null || break
+                  sleep 0.2
+                done
+                if [ "$serving" = no ]; then
+                  kill "$daemon" 2>/dev/null
+                  wait "$daemon"
+                  failed=$((failed + 1))
+                  echo "::warning::gnome-keyring-daemon $daemon did not serve the unlocked login keyring"
+                  [ "$failed" -lt 3 ] && continue
+                  echo "::error::gnome-keyring-daemon did not serve the unlocked login keyring in 3 starts"
+                  exit 1
+                fi
+                failed=0
+                touch "$ready"
+                wait "$daemon"
+                status=$?
+                signal="$([ "$status" -gt 128 ] && echo " (SIG$(kill -l $((status - 128))))")"
+                echo "::warning::gnome-keyring-daemon $daemon ended with status $status$signal; starting it again"
+              done
+            ) &
+            keeper=$!
+            until [ -e "$ready" ]; do kill -0 "$keeper" 2>/dev/null || exit 1; sleep 0.2; done
+            uv run --no-sync python scripts/acceptance.py --profile pr --docker-context default --block-egress
+            status=$?
+            kill "$keeper"
+            exit "$status"
+          '
       - name: Upload evidence
         if: always() && steps.acceptance.outputs.scan == 'passed'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -165,10 +216,61 @@ jobs:
         run: |
           KEYRING_PASSWORD="$(openssl rand -hex 24)"
           export KEYRING_PASSWORD
-          # Single quotes on purpose: the inner shell expands the variables, so the password never
-          # appears on a command line.
+          # gnome-keyring-daemon 46.1 aborts when a client leaves before it answers a property read, and D-Bus
+          # then starts a locked keyring that no Studio sign-in can use. So the session's shell runs the keyring
+          # in the foreground as its own job, waits until it owns the Secret Service name with the login keyring
+          # unlocked, ends a locked keyring that D-Bus started while none ran, and starts it again whenever it
+          # ends, saying how it ended. Single quotes on purpose: the inner shell expands the variables, so the
+          # password never appears on a command line.
           # shellcheck disable=SC2016
-          dbus-run-session -- bash -c 'printf %s "$KEYRING_PASSWORD" | gnome-keyring-daemon --unlock --components=secrets >/dev/null && uv run --no-sync python scripts/acceptance.py --profile "$ACCEPTANCE_PROFILE" --run-id "$ACCEPTANCE_RUN_ID" --docker-context default --block-egress --keep --stages prepare,up,run'
+          dbus-run-session -- bash -c '
+            bus() { busctl --address="$DBUS_SESSION_BUS_ADDRESS" --auto-start=no call "$@" 2>/dev/null; }
+            ready="$(mktemp -u)"
+            (
+              trap "kill \"\$daemon\" 2>/dev/null; exit 0" TERM
+              failed=0
+              while :; do
+                printf %s "$KEYRING_PASSWORD" |
+                  gnome-keyring-daemon --replace --foreground --unlock --components=secrets >/dev/null &
+                daemon=$!
+                serving=no
+                for _ in $(seq 150); do
+                  owner="$(bus org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus \
+                    GetConnectionUnixProcessID s org.freedesktop.secrets)"
+                  if [ "$owner" = "u $daemon" ]; then
+                    locked="$(bus org.freedesktop.secrets /org/freedesktop/secrets/collection/login \
+                      org.freedesktop.DBus.Properties Get ss org.freedesktop.Secret.Collection Locked)"
+                    [ "$locked" = "v b false" ] && serving=yes && break
+                  elif [ -n "$owner" ]; then
+                    kill "${owner#u }" 2>/dev/null
+                  fi
+                  kill -0 "$daemon" 2>/dev/null || break
+                  sleep 0.2
+                done
+                if [ "$serving" = no ]; then
+                  kill "$daemon" 2>/dev/null
+                  wait "$daemon"
+                  failed=$((failed + 1))
+                  echo "::warning::gnome-keyring-daemon $daemon did not serve the unlocked login keyring"
+                  [ "$failed" -lt 3 ] && continue
+                  echo "::error::gnome-keyring-daemon did not serve the unlocked login keyring in 3 starts"
+                  exit 1
+                fi
+                failed=0
+                touch "$ready"
+                wait "$daemon"
+                status=$?
+                signal="$([ "$status" -gt 128 ] && echo " (SIG$(kill -l $((status - 128))))")"
+                echo "::warning::gnome-keyring-daemon $daemon ended with status $status$signal; starting it again"
+              done
+            ) &
+            keeper=$!
+            until [ -e "$ready" ]; do kill -0 "$keeper" 2>/dev/null || exit 1; sleep 0.2; done
+            uv run --no-sync python scripts/acceptance.py --profile "$ACCEPTANCE_PROFILE" --run-id "$ACCEPTANCE_RUN_ID" --docker-context default --block-egress --keep --stages prepare,up,run
+            status=$?
+            kill "$keeper"
+            exit "$status"
+          '
       - name: Connect, scale, drain and restart workers on the run's cluster
         env:
           # A run without a cluster fails the journeys here instead of skipping them.

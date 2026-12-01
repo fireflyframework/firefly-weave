@@ -17,11 +17,15 @@
 """The compiler checks AI agent steps and resolves their tools through one registry of tool resolvers."""
 
 import copy
+import gc
+import tracemalloc
 from typing import cast
 
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 
-from firefly_weave.compiler import language_support
+from firefly_weave.compiler import language_support, schemas, secret_marks
 from firefly_weave.compiler.agent_tools import TOOL_RESOLVERS, default_approval, model_parameters
 from firefly_weave.compiler.agents import reads_secret
 from firefly_weave.compiler.analyzer import analyze
@@ -30,6 +34,7 @@ from firefly_weave.compiler.catalog import CatalogSnapshot
 from firefly_weave.compiler.ir import ToolTargetKind
 from firefly_weave.compiler.language_support import unsupported_uses
 from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.schema_profile import SchemaLimits
 from firefly_weave.contracts.agent_turns import turn_action_definition, turn_capability
 from firefly_weave.contracts.agentic import AGENTIC_DESCRIPTOR, action_definition, task_capability
 from firefly_weave.contracts.definitions import load_definition
@@ -715,12 +720,19 @@ class InputOnly:
 
     bundle: dict = {}
 
-    def reference_documents(self, segments, visible):
+    def __init__(self):
+        # Only this seam builds marks itself; every other test reads them through a compile.
+        from firefly_weave.compiler import secret_marks
+
+        self.marks = secret_marks
+        self.secret_marks = secret_marks.MarkReader({})
+
+    def reference_mark(self, segments, visible):
         if not segments:
-            return [(INPUT, ())]
+            return self.marks.Fields({"input": self.marks.Schema(INPUT)})
         if segments[0] == "input":
-            return [(INPUT, segments[1:])]
-        return []
+            return self.marks.within(self.marks.Schema(INPUT), segments[1:])
+        return self.marks.CLEAR
 
 
 @pytest.mark.parametrize(
@@ -800,6 +812,163 @@ def test_a_field_whose_reference_holds_no_secret_may_reach_the_model():
     document["spec"]["inputSchema"]["$defs"] = {"Address": ADDRESS, "Creds": CREDS}
 
     assert errors(document) == []
+
+
+# --- values computed from a marked one ----------------------------------------------------------------------------
+
+SECRET_CONTEXT = "WV-COMP-AI_SECRET_INPUT"
+# Each makes a new value from the one it is given, so its type no longer shows the mark.
+OPERATORS = {
+    "concat": lambda value: {"op": {"name": "concat", "args": [{"literal": "k"}, value]}},
+    "join": lambda value: {"op": {"name": "join", "args": [{"array": [value]}, {"literal": ","}]}},
+    "eq": lambda value: {"op": {"name": "eq", "args": [value, {"literal": "x"}]}},
+}
+
+
+def made(kind, output):
+    """A step ``made`` of ``kind`` whose output is computed from ``output``."""
+    block = {"steps": [], "output": output}
+    if kind == "transform":
+        return {"id": "made", "kind": "transform", "value": output}
+    if kind == "loop":
+        return {"id": "made", "kind": "forEach", "items": {"ref": "/input/orders"}, "body": block}
+    if kind == "decision":
+        return {"id": "made", "kind": "switch", "cases": [{"when": {"literal": True}, **block}], "default": block}
+    if kind == "branch":
+        branches = {"left": block, "right": {"steps": [], "output": {"literal": None}}}
+        return {"id": "made", "kind": "parallel", "branches": branches, "concurrency": 2}
+    inner = {"id": "inner", "kind": "transform", "value": {"literal": 1}}
+    return {"id": "made", "kind": "transaction", "steps": [inner], "output": output}
+
+
+# Where each kind of step keeps what its output was computed from.
+KEPT_AT = {
+    "transform": "/steps/made/output",
+    "loop": "/steps/made/output/0",
+    "decision": "/steps/made/output",
+    "branch": "/steps/made/output/left",
+    "transaction": "/steps/made/output",
+}
+
+
+@pytest.mark.parametrize("kind", KEPT_AT)
+@pytest.mark.parametrize("operator", OPERATORS)
+def test_a_value_an_operator_computes_from_a_secret_keeps_its_mark(operator, kind):
+    def read(field):
+        computed = made(kind, OPERATORS[operator]({"ref": f"/input/{field}"}))
+        return errors(workflow(computed, agent(context={"ref": KEPT_AT[kind]})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("apiKey")
+    assert read("message") == []
+
+
+LOGIN = {"type": "object", "properties": {"token": {"type": "string", "x-secret": True}, "city": {"type": "string"}}}
+LOGINS = {"type": "array", "items": LOGIN}
+# Ways to write a schema whose type a compile can't infer when a reference reads through it.
+SHAPES = {
+    "local reference": lambda name, schema: {"$ref": f"#/$defs/{name}"},
+    "bundled reference": lambda name, schema: {"$ref": f"{name}.schema.json"},
+    "allOf": lambda name, schema: {"allOf": [schema]},
+    "no type": lambda name, schema: {key: value for key, value in schema.items() if key != "type"},
+}
+
+
+def with_logins(document, shape):
+    """The input with a ``login`` and a list of ``logins``, each written in ``shape``."""
+    login, logins = SHAPES[shape]("login", LOGIN), SHAPES[shape]("logins", LOGINS)
+    document = with_input(document, login=login, logins=logins)
+    document["spec"]["inputSchema"]["$defs"] = {"login": LOGIN, "logins": LOGINS}
+    return document
+
+
+def shaped_catalog():
+    return catalog(schema_bundle={"login.schema.json": LOGIN, "logins.schema.json": LOGINS})
+
+
+@pytest.mark.parametrize("kind", ["transform", "decision"])
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_secret_a_step_reads_through_a_schema_without_a_known_type_keeps_its_mark(shape, kind):
+    def read(field):
+        computed = made(kind, {"ref": f"/input/login/{field}"})
+        return errors(with_logins(workflow(computed, agent(context={"ref": KEPT_AT[kind]})), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("token")
+    assert read("city") == []
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_secret_a_loops_item_reads_through_a_schema_without_a_known_type_keeps_its_mark(shape):
+    def read(field):
+        body = {"steps": [agent(context={"ref": f"/item/{field}"})], "output": {"literal": None}}
+        each = {"id": "each", "kind": "forEach", "items": {"ref": "/input/logins"}, "body": body}
+        return errors(with_logins(workflow(each), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/context") in read("token")
+    assert read("city") == []
+
+
+@pytest.mark.parametrize("shape", ["local reference", "bundled reference"])
+def test_a_secret_in_a_referenced_schema_a_step_copies_whole_keeps_its_mark(shape):
+    def read(field):
+        steps = (made("transform", {"ref": "/input/login"}), agent(context={"ref": f"/steps/made/output/{field}"}))
+        return errors(with_logins(workflow(*steps), shape), shaped_catalog())
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("token")
+    assert read("city") == []
+
+
+def test_an_error_paths_output_keeps_its_mark_where_it_fits_the_declared_output():
+    def read(field):
+        # The error path's object fits the action's declared output, which marks nothing.
+        get = {
+            "id": "get",
+            "kind": "action",
+            "uses": "orders-get@1.0.0",
+            "with": {"object": {"id": {"literal": "o-1"}, "region": {"ref": "/input/region"}}},
+            "connection": "orders",
+            "onError": "errorOutput",
+            "errorPath": {"steps": [], "output": {"object": {"status": {"ref": f"/input/{field}"}}}},
+        }
+        return errors(workflow(get, agent(context={"ref": "/steps/get/output/status"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("apiKey")
+    assert read("message") == []
+
+
+def test_a_field_computed_beside_a_secret_may_reach_the_model():
+    fields = {"key": OPERATORS["concat"]({"ref": "/input/apiKey"}), "note": {"ref": "/input/message"}}
+
+    def read(field):
+        return errors(workflow(made("transform", {"object": fields}), agent(context={"ref": f"/steps/made/{field}"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("output/key")
+    assert read("output/note") == []
+
+
+def test_what_the_secret_check_follows_counts_in_the_work_of_its_compile():
+    def work(chain, context):
+        steps = [made("transform", {"ref": "/input/message"}) | {"id": "t0"}]
+        steps += [
+            {"id": f"t{i}", "kind": "transform", "value": OPERATORS["concat"]({"ref": f"/steps/t{i - 1}/output"})}
+            for i in range(1, chain)
+        ]
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=10**9, max_compile_cpu_seconds=10**6)):
+            assert compile_source(workflow(*steps, agent(context=context)), format="object", catalog=catalog()).ok
+            total = schemas._check_total.get()
+            assert total is not None
+            return total.work
+
+    def checked(chain):
+        """What the agent's context adds when it reads the last of ``chain`` steps, each computed from the last."""
+        return work(chain, {"ref": f"/steps/t{chain - 1}/output"}) - work(chain, {"literal": "x"})
+
+    assert 0 < checked(5) < checked(50)
+
+
+def test_a_secret_check_that_reaches_the_compiles_total_leaves_the_refusal_to_it():
+    with schemas.check_total(SchemaLimits(max_compile_schema_work=1)):
+        assert reads_secret(InputOnly(), {"ref": "/input/apiKey"}, {}) is False
+        assert schemas.total_issue() is not None
 
 
 def test_a_secret_read_by_an_operator_in_an_ai_tasks_prompt_is_refused():
@@ -997,3 +1166,192 @@ def test_a_person_tool_asks_with_an_object():
     assert ("WV-COMP-AGENT_TOOL_TARGET", "error", "/spec/steps/0/tools/0/human/questionSchema") in errors(
         workflow(agent(tools=[ask]))
     )
+
+
+def coalesced(count):
+    """``count`` transforms that each read both fields of the one before through ``coalesce``.
+
+    A read of the last reaches the first by twice as many paths as a read of the one before it.
+    """
+    steps = [made("transform", {"object": {"a": {"ref": "/input/message"}, "b": {"ref": "/input/region"}}})]
+    steps[0]["id"] = "c0"
+    for i in range(1, count):
+        earlier = f"/steps/c{i - 1}/output"
+        pick = {"op": {"name": "coalesce", "args": [{"ref": earlier + "/a/a"}, {"ref": earlier + "/b/b"}]}}
+        steps.append({"id": f"c{i}", "kind": "transform", "value": {"object": {"a": pick, "b": pick}}})
+    return steps
+
+
+def read_of_coalesced(count, context=None):
+    return workflow(*coalesced(count), agent(context=context or {"ref": f"/steps/c{count - 1}/output/a"}))
+
+
+def test_a_value_reached_by_many_paths_keeps_the_work_of_its_check_small():
+    def checked(count):
+        """What the agent's context adds to the work of a compile when it reads the last of ``count`` steps."""
+        found = []
+        for context in ({"ref": f"/steps/c{count - 1}/output/a"}, {"literal": "x"}):
+            with schemas.check_total(SchemaLimits(max_compile_cpu_seconds=10**6)):
+                result = compile_source(read_of_coalesced(count, context), format="object", catalog=catalog())
+                assert result.ok, [item.code for item in result.diagnostics]
+                found.append(schemas._check_total.get().work)
+        return found[0] - found[1]
+
+    # The paths double with each step; the work grows with the steps alone.
+    assert checked(10) > 0
+    assert checked(20) < 8 * checked(10)
+
+
+def test_a_value_reached_by_many_paths_keeps_the_memory_of_its_check_small():
+    def peak(context):
+        document = read_of_coalesced(16, context)
+        compile_source(document, format="object", catalog=catalog())
+        gc.collect()
+        tracemalloc.start()
+        try:
+            assert compile_source(document, format="object", catalog=catalog()).ok
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak({"ref": "/steps/c15/output/a"}) - peak({"literal": "x"}) < 5_000_000
+
+
+def test_a_read_counts_each_segment_of_a_path_it_holds_in_the_work_of_the_compile():
+    """What a check keeps grows with the length of its paths, so the compile's total bounds it."""
+
+    def read(length):
+        with schemas.check_total(SchemaLimits(max_compile_schema_work=1_000)):
+            return secret_marks.MarkReader({}).marked(secret_marks.within(secret_marks.CLEAR, ("a",) * length))
+
+    assert read(900) is False
+    with pytest.raises(schemas.TotalLimit):
+        read(1_100)
+
+
+def read_fields(count, names, copied):
+    """An agent's context reads the named fields of a step that computes ``count`` clear fields beside a marked
+    ``key``: one by one, or whole through a step that copies them."""
+    computed = {f"f{index}": {"ref": "/input/message"} for index in range(count)}
+    source = {"id": "src", "kind": "transform", "value": {"object": {**computed, "key": concat_of_api_key()}}}
+    fields = {"object": {name: {"ref": f"/steps/src/output/{name}"} for name in names}}
+    if not copied:
+        return workflow(source, agent(context=fields))
+    copied_fields = {"id": "copy", "kind": "transform", "value": fields}
+    return workflow(source, copied_fields, agent(context={"ref": "/steps/copy/output"}))
+
+
+def clear_fields(count):
+    return [f"f{index}" for index in range(count)]
+
+
+COPIED = pytest.mark.parametrize("copied", [False, True], ids=["one by one", "through a copy"])
+
+
+@COPIED
+@pytest.mark.parametrize("count", [17, 272])
+def test_a_text_may_read_many_clear_fields_of_a_value_that_holds_a_marked_one(copied, count):
+    assert errors(read_fields(count, clear_fields(count), copied)) == []
+
+
+@COPIED
+@pytest.mark.parametrize("first", [True, False], ids=["read first", "read last"])
+def test_the_marked_field_of_a_value_is_found_beside_many_clear_ones(copied, first):
+    names = ["key", *clear_fields(17)] if first else [*clear_fields(17), "key"]
+    found = errors(read_fields(17, names, copied))
+    assert (SECRET_CONTEXT, "error", f"/spec/steps/{2 if copied else 1}/context") in found
+
+
+@COPIED
+def test_a_value_read_at_more_fields_than_a_check_follows_is_read_whole(copied):
+    # The check follows 16 paths into one value and 256 more by their first segment, then reads the value whole,
+    # which holds the marked field.
+    found = errors(read_fields(273, clear_fields(273), copied))
+    assert (SECRET_CONTEXT, "error", f"/spec/steps/{2 if copied else 1}/context") in found
+
+
+# Schemas a read follows into: properties, items, combinators, references and dynamic references.
+NAMES = st.sampled_from(["a", "b", "0", "1"])
+SCHEMAS = st.recursive(
+    st.sampled_from([{}, {"type": "string"}, {"x-secret": True}, {"$ref": "#/$defs/d"}, {"$dynamicRef": "#d"}]),
+    lambda inner: st.one_of(
+        st.dictionaries(NAMES, inner, max_size=3).map(lambda fields: {"properties": fields}),
+        inner.map(lambda item: {"items": item}),
+        inner.map(lambda item: {"additionalProperties": item}),
+        st.lists(inner, min_size=1, max_size=2).map(lambda items: {"prefixItems": items}),
+        st.lists(inner, min_size=1, max_size=2).map(lambda branches: {"anyOf": branches}),
+    ),
+    max_leaves=8,
+)
+
+
+@settings(max_examples=400, deadline=None)
+@given(SCHEMAS, SCHEMAS, st.lists(NAMES, max_size=4))
+# A dynamic reference in a schema read whole may resolve to a marked value deep in its document.
+@example(
+    {"additionalProperties": {"$dynamicRef": "#d"}},
+    {"additionalProperties": {"additionalProperties": {"additionalProperties": {"prefixItems": [{"x-secret": True}]}}}},
+    ["a", "a"],
+)
+def test_a_read_at_a_path_finds_nothing_a_read_of_any_part_of_the_path_misses(schema, defined, path):
+    """A check reads a value reached by many paths whole, which finds what a read at any of those paths finds."""
+    document = {**schema, "$defs": {"d": defined}}
+    reader = secret_marks.MarkReader({})
+    if reader.marked(secret_marks.Schema(document), tuple(path)):
+        assert all(reader.marked(secret_marks.Schema(document), tuple(path[:end])) for end in range(len(path)))
+
+
+def concat_of_api_key():
+    return OPERATORS["concat"]({"ref": "/input/apiKey"})
+
+
+def each(items, steps=(), output=None, **changes):
+    body = {"steps": list(steps), "output": output or {"literal": None}}
+    return {"id": "each", "kind": "forEach", "items": items, "maxItems": 2, "concurrency": 1, "collect": "all"} | {
+        "body": body,
+        **changes,
+    }
+
+
+def test_a_decisions_marked_case_keeps_its_mark_beside_a_clear_default():
+    route = {
+        "id": "route",
+        "kind": "switch",
+        "cases": [{"when": {"literal": True}, "steps": [], "output": concat_of_api_key()}],
+        "default": {"steps": [], "output": {"literal": "none"}},
+    }
+    found = errors(workflow(route, agent(context={"ref": "/steps/route/output"})))
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in found
+
+
+def test_a_field_of_a_loops_item_is_read_by_its_index_in_what_the_loop_collects():
+    def read(field):
+        output = {"object": {"k": concat_of_api_key(), "n": {"ref": "/input/message"}}}
+        loop = each({"ref": "/input/orders"}, output=output)
+        return errors(workflow(loop, agent(context={"ref": f"/steps/each/output/0/{field}"})))
+
+    assert (SECRET_CONTEXT, "error", "/spec/steps/1/context") in read("k")
+    assert read("n") == []
+
+
+def test_a_loops_item_from_a_list_it_makes_keeps_the_mark_of_every_element():
+    loop = each({"array": [concat_of_api_key()]}, [agent(context={"ref": "/item"})])
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/context") in errors(workflow(loop))
+
+
+def test_an_outer_loops_item_read_through_loops_keeps_its_mark():
+    inner = each({"ref": "/input/orders"}, [agent(context={"ref": "/loops/out/item"})], id="in")
+    outer = each({"array": [concat_of_api_key()]}, [inner], id="out")
+    found = errors(workflow(outer))
+    assert (SECRET_CONTEXT, "error", "/spec/steps/0/body/steps/0/body/steps/0/context") in found
+
+
+@pytest.mark.parametrize("segment", ["²", "01"])
+def test_a_segment_that_isnt_an_index_reads_no_element_of_a_list(segment):
+    # A run reads no element of a list at such a segment, so neither does the check, and it never fails on one.
+    clear, marked = {"type": "string"}, {"type": "string", "x-secret": True}
+    elements = {"type": "array", "prefixItems": [clear, marked], "items": False}
+    document = with_input(workflow(agent(context={"ref": f"/input/t/{segment}"})), t=elements)
+    assert SECRET_CONTEXT not in {code for code, _, _ in errors(document)}
+    document = with_input(workflow(agent(context={"ref": "/input/t/1"})), t=elements)
+    assert SECRET_CONTEXT in {code for code, _, _ in errors(document)}

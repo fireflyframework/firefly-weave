@@ -496,15 +496,24 @@ def test_main_judges_only_the_journeys_of_the_requested_stages(tmp_path, monkeyp
 
 
 class CallRecorder:
-    """Records every command; commands whose text holds a ``failing`` marker exit 1."""
+    """Records every command; commands whose text holds a ``failing`` marker exit 1. secret-tool answers as the
+    Secret Service would: an item stored under some attributes is found by them until it is cleared."""
 
     def __init__(self, failing=()):
-        self.calls, self.failing = [], tuple(failing)
+        self.calls, self.failing, self.items = [], tuple(failing), {}
 
     def run(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
         code = 1 if any(marker in " ".join(argv) for marker in self.failing) else 0
-        return subprocess.CompletedProcess(list(argv), code, stdout="", stderr="")
+        stdout = ""
+        if code == 0 and argv[:2] == ["secret-tool", "store"]:
+            self.items[tuple(argv[4:])] = kwargs["input"]
+        elif code == 0 and argv[:2] == ["secret-tool", "lookup"]:
+            stdout = self.items.get(tuple(argv[2:]), "")
+            code = 0 if stdout else 1
+        elif code == 0 and argv[:2] == ["secret-tool", "clear"]:
+            self.items.pop(tuple(argv[2:]), None)
+        return subprocess.CompletedProcess(list(argv), code, stdout=stdout, stderr="")
 
 
 def journeys_plan(tmp_path):
@@ -549,6 +558,58 @@ def test_the_cluster_profiles_run_the_studio_cluster_connect_suite(tmp_path):
         commands = [" ".join(argv) for argv, _ in recorder.calls]
         found = any("tests/browser/cluster-connect-real.spec.ts" in command for command in commands)
         assert found is runs, profile
+
+
+def secret_tool_calls(recorder):
+    return [argv for argv, _ in recorder.calls if argv[0] == "secret-tool"]
+
+
+def test_the_studio_journeys_stop_with_a_reason_when_the_secret_service_does_not_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    plan = journeys_plan(tmp_path)
+    recorder = CallRecorder(failing=("secret-tool store",))
+    reason = "the Secret Service did not answer; Studio can't keep its sign-in"
+    with pytest.raises(acceptance.StageFailed, match=reason):
+        acceptance.run(plan, recorder)
+    commands = [argv for argv, _ in recorder.calls]
+    assert "-m pytest" in " ".join(commands[0])
+    assert secret_tool_calls(recorder)[0][:2] == ["secret-tool", "store"]
+    assert not any("playwright" in argv for argv in commands)
+
+
+def test_a_secret_service_lost_between_studio_suites_stops_before_the_next_one(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    plan = journeys_plan(tmp_path)
+
+    class LostAfterFirstSuite(CallRecorder):
+        def run(self, argv, **kwargs):
+            if any("real-platform.spec.ts" in part for part in argv):
+                self.failing = ("secret-tool lookup",)
+            return super().run(argv, **kwargs)
+
+    recorder = LostAfterFirstSuite()
+    with pytest.raises(acceptance.StageFailed, match="the Secret Service did not answer"):
+        acceptance.run(plan, recorder)
+    suites = [argv for argv, _ in recorder.calls if "playwright" in argv]
+    assert len(suites) == 1 and "tests/browser/real-platform.spec.ts" in suites[0]
+
+
+def test_the_check_clears_its_probe_item(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    for failing, ready in (((), True), (("secret-tool lookup",), False)):
+        recorder = CallRecorder(failing=failing)
+        reason = acceptance.secret_service_ready(recorder)
+        assert (reason is None) is ready, reason
+        store, *_, clear = secret_tool_calls(recorder)
+        assert clear[:2] == ["secret-tool", "clear"] and clear[2:] == store[4:]
+        assert recorder.items == {}
+
+
+def test_other_systems_skip_the_secret_service_check(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    recorder = CallRecorder()
+    assert acceptance.secret_service_ready(recorder) is None
+    assert recorder.calls == []
 
 
 def journeys_map(tmp_path, enabled):

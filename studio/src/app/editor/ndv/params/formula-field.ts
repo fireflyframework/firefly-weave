@@ -39,7 +39,10 @@ import {
   viewChild,
 } from "@angular/core";
 import { canonicalJson } from "../../../forms/core/json";
-import { ReferenceCombobox } from "../../../forms/ui/reference-combobox";
+import {
+  ReferenceCombobox,
+  type ReferenceOption,
+} from "../../../forms/ui/reference-combobox";
 import { Icon } from "../../../icon";
 import { completeAt } from "../../formula/complete";
 // The editor's class is used only inside @defer, so CodeMirror stays in its own chunk.
@@ -60,6 +63,7 @@ import { UNAVAILABLE, referencesOf } from "../../formula/preview";
 import type { PreviewResult } from "../registry";
 import type { ParamValue } from "./value-io";
 import { FormulaResult } from "./formula-result";
+import { TEMPLATE_CODE } from "./template-reason";
 import { isMappedText } from "../pending-entries";
 import type { ParamSpec } from "../registry";
 import type { FormSession } from "./form-session";
@@ -153,7 +157,7 @@ export class RefPill {
           [inputId]="controlId()"
           [ariaLabel]="spec().label"
           [value]="replacing ? '' : loneRef()"
-          [options]="session().scope(spec())"
+          [options]="pickerOptions()"
           [target]="session().expected(spec())"
           [undo]="session().undoPlace(spec())"
           [focusOnMount]="picking()"
@@ -622,6 +626,18 @@ export class FormulaField implements OnInit {
         ok: false,
         error: { code: read.error.code, message: read.error.message },
       };
+    // A saved formula the platform can't run (a template or a joined list on
+    // an older platform): the same reason as the line under the field, never
+    // a value.
+    if (
+      read.kind === "error" &&
+      read.error.code === TEMPLATE_CODE &&
+      !this.heldText()
+    )
+      return {
+        ok: false,
+        error: { code: read.error.code, message: read.error.message },
+      };
     // The line under the field already says why the text doesn't apply.
     if (read.kind === "error")
       return {
@@ -792,12 +808,16 @@ export class FormulaField implements OnInit {
       "Input",
     );
   }
+  /** The data picker's options, each step with the icon the canvas gives it. */
+  pickerOptions(): ReferenceOption[] {
+    return this.session().pickerScope(this.spec());
+  }
   iconOf(ref: string): string {
     const entry = this.session()
       .formulaScope(this.spec())
       .entries.find((item) => item.ref === ref);
     return entry?.source === "step"
-      ? (entry.stepKind ?? "action")
+      ? this.session().stepIcon(entry.stepId, entry.stepKind)
       : entry?.source === "undo"
         ? "undo"
         : "source";

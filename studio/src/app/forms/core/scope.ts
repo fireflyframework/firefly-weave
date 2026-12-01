@@ -794,7 +794,11 @@ class Walker {
     if (Array.isArray(expression["array"])) return { type: "array" };
     if (isObject(expression["op"])) {
       const name = expression["op"]["name"];
-      return name === "coalesce" ? {} : { type: "boolean" };
+      if (name === "coalesce") return {};
+      // Text templates and joined lists make text; every other operator a Yes/No.
+      return name === "concat" || name === "join"
+        ? { type: "string" }
+        : { type: "boolean" };
     }
     if (typeof expression["ref"] === "string") {
       const [head, id, output, ...rest] = segmentsOf(expression["ref"]);

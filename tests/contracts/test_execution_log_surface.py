@@ -100,6 +100,77 @@ def test_a_usage_entry_comes_from_an_ai_source_with_both_counts():
             TaskLogEntry.model_validate({**usage, "source": source, "fields": fields})
 
 
+USAGE = {"at": NOW.isoformat(), "source": "ai", "level": "info", "code": "AI.USAGE", "message": "AI usage"}
+TURN = {
+    "input_tokens": 781,
+    "output_tokens": 73,
+    "requests": 2,
+    "turn": 1,
+    "provider": "openai-chat",
+    "model": "qwen3:4b",
+}
+
+
+def usage(**fields):
+    return TaskLogEntry.model_validate_json(json.dumps({**USAGE, "fields": fields}))
+
+
+def test_a_usage_entry_carries_the_counts_and_what_the_profile_names():
+    assert usage(**TURN).fields == TURN
+    # A typed call has no turn; an older worker sends the two counts alone.
+    assert usage(**{key: value for key, value in TURN.items() if key != "turn"}).fields["requests"] == 2
+    assert usage(input_tokens=1, output_tokens=2).fields == {"input_tokens": 1, "output_tokens": 2}
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("input_tokens", 0),
+        ("output_tokens", 1_000_000_000),
+        ("requests", 1),
+        ("requests", 1_000),
+        ("turn", 1),
+        ("turn", 33),
+        ("provider", "anthropic"),
+        ("model", "a" * 200),
+    ],
+)
+def test_each_bound_of_a_usage_entry_is_accepted(field, value):
+    assert usage(**{**TURN, field: value}).fields[field] == value
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"prompt": "Where is order A-17?"},
+        {"cost": 3},
+        {"input_tokens": -1},
+        {"input_tokens": True},
+        {"output_tokens": 1.5},
+        {"output_tokens": 10**15},
+        {"requests": 0},
+        {"requests": 1_001},
+        {"turn": 0},
+        {"turn": 34},
+        {"provider": "my-provider"},
+        {"model": "two words"},
+        {"model": "a" * 201},
+        {"provider": 7},
+    ],
+    ids=str,
+)
+def test_a_usage_entry_with_another_field_or_a_value_out_of_bounds_is_refused(change):
+    with pytest.raises(ValueError):
+        usage(**{**TURN, **change})
+
+
+def test_a_usage_entry_without_a_count_or_with_another_message_is_refused():
+    with pytest.raises(ValueError):
+        usage(**{key: value for key, value in TURN.items() if key != "output_tokens"})
+    with pytest.raises(ValueError):
+        TaskLogEntry.model_validate_json(json.dumps({**USAGE, "message": "Used 781 tokens", "fields": TURN}))
+
+
 def query(text: str) -> ExecutionLogQuery:
     return parse_query(QueryParams(text), ExecutionLogQuery)
 

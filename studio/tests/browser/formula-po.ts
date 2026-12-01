@@ -23,11 +23,14 @@ import type { StepDetailsPage } from "./step-details-po";
 
 export const formulasFixture = resolve("tests/fixtures/formulas.yaml");
 
-/** Types test input in the trigger's Test event, then closes it. */
+/**
+ * Types test input in the trigger's Test event, then closes it. A list's
+ * items go in its item boxes in order, adding the boxes the sample lacks.
+ */
 export async function setTestInput(
   page: Page,
   details: StepDetailsPage,
-  values: Record<string, string>,
+  values: Record<string, string | readonly string[]>,
 ) {
   // By keyboard: on a small window the canvas may have panned it out of view.
   await details.trigger().focus();
@@ -40,14 +43,30 @@ export async function setTestInput(
       .getByRole("tab", { name: "Test event" })
       .click();
   await dialog.getByRole("button", { name: "Generate sample" }).click();
-  const box = (label: string) =>
-    dialog.locator(".sd-input").getByLabel(label, { exact: true });
+  const input = dialog.locator(".sd-input");
+  const box = (label: string) => input.getByLabel(label, { exact: true });
+  /** Each box's label and the text it gets: a list's items as "Tags item 1"… */
+  const boxes = ([label, value]: [string, string | readonly string[]]) =>
+    typeof value === "string"
+      ? [{ label, text: value }]
+      : value.map((text, index) => ({
+          label: `${label} item ${index + 1}`,
+          text,
+        }));
   // The sample replaces the form: wait for it before typing over it.
   await expect(box(Object.keys(values)[0])).not.toHaveValue("");
-  for (const [label, value] of Object.entries(values))
-    await box(label).fill(value);
-  for (const [label, value] of Object.entries(values))
-    await expect(box(label)).toHaveValue(value);
+  for (const [label, value] of Object.entries(values)) {
+    for (const item of boxes([label, value])) {
+      if (typeof value !== "string" && !(await box(item.label).count()))
+        await input.getByRole("button", { name: `Add ${label} item` }).click();
+      await box(item.label).fill(item.text);
+    }
+    // A list holds these items only, none of the sample's after them.
+    if (typeof value !== "string")
+      await expect(box(`${label} item ${value.length + 1}`)).toHaveCount(0);
+  }
+  for (const item of Object.entries(values).flatMap(boxes))
+    await expect(box(item.label)).toHaveValue(item.text);
   await details.close();
 }
 

@@ -28,7 +28,7 @@ Weave AI has its own configuration per environment. It never reads a workflow's
 `llmProfiles`, and changing an LLM step does not change the assistant.
 
 The Studio **AI models** examples and named provider-connection selection
-shown here use Weave **0.1.0a19**. Use the matching **0.1.11 Agentic worker
+shown here use Weave **0.1.0a20**. Use the matching **0.1.12 Agentic worker
 package** for the independently deployed Weave AI gateway.
 
 ## Follow a question through review

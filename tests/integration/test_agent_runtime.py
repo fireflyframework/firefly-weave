@@ -579,3 +579,42 @@ async def test_an_agent_run_replays_consistent_from_its_recorded_history(agent):
         "task_completed",
         "task_completed",
     ]
+
+
+async def test_an_ordinary_runs_steps_show_an_agents_answer_classified_by_its_output_guard(agent):
+    from firefly_weave.contracts.run_views import RunStepQuery
+    from firefly_weave.operations.run_views import RunViewService
+
+    await approve(agent)
+    await complete(agent, await claim(agent), {"status": "cancelled"})
+    final = {
+        "kind": "final",
+        "text": "",
+        "result": "Order A-17 is cancelled.",
+        "usage": usage(),
+        "provider": "openai-chat",
+        "model": "fixture",
+        "finishReason": "stop",
+    }
+    await complete(agent, await claim(agent), final)
+    page = await agent.graph.resolve(RunViewService).steps(
+        agent.worker["actor"],
+        agent.scope,
+        agent.run.id,
+        RunStepQuery(step="support", include="output"),
+        None,
+        context=agent.context,
+    )
+    shown = {item.instance_key: item.model_dump(mode="json") for item in page.items}
+    answer = shown.pop("")
+    assert "omissions" not in answer
+    assert (answer["output"]["result"], answer["output"]["stopReason"], answer["output"]["turns"]) == (
+        "Order A-17 is cancelled.",
+        "final",
+        2,
+    )
+    # Its turns, review and tool call aren't the agent's answer: their outputs stay withheld.
+    assert sorted(shown) == ["support#1", "support#1.1", "support#1.1.review", "support#2"]
+    assert all(
+        item["omissions"] == [{"path": "/output", "reason": "classification_unavailable"}] for item in shown.values()
+    )

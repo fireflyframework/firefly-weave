@@ -53,7 +53,6 @@ import { actionSideEffect } from "./kinds/forms/action-forms";
 import { specOf } from "./kinds/shared";
 import { settledPolicy } from "./kinds/forms/transaction-forms";
 import type { LanguageManifest } from "../language-manifest";
-import { enclosingTransaction } from "../transactions/group";
 import { phaseKey, splitPhase, type Phase } from "../transactions/phase-keys";
 import { phaseOperation, transactionHolding } from "../transactions/phases";
 import {
@@ -256,6 +255,25 @@ import {
   type OnErrorContext,
   type OnErrorWrite,
 } from "./settings/on-error";
+
+/** The run a value came from, as test data names it: a step test's, or a run's copied from the Runs tab. */
+export interface RunOrigin {
+  source: "test-call" | "run";
+  runId: string;
+  runEnvironmentId: string;
+}
+/** The run a test data entry holds; null for one made up, typed or simulated. */
+function runOf(entry: unknown): RunOrigin | null {
+  if (!entry || typeof entry !== "object") return null;
+  const { source, runId, runEnvironmentId } = entry as Record<string, unknown>;
+  return (source === "test-call" || source === "run") &&
+    typeof runId === "string" &&
+    !!runId &&
+    typeof runEnvironmentId === "string" &&
+    !!runEnvironmentId
+    ? { source, runId, runEnvironmentId }
+    : null;
+}
 
 /**
  * A pin's step as toasts name it: the step, and inside a loop's body the
@@ -995,10 +1013,9 @@ export class StepDetailsController {
    * task's answer becomes the turn Execute step replays instead.
    */
   async pinReal(target: string): Promise<string | null> {
-    const real = this.realResult(target);
+    const run = this.testCallRun(target);
     const data = this.pickedStepData(target);
-    if (!real || data?.source !== "test-call")
-      return "There's no output from a real run to pin.";
+    if (!run || !data) return "There's no output from a real run to pin.";
     if (this.answerSection(target) === "aiTurns") {
       const answer = isJsonObject(data.value)
         ? data.value["result"]
@@ -1006,11 +1023,7 @@ export class StepDetailsController {
       if (answer === undefined)
         return "There's no output from a real run to pin.";
       const key = this.pinKey(target);
-      const kept = await this.keepTurn(key, answer, {
-        source: "test-call",
-        runId: real.runId,
-        runEnvironmentId: real.environmentId,
-      });
+      const kept = await this.keepTurn(key, answer, run);
       if (!kept.ok) return kept.message;
       // A replaced or session-only answer's toast offers Undo instead.
       if (!kept.replaced && !kept.sessionOnly)
@@ -1019,10 +1032,63 @@ export class StepDetailsController {
         );
       return null;
     }
-    return this.pin(this.pinKey(target), data.value, "test-call", {
-      runId: real.runId,
-      runEnvironmentId: real.environmentId,
-    });
+    const { source, ...provenance } = run;
+    return this.pin(this.pinKey(target), data.value, source, provenance);
+  }
+  /** The step test whose result the step shows, as test data names its run; null when it shows none. */
+  private testCallRun(target: string): RunOrigin | null {
+    const real = this.realResult(target);
+    return real && this.pickedStepData(target)?.source === "test-call"
+      ? {
+          source: "test-call",
+          runId: real.runId,
+          runEnvironmentId: real.environmentId,
+        }
+      : null;
+  }
+  /**
+   * The run the output a step shows came from (with `phase`, its undo step's
+   * pin); null when it was made up or typed. Edit output starts from that
+   * output, so the editor reads it when it opens: a value saved from run data
+   * keeps the run and its source, edited or not, and the platform reads it
+   * back only for people who may read that run. Run data is a step test's
+   * result, a pin kept from a run (Pin output, Debug from run), or an AI
+   * task's answer kept from one, which Execute step replays.
+   */
+  shownRun(target: string, phase: Phase | null = null): RunOrigin | null {
+    if (phase) {
+      const pin = this.phasePin(target, phase);
+      return pin ? runOf(this.testData.data().pins?.[pin.key]) : null;
+    }
+    switch (this.pickedStepData(target)?.source) {
+      case "test-call":
+        return this.testCallRun(target);
+      case "pinned":
+        return runOf(
+          (this.pinOfTarget(this.pinKey(target)) ?? this.pinOfTarget(target))
+            ?.entry,
+        );
+      case "simulated":
+        return this.answerSection(target) === "aiTurns"
+          ? runOf(this.scriptOf(this.pinKey(target)))
+          : null;
+      default:
+        return null;
+    }
+  }
+  /**
+   * Pins a value set by hand (Edit output, Set test output): with the run it
+   * started from and its source, as Pin output keeps a run's output, else as
+   * made by hand. Null when pinned, else why not.
+   */
+  pinByHand(
+    target: string,
+    value: Json,
+    from: RunOrigin | null,
+  ): Promise<string | null> {
+    if (!from) return this.pin(target, value, "manual");
+    const { source, ...provenance } = from;
+    return this.pin(target, value, source, provenance);
   }
   /** Whether the answer an AI task shows is the one its saved turn holds, which Execute step replays. */
   keptAnswer(target: string): boolean {
@@ -1532,8 +1598,8 @@ export class StepDetailsController {
   /** The kinds the target's language manifest lets choose On error; null when it lists none. */
   readonly onErrorKinds = signal<readonly string[] | null>(null);
   /** What On error rules read: the kind context and the manifest's On error kinds. */
-  onErrorContext(): OnErrorContext {
-    return { ...this.kindContext(), onErrorKinds: this.onErrorKinds() };
+  onErrorContext(workflow?: Workflow): OnErrorContext {
+    return { ...this.kindContext(workflow), onErrorKinds: this.onErrorKinds() };
   }
   /** The settings several kinds share, as the target's manifest lists them. */
   readonly manifest = signal<Pick<LanguageManifest, "step_fields"> | null>(
@@ -1541,17 +1607,14 @@ export class StepDetailsController {
   );
   /** What decides how a step is undone: its transaction, and what it changes. */
   undoContext(target: string): UndoFieldsContext {
-    const { model } = this.host;
-    const node = model.nodes().find((found) => found.step.id === target);
-    const kind = this.kindContext();
+    const step = this.step(target);
+    const workflow = this.holder(target);
+    const kind = this.kindContext(workflow);
     return {
       ...kind,
       manifest: this.manifest(),
-      inTransaction: node
-        ? enclosingTransaction(model.definition, node.owner)
-        : null,
-      sideEffect:
-        node?.step.kind === "action" ? actionSideEffect(node.step, kind) : "",
+      inTransaction: step ? transactionHolding(workflow, target) : null,
+      sideEffect: step?.kind === "action" ? actionSideEffect(step, kind) : "",
       undoNote: this.viewingRuns()
         ? null
         : undoNote(this.callSources().lock.current()),
@@ -1799,12 +1862,30 @@ export class StepDetailsController {
         null,
     };
   }
+  /**
+   * The step at `target`. On the Runs tab, as the version the run used
+   * defines it, so its details show the values the run had; the draft's for a
+   * step that version doesn't have, or when Studio couldn't read it.
+   */
   step(target: string): Step | null {
     if (pseudo(target)) return null;
     return (
+      this.ran(target)?.step ??
       this.host.model.nodes().find((node) => node.step.id === target)?.step ??
       null
     );
+  }
+  /** On the Runs tab, the step at `target` in the version the run used; null when that version isn't read or lacks it. */
+  private ran(target: string): { step: Step; workflow: Workflow } | null {
+    const workflow = this.run()?.workflow() ?? null;
+    const step = workflow
+      ? findStep(workflow.spec.steps, (found) => found.id === target)
+      : null;
+    return step && workflow ? { step, workflow } : null;
+  }
+  /** The workflow whose step `step(target)` reads: the run's version or the draft. */
+  private holder(target: string): Workflow {
+    return this.ran(target)?.workflow ?? this.host.model.definition;
   }
   descriptor(target: string): StepKindDescriptor | null {
     const step = this.step(target);
@@ -1855,7 +1936,7 @@ export class StepDetailsController {
     return stepSubject(
       descriptor,
       step,
-      this.kindContext(),
+      this.kindContext(this.holder(target)),
       this.actionOf(step),
     );
   }
@@ -1880,11 +1961,25 @@ export class StepDetailsController {
       return "A simulation is running. Stop it to edit.";
     return null;
   }
+  /**
+   * The note above step details while they show a run: why nothing changes,
+   * and, for a step that version doesn't have or a version Studio couldn't
+   * read, that the values are the draft's.
+   */
+  runNote(target: string): string | null {
+    const reason = this.readOnlyReason(target);
+    const run = this.run();
+    if (!reason || !run || this.ran(target) || !this.step(target))
+      return reason;
+    return run.workflow()
+      ? `${reason} This run's version didn't have this step, so these are the draft's values.`
+      : `${reason} Studio couldn't read this run's version, so these are the draft's values.`;
+  }
   env(target: string): FormEnv {
     return formEnv(
       this.subject(target),
       this.step(target) ?? WORKFLOW_STAND_IN,
-      this.kindContext(),
+      this.kindContext(this.holder(target)),
       this.readOnlyReason(target),
       this.added(target),
     );
@@ -1897,7 +1992,11 @@ export class StepDetailsController {
     if (target === "$workflow") return workflowSettingsForm();
     const step = this.step(target);
     return (
-      (step && this.descriptor(target)?.form?.(step, this.kindContext())) || {
+      (step &&
+        this.descriptor(target)?.form?.(
+          step,
+          this.kindContext(this.holder(target)),
+        )) || {
         fields: [],
       }
     );
@@ -1905,14 +2004,17 @@ export class StepDetailsController {
   settings(target: string): FormSpec {
     const step = this.step(target);
     const own = (step &&
-      this.descriptor(target)?.settings?.(step, this.kindContext())) || {
+      this.descriptor(target)?.settings?.(
+        step,
+        this.kindContext(this.holder(target)),
+      )) || {
       fields: [],
     };
     // How it's undone, then On error with its result, after the kind's own.
     const shared = step
       ? [
           ...undoFields(step, this.undoContext(target)),
-          ...onErrorFields(step, this.onErrorContext()),
+          ...onErrorFields(step, this.onErrorContext(this.holder(target))),
         ]
       : [];
     return shared.length ? { ...own, fields: [...own.fields, ...shared] } : own;
@@ -3023,7 +3125,11 @@ export class StepDetailsController {
         },
         setPin: async (value) => {
           // Inside a loop's body: for the item picked.
-          const message = await this.pin(this.pinKey(target), value, "manual");
+          const message = await this.pinByHand(
+            this.pinKey(target),
+            value,
+            this.shownRun(target),
+          );
           return message === null ? { ok: true } : { ok: false, message };
         },
         clearPin: () => this.unpin(target),

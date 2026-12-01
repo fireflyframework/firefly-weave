@@ -340,3 +340,49 @@ async def test_unicode_checkpoint_restores_with_same_serialized_byte_budget(auth
     assert exceeded.status_code == 422 and exceeded.json()["code"] == "WV-DEBUG-LIMIT"
     unchanged = await author[0].get(url, headers=headers)
     assert unchanged.status_code == 200 and unchanged.json() == paused.json()
+
+
+async def test_a_debug_command_whose_computation_takes_too_long_changes_nothing(
+    author, headers, project_url, worker_runtime_fixture, access_db, monkeypatch
+):
+    import asyncio
+    import threading
+
+    from sqlalchemy import text
+
+    from firefly_weave.compiler.work import stop_if_abandoned
+    from firefly_weave.operations import execution
+    from firefly_weave.operations.debug.simulator import Simulator
+
+    url, _ = await created_session(author, headers, project_url, worker_runtime_fixture["artifact"])
+
+    async def stored():
+        async with access_db[1]() as session:
+            return (await session.execute(text("SELECT state::text,revision,expires_at FROM debug_sessions"))).all()
+
+    before, finished = await stored(), threading.Event()
+    loop = asyncio.get_running_loop()
+    clock, passed = loop.time, [0.0]
+
+    def long(self, command):
+        loop.call_soon_threadsafe(passed.__setitem__, 0, execution.REQUEST_PURE_SECONDS)
+        while not finished.wait(0.001):
+            stop_if_abandoned()
+
+    with monkeypatch.context() as patched:
+        # Once the command has begun, the event loop's clock passes the request's time.
+        patched.setattr(loop, "time", lambda: clock() + passed[0], raising=False)
+        patched.setattr(Simulator, "command", long)
+        try:
+            refused = await author[0].post(
+                url + "/commands", headers={**headers, "If-Match": "1"}, json={"kind": "next"}
+            )
+        finally:
+            finished.set()
+    assert (refused.status_code, refused.json()["code"]) == (429, "WV-OPERATION-CAPACITY")
+    assert refused.headers["Retry-After"] == "30"
+    assert await stored() == before
+    assert await asyncio.to_thread(execution._debug_slots.acquire, True, 10)
+    execution._debug_slots.release()
+    again = await author[0].post(url + "/commands", headers={**headers, "If-Match": "1"}, json={"kind": "next"})
+    assert (again.status_code, again.json()["revision"]) == (200, 2)

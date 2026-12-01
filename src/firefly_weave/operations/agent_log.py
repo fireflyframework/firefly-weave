@@ -542,8 +542,14 @@ class AgentLogRepository:
         )
         if not rows:
             raise CatalogError(404, "WV-NOT-FOUND", "Run not found")
-        admission.require_available(rows[0])
-        return workflow(import_artifact(rows[0]["artifact"]))
+        from firefly_weave.operations.execution import execute_pure
+
+        def readable() -> WorkflowIR:
+            admission.require_available(rows[0])
+            return workflow(import_artifact(rows[0]["artifact"]))
+
+        # The run's workflow is read in a worker thread.
+        return await execute_pure(readable)
 
     async def activations(self, run_id: UUID, step: str, after: list[int] | None, limit: int) -> list[str]:
         """The step's activations in iteration order, after ``after``: the step itself outside a loop. The database

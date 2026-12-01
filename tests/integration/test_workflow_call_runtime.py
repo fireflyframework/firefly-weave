@@ -21,6 +21,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -662,6 +663,202 @@ async def test_a_child_too_big_for_its_first_step_is_refused_and_later_calls_sti
     else:
         assert caller_state["status"] == "succeeded"
     assert (await state(platform, later.id))["status"] == "succeeded"
+
+
+# A caller whose call is refused for good, and that then copies its input too: the refusal does not fit it either.
+BULK_ORDERS = workflow(
+    "bulk-orders",
+    [
+        {
+            "id": "copy",
+            "kind": "callWorkflow",
+            "uses": "bulky@1.0.0",
+            "with": {"object": {"text": {"ref": "/input/text"}}},
+            "onError": "errorOutput",
+            "errorPath": {"steps": BULKY["spec"]["steps"], "output": {"literal": None}},
+        }
+    ],
+    {"literal": "done"},
+    called=False,
+)
+BULK_ORDERS["spec"]["inputSchema"] = TEXT
+
+
+@pytest.fixture
+def small_states(monkeypatch):
+    """Runs keep little: forty copies of this text do not fit, the text alone does."""
+    from firefly_weave.runtime import capacity, kernel
+
+    for module in (capacity, kernel):
+        monkeypatch.setattr(module, "STATE_BYTES", 256 * 1024)
+    # More than capacity.ADMISSION_OUTPUT_BYTES in all, so the copies are measured before the event ends.
+    return {"text": "x" * 30_000}
+
+
+async def start_bulk(platform, value: dict):
+    from firefly_weave.contracts.runtime import StartRunRequest
+
+    bulky = await activate(platform, BULKY)
+    bulk = await activate(platform, BULK_ORDERS, bulky=bulky.id)
+    return await platform.runtime.start(
+        platform.actor,
+        platform.scope,
+        StartRunRequest(activation_id=bulk.id, input=value),
+        str(uuid4()),
+        context=AuditContext(),
+    )
+
+
+async def quantum(platform) -> None:
+    """One recovery scan that takes one item of each kind."""
+    from firefly_weave.access.scheduler import _CATALOG_AUTHORITY, _SchedulerScope
+
+    await platform.recovery._scan_scheduled(_SchedulerScope(platform.scope, _CATALOG_AUTHORITY), 1)
+
+
+async def capacity_blocks(platform) -> dict:
+    """When each blocked run was last refused for capacity."""
+    async with platform.access_db[1]() as session:
+        rows = await session.execute(text("SELECT run_id,observed_at FROM runtime_capacity_blocks WHERE active"))
+        return {row.run_id: row.observed_at for row in rows}
+
+
+async def set_capacity_block(platform, run_id, *, active: bool) -> None:
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(
+            text("UPDATE runtime_capacity_blocks SET active=:active WHERE run_id=:id"), {"id": run_id, "active": active}
+        )
+
+
+async def statuses(platform, *runs) -> list[str]:
+    return [row["status"] for run in runs for row in await calls(platform, run.id)]
+
+
+@pytest.mark.parametrize("bulk", [True, False], ids=["behind-a-blocked-caller", "alone"])
+async def test_a_call_of_a_capacity_blocked_caller_leaves_the_calls_behind_it(platform, small_states, bulk):
+    leaf = await activate(platform, NOTIFY)
+    orders = await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    blocked = [await start_bulk(platform, small_states)] if bulk else []
+    later = [await start(platform, orders, f"c-{index}") for index in range(2)]
+    for run in blocked:
+        # The call is first in line; its refusal is undone and blocks its caller.
+        await quantum(platform)
+        assert list(await capacity_blocks(platform)) == [run.id]
+    await quantum(platform)
+    await quantum(platform)
+    assert await statuses(platform, *later) == ["succeeded", "succeeded"]
+    assert await statuses(platform, *blocked) == ["requested"] * len(blocked)
+
+
+async def test_the_call_ends_when_its_blocked_caller_is_cancelled(platform, small_states):
+    run = await start_bulk(platform, small_states)
+    await quantum(platform)
+    refused = await capacity_blocks(platform)
+    await quantum(platform)
+    # Its call isn't tried again while the block lasts.
+    assert await capacity_blocks(platform) == refused and list(refused) == [run.id]
+    assert await statuses(platform, run) == ["requested"]
+    await cancel(platform, run.id)
+    [row] = await calls(platform, run.id)
+    assert (row["status"], row["code"], row["delivered"]) == ("cancelled", "WV-RUN-CANCELLED", True)
+    # Its block outlives it. A requested call its end did not reach is still ended by a scan.
+    assert list(await capacity_blocks(platform)) == [run.id]
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(
+            text(
+                "UPDATE run_calls SET status='requested',code=NULL,ended_at=NULL,delivered=false "
+                "WHERE caller_run_id=:id"
+            ),
+            {"id": run.id},
+        )
+    await quantum(platform)
+    assert await statuses(platform, run) == ["cancelled"]
+
+
+LARGE_STATE = (
+    "UPDATE runs SET state=jsonb_set(state,'{large}',to_jsonb((SELECT string_agg(md5(i::text||random()::text),'') "
+    "FROM generate_series(1,32768) i))) "
+)
+
+
+async def a_large_blocked_caller(platform, run_id) -> None:
+    """The blocked caller keeps a large state."""
+    async with platform.access_db[1].begin() as owner:
+        await owner.execute(text(LARGE_STATE + "WHERE id=:id"), {"id": run_id})
+
+
+async def large_runs_beside_it(platform, run_id) -> None:
+    """Other runs of the tenant keep large states, and none of them is blocked or calls anything."""
+    async with platform.access_db[1].begin() as owner:
+        for _ in range(3):
+            await owner.execute(
+                text(
+                    "INSERT INTO runs SELECT (jsonb_populate_record(NULL::runs,to_jsonb(r)||"
+                    "jsonb_build_object('id',gen_random_uuid()))).* FROM runs r WHERE id=:id"
+                ),
+                {"id": run_id},
+            )
+        await owner.execute(text(LARGE_STATE + "WHERE id<>:id"), {"id": run_id})
+
+
+def relations(plan: dict) -> set[str]:
+    """Every table a query plan reads."""
+    read = {plan["Relation Name"]} if "Relation Name" in plan else set()
+    for child in plan.get("Plans", []):
+        read |= relations(child)
+    return read
+
+
+@pytest.mark.parametrize("large", [a_large_blocked_caller, large_runs_beside_it], ids=["caller", "runs beside it"])
+async def test_the_calls_of_a_blocked_caller_are_left_out_without_reading_stored_states(platform, small_states, large):
+    """A run's stored state may hold many megabytes, so which callers are blocked is read from their blocks and facts,
+    in the call's own scope: never from the stored state of the tenant's runs."""
+    from firefly_weave.runtime.calls import CANDIDATES
+    from firefly_weave.runtime.repository import RuntimeRepository
+
+    run = await start_bulk(platform, small_states)
+    await quantum(platform)
+    assert list(await capacity_blocks(platform)) == [run.id]
+    await large(platform, run.id)
+    async with platform.access_db[1].begin() as owner:
+        for table in ("runs", "run_facts", "run_calls", "runtime_capacity_blocks"):
+            await owner.execute(text(f"ANALYZE {table}"))
+    async with platform.runtime.definitions.transaction(platform.scope, None) as tx:
+        repository = RuntimeRepository(tx, platform.runtime.definitions.outbox)
+        [explained] = await repository.rows("EXPLAIN (FORMAT JSON) " + CANDIDATES, limit=10, skip=[])
+        left = await repository.rows(CANDIDATES, limit=10, skip=[])
+    plan = explained["QUERY PLAN"]
+    read = relations((json.loads(plan) if isinstance(plan, str) else plan)[0]["Plan"])
+    assert "runs" not in read and {"run_calls", "runtime_capacity_blocks"} <= read, read
+    assert left == []
+
+
+async def test_a_detached_call_of_a_blocked_caller_starts(platform):
+    leaf = await activate(platform, NOTIFY)
+    steps = [call("notify", "notify@1.0.0", mode="detach"), call("ask", "notify@1.0.0")]
+    document = caller("orders", *steps, output={"literal": "done"})
+    run = await start(platform, await activate(platform, document, notify=leaf.id))
+    await set_capacity_block(platform, run.id, active=True)
+    await scan(platform)
+    # The waiting call needs its caller to go on, the detached one does not.
+    assert {row["node_id"]: row["status"] for row in await calls(platform, run.id)} == {
+        "ask": "requested",
+        "notify": "succeeded",
+    }
+
+
+async def test_the_call_goes_out_while_its_callers_block_is_inactive(platform):
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await set_capacity_block(platform, run.id, active=True)
+    await scan(platform)
+    assert await statuses(platform, run) == ["requested"]
+    await set_capacity_block(platform, run.id, active=False)
+    await scan(platform)
+    assert await statuses(platform, run) == ["succeeded"]
+    assert (await state(platform, run.id))["status"] == "succeeded"
 
 
 async def test_a_call_refused_for_now_does_not_hold_back_later_calls(platform, monkeypatch):
@@ -1364,3 +1561,61 @@ async def test_each_undelivered_call_and_each_child_link_reserve_room_for_their_
         await owner.execute(text("DELETE FROM run_call_links WHERE run_id=:id"), {"id": row["child_run_id"]})
     assert caller_before - await reserve(run.id) == 1024
     assert child_before - await reserve(row["child_run_id"]) == 1024
+
+
+async def test_a_calls_reconciled_result_is_checked_in_a_worker_thread(platform, monkeypatch):
+    from firefly_weave.definitions.models import CatalogError
+    from firefly_weave.runtime import kernel
+
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await platform.definitions.retire_activation(
+        platform.actor, platform.scope, leaf.id, str(uuid4()), 1, context=AuditContext()
+    )
+    await scan(platform)
+    threads: list[str] = []
+    with pytest.raises(CatalogError) as shape:
+        await held(
+            monkeypatch,
+            kernel,
+            "validate",
+            lambda: resolve(
+                platform,
+                run.id,
+                "accept_reconciled_result",
+                output={"customerId": 3, "delivered": True},
+                evidence_reference="ticket:7",
+            ),
+            threads=threads,
+        )
+    assert (shape.value.status, shape.value.code, threads) == (422, "WV-RUNTIME-OUTPUT", ["weave-pure"])
+
+
+async def test_a_rejected_call_reads_its_caller_in_a_worker_thread(platform, monkeypatch):
+    from firefly_weave.runtime import service as runs
+
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await platform.definitions.retire_activation(
+        platform.actor, platform.scope, leaf.id, str(uuid4()), 1, context=AuditContext()
+    )
+    _, threads, _ = await held(monkeypatch, runs, "view_of", lambda: scan(platform, 1))
+    assert threads and set(threads) == {"weave-pure"}
+    assert (await state(platform, run.id))["incident"] == "WV-CALL-START"
+
+
+async def test_a_delivered_call_reads_its_callers_workflow_in_a_worker_thread(platform, monkeypatch):
+    from firefly_weave.runtime import kernel
+
+    leaf = await activate(platform, NOTIFY)
+    run = await start(
+        platform, await activate(platform, caller("orders", call("notify", "notify@1.0.0")), notify=leaf.id)
+    )
+    await scan(platform, 1)
+    _, threads, _ = await held(monkeypatch, kernel, "workflow", lambda: scan(platform))
+    assert threads and set(threads) == {"weave-pure"}
+    assert (await state(platform, run.id))["status"] == "succeeded"

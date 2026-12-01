@@ -16,10 +16,13 @@
 
 """CI pins its Linux image and its actions, and runs a cross-platform tier on macOS and Windows (acceptance spec §4)."""
 
+import datetime
 import hashlib
+import importlib.util
 import math
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -107,7 +110,8 @@ def test_every_rust_toolchain_step_installs_the_same_exact_release():
 
 def test_linux_check_and_documentation_jobs_run_on_ubuntu_24_04():
     checks = jobs("ci.yml")
-    assert checks["offline"]["runs-on"] == checks["studio"]["runs-on"] == "ubuntu-24.04"
+    linux = ("offline", "offline-checks", "unit-tests", "studio")
+    assert {checks[name]["runs-on"] for name in linux} == {"ubuntu-24.04"}
     assert {job["runs-on"] for job in jobs("docs.yml").values()} == {"ubuntu-24.04"}
 
 
@@ -328,8 +332,10 @@ def test_functional_browser_tests_are_sharded_after_a_fresh_production_build():
     shards = job["strategy"]["matrix"]["shard"]
     assert shards == list(range(1, len(shards) + 1)) and len(shards) >= 2
     commands = runs(job)
-    functional = f"npm run test:browser -- --grep-invert @performance --shard=${{{{ matrix.shard }}}}/{len(shards)}"
+    functional = f'npm run test:browser -- --grep-invert @performance --shard="$SHARD/{len(shards)}"'
     assert functional in commands
+    (step,) = [step for step in job["steps"] if step.get("run") == functional]
+    assert step["env"] == {"SHARD": "${{ matrix.shard }}"}
     # real-host.spec.ts serves studio/dist, so every shard builds before testing.
     assert commands.index("npm run build") < commands.index(functional)
 
@@ -372,6 +378,66 @@ def test_the_studio_check_fails_unless_every_studio_job_passed():
     job = jobs("ci.yml")["studio"]
     assert job["if"] == "always()"
     assert job["needs"] == ["studio-checks", "studio-browser", "studio-performance"]
+    (step,) = job["steps"]
+    assert step["env"]["RESULTS"] == "${{ join(needs.*.result, ' ') }}"
+    assert '[ "$result" = success ] || exit 1' in step["run"]
+
+
+CHECK = (
+    "uv run --locked --no-editable --reinstall-package firefly-weave --all-extras --group docs python scripts/check.py"
+)
+
+
+def check_runner():
+    spec = importlib.util.spec_from_file_location("workflow_check_runner", ROOT / "scripts/check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_offline_checks_run_every_stage_but_the_unit_tests_on_one_runner():
+    assert runs(jobs("ci.yml")["offline-checks"])[-1] == f"{CHECK} --skip-unit-tests"
+
+
+def test_check_py_stops_any_offline_checks_stage_before_github_stops_the_job(monkeypatch, tmp_path):
+    # A stage that runs too long reaches check.py's limit, which names the stage and why it stopped, at least five
+    # minutes before the job's own timeout, which says only that the job was cancelled.
+    runner = check_runner()
+    limits = {}
+
+    def command(argv, *, timeout, log_path, **kwargs):
+        limits[log_path.stem] = timeout
+
+    monkeypatch.setattr(runner, "run_command", command)
+    assert runner.run(ROOT, tmp_path / "checks", release=False, context=None, skip_unit=True) == 0
+    assert "installed-artifacts" in limits and "unit-contracts" not in limits
+    assert jobs("ci.yml")["offline-checks"]["timeout-minutes"] * 60 >= max(limits.values()) + 5 * 60
+
+
+def test_the_unit_and_contract_tests_run_in_parts_that_check_py_stops_before_github_does():
+    job = jobs("ci.yml")["unit-tests"]
+    assert job["strategy"]["fail-fast"] is False
+    # No include or exclude: either could add a part or drop one, whose tests would then run nowhere.
+    assert set(job["strategy"]["matrix"]) == {"part"}
+    parts = job["strategy"]["matrix"]["part"]
+    assert parts == list(range(1, len(parts) + 1)) and len(parts) >= 2
+    assert job["name"] == f"unit and contract tests (${{{{ matrix.part }}}}/{len(parts)})"
+    step = job["steps"][-1]
+    assert step["env"] == {"PART": f"${{{{ matrix.part }}}}/{len(parts)}"}
+    assert step["run"] == f'{CHECK} --unit-part "$PART"'
+    # A part that runs too long reaches check.py's limit, which names the stage and why it stopped, at least five
+    # minutes before the job's own timeout, which says only that the job was cancelled.
+    assert job["timeout-minutes"] * 60 >= check_runner().unit_limit(len(parts)) + 5 * 60
+
+
+def test_the_offline_check_fails_unless_every_job_that_runs_check_py_passed():
+    checks = jobs("ci.yml")
+    job = checks["offline"]
+    assert job["if"] == "always()"
+    # Every job that runs a part of the offline checks, so none can fail, be cancelled or be skipped unnoticed.
+    assert set(job["needs"]) == {
+        name for name, other in checks.items() if any("scripts/check.py" in c for c in runs(other))
+    }
     (step,) = job["steps"]
     assert step["env"]["RESULTS"] == "${{ join(needs.*.result, ' ') }}"
     assert '[ "$result" = success ] || exit 1' in step["run"]
@@ -505,8 +571,6 @@ def test_the_integration_job_deselects_exactly_the_tests_that_need_what_it_lacks
         "tests/integration/test_parallel.py::test_two_replicas_join_once",
         # Runs in a step of its own: it compares every role on the server, which parallel workers create and drop.
         "tests/integration/test_restore_manifest.py",
-        # On a busy runner the second start times out on the lock (WV-OPERATION-CAPACITY) before it can be counted.
-        "tests/integration/test_step_test_limits.py::test_two_starts_at_once_count_each_other",
         # Fails when the held run's random ID sorts late; quarantined here until the test sizes its scan rounds.
         "tests/integration/test_transaction_runtime.py::test_a_held_run_never_stops_the_timeouts_of_runs_after_it",
     ]
@@ -925,7 +989,7 @@ def test_the_secret_scan_checks_the_files_and_each_new_commit_against_the_review
     (files,) = [step for step in job["steps"] if '/gitleaks" dir ' in step.get("run", "")]
     (commits,) = [step for step in job["steps"] if '/gitleaks" git ' in step.get("run", "")]
     for step in (files, commits):
-        assert "--config .github/gitleaks.toml" in step["run"] and "--redact" in step["run"]
+        assert "--config .gitleaks.toml" in step["run"] and "--redact" in step["run"]
     assert commits["if"] == "github.event_name != 'workflow_dispatch'"
     pull_request = "${{ github.event_name == 'pull_request' && github.event.pull_request"
     assert commits["env"] == {
@@ -999,7 +1063,7 @@ def test_the_commit_scan_fails_when_either_end_is_not_in_the_checkout(tmp_path, 
 def test_every_accepted_secret_finding_names_its_rule_its_files_its_exact_value_and_why():
     # An entry that left out the value would accept any secret in the file; one that left out the file would accept
     # the value anywhere.
-    config = tomllib.loads((ROOT / ".github/gitleaks.toml").read_text(encoding="utf-8"))
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
     assert config["extend"] == {"useDefault": True}
     assert set(config) == {"title", "extend", "allowlists"}
     for entry in config["allowlists"]:
@@ -1007,6 +1071,83 @@ def test_every_accepted_secret_finding_names_its_rule_its_files_its_exact_value_
         assert entry["description"].strip() and entry["targetRules"] and entry["condition"] == "AND"
         assert all(path.startswith("^") and path.endswith("$") for path in entry["paths"]), entry["paths"]
         assert all(regex.startswith("^") and regex.endswith("$") for regex in entry["regexes"]), entry["regexes"]
+
+
+def test_the_reviewed_secret_findings_are_where_gitleaks_reads_them_without_a_config_flag():
+    # gitleaks reads <source>/.gitleaks.toml when no --config names another file. A copy anywhere else would hold the
+    # reviewed findings for the workflow only, and a scan or pre-commit hook on a contributor's machine would report
+    # them again.
+    assert (ROOT / ".gitleaks.toml").is_file()
+    assert sorted(path.name for path in (ROOT / ".github").rglob("*gitleaks*.toml")) == []
+
+
+def test_each_accepted_secret_finding_names_its_file_whether_the_scan_path_is_relative_or_absolute():
+    # gitleaks matches an accepted path against the file's path as the scan names it: `dir .` in the workflow gives
+    # docs/..., a scan given the checkout's full path gives /home/runner/work/.../docs/.... Both must name the file,
+    # and only that file: a path that merely ends or starts with the same characters (xdocs/..., ....md.orig) is
+    # another file, where the reviewed value is not known to be harmless.
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
+    tracked = (
+        subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout.decode().split("\0")
+    )
+    for entry in config["allowlists"]:
+        for pattern in entry["paths"]:
+            named = [name for name in tracked if re.search(pattern, name)]
+            assert named, pattern
+            for name in named:
+                assert re.search(pattern, f"/home/runner/work/firefly-weave/firefly-weave/{name}"), (pattern, name)
+                for near_miss in (f"x{name}", f"/checkout/x{name}", f"{name}.orig", f"{name}/x"):
+                    assert re.search(pattern, near_miss) is None, (pattern, near_miss)
+
+
+def test_every_ignored_dependency_advisory_names_why_and_expires():
+    # osv-scanner reads osv-scanner.toml next to each lockfile. An entry without a date would hide the advisory for
+    # good, and so would a date years away; one with the deprecated ignoreUntil key is read by older releases only.
+    # An ignore lasts at most 120 days, about one quarter plus a month to land the upgrade, so each advisory is
+    # reviewed again at least that often. The bound only loosens as days pass, so a date that passes once keeps
+    # passing; after it, osv-scanner itself reports the advisory again.
+    latest_expiry = datetime.date.today() + datetime.timedelta(days=120)
+    config = tomllib.loads((ROOT / "desktop/src-tauri/osv-scanner.toml").read_text(encoding="utf-8"))
+    assert set(config) == {"IgnoredVulns"}
+    assert config["IgnoredVulns"]
+    for entry in config["IgnoredVulns"]:
+        assert set(entry) == {"id", "effectiveUntil", "reason"}, entry
+        assert re.fullmatch(r"(?:RUSTSEC-\d{4}-\d{4}|GHSA(?:-[0-9a-z]{4}){3})", entry["id"]), entry["id"]
+        assert type(entry["effectiveUntil"]) is datetime.date, entry
+        assert entry["effectiveUntil"] <= latest_expiry, entry
+        assert len(entry["reason"].split()) >= 10, entry
+
+
+def test_each_reviewed_semgrep_finding_names_one_weave_step_and_never_a_github_workflow():
+    # A scan accepts a finding only where the context occurs once and the expression sits inside it. The review of the
+    # mutable-tag rule holds for Weave steps only: a GitHub workflow's tag can move, so it must never be accepted there.
+    reviewed = runpy.run_path(str(ROOT / "scripts/security_corpus.py"))["REVIEWED_DISPOSITIONS"]
+    assert reviewed
+    for entry in reviewed:
+        assert set(entry) == {"rule", "path", "context", "expressions", "reason"}, entry
+        assert entry["reason"].strip() and entry["expressions"]
+        text = (ROOT / entry["path"]).read_text(encoding="utf-8")
+        assert text.count(entry["context"]) == 1, entry
+        assert all(expression in entry["context"] for expression in entry["expressions"]), entry
+        if entry["rule"].endswith("github-actions-mutable-action-tag"):
+            assert entry["path"].endswith(".workflow.yaml") and not entry["path"].startswith(".github/"), entry
+            assert entry["context"].count("uses:") == 1, entry
+            assert all(
+                re.fullmatch(r"uses: [a-z][a-z0-9.-]*@\d+\.\d+\.\d+", expression) for expression in entry["expressions"]
+            ), entry
+
+
+def test_no_run_script_pastes_an_expression_into_the_shell():
+    # GitHub expands ${{ }} into the script text before the shell starts, so a value reaches the shell as code. Each
+    # step passes its values through env instead, which also keeps every script plain shell that a scanner parses.
+    pasted = [
+        (path.name, name, step.get("name") or step["run"].splitlines()[0])
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml"))
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items()
+        for step in job.get("steps", [])
+        if "${{" in step.get("run", "")
+    ]
+    assert pasted == []
 
 
 def test_the_file_scan_fails_on_high_and_critical_findings_with_its_releases_own_checks():

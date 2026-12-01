@@ -37,13 +37,18 @@ concurrency:
 # for a job that installs dependencies: a hung step fails the run long before GitHub's 6-hour default, and a slow
 # runner is not cut off.
 jobs:
-  offline:
+  # scripts/check.py's offline checks, split across runners: the unit and contract tests took 44 to 60 minutes on
+  # one runner, and every other stage about 4. Each job runs check.py, so each names a failing or hung test and says
+  # when a stage reached its time limit.
+  offline-checks:
+    name: offline checks
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    # Slowest recent green run: 50 minutes, most of it the unit and contract tests, whose own stage may take up to
-    # 90; the job leaves room for the stages around it.
-    timeout-minutes: 105
+    # Every stage but the unit and contract tests took at most 4 minutes, setup included, in the recent green runs. The
+    # timeout is set by check.py's own stage limits instead, so that check.py stops a hung stage and says which one
+    # first: the longest, installed-artifacts, gets 20 minutes, and the job leaves room for the stages and setup before.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +58,53 @@ jobs:
           version: '0.8.22'
           python-version: '3.12'
           enable-cache: ${{ startsWith(github.ref, 'refs/tags/') && 'false' || 'auto' }} # zizmor: ignore[cache-poisoning] -- uv cache is off on tag runs; PR, main and manual runs only read caches their own ref or main wrote
-      - run: uv run --locked --no-editable --reinstall-package firefly-weave --all-extras --group docs python scripts/check.py
+      - run: uv run --locked --no-editable --reinstall-package firefly-weave --all-extras --group docs python scripts/check.py --skip-unit-tests
+  # The unit and contract tests in four parts of about the same size, each on its own runner with one pytest worker,
+  # as one runner ran them all: the tests that depend on timing see the same load.
+  unit-tests:
+    name: unit and contract tests (${{ matrix.part }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    # No green run to size it from yet: a part is a quarter of 44 to 60 minutes. check.py stops a part at 45 minutes
+    # and says so; the job leaves room for the setup around it.
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.8.22'
+          python-version: '3.12'
+          enable-cache: ${{ startsWith(github.ref, 'refs/tags/') && 'false' || 'auto' }} # zizmor: ignore[cache-poisoning] -- uv cache is off on tag runs; PR, main and manual runs only read caches their own ref or main wrote
+      # The part reaches the command through the environment, as any expression should, though the matrix is fixed.
+      - env:
+          PART: ${{ matrix.part }}/4
+        run: uv run --locked --no-editable --reinstall-package firefly-weave --all-extras --group docs python scripts/check.py --unit-part "$PART"
+  # The single check named "offline" passes only when every offline job passed: a failed, cancelled or skipped part
+  # fails it.
+  offline:
+    if: always()
+    needs: [offline-checks, unit-tests]
+    runs-on: ubuntu-24.04
+    # It reads no repository content, so its token gets no permission at all.
+    permissions: {}
+    # It only reads the results of the jobs it needs.
+    timeout-minutes: 5
+    steps:
+      - name: Every offline job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Offline job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
   # The PostgreSQL integration tests, as the release gate's integration stage runs them, on every pull request and
   # every push to main: one PostgreSQL 17 service, the image compose.yaml pins, with its data on tmpfs.
   integration:
@@ -118,11 +169,8 @@ jobs:
       # on its held run's random ID: when that ID sorts in about the top fifth, the test starts so many runs that its
       # three scan rounds never reach the held run, or the project's control allocation refuses a start, so it fails
       # about one run in five.
-      # test_step_test_limits.py::test_two_starts_at_once_count_each_other, until it is fixed as well: on a busy runner
-      # the second of two simultaneous starts can be refused as WV-OPERATION-CAPACITY (its transaction's 250 ms lock
-      # timeout) before it is counted and refused as WV-STEPTEST-BUSY, which the test expects.
-      # Two more of the same kind, from test_parallel.py: test_two_replicas_join_once, whose two simultaneous
-      # completions can meet the same 250 ms lock timeout, and the mixed_signal_overall case of
+      # Two more that fail on a busy runner, from test_parallel.py: test_two_replicas_join_once, whose two
+      # simultaneous completions can meet a transaction's 250 ms lock timeout, and the mixed_signal_overall case of
       # test_timely_signal_survives_sibling_suspension_until_recovery_or_overall_timeout, which sleeps 1.1 s and
       # expects the overall timeout not to have fired yet. And test_operations_cache_refresh.py::
       # test_policy_change_withholds_until_cache_is_revalidated, which failed the same way on a busy runner.
@@ -142,7 +190,6 @@ jobs:
           --deselect 'tests/integration/connectors/test_postgresql_native.py::test_built_native_sql_executor[image]'
           --deselect tests/integration/connectors/test_postgresql_tls.py
           --deselect tests/integration/test_transaction_runtime.py::test_a_held_run_never_stops_the_timeouts_of_runs_after_it
-          --deselect tests/integration/test_step_test_limits.py::test_two_starts_at_once_count_each_other
           --deselect tests/integration/test_parallel.py::test_two_replicas_join_once
           --deselect tests/integration/test_operations_cache_refresh.py::test_policy_change_withholds_until_cache_is_revalidated
           --deselect 'tests/integration/test_parallel.py::test_timely_signal_survives_sibling_suspension_until_recovery_or_overall_timeout[mixed_signal_overall]'
@@ -212,7 +259,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: studio
       - name: Functional browser tests
-        run: npm run test:browser -- --grep-invert @performance --shard=${{ matrix.shard }}/5
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: npm run test:browser -- --grep-invert @performance --shard="$SHARD/5"
         working-directory: studio
   # Frame timing needs an idle runner: another browser can otherwise consume the
   # frame budget while running unrelated functional checks.

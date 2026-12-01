@@ -133,6 +133,20 @@ async def test_security_header_denial_precedes_invalid_json(verifier, headers):
     assert SECRET not in str(error.value)
 
 
+async def test_an_update_without_its_secret_is_never_parsed(verifier, monkeypatch):
+    from firefly_weave.providers import telegram
+
+    parsed, parse = [], telegram.parse_value
+    monkeypatch.setattr(telegram, "parse_value", lambda body, **options: parsed.append(body) or parse(body, **options))
+    for headers in ({}, {"x-telegram-bot-api-secret-token": "B" * 40}):
+        with pytest.raises(CatalogError) as error:
+            await receive(verifier, headers=headers)
+        assert error.value.code == "WV-PROVIDER-AUTH"
+    assert parsed == []
+    await receive(verifier)
+    assert len(parsed) == 1
+
+
 @pytest.mark.parametrize(
     "raw",
     [

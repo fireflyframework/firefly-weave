@@ -60,6 +60,7 @@ from firefly_weave.contracts.connectors import (
 from firefly_weave.definitions.models import CatalogError
 from firefly_weave.definitions.ports import ConnectionBindingPort
 from firefly_weave.definitions.service import DefinitionService
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction, UnitOfWork
 
@@ -198,7 +199,7 @@ class ConnectionService(ConnectionBindingPort):
             contract = await self.definitions.connector_contract(
                 actor, scope, revision.connector_version_id, capability="connection.manage", context=context, tx=tx
             )
-            self._admit_config(revision, contract)
+            await execute_pure(partial(self._admit_config, revision, contract))
             return revision
 
     async def resolve_binding(
@@ -248,15 +249,19 @@ class ConnectionService(ConnectionBindingPort):
             if not explain or error.code != "WV-CONNECTION":
                 raise
             raise connector_unavailable() from None
-        issues = readiness_issues(
-            contract,
-            revision.connector_digest,
-            revision.config,
-            revision.adapter,
-            revision.secret_refs,
-            self.registry,
-            self.secrets,
-            scope,
+        # The connection's configuration is checked against its connector's schema in a worker thread.
+        issues = await execute_pure(
+            partial(
+                readiness_issues,
+                contract,
+                revision.connector_digest,
+                revision.config,
+                revision.adapter,
+                revision.secret_refs,
+                self.registry,
+                self.secrets,
+                scope,
+            )
         )
         if issues:
             # Bindings keep the opaque problem; an explicit connection test explains each field.

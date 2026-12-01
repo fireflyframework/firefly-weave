@@ -770,6 +770,24 @@ describe("an AI task's test data in step details", () => {
       "Kept this answer as test data for summarize. Execute step replays it.",
     );
   });
+  it("an answer kept from a test call is run data when Edit output starts from it", async () => {
+    const { controller } = details();
+    expect(
+      await controller.ndvContext("summarize").sample.setScript({
+        turns: [{ final: "Two sentences." }],
+        source: "test-call",
+        runId: RUN,
+        runEnvironmentId: ENVIRONMENT,
+      }),
+    ).toEqual({ ok: true });
+    // What Execute step returns for the kept answer; a save keeps its run.
+    expect(controller.pickedStepData("summarize")?.source).toBe("simulated");
+    expect(controller.shownRun("summarize")).toEqual({
+      source: "test-call",
+      runId: RUN,
+      runEnvironmentId: ENVIRONMENT,
+    });
+  });
   it("keeps no answer the host finds secret, and says why without the value", async () => {
     const secret =
       "This value is marked secret in the schema. Test data can't keep secrets; leave the field out.";

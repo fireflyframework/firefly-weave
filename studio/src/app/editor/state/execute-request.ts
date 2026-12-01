@@ -41,7 +41,7 @@ import type {
   TraceEntry,
 } from "./execution";
 import { instanceStep } from "./instance-keys";
-import { replayable, type LastResult, type LastResults } from "./last-results";
+import { replayable, type LastResults } from "./last-results";
 import type { StudioTestData } from "./test-data";
 import { runDerived } from "./test-data-ops";
 
@@ -99,14 +99,11 @@ const isCall = (step: Step | undefined) =>
 const mocked = (step: Step | undefined): boolean =>
   !!step && (MOCKED_KINDS.has(step.kind) || isCall(step));
 /**
- * Whether a last result stands in for its step: one of these kinds, not a
- * call, whose called workflow runs here again. An agent's only when
- * `replayable` allows it (never a real result from a step test).
+ * A last result stands in for these: not a call, whose called workflow runs
+ * here again. Which results may, of any kind, `replayable` decides.
  */
-const replayed = (step: Step | undefined, result: LastResult): boolean =>
-  !!step &&
-  MOCKED_KINDS.has(step.kind) &&
-  ((step.kind as string) !== "agent" || replayable(result));
+const replayed = (step: Step | undefined): boolean =>
+  !!step && MOCKED_KINDS.has(step.kind);
 
 /** The most called workflows the host runs in one test. */
 export const CALLEE_LIMIT = 50;
@@ -147,10 +144,10 @@ export interface ExecuteParts {
 
 /**
  * The host request for one execution. A step's mock is its pin (under its
- * instance key, then its step ID), otherwise its last result, however old,
- * except an AI agent's while it has saved turns; a call of an agent sends its
- * pin as that tool's result. Scripts and AI turns come from test data.
- * Nothing else is sent.
+ * instance key, then its step ID), otherwise its simulated last result,
+ * however old, never one from a real run, and an AI agent's only while it
+ * has no saved turns; a call of an agent sends its pin as that tool's
+ * result. Scripts and AI turns come from test data. Nothing else is sent.
  */
 export function executeRequest(parts: ExecuteParts): ExecuteRequest {
   return executeBody(parts).request;
@@ -264,10 +261,10 @@ export function executeBody(parts: ExecuteParts): {
   for (const [key, result] of Object.entries(results?.steps ?? {})) {
     const step = instanceStep(key);
     if (
-      result.output === undefined ||
+      !replayable(result) ||
       !sent(key) ||
       fails(key) ||
-      !replayed(steps.get(step), result) ||
+      !replayed(steps.get(step)) ||
       scripted(key, step) ||
       Object.hasOwn(pins, key) ||
       Object.hasOwn(pins, step)

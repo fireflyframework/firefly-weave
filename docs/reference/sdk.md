@@ -439,8 +439,11 @@ async def check_order(lease):
   (letters, digits, `.`, `_`, and `-`), `source="connector"` for connector
   code, and up to 16 keyword fields of strings, numbers, booleans, or `None`. An
   invalid `code` raises `ValueError` at once.
-- `ai_usage(input_tokens, output_tokens)` writes the `AI.USAGE` entry of an AI
-  step.
+- `ai_usage(input_tokens, output_tokens, *, requests=None, provider=None,
+  model=None, turn=None)` writes the `AI.USAGE` entry of one attempt of an AI
+  step: the tokens and model requests it used, the provider and model of the
+  profile it leased, and an AI agent's turn. It takes no text. A value the
+  platform would refuse raises `ValueError` at once.
 - **Never log payloads, addresses, or names.** Log identifiers and counts
   instead: an order ID rather than the order, `items=3` rather than the items.
 - Entries are redacted in the worker: values the task leased through

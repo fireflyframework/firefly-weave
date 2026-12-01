@@ -2607,15 +2607,18 @@ input[type="file"][hidden] {
    sheets but under popovers (the step picker, row menus) and a modal
    dialog's backdrop, so nothing that is open is topped by a toast. The
    toast host measures what is beside and under it (--shell-left,
-   --toast-bottom) and, over step details, the pane it may cover
-   (--toast-pane). */
+   --toast-bottom, a canvas's view tools as --toast-lift) and, over step
+   details, the pane it may cover (--toast-pane). */
 .toast-region {
   /* How far it stays from the content area's left and bottom edges. */
   --toast-gap: var(--space-6);
   position: fixed;
   z-index: 18;
   left: calc(var(--shell-left, 224px) + var(--toast-gap));
-  bottom: calc(var(--toast-bottom, 0px) + var(--toast-gap));
+  bottom: max(
+    calc(var(--toast-bottom, 0px) + var(--toast-gap)),
+    var(--toast-lift, 0px)
+  );
   display: grid;
   max-width: min(420px, var(--toast-pane, 420px));
   pointer-events: none;
@@ -2709,7 +2712,7 @@ input[type="file"][hidden] {
   .toast-region {
     left: calc(var(--shell-left, 0px) + var(--space-4));
     right: var(--space-4);
-    bottom: var(--space-4);
+    bottom: max(var(--space-4), var(--toast-lift, 0px));
     max-width: none;
   }
   /* On a phone an action that leaves its text no room goes under it. */

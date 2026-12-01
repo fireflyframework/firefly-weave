@@ -30,6 +30,8 @@ from firefly_weave.access.service import AccessService
 from firefly_weave.compiler.api import CompiledArtifact, import_artifact
 from firefly_weave.compiler.canonical import canonical_bytes
 from firefly_weave.compiler.ir import UnsupportedIR
+from firefly_weave.compiler.schema_profile import SchemaLimits
+from firefly_weave.compiler.schemas import pattern_total
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.language_features import MAX_CALL_DEPTH
 from firefly_weave.contracts.values import JsonObject
@@ -156,21 +158,23 @@ class DebugService:
                 principal = await self.access.load_principal(actor.id, tx=enlisted)
                 self.definitions.require(principal, scope, "catalog.read", context)
             try:
-                # Checked before resolution reads its calls, so a malformed artifact gets the same answer either way.
-                artifact = await execute_pure(lambda: import_artifact(request.artifact))
-                if request.resolve_workflows:
-                    workflows = await published_workflows(DebugRepository(enlisted), request, artifact)
-                simulator = await execute_pure(
-                    lambda: Simulator(
-                        artifact,
-                        mocks=request.mocks,
-                        input=request.input,
-                        now=request.now,
-                        workflows=workflows,
-                        errors=request.errors,
-                        pending=request.pending,
+                # One total for everything the request supplies: its artifact, called workflows, mocks and input.
+                with pattern_total(SchemaLimits()):
+                    # Checked before resolution reads its calls: a malformed artifact gets the same answer either way.
+                    artifact = await execute_pure(lambda: import_artifact(request.artifact))
+                    if request.resolve_workflows:
+                        workflows = await published_workflows(DebugRepository(enlisted), request, artifact)
+                    simulator = await execute_pure(
+                        lambda: Simulator(
+                            artifact,
+                            mocks=request.mocks,
+                            input=request.input,
+                            now=request.now,
+                            workflows=workflows,
+                            errors=request.errors,
+                            pending=request.pending,
+                        )
                     )
-                )
             except UnsupportedIR as error:
                 # The same answer as publishing or importing an artifact this platform does not run.
                 raise ir_unsupported(error.missing) from None

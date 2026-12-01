@@ -191,6 +191,44 @@ async def test_ai_usage_writes_the_usage_entry():
     assert (entry.source, entry.code, entry.fields) == ("ai", "AI.USAGE", {"input_tokens": 1200, "output_tokens": 340})
 
 
+async def test_ai_usage_names_the_requests_turn_provider_and_model_when_given():
+    async def handler(task):
+        task_log().ai_usage(781, 73, requests=2, provider="openai-chat", model="qwen3:4b", turn=1)
+        task_log().ai_usage(479, 36, requests=1, provider="openai-chat", model="qwen3:4b")
+        return "done"
+
+    transport = Transport()
+    await Worker(transport, {"echo@1.2.0": handler}, 1)._execute(leased())
+    ((_, request),) = [item for item in transport.sent if item[0] == "log"]
+    assert [(entry.message, entry.fields) for entry in request.entries] == [
+        (
+            "AI usage",
+            {
+                "input_tokens": 781,
+                "output_tokens": 73,
+                "requests": 2,
+                "turn": 1,
+                "provider": "openai-chat",
+                "model": "qwen3:4b",
+            },
+        ),
+        (
+            "AI usage",
+            {"input_tokens": 479, "output_tokens": 36, "requests": 1, "provider": "openai-chat", "model": "qwen3:4b"},
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"requests": 0}, {"turn": 34}, {"provider": "my-provider"}, {"model": "two words"}],
+    ids=["no requests", "past the last turn", "an unknown provider", "a model name with a space"],
+)
+def test_ai_usage_refuses_what_the_platform_would_refuse(changes):
+    with pytest.raises(ValueError):
+        task_log().ai_usage(1, 2, **changes)
+
+
 async def test_a_task_writes_at_most_200_entries_and_counts_the_rest():
     logs = []
 

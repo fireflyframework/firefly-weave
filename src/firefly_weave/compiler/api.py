@@ -33,8 +33,9 @@ from firefly_weave.compiler.catalog import CatalogSnapshot, FrozenDocument
 from firefly_weave.compiler.expressions import ExpressionFailure, measure_value
 from firefly_weave.compiler.ir import ArtifactEnvelope, require_supported_ir
 from firefly_weave.compiler.lowering import DEFAULT_ARTIFACT_LIMITS, ArtifactLimits, ConstructionBudget, lower
-from firefly_weave.compiler.parser import ParseFailure, parse_source
+from firefly_weave.compiler.parser import ParseFailure, parse_source, parse_value
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
+from firefly_weave.compiler.schemas import check_total, pattern_total, shared_checks
 from firefly_weave.contracts import language_features
 from firefly_weave.contracts.diagnostics import Diagnostic, SourceRange
 from firefly_weave.contracts.limits import Limits
@@ -54,7 +55,7 @@ class CompiledArtifact:
     def __post_init__(self) -> None:
         if type(self._canonical) is not bytes or len(self._canonical) > self._limits.max_bytes:
             raise ValueError("Artifact storage budget exceeded")
-        value = parse_source(self._canonical, format="json", limits=self._limits.value_limits()).value
+        value = parse_value(self._canonical, format="json", limits=self._limits.value_limits())
         ArtifactEnvelope.model_validate(value)
         if canonical_bytes(value) != self._canonical:
             raise ValueError("Artifact storage must be canonical")
@@ -166,13 +167,14 @@ def _compile(
             omitted_count=failure.omitted_count,
         )
     from firefly_weave.compiler.admission import admit_authoring
-    from firefly_weave.compiler.schemas import _Failure, _issue
+    from firefly_weave.compiler.schemas import _failed, _Failure
 
     try:
         admit_authoring(parsed.value, catalog or CatalogSnapshot.empty(), unresolved_literals=False)
     except _Failure as failure:
+        issue = _failed(failure, located=False)
         return CompileResult(
-            (FrozenDocument.from_value(_issue(failure.code).model_dump(by_alias=True)),), partial=partial, error_count=1
+            (FrozenDocument.from_value(issue.model_dump(by_alias=True)),), partial=partial, error_count=1
         )
     analysis = (
         (analyze_authoring if authoring else analyze_partial)(
@@ -201,6 +203,12 @@ def _compile(
             analysis=analysis,
         )
     try:
+        # A source map holds the pointer of every place: where those alone are too large, none of it is made.
+        characters = 0
+        for path in parsed.locations:
+            characters += len(path)
+            if characters > artifact_limits.max_bytes:
+                raise ValueError("Source map storage budget exceeded")
         executable = lower(analysis, limits=artifact_limits)
         budget = ConstructionBudget(artifact_limits)
         budget.charge(executable)
@@ -270,19 +278,20 @@ def compile_source(
     """
     if not isinstance(catalog, CatalogSnapshot):
         raise TypeError("Complete compilation requires an explicit CatalogSnapshot")
-    return _compile(
-        source,
-        format=format,
-        catalog=catalog,
-        filename=filename,
-        strict=strict,
-        limits=limits,
-        schema_limits=schema_limits,
-        contract_limits=contract_limits,
-        artifact_limits=artifact_limits,
-        max_parallel_concurrency=max_parallel_concurrency,
-        action_validators=action_validators,
-    )
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
+        return _compile(
+            source,
+            format=format,
+            catalog=catalog,
+            filename=filename,
+            strict=strict,
+            limits=limits,
+            schema_limits=schema_limits,
+            contract_limits=contract_limits,
+            artifact_limits=artifact_limits,
+            max_parallel_concurrency=max_parallel_concurrency,
+            action_validators=action_validators,
+        )
 
 
 def validate_source(
@@ -295,18 +304,19 @@ def validate_source(
     contract_limits: SchemaLimits = DEFAULT_CONTRACT_LIMITS,
 ) -> CompileResult:
     """No-catalog partial authoring validation. Always artifact=None, partial=True, ok=False."""
-    return _compile(
-        source,
-        format=format,
-        catalog=None,
-        filename=filename,
-        strict=False,
-        limits=limits,
-        schema_limits=schema_limits,
-        contract_limits=contract_limits,
-        artifact_limits=DEFAULT_ARTIFACT_LIMITS,
-        max_parallel_concurrency=1000,
-    )
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
+        return _compile(
+            source,
+            format=format,
+            catalog=None,
+            filename=filename,
+            strict=False,
+            limits=limits,
+            schema_limits=schema_limits,
+            contract_limits=contract_limits,
+            artifact_limits=DEFAULT_ARTIFACT_LIMITS,
+            max_parallel_concurrency=1000,
+        )
 
 
 def validate_authoring(
@@ -325,19 +335,20 @@ def validate_authoring(
     unknown-resource error. Always artifact=None, partial=True, ok=False; ``validation_ok``
     reflects error-severity findings only. ``validate_source`` and its callers are unchanged.
     """
-    return _compile(
-        source,
-        format=format,
-        catalog=None,
-        filename=filename,
-        strict=False,
-        limits=limits,
-        schema_limits=schema_limits,
-        contract_limits=contract_limits,
-        artifact_limits=DEFAULT_ARTIFACT_LIMITS,
-        max_parallel_concurrency=1000,
-        authoring=True,
-    )
+    with pattern_total(schema_limits), shared_checks(), check_total(schema_limits):
+        return _compile(
+            source,
+            format=format,
+            catalog=None,
+            filename=filename,
+            strict=False,
+            limits=limits,
+            schema_limits=schema_limits,
+            contract_limits=contract_limits,
+            artifact_limits=DEFAULT_ARTIFACT_LIMITS,
+            max_parallel_concurrency=1000,
+            authoring=True,
+        )
 
 
 # Verified artifacts kept for import_artifact, least recently used first. One artifact may hold up to 32 MiB, so the
@@ -458,9 +469,7 @@ def _plain_json(value: object, limits: ArtifactLimits) -> bool:
 def _verified_artifact(
     source: str | bytes | JsonObject, limits: ArtifactLimits, features: Collection[str] | None
 ) -> CompiledArtifact:
-    value = parse_source(
-        source, format="object" if isinstance(source, dict) else "json", limits=limits.value_limits()
-    ).value
+    value = parse_value(source, format="object" if isinstance(source, dict) else "json", limits=limits.value_limits())
     require_supported_ir(value.get("executable"), features)
     ArtifactEnvelope.model_validate(value)
     from firefly_weave.compiler.admission import admit_artifact

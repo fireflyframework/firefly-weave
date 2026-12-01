@@ -35,6 +35,7 @@ from firefly_weave.compiler.ir import (
     SignalNode,
     WorkflowIR,
 )
+from firefly_weave.compiler.work import ExecutionAbandoned, stop_if_abandoned
 from firefly_weave.contracts.agent_conversations import messages_digest
 from firefly_weave.contracts.definitions import ActionDefinition, load_definition
 from firefly_weave.contracts.instance_keys import node_of
@@ -158,6 +159,7 @@ def replay(artifact: CompiledArtifact, events: tuple[RuntimeEvent, ...]) -> Repl
         if index > MAX_EVENTS:
             return report("incomplete", "WV-REPLAY-LIMIT", index)
         try:
+            stop_if_abandoned()
             size += len(supplied.model_dump_json().encode()) + (1 if index > 1 else 0)
             require(size <= MAX_BYTES, "WV-REPLAY-LIMIT", missing=True)
             event = RuntimeEvent.model_validate_json(supplied.model_dump_json())
@@ -622,6 +624,9 @@ def replay(artifact: CompiledArtifact, events: tuple[RuntimeEvent, ...]) -> Repl
             seen.add(event.id)
             accepted_receipts.add(receipt_id)
             state, verified = result.state, event.sequence
+        except ExecutionAbandoned:
+            # Its time is over, or nobody waits for it: what it verified so far holds.
+            return report("incomplete", "WV-REPLAY-LIMIT", index)
         except EvidenceFailure as error:
             return report("incomplete" if error.missing else "inconsistent", error.code, index)
         except (ValueError, KeyError, TypeError, RecursionError, ValidationError):

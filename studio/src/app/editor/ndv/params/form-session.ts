@@ -30,6 +30,7 @@ import {
 import { describeDiagnostic } from "../../../designer/diagnostic-copy";
 import { suggestedChange } from "../../../designer/diagnostics-list";
 import type { DialogField, DialogOptions } from "../../../dialog";
+import type { ReferenceOption } from "../../../forms/ui/reference-combobox";
 import {
   referenceScope,
   WORKFLOW,
@@ -49,12 +50,15 @@ import {
 import {
   NOT_APPLIED,
   NOT_SAVED,
+  UPDATE_URL,
   fieldFor,
   fixFor,
   messageField,
   type PlacedSpec,
   type StepIssue,
 } from "../issues";
+import { isEmptyText } from "../kinds/text-template";
+import { templateReason } from "./template-reason";
 import type {
   PendingEntry,
   PendingKind,
@@ -216,6 +220,10 @@ const NOTES: PlacedSpec = {
 const NOTE_KEY = "note";
 /** Fixes the field itself offers: Studio shows them only in the issues list. */
 const AT_THE_FIELD = new Set(["focus", "connection", "undo", "clearUndo"]);
+/** No text yet: empty Fixed text, or a template of empty text only. */
+const emptyText = (value: ParamValue): boolean =>
+  value.mode === "absent" ||
+  (value.mode === "fixed" ? value.value === "" : isEmptyText(value.expression));
 const pointer = formatPointer;
 const stepChanges = (patch: StepPatch): FormChange[] =>
   patch.map(({ path, value }) => ({ scope: "step", path, value }));
@@ -1177,6 +1185,11 @@ export class FormSession {
       ? { step: this.target, phase: phase as UndoPlace["phase"] }
       : null;
   }
+  /** The icon of a step a field reads, as the canvas draws it (a Text template's text cursor). */
+  stepIcon(stepId: string | undefined, kind: string | undefined): string {
+    const step = stepId ? this.controller.step(stepId) : null;
+    return (step && ndvRegistry.stepIcon(step)) ?? kind ?? "action";
+  }
   scope(spec: ParamSpec): ScopeEntry[] {
     const { stepId, field } = this.rootPointer(spec);
     return referenceScope(
@@ -1185,6 +1198,14 @@ export class FormSession {
       field,
       this.controller.scopeOptions(),
     ).entries;
+  }
+  /** The field's data for a data picker: each step with its own icon (a Text template's text cursor). */
+  pickerScope(spec: ParamSpec): ReferenceOption[] {
+    return this.scope(spec).map((entry) =>
+      entry.source === "step"
+        ? { ...entry, stepIcon: this.stepIcon(entry.stepId, entry.stepKind) }
+        : entry,
+    );
   }
   /** What a formula at this field may use: the target's features and the loops around the step. */
   formulaOptions(spec: ParamSpec): ParseOptions {
@@ -1320,6 +1341,33 @@ export class FormSession {
     return (
       checkFormula(value.expression, this.checkScope(spec))[0]?.message ?? null
     );
+  }
+  /**
+   * Why this platform can't fill the field's text template, once its
+   * manifest has loaded: features are empty both while it loads and after a
+   * failed read, and neither says the platform lacks them.
+   */
+  templateReason(spec: ParamSpec): string | null {
+    const known = this.controller.manifest() !== null;
+    return templateReason(
+      spec,
+      this.read(spec),
+      known ? this.formulaOptions(spec) : null,
+    );
+  }
+  /**
+   * Text typed in a Fixed field. When the platform can't fill templates and
+   * the text now holds `{{`, screen readers hear why once, as it appears.
+   * True when it appeared: the field brings its line into view.
+   */
+  typeText(spec: ParamSpec, value: string): boolean {
+    const before = this.templateReason(spec);
+    if (value === "" && !spec.required) this.write(spec, ABSENT);
+    else this.write(spec, { mode: "fixed", value });
+    const after = this.templateReason(spec);
+    if (!after || after === before) return false;
+    this.announce(after);
+    return true;
   }
   /** What a value resolves to at this field: a Fixed value as it is, a formula through the preview. */
   previewOf(spec: ParamSpec, value: ParamValue): PreviewResult | null {
@@ -1495,6 +1543,15 @@ export class FormSession {
       return this.withFix({ kind: issue.severity, text: issue.message }, issue);
     const warning = this.formulaWarning(spec);
     if (warning) return { kind: "warning", text: warning };
+    // Before the result: no preview of a value the platform can't produce.
+    const template = this.templateReason(spec);
+    if (template)
+      return {
+        kind: "warning",
+        text: template,
+        fixLabel: "Update the platform",
+        fix: () => window.open(UPDATE_URL, "_blank", "noopener"),
+      };
     const address = spec.type === "urlTemplate" ? this.urlAddress(spec) : null;
     if (address && "refused" in address)
       return {
@@ -1503,11 +1560,16 @@ export class FormSession {
       };
     if (address) return { kind: "preview", text: `= ${address.address}` };
     const value = this.read(spec);
-    if (value.mode === "mapped" && !spec.withholdsValue) {
+    // The Text field while it is edited: its Result panel shows what the
+    // text makes, so the line waits for the field to be left. Its hint reads
+    // the saved text, which isn't what the field shows while it is edited.
+    const editing = !!spec.hintWhileEmpty && this.isFocusedFormula(spec);
+    if (value.mode === "mapped" && !spec.withholdsValue && !editing) {
       const preview = this.controller
         .ndvContext(this.target)
         .evaluate(value.expression, spec.path);
-      if (preview?.ok) {
+      // An empty result says nothing; the field's hint says what to do.
+      if (preview?.ok && !(preview.value === "" && spec.hint)) {
         const shown = previewText(preview.value ?? null);
         return {
           kind: "preview",
@@ -1527,7 +1589,7 @@ export class FormSession {
           text: spec.hint ?? SLOT_HINT,
         }
       );
-    return spec.hint
+    return spec.hint && !(spec.hintWhileEmpty && (editing || !emptyText(value)))
       ? { kind: "hint", text: spec.hint }
       : { kind: "none", text: "" };
   }

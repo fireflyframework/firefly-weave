@@ -19,6 +19,7 @@
 import asyncio
 import hashlib
 import json
+from functools import partial
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,6 +38,7 @@ from firefly_weave.connections.secrets import ScopedSecrets
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.runtime import StartRunRequest
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.facts import RunStartFacts
 from firefly_weave.persistence.idempotency import lock
 from firefly_weave.persistence.uow import Transaction
@@ -108,7 +110,7 @@ class WebhookService:
             self.runtime.require(actor, scope, "trigger.manage", context)
             self.runtime.require(actor, scope, "run.start" if request.kind == "run" else "run.signal", context)
             self.secrets.check(scope, request.secret_ref)
-            if validate_schema(request.payload_schema, {}):
+            if await execute_pure(partial(validate_schema, request.payload_schema, {})):
                 raise CatalogError(422, "WV-TRIGGER-SCHEMA", "Invalid trigger payload schema")
             if request.activation_id is not None:
                 activation, artifact = await self.runtime.definitions.runtime_snapshot(
@@ -118,7 +120,7 @@ class WebhookService:
                     actor,
                     scope,
                     activation.request,
-                    import_artifact(artifact),
+                    await execute_pure(partial(import_artifact, artifact)),
                     capability="run.start",
                     context=context,
                     tx=tx,
@@ -216,14 +218,14 @@ class WebhookService:
             activation, envelope = await self.runtime.definitions.runtime_snapshot(
                 actor, scope, activation_id, context=context, tx=tx
             )
-            artifact = import_artifact(envelope)
+            artifact = await execute_pure(partial(import_artifact, envelope))
             await self.runtime.definitions.execution_readiness(
                 actor, scope, activation.request, artifact, capability="run.start", context=context, tx=tx
             )
             payload_rule(
                 current.payload_schema,
                 current_input=await input_digest(tx, current.activation_id),
-                new_input=workflow(artifact).input_schema,
+                new_input=(await execute_pure(partial(workflow, artifact))).input_schema,
             )
             moved = current.model_copy(
                 update={"activation_id": activation_id, "principal_id": actor.id, "revision": current.revision + 1}
@@ -281,12 +283,14 @@ class WebhookService:
                 raw_body,
                 {k.lower(): v for k, v in headers.items()},
                 tolerance=route["tolerance_seconds"],
+                max_body=route["max_body_bytes"],
             )
             del secret
-        except Exception:
+        except Exception as error:
+            # Only a signed body learns that it is over the limit of its route.
+            if isinstance(error, CatalogError) and error.code == "WV-WEBHOOK-SIZE":
+                raise
             raise denied() from None
-        if len(raw_body) > route["max_body_bytes"]:
-            raise CatalogError(413, "WV-WEBHOOK-SIZE", "Webhook body exceeds limit")
         try:
             payload = json.loads(raw_body)["payload"]
         except (ValueError, UnicodeError, RecursionError):
@@ -310,7 +314,7 @@ class WebhookService:
             except (AccessDenied, AuthenticationFailed):
                 raise denied() from None
             self.secrets.check(scope, trigger.secret_ref)
-            if validate_payload(trigger.payload_schema, payload, {}):
+            if await execute_pure(partial(validate_payload, trigger.payload_schema, payload, {})):
                 raise CatalogError(422, "WV-WEBHOOK-PAYLOAD", "Invalid webhook payload")
             prior = await repository.rows(
                 f"SELECT * FROM trigger_receipts WHERE {SCOPE} AND trigger_id=:id AND event_id=:event",

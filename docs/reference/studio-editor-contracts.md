@@ -47,7 +47,7 @@ platform's shape: `POST /studio/local/decision/evaluate` returns
 ## Step details registry
 
 The registry is `studio/src/app/editor/ndv/registry.ts` (`ndv` is the code name
-of step details), version 1 (`NDV_REGISTRY_VERSION`). Step details, the canvas
+of step details), version 2 (`NDV_REGISTRY_VERSION`). Step details, the canvas
 and the Add a step panel read it; nothing else extends step details.
 
 | Function | Registers |
@@ -55,6 +55,14 @@ and the Add a step panel read it; nothing else extends step details.
 | `registerKind(descriptor)` | A step kind: names, icon, role, Add a step category, ID prefix, defaults, language feature, expression fields, nested step lists, labeled outputs, summary, output schema, whether its output can be pinned, the test data script it needs and how it runs in an environment |
 | `registerParameters(registration)` | The component that edits a kind's parameters, or one AI agent slot's (`subNode`), loaded on first use |
 | `registerSubNodes(kind, slots)` | The slots under an AI agent (Model, Memory, Tools, Output): whether each is required and how many entries it takes, chip data, one chip per entry of a many-valued slot, and the entries the scoped Add a step panel offers, grouped, with a reason when one can't be used |
+
+A descriptor's optional `iconOf(step)` gives one step an icon other than its
+kind's: a Transform whose value is text (plain text, a `concat` template or a
+lone `join`) draws `textTemplate`, and its `summary` gives **Text template**.
+`ndvRegistry.stepIcon(step)` returns `iconOf(step)`, else the kind's `icon`,
+else `null`. The canvas, step details' header, the **Input** pane's sources,
+the data pickers and reference pills, the run log and the transaction group
+dialog draw a step with it.
 
 Registering the same kind, the same parameters or the same kind's slots twice
 throws `RegistryError`, as does an invalid ID prefix, a slot listed twice or a
@@ -229,6 +237,11 @@ manifest marks `studio: "ready"` has no descriptor, or when a descriptor names a
 kind the manifest doesn't list or a different language feature than the manifest
 gives it. Kinds marked `pending` may lack one. A change that adds a step kind to
 the language adds its descriptor or the `pending` mark.
+
+The same test checks operators: the formula grammar reads exactly the
+operators the manifest marks ready, `concat` and `join` included, each with the
+manifest's arity, and offers an operator with a language feature only on a
+platform that lists it.
 
 ## Test data
 

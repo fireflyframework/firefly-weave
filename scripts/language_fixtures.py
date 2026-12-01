@@ -435,6 +435,28 @@ _CHECKED = _loop(
     },
     maxItems=500,
 )
+# A text template and a joined list, and a step after them that reads both.
+_TEXT_STEPS = _workflow(
+    {"id": "greeting", "kind": "transform", "value": _concat({"literal": "Hello "}, {"ref": "/input/name"})},
+    {
+        "id": "tags-line",
+        "kind": "transform",
+        "value": {"op": {"name": "join", "args": [{"ref": "/input/tags"}, {"literal": ", "}]}},
+    },
+    {
+        "id": "notify-team",
+        "kind": "transform",
+        "value": {
+            "object": {"greeting": {"ref": "/steps/greeting/output"}, "tags": {"ref": "/steps/tags-line/output"}}
+        },
+    },
+)
+_TEXT_STEPS["spec"]["inputSchema"] = {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "tags": {"type": "array", "items": {"type": "string"}}},
+    "required": ["name", "tags"],
+    "additionalProperties": False,
+}
 # (name, document, path, (ref, source, loop, typeLabel) per entry, or None when the position is not found)
 SCOPE_CASES: tuple[tuple[str, dict[str, Any], str, list[tuple[str, str, str | None, str]] | None], ...] = (
     (
@@ -565,6 +587,18 @@ SCOPE_CASES: tuple[tuple[str, dict[str, Any], str, list[tuple[str, str, str | No
         _workflow(_DECIDED),
         "/spec/steps/0/cases/0/steps/0/errorPath/steps/0/value",
         [*_INPUT_ROWS, *_ERROR_ROWS],
+    ),
+    (
+        "a text template's output is text",
+        _TEXT_STEPS,
+        "/spec/steps/2/value",
+        [
+            ("/input", "input", None, "Group"),
+            ("/input/name", "input", None, "Text"),
+            ("/input/tags", "input", None, "List of text"),
+            ("/steps/greeting/output", "step", None, "Text"),
+            ("/steps/tags-line/output", "step", None, "Text"),
+        ],
     ),
     (
         "after an AI agent, its result fields, usage, text, turns, why it stopped and its model",

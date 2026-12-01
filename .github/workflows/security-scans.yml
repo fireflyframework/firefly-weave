@@ -61,10 +61,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gitleaks"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
           "$RUNNER_TEMP/gitleaks/gitleaks" version
-      # gitleaks's own rules, less the findings .github/gitleaks.toml accepts after review, each with its reason.
+      # gitleaks's own rules, less the findings .gitleaks.toml accepts after review, each with its reason. gitleaks
+      # reads that file by itself; --config names it anyway, so a GITLEAKS_CONFIG variable cannot replace it here.
       # --redact keeps a found secret out of the log.
       - name: Scan the files
-        run: '"$RUNNER_TEMP/gitleaks/gitleaks" dir . --config .github/gitleaks.toml --redact --no-banner'
+        run: '"$RUNNER_TEMP/gitleaks/gitleaks" dir . --config .gitleaks.toml --redact --no-banner'
       # A secret a commit adds and a later commit removes is gone from the files but stays in the history.
       # gitleaks scans nothing and still passes when git cannot read the range, so both ends are checked first.
       - name: Scan each new commit
@@ -81,7 +82,7 @@ jobs:
             fi
           done
           echo "$(git rev-list --count "$BASE..$HEAD") new commit(s) to scan"
-          "$RUNNER_TEMP/gitleaks/gitleaks" git . --config .github/gitleaks.toml --redact --no-banner --log-opts="$BASE..$HEAD"
+          "$RUNNER_TEMP/gitleaks/gitleaks" git . --config .gitleaks.toml --redact --no-banner --log-opts="$BASE..$HEAD"
   files:
     name: dependencies and infrastructure (trivy)
     runs-on: ubuntu-24.04

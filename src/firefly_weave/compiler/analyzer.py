@@ -50,6 +50,7 @@ from firefly_weave.compiler.calls import (
     check_call_target,
     detached_failure_paths,
     without_detached_failures,
+    workflow_steps,
 )
 from firefly_weave.compiler.catalog import CatalogResource, CatalogSnapshot, FrozenDocument, ResourceKind
 from firefly_weave.compiler.decision_tables import (
@@ -58,7 +59,7 @@ from firefly_weave.compiler.decision_tables import (
     expression_roots,
     validate_decision_expressions,
 )
-from firefly_weave.compiler.expression_types import InferredType, infer_expression
+from firefly_weave.compiler.expression_types import InferredType, SchemaShapes, infer_expression
 from firefly_weave.compiler.expressions import (
     COLLECTION_COMPARISONS,
     TEXT_OPERATORS,
@@ -82,8 +83,31 @@ from firefly_weave.compiler.parser import ParsedSource
 from firefly_weave.compiler.platform_catalog import platform_references, platform_schema, platform_schema_digests
 from firefly_weave.compiler.platform_events import check_event_trigger, platform_view
 from firefly_weave.compiler.schema_profile import DEFAULT_CONTRACT_LIMITS, SchemaLimits
-from firefly_weave.compiler.schemas import validate_contract_payload, validate_payload, validate_schema
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.schemas import (
+    Documents,
+    TotalLimit,
+    pattern_total,
+    shared_checks,
+    spend,
+    total_issue,
+    validate_contract_payload,
+    validate_payload,
+    validate_schema,
+)
+from firefly_weave.compiler.secret_marks import (
+    CLEAR,
+    EVERY,
+    SECRET,
+    Each,
+    Either,
+    Fields,
+    Mark,
+    MarkReader,
+    Schema,
+    expression_mark,
+    within,
+)
+from firefly_weave.compiler.source_map import Place, pointer_child, pointer_text
 from firefly_weave.compiler.step_errors import (
     ERROR_MESSAGES,
     continued_output,
@@ -110,7 +134,7 @@ from firefly_weave.compiler.transactions import (
 from firefly_weave.compiler.transactions import Sequence as StepSequence
 from firefly_weave.compiler.typecheck import TypeCheckLimit, check_compatibility, schema_types
 from firefly_weave.contracts.definitions import SideEffect, load_definition
-from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange, SuggestedEdit
+from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation, SourceRange, SuggestedEdit, bounded_path
 from firefly_weave.contracts.language_features import UNDO_FIELDS, UNDO_KINDS
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.step_errors import STEP_ERROR_SCHEMA
@@ -136,7 +160,10 @@ _SEPARATOR: tuple[JsonObject, tuple[JsonObject, ...]] = (
     ({"type": ["null", "object", "array", "number", "integer", "boolean"]},),
 )
 _POINTER = re.compile(r"^/spec(?:/(?:[^~/]|~[01])*)*$")
+# The longest name of a parallel branch: the place of each step inside a branch names it.
+MAX_BRANCH_NAME = 64
 _MESSAGES = {
+    "BRANCH_NAME": f"A parallel branch name can have at most {MAX_BRANCH_NAME} characters.",
     "UNKNOWN_COMPATIBILITY": "Schema containment is unproved; runtime validation is required.",
     "REFERENCE_PRESENCE": "Reference presence is unproved; runtime validation is required.",
     "UNAVAILABLE_REFERENCE": "Referenced step does not dominate this expression in its lexical scope.",
@@ -168,6 +195,18 @@ def _message(code: str, **values: object) -> str:
     """The message for ``code``; ``values`` fill the configured limits that some messages name."""
     template = _MESSAGES.get(code, "Definition violates the " + code.lower().replace("_", " ") + " contract.")
     return template.format(**values) if values else template
+
+
+def _long_branch_name(document: JsonValue) -> str | None:
+    """The place of the branches of the first parallel step with a name over ``MAX_BRANCH_NAME``.
+
+    The walk stops there, before the places of the steps inside, which would repeat the name.
+    """
+    for step, path in workflow_steps(document):
+        branches = step.get("branches") if step.get("kind") == "parallel" else None
+        if isinstance(branches, dict) and any(len(name) > MAX_BRANCH_NAME for name in branches):
+            return path + "/branches"
+    return None
 
 
 def reference_available(step_id: str, completed: frozenset[str]) -> bool:
@@ -288,22 +327,23 @@ def _object(properties: dict[str, JsonValue]) -> JsonObject:
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
-def _children(expression: JsonObject, path: str) -> list[tuple[JsonObject, str]]:
+def _children(expression: JsonObject, path: Place) -> list[tuple[JsonObject, Place]]:
+    """The operands of an expression, each with its place, which names it in full only when it is reported."""
     if "object" in expression:
+        within: Place = (path, "object")
         return [
-            (cast(JsonObject, child), pointer_child(path + "/object", key))
-            for key, child in cast(JsonObject, expression["object"]).items()
+            (cast(JsonObject, child), (within, key)) for key, child in cast(JsonObject, expression["object"]).items()
         ]
     if "array" in expression:
+        within = (path, "array")
         return [
-            (cast(JsonObject, child), f"{path}/array/{i}")
+            (cast(JsonObject, child), (within, str(i)))
             for i, child in enumerate(cast(list[JsonValue], expression["array"]))
         ]
     if "op" in expression:
-        return [
-            (cast(JsonObject, child), f"{path}/op/args/{i}")
-            for i, child in enumerate(cast(list[JsonValue], cast(JsonObject, expression["op"])["args"]))
-        ]
+        within = ((path, "op"), "args")
+        operands = cast(list[JsonValue], cast(JsonObject, expression["op"])["args"])
+        return [(cast(JsonObject, child), (within, str(i))) for i, child in enumerate(operands)]
     return []
 
 
@@ -341,7 +381,7 @@ class _Analyzer:
         self.guards: list[RuntimeGuard] = []
         self.resolved: dict[tuple[ResourceKind, str], CatalogResource] = {}
         self.checked: dict[tuple[ResourceKind, str], bool] = {}
-        self.bundle = {key: item.value for key, item in catalog.schemas.items()}
+        self.bundle: dict[str, JsonObject] = Documents({key: item.value for key, item in catalog.schemas.items()})
         # Platform schema names already refused because the catalog brought its own schema under them.
         self.refused_schemas: set[str] = set()
         self.ids: dict[str, str] = {}
@@ -350,12 +390,21 @@ class _Analyzer:
         self.input_schema: JsonObject = {}
         # The input schema inference last read, and what it reads in its place (see ``input_view``).
         self.read_input: tuple[JsonObject, JsonObject] | None = None
+        # The schemas that inferences read, such as the outputs of steps, each measured once.
+        self.shapes = SchemaShapes()
+        for platform in (STEP_ERROR_SCHEMA, PARTICIPANT_SCHEMA, TRANSACTION_SCHEMA):
+            self.shapes.keep(platform)
         self.connections: JsonObject = {}
         self.llm_profiles: JsonObject = {}
         self.kind: Literal["Workflow", "Action", "Connector", "DecisionTable"] | None = None
         self.definition: FrozenDocument | None = None
-        # Loops enclosing the position being analyzed, outermost first.
+        # Loops enclosing the position being analyzed, outermost first, and where each one's item may hold a value
+        # marked secret.
         self.loops: tuple[LoopScope, ...] = ()
+        self.item_marks: tuple[Mark, ...] = ()
+        # Where the output of each step that later steps see may hold a value marked secret, read with ``secret_marks``.
+        self.output_marks: dict[str, Mark] = {}
+        self.secret_marks = MarkReader(self.bundle)
         # Every loop as (path, product of the enclosing loops' maxItems, its maxItems, whether it holds no loop).
         self.loop_chains: list[tuple[str, int, int, bool]] = []
         # The analyzed workflow's exact reference, and the calls each catalog workflow makes.
@@ -387,7 +436,7 @@ class _Analyzer:
 
     def add(self, issue: Diagnostic, prefix: str = "") -> None:
         path = prefix + issue.path
-        issue = issue.model_copy(update={"path": path, "source": self.location(path)})
+        issue = issue.model_copy(update={"path": bounded_path(path), "source": self.location(path)})
         self.error_count += int(issue.severity == "error")
         self.schema_truncated |= issue.code == "WV-SCHEMA-DIAGNOSTICS_TRUNCATED"
         self.issues.append(issue)
@@ -791,11 +840,14 @@ class _Analyzer:
                         requested.add(segments[1])
             stack.extend(child for child, _ in _children(node, ""))
         context: dict[str, JsonObject] = {}
+        keep = self.shapes.keep
         if include_input:
-            context["input"] = self.input_view()
+            context["input"] = keep(self.input_view())
         if include_steps:
             entries: dict[str, JsonValue] = {
-                key: self.binding(key, schema) for key, schema in visible.items() if include_all or key in requested
+                key: self.binding(key, keep(schema))
+                for key, schema in visible.items()
+                if include_all or key in requested
             }
             for key in self.error_owners:
                 # Inside its own error path a step has failed: its error is always there, and it has no output.
@@ -803,42 +855,61 @@ class _Analyzer:
                     entries[key] = _object({"error": STEP_ERROR_SCHEMA})
             context["steps"] = _object(entries)
         if include_loops and self.loops:
-            context["item"] = self.loops[-1].item
+            context["item"] = keep(self.loops[-1].item)
             context["index"] = self.loops[-1].index
             context["loops"] = loops_schema(self.loops)
         if include_undo and self.undo is not None:
             context["participant"] = PARTICIPANT_SCHEMA
             context["transaction"] = TRANSACTION_SCHEMA
-        return infer_expression(expression, context, limits=self.limits, schema_limits=self.schema_limits)
-
-    def reference_documents(
-        self, segments: tuple[str, ...], visible: dict[str, JsonObject]
-    ) -> list[tuple[JsonObject, tuple[str, ...]]]:
-        """The schema documents a reference reads, each with the path the reference follows inside it.
-
-        A step's output and the input are separate documents, so a local ``$ref`` in one resolves against its own
-        root. Step errors and the undo phase's platform values are left out: the platform fills them, never an input.
-        """
-        loops: list[tuple[JsonObject, tuple[str, ...]]] = (
-            [(self.loops[-1].item, ()), (loops_schema(self.loops), ())] if self.loops else []
+        return infer_expression(
+            expression, context, limits=self.limits, schema_limits=self.schema_limits, shapes=self.shapes
         )
+
+    def reference_mark(self, segments: tuple[str, ...], visible: dict[str, JsonObject]) -> Mark:
+        """Where the value a reference reads may hold one marked secret.
+
+        The input and each declared output are read through their schemas, and a computed output through what it was
+        computed from. Step errors and the undo phase's platform values are left out: the platform fills them, never
+        an input.
+        """
         if not segments:
-            return [(self.input_schema, ()), *((output, ()) for output in visible.values()), *loops]
+            context: dict[str, Mark] = {"input": Schema(self.input_schema), "steps": self.steps_mark(visible)}
+            if self.loops:
+                context.update(item=self.item_marks[-1], loops=self.loops_mark())
+            return Fields(context)
         root, rest = segments[0], segments[1:]
         if root == "input":
-            return [(self.input_schema, rest)]
+            return within(Schema(self.input_schema), rest)
         if root == "steps":
             if not rest:
-                return [(output, ()) for output in visible.values()]
-            output = visible.get(rest[0])
-            if output is None or (len(rest) > 1 and rest[1] != "output"):
-                return []
-            return [(output, rest[2:])]
+                return self.steps_mark(visible)
+            if rest[0] not in visible or (len(rest) > 1 and rest[1] != "output"):
+                return CLEAR
+            output = self.output_marks[rest[0]]
+            return Fields({"output": output}) if len(rest) == 1 else within(output, rest[2:])
         if root == "item" and self.loops:
-            return [(self.loops[-1].item, rest)]
+            return within(self.item_marks[-1], rest)
         if root == "loops" and self.loops:
-            return [(loops_schema(self.loops), rest)]
-        return []
+            return within(self.loops_mark(), rest)
+        return CLEAR
+
+    def steps_mark(self, visible: dict[str, JsonObject]) -> Mark:
+        """``/steps``: the output of each step in ``visible``."""
+        spend(work=len(visible))
+        return Fields({key: Fields({"output": self.output_marks[key]}) for key in visible})
+
+    def loops_mark(self) -> Mark:
+        """``/loops``: the item of each enclosing loop."""
+        spend(work=len(self.loops))
+        return Fields({loop.id: Fields({"item": item}) for loop, item in zip(self.loops, self.item_marks, strict=True)})
+
+    def mark(self, expression: JsonValue, visible: dict[str, JsonObject]) -> Mark:
+        """Where the value of an expression may hold one marked secret, reading the steps in ``visible``."""
+        try:
+            return expression_mark(expression, lambda segments: self.reference_mark(segments, visible))
+        except TotalLimit:
+            # The compile reached the work of its total, which refuses it; no later read gets past that total either.
+            return SECRET
 
     def binding(self, step: str, output: JsonObject) -> JsonObject:
         """What ``/steps/<step>`` holds after the step: its output, and the error object when it handles failures."""
@@ -886,31 +957,35 @@ class _Analyzer:
         self.observe(path, visible)
         try:
             # Dominance is a syntactic requirement, including lazy operands.
-            stack = [(expression, path)]
+            stack: list[tuple[JsonObject, Place]] = [(expression, path)]
             while stack:
                 node, location = stack.pop()
                 if "ref" in node:
                     segments = pointer_segments(cast(str, node["ref"]))
                     rule = self.error_reference(segments, visible)
                     if rule is not None:
-                        self.issue(rule, location + "/ref", message=ERROR_MESSAGES[rule].format(step=segments[1]))
+                        message = ERROR_MESSAGES[rule].format(step=segments[1])
+                        self.issue(rule, pointer_text((location, "ref")), message=message)
                     elif (
                         len(segments) >= 2
                         and segments[0] == "steps"
                         and segments[1] not in self.error_owners
                         and not reference_available(segments[1], frozenset(visible))
                     ):
-                        self.issue("UNAVAILABLE_REFERENCE", location + "/ref")
+                        self.issue("UNAVAILABLE_REFERENCE", pointer_text((location, "ref")))
                     if not self.in_loop_scope(segments):
-                        self.issue("LOOP_SCOPE", location + "/ref")
+                        self.issue("LOOP_SCOPE", pointer_text((location, "ref")))
                     if segments and segments[0] in UNDO_ROOTS and self.undo is None:
-                        self.issue("TXN_SCOPE", location + "/ref")
+                        self.issue("TXN_SCOPE", pointer_text((location, "ref")))
                 stack.extend(_children(node, location))
             self.operands(expression, path, visible)
             result = self.infer(expression, visible)
             if target is not None:
                 self.compatibility(result.schema, target, path, quiet=self.reads_pending(expression))
             return result.schema
+        except TotalLimit:
+            # The compile reached the work of its total: it reports that once, and this expression stays unknown.
+            return {}
         except ExpressionFailure as failure:
             self.add(
                 Diagnostic(
@@ -924,8 +999,9 @@ class _Analyzer:
             return {}
 
     def operands(
-        self, expression: JsonObject, path: str, visible: dict[str, JsonObject], *, handled: bool = False
+        self, expression: JsonObject, path: Place, visible: dict[str, JsonObject], *, handled: bool = False
     ) -> None:
+        """Check the operands of an expression, at ``path``, which is named in full only when it is reported."""
         if "ref" in expression:
             result = self.infer(expression, visible)
             segments = pointer_segments(cast(str, expression["ref"]))
@@ -957,14 +1033,14 @@ class _Analyzer:
                     if set(variant) == {"anyOf"}:
                         variants.extend(cast(list[JsonObject], variant["anyOf"]))
                     elif self.infer(expression, {segments[1]: variant}).classification == "missing":
-                        self.issue("INCOMPLETE_BRANCH_OUTPUT", path)
+                        self.issue("INCOMPLETE_BRANCH_OUTPUT", pointer_text(path))
                         return
             if result.classification == "missing" and not handled:
-                self.issue("MISSING_REFERENCE", path)
+                self.issue("MISSING_REFERENCE", pointer_text(path))
             elif result.may_be_missing and not handled:
                 if not self.reads_pending(expression):
-                    self.issue("REFERENCE_PRESENCE", path, unknown=True)
-                self.guard(path, "reference_presence", result.schema)
+                    self.issue("REFERENCE_PRESENCE", pointer_text(path), unknown=True)
+                self.guard(pointer_text(path), "reference_presence", result.schema)
             return
         children = _children(expression, path)
         if "op" not in expression:
@@ -978,7 +1054,9 @@ class _Analyzer:
             result = self.infer(child, visible)
             inferred.append(result)
             if name in {"and", "or", "not"}:
-                self.compatibility(result.schema, {"type": "boolean"}, child_path, quiet=self.reads_pending(child))
+                self.compatibility(
+                    result.schema, {"type": "boolean"}, pointer_text(child_path), quiet=self.reads_pending(child)
+                )
             if name == "coalesce" and result.classification == "known" and not result.may_be_missing:
                 types = schema_types(result.schema)
                 if ("const" in result.schema and result.schema["const"] is not None) or (types and "null" not in types):
@@ -1000,14 +1078,18 @@ class _Analyzer:
                     or (kinds[1] <= numeric and kinds[0] == {"string"})
                 )
                 if definite or not any(self.reads_pending(child) for child, _ in children):
-                    self.issue("TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY", path, unknown=not definite)
+                    self.issue(
+                        "TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY",
+                        pointer_text(path),
+                        unknown=not definite,
+                    )
                 if not definite:
-                    self.guard(path, "operator_operands", {})
+                    self.guard(pointer_text(path), "operator_operands", {})
         elif name in TEXT_OPERATORS:
             rules = [(_TEXT_PART, (_NOT_TEXT_PART,))] * len(children) if name == "concat" else [_TEXT_LIST, _SEPARATOR]
             for (child, child_path), result, (accepted, rejected) in zip(children, inferred, rules, strict=True):
                 if result.classification != "missing":
-                    self.text_operand(child, child_path, result.schema, accepted, rejected)
+                    self.text_operand(child, pointer_text(child_path), result.schema, accepted, rejected)
         elif name in COLLECTION_COMPARISONS:
             # Membership accepts every JSON needle; only the container's type constrains it.
             domain = frozenset({"string", "array", "object", "number", "integer", "boolean", "null"})
@@ -1024,9 +1106,13 @@ class _Analyzer:
             if not all(allowed):
                 definite = not any(allowed)
                 if definite or not any(self.reads_pending(child) for child, _ in children):
-                    self.issue("TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY", path, unknown=not definite)
+                    self.issue(
+                        "TYPE_MISMATCH" if definite else "UNKNOWN_COMPATIBILITY",
+                        pointer_text(path),
+                        unknown=not definite,
+                    )
                 if not definite:
-                    self.guard(path, "operator_operands", {})
+                    self.guard(pointer_text(path), "operator_operands", {})
 
     def in_loop_scope(self, segments: tuple[str, ...]) -> bool:
         """Whether a reference to a loop root names a loop enclosing the current position."""
@@ -1085,6 +1171,8 @@ class _Analyzer:
             location = f"{path}/{i}"
             kind, identifier = cast(str, step["kind"]), cast(str, step["id"])
             output: JsonObject = {"type": "null"}
+            # Where a computed output may hold a value marked secret; a declared one holds what its schema marks.
+            mark: Mark | None = None
             branches: list[AnalyzedBranch] = []
             completes = kind != "fail"
             # The side effect of the action an action or AI step runs, once the catalog resolves it.
@@ -1092,6 +1180,7 @@ class _Analyzer:
             agent: FrozenDocument | None = None
             if kind == "transform":
                 output = self.expression(cast(JsonObject, step["value"]), location + "/value", visible)
+                mark = self.mark(step["value"], visible)
                 self.guard(location + "/value", "transform_output", output)
                 if self.reads_pending(cast(JsonObject, step["value"])):
                     self.pending_outputs.add(identifier)
@@ -1184,17 +1273,18 @@ class _Analyzer:
                 output = cast(JsonObject, step["payloadSchema"])
                 self.guard(location, "signal_payload", output)
             elif kind == "forEach":
-                output, body = self.loop(step, location, visible, scope)
+                output, mark, body = self.loop(step, location, visible, scope)
                 branches.append(body)
             elif kind == "callWorkflow":
                 output = self.call(step, location, visible)
             elif kind == "transaction":
-                output, body = self.transaction_block(step, location, visible, scope)
+                output, mark, body = self.transaction_block(step, location, visible, scope)
                 branches.append(body)
                 completes = body.completes
             elif kind in {"switch", "parallel"}:
                 if kind == "parallel" and cast(int, step["concurrency"]) > self.concurrency:
                     self.issue("CONCURRENCY_LIMIT", location + "/concurrency")
+                marks: list[Mark] = []
                 for name, branch, branch_path in self.branch_values(step, location):
                     if "when" in branch:
                         self.expression(
@@ -1209,9 +1299,11 @@ class _Analyzer:
                     expression = cast(JsonObject, branch["output"])
                     if branch_completes:
                         branch_schema = self.expression(expression, branch_path + "/output", branch_visible)
+                        marks.append(self.mark(expression, branch_visible))
                     else:
                         self.observe(branch_path + "/output", branch_visible, evaluated=False)
                         branch_schema = {}
+                        marks.append(CLEAR)
                     self.guard(branch_path + "/output", "branch_output", branch_schema)
                     if branch_completes and self.reads_pending(expression):
                         self.pending_outputs.add(identifier)
@@ -1227,8 +1319,10 @@ class _Analyzer:
                     )
                 if kind == "parallel":
                     output = _object({b.name: b.output_schema.value for b in branches})
+                    mark = Fields({b.name: branch_mark for b, branch_mark in zip(branches, marks, strict=True)})
                     completes = all(b.completes for b in branches)
                 else:
+                    mark = Either(tuple(m for b, m in zip(branches, marks, strict=True) if b.completes))
                     alternatives = [b.output_schema.value for b in branches if b.completes]
                     output = (
                         alternatives[0]
@@ -1238,9 +1332,13 @@ class _Analyzer:
                         else {}
                     )
                     completes = bool(alternatives)
+            if mark is None:
+                mark = Schema(output)
             participation = self.undo_fields(step, location, visible, output) if kind in UNDO_KINDS else None
             if step.get("onError", "stop") != "stop":
-                output, error_path = self.error_handling(step, location, visible, scope, output, side_effect)
+                output, mark, error_path = self.error_handling(
+                    step, location, visible, scope, output, mark, side_effect
+                )
                 if error_path is not None:
                     branches.append(error_path)
             nodes.append(
@@ -1261,6 +1359,7 @@ class _Analyzer:
             self.kinds[identifier] = kind
             if reachable and completes:
                 visible[identifier] = output
+                self.output_marks[identifier] = mark
             reachable = reachable and completes
         return tuple(nodes), visible, reachable
 
@@ -1271,9 +1370,14 @@ class _Analyzer:
         visible: dict[str, JsonObject],
         scope: tuple[str, ...],
         output: JsonObject,
+        mark: Mark,
         side_effect: JsonValue,
-    ) -> tuple[JsonObject, AnalyzedBranch | None]:
-        """Check what a step's failure does; returns the output later steps see and the analyzed error path."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch | None]:
+        """Check what a step's failure does; returns the output later steps see, its mark, and the analyzed error path.
+
+        The error path's output keeps its own mark, also where its type fits the step's own output and that is the type
+        later steps see.
+        """
         identifier, policy = cast(str, step["id"]), cast(str, step["onError"])
         self.kinds[identifier] = cast(str, step["kind"])
         # Inside a transaction a step that is undone settles an unknown outcome by undoing it, without an incident.
@@ -1282,7 +1386,7 @@ class _Analyzer:
             self.issue("ON_ERROR_AMBIGUOUS", location + "/onError", severity="info")
         if policy == "continue":
             self.error_policies[identifier] = policy
-            return continued_output(output), None
+            return continued_output(output), mark, None
         path = cast(JsonObject, step["errorPath"])
         expression = cast(JsonObject, path["output"])
         outer, self.error_owners = self.error_owners, self.error_owners + (identifier,)
@@ -1295,6 +1399,7 @@ class _Analyzer:
             )
             if completes:
                 path_schema = self.expression(expression, location + "/errorPath/output", path_visible)
+                mark = Either((mark, self.mark(expression, path_visible)))
                 if self.reads_pending(expression):
                     self.pending_outputs.add(identifier)
             else:
@@ -1320,12 +1425,12 @@ class _Analyzer:
             self.freeze_schema(path_schema),
             completes,
         )
-        return error_path_output(output, path_schema, contained), branch
+        return error_path_output(output, path_schema, contained), mark, branch
 
     def loop(
         self, step: JsonObject, location: str, visible: dict[str, JsonObject], scope: tuple[str, ...]
-    ) -> tuple[JsonObject, AnalyzedBranch]:
-        """Check one forEach and its body; returns the loop's output schema and its analyzed body."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch]:
+        """Check one forEach and its body; returns the loop's output schema, its mark, and its analyzed body."""
         identifier = cast(str, step["id"])
         concurrency, max_items = cast(int, step["concurrency"]), cast(int, step["maxItems"])
         if len(self.loops) >= self.limits.max_loop_depth:
@@ -1346,6 +1451,7 @@ class _Analyzer:
         items = cast(JsonObject, step["items"])
         before = self.error_count
         source = self.expression(items, location + "/items", visible)
+        item = within(self.mark(items, visible), (EVERY,))
         if self.error_count == before:
             self.loop_items(source, items, location + "/items")
         # Items that are already wrong, or unknown until the catalog is present, leave /item unchecked.
@@ -1355,20 +1461,23 @@ class _Analyzer:
         expression = cast(JsonObject, body["output"])
         nested = len(self.loop_chains)
         self.loops += (scope_entry,)
+        self.item_marks += (item,)
         try:
             children, body_visible, completes = self.block(
                 cast(list[JsonObject], body["steps"]), location + "/body/steps", visible, scope + (identifier, "body")
             )
             if completes:
                 body_schema = self.expression(expression, location + "/body/output", body_visible)
+                body_mark = self.mark(expression, body_visible)
                 if self.reads_pending(expression):
                     self.pending_outputs.add(identifier)
             else:
                 self.issue("LOOP_BODY_INCOMPLETE", location + "/body")
                 self.observe(location + "/body/output", body_visible, evaluated=False)
-                body_schema = {}
+                body_schema, body_mark = {}, CLEAR
         finally:
             self.loops = self.loops[:-1]
+            self.item_marks = self.item_marks[:-1]
         outer = 1
         for enclosing in self.loops:
             outer *= enclosing.max_items
@@ -1382,7 +1491,7 @@ class _Analyzer:
             self.freeze_schema(body_schema),
             completes,
         )
-        return output_schema(body_schema, max_items, cast(str, step["collect"])), branch
+        return output_schema(body_schema, max_items, cast(str, step["collect"])), Each(body_mark), branch
 
     def call(self, step: JsonObject, location: str, visible: dict[str, JsonObject]) -> JsonObject:
         """Check one callWorkflow step against the workflow it calls; returns the step's output schema."""
@@ -1417,8 +1526,8 @@ class _Analyzer:
 
     def transaction_block(
         self, step: JsonObject, location: str, visible: dict[str, JsonObject], scope: tuple[str, ...]
-    ) -> tuple[JsonObject, AnalyzedBranch]:
-        """Check one transaction and its body; returns the block's output schema and its analyzed body."""
+    ) -> tuple[JsonObject, Mark, AnalyzedBranch]:
+        """Check one transaction and its body; returns the block's output schema, its mark, and its analyzed body."""
         identifier = cast(str, step["id"])
         if self.transaction is not None:
             self.issue("TXN_NESTED", location + "/kind")
@@ -1440,11 +1549,12 @@ class _Analyzer:
         expression = cast(JsonObject, step["output"])
         if completes:
             output = self.expression(expression, location + "/output", body_visible)
+            mark = self.mark(expression, body_visible)
             if self.reads_pending(expression):
                 self.pending_outputs.add(identifier)
         else:
             self.observe(location + "/output", body_visible, evaluated=False)
-            output = {}
+            output, mark = {}, CLEAR
         self.guard(location + "/output", "branch_output", output)
         body = StepSequence(location + "/steps", self.elements(children))
         analysis = check_transaction(
@@ -1457,7 +1567,7 @@ class _Analyzer:
         branch = AnalyzedBranch(
             "body", location, children, FrozenDocument.from_value(expression), self.freeze_schema(output), completes
         )
-        return output, branch
+        return output, mark, branch
 
     def elements(self, steps: tuple[AnalyzedStep, ...]) -> tuple[Element, ...]:
         """The analyzed steps of a block as the transaction rules read them.
@@ -1587,7 +1697,7 @@ class _Analyzer:
         scope = dict(visible) | {identifier: own}
         self.kinds[identifier] = cast(str, step["kind"])
         if name == "cancel":
-            stack = [(expression, path + "/with")]
+            stack: list[tuple[JsonObject, Place]] = [(expression, path + "/with")]
             while stack:
                 node, at = stack.pop()
                 segments = pointer_segments(cast(str, node["ref"])) if "ref" in node else None
@@ -1596,7 +1706,7 @@ class _Analyzer:
                 if segments is not None and (whole or (len(segments) >= 2 and segments[:2] == ("steps", identifier))):
                     self.issue(
                         "TXN_CANCEL_OUTPUT",
-                        at + "/ref",
+                        pointer_text((at, "ref")),
                         message=RULE_MESSAGES["TXN_CANCEL_OUTPUT"].format(step=identifier),
                     )
                 stack.extend(_children(node, at))
@@ -1699,6 +1809,20 @@ class _Analyzer:
                 break
         self.issue("LOOP_BUDGET", location, message=_message("LOOP_BUDGET", limit=limit), edit=edit)
 
+    def refuse_over_a_total(self) -> None:
+        """Refuse a compile that reached one of its totals, also where a check took that for an answer.
+
+        Its analysis isn't the one that a larger total would give. The issue comes first, so others are omitted for it.
+        """
+        issue = total_issue()
+        if issue is None or any(issue.message == reported.message for reported in self.issues):
+            return
+        self.error_count += 1
+        self.issues.insert(0, issue)
+        if len(self.issues) > self.limits.max_diagnostics:
+            self.issues.pop()
+            self.omitted_count += 1
+
     def settle_pending(self) -> None:
         """Catalog-pending notes are the lowest priority: they only fill capacity that findings left.
 
@@ -1732,6 +1856,7 @@ class _Analyzer:
         if definition is not None:
             self.refuse_reserved_schemas()
         self.settle_pending()
+        self.refuse_over_a_total()
         issues = list(self.issues)
         if self.omitted_count:
             if len(issues) < self.limits.max_diagnostics:
@@ -1762,6 +1887,11 @@ class _Analyzer:
             if isinstance(kind, str) and kind in {"Workflow", "Action", "Connector", "DecisionTable"}
             else "definition"
         )
+        # A branch name is part of the place of each step inside the branch, so a long one is refused before any walk.
+        long_branch = _long_branch_name(self.source.value) if contract == "workflow" else None
+        if long_branch is not None:
+            self.issue("BRANCH_NAME", long_branch)
+            return self.finish(None, None)
         # onFailure on a call that does not wait is reported at its field, not as an anonymous contract violation.
         detached = detached_failure_paths(self.source.value) if contract == "workflow" else []
         for path in detached:
@@ -1936,7 +2066,8 @@ def analyze_scope(source: ParsedSource, path: str, catalog: CatalogSnapshot | No
         capture=path,
     )
     try:
-        analyzer.run()
+        with pattern_total(_DEFAULT_SCHEMA_LIMITS), shared_checks():
+            analyzer.run()
     except (ExpressionFailure, RecursionError):
         # A budget failure later in the document keeps the scope already captured.
         return analyzer.captured

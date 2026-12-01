@@ -125,6 +125,11 @@ class ScopedSecrets:
         self.check(scope, handle)
         grant = self._grants[(scope, handle)]
         try:
-            return self._providers[grant.provider].resolve(grant.locator)
+            secret = self._providers[grant.provider].resolve(grant.locator)
+            blank = not any(character.isprintable() and not character.isspace() for character in secret.value)
         except Exception:
             raise SecretUnavailable() from None
+        if blank:
+            # A value with no character that prints, other than white space, is no credential.
+            raise SecretUnavailable()
+        return secret

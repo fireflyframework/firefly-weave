@@ -36,7 +36,7 @@ from firefly_weave.compiler.catalog import CatalogLock, CatalogSnapshot, FrozenD
 from firefly_weave.compiler.decision_tables import DecisionFailure, evaluate_decision_table
 from firefly_weave.compiler.expressions import ExpressionFailure, measure_value
 from firefly_weave.compiler.ir import DecisionTableIR, UnsupportedIR, require_supported_ir
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.connections.registry import ConnectorRegistry
 from firefly_weave.contracts.access import Scope
 from firefly_weave.contracts.catalog import Activation, ActivationRequest, DefinitionKind, Draft, PublishedVersion
@@ -48,6 +48,7 @@ from firefly_weave.contracts.public import (
     DecisionEvaluationRequest,
     DraftRetirement,
     DraftView,
+    UnavailableDraft,
     UnsupportedResource,
 )
 from firefly_weave.contracts.values import JsonObject
@@ -59,6 +60,7 @@ from firefly_weave.definitions.repository import DefinitionRepository
 from firefly_weave.operations.ai_policy import APIAIPolicy
 from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.outbox import OutboxService
+from firefly_weave.operations.redaction import Omission
 from firefly_weave.persistence.idempotency import Idempotency, lock
 from firefly_weave.persistence.uow import Transaction, UnitOfWork
 
@@ -339,7 +341,7 @@ class DefinitionService:
             if prior is not None:
                 pinned = await DefinitionRepository(tx).version(UUID(prior["id"]))
                 try:
-                    import_artifact(pinned["artifact"])
+                    await execute_pure(bind_call(import_artifact, pinned["artifact"]))
                 except UnsupportedIR as error:
                     raise ir_unsupported(error.missing) from None
                 except ValueError:
@@ -377,7 +379,7 @@ class DefinitionService:
                 require_supported_ir(result.artifact.executable)
             except UnsupportedIR as error:
                 raise ir_unsupported(error.missing) from None
-            model = load_definition(parse_source(source, format=format).value)
+            model = load_definition(parse_value(source, format=format))
             if model.kind != kind:
                 raise CatalogError(422, "WV-KIND", "Definition kind does not match collection")
             document = model.model_dump(by_alias=True)
@@ -489,12 +491,15 @@ class DefinitionService:
             current = rows[0]["revision"] if rows else None
             check_revision(current, expected_revision)
             from firefly_weave.compiler.admission import admit_authoring
-            from firefly_weave.compiler.schemas import _Failure
+            from firefly_weave.compiler.schemas import TotalLimit, _Failure
 
+            snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
             try:
-                admit_authoring(
-                    document, await repository.snapshot(await self.compiler_capabilities(tx)), incomplete=True
-                )
+                await execute_pure(bind_call(admit_authoring, document, snapshot, incomplete=True, total=True))
+            except TotalLimit:
+                raise CatalogError(
+                    422, "WV-DRAFT-CLASSIFICATION", "Draft schemas and bindings exceed the limits of one definition"
+                ) from None
             except _Failure:
                 raise CatalogError(
                     422, "WV-DRAFT-CLASSIFICATION", "Draft contains classified or unclassifiable literals"
@@ -552,7 +557,7 @@ class DefinitionService:
                     422, "WV-ACTIVATION", "Activation requires an available workflow with the pinned digest"
                 )
             try:
-                artifact = import_artifact(row["artifact"])
+                artifact = await execute_pure(bind_call(import_artifact, row["artifact"]))
             except UnsupportedIR as error:
                 raise ir_unsupported(error.missing) from None
             spec = row["document"]["spec"]
@@ -573,12 +578,12 @@ class DefinitionService:
             from firefly_weave.runtime.agent_tools import assignment_slots
             from firefly_weave.runtime.kernel import workflow
 
-            nodes = workflow(artifact).graph.nodes
+            ir = await execute_pure(bind_call(workflow, artifact))
+            nodes = ir.graph.nodes
             assignment_pins = await pin_assignments(
                 tx,
                 request.assignment_binding_ids,
-                {node.assignment for node in nodes if isinstance(node, HumanTaskNode)}
-                | assignment_slots(workflow(artifact)),
+                {node.assignment for node in nodes if isinstance(node, HumanTaskNode)} | assignment_slots(ir),
             )
             requirements = spec.get("connections", {})
             required = {slot for slot, requirement in requirements.items() if requirement.get("required", True)}
@@ -601,7 +606,7 @@ class DefinitionService:
             current = rows[0]["revision"] if rows else None
             check_revision(current, expected_revision)
             # Only an AI agent step runs the model turn, on the platform's turn action, policy or not.
-            validate_ai_reserved(workflow(artifact))
+            validate_ai_reserved(ir)
             # New activations only: the policy is read now, after every binding passed current authority,
             # and only for workflows with AI steps, so other activations never depend on it.
             if any(
@@ -746,7 +751,7 @@ class DefinitionService:
                 if row["kind"] != collection:
                     raise CatalogError(404, "WV-NOT-FOUND", "Catalog resource not found")
                 try:
-                    import_artifact(row["artifact"])
+                    await execute_pure(bind_call(import_artifact, row["artifact"]))
                 except UnsupportedIR as error:
                     raise ir_unsupported(error.missing) from None
                 except ValueError:
@@ -772,32 +777,45 @@ class DefinitionService:
             if collection == "drafts":
                 rows = await repository.rows(
                     "SELECT id,revision,document FROM draft_revisions WHERE tenant_id=:tenant AND "
-                    "project_id=:project AND id=:id ORDER BY revision DESC",
+                    "project_id=:project AND id=:id ORDER BY revision DESC" + ("" if export else " LIMIT 1"),
                     id=identifier,
                 )
-                from firefly_weave.compiler.admission import admit_authoring
-                from firefly_weave.compiler.schemas import _Failure
+                from firefly_weave.compiler.admission import admit_stored
 
                 snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
-                try:
-                    for row in rows:
-                        admit_authoring(row["document"], snapshot, incomplete=True)
-                except (_Failure, ValueError):
+                # Every revision of an export is read in one worker call, with one total of time for the export. The
+                # newest one is read first, and when it can't be read the export is refused without reading the others.
+                documents = [row["document"] for row in rows]
+                readable = (
+                    await execute_pure(bind_call(admit_stored, documents, snapshot, needs_first=True)) if rows else []
+                )
+                # A newer revision replaced one that can't be read, such as one over the CPU time of a draft, one nested
+                # deeper than a value may, or one after the total: an export marks that one unavailable, as the list of
+                # drafts does.
+                unavailable = {row["revision"] for row, ok in zip(rows, readable, strict=True) if not ok}
+                if rows and not readable[0]:
                     raise CatalogError(
                         409,
                         "WV-LEGACY-UNAVAILABLE",
                         "Legacy draft evidence is unavailable",
                         result={
                             "id": str(identifier),
+                            "revision": rows[0]["revision"],
                             "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
                         },
-                    ) from None
+                    )
                 retired = await repository.rows(
                     "SELECT revision FROM draft_retirements WHERE tenant_id=:tenant AND project_id=:project AND id=:id",
                     id=identifier,
                 )
                 values = [
-                    DraftView.model_validate(
+                    UnavailableDraft(
+                        id=row["id"],
+                        revision=row["revision"],
+                        omissions=[Omission(path="/document", reason="classification_unavailable")],
+                    ).model_dump(mode="json")
+                    if row["revision"] in unavailable
+                    else DraftView.model_validate(
                         {
                             **row,
                             "retired": bool(retired),
@@ -868,31 +886,43 @@ class DefinitionService:
                 sql, kind=collection, environment=scope.environment_id, cursor=cursor, limit=limit + 1
             )
             items = []
-            for row in rows[:limit]:
-                if collection == "drafts":
-                    from firefly_weave.compiler.admission import admit_authoring
-                    from firefly_weave.compiler.schemas import _Failure
+            readable: list[bool] = []
+            imported: list[ValueError | None] = []
+            if collection in {"Workflow", "Action", "Connector", "DecisionTable"} and rows:
+                # The artifacts of a page are imported in one worker call.
+                imported = await execute_pure(bind_call(_import_page, [row["artifact"] for row in rows[:limit]]))
+            if collection == "drafts" and rows:
+                from firefly_weave.compiler.admission import admit_stored
 
+                try:
+                    snapshot = await repository.snapshot(await self.compiler_capabilities(tx))
+                except ValueError:
+                    # Without a catalog no draft can be classified, so each one is listed as unavailable.
+                    readable = [False] * len(rows[:limit])
+                else:
+                    # The drafts of a page are read in one worker call, with one total of time for the page.
+                    documents = [row["document"] for row in rows[:limit]]
+                    readable = await execute_pure(bind_call(admit_stored, documents, snapshot))
+            for index, row in enumerate(rows[:limit]):
+                if collection == "drafts":
                     try:
-                        admit_authoring(
-                            row["document"],
-                            await repository.snapshot(await self.compiler_capabilities(tx)),
-                            incomplete=True,
-                        )
+                        if not readable[index]:
+                            raise ValueError("The draft can't be read")
                         items.append(Draft.model_validate(row).model_dump(mode="json"))
-                    except (_Failure, ValueError):
+                    except ValueError:
                         items.append(
-                            {
-                                "id": str(row["id"]),
-                                "unavailable": True,
-                                "omissions": [{"path": "/document", "reason": "classification_unavailable"}],
-                            }
+                            UnavailableDraft(
+                                id=row["id"],
+                                revision=row["revision"],
+                                omissions=[Omission(path="/document", reason="classification_unavailable")],
+                            ).model_dump(mode="json")
                         )
                 elif collection == "activations":
                     items.append(row["payload"])
                 else:
                     try:
-                        import_artifact(row["artifact"])
+                        if (failure := imported[index]) is not None:
+                            raise failure
                         items.append(published(row).model_dump(mode="json"))
                     except UnsupportedIR as error:
                         items.append(
@@ -1106,3 +1136,16 @@ class DefinitionService:
         async with self.transaction(scope, None, mutation=False) as tx:
             self.require(await load_principal(tx.session, actor.id), scope, "catalog.read", context)
             return catalog_lock(await DefinitionRepository(tx).snapshot(await self.compiler_capabilities(tx)))
+
+
+def _import_page(artifacts: list[Any]) -> list[ValueError | None]:
+    """What importing each artifact of a page of definitions raised, or None for one that was imported."""
+    outcomes: list[ValueError | None] = []
+    for artifact in artifacts:
+        try:
+            import_artifact(artifact)
+        except ValueError as error:
+            outcomes.append(error)
+        else:
+            outcomes.append(None)
+    return outcomes

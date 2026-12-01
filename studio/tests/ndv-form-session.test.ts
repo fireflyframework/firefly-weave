@@ -38,7 +38,11 @@ import { ListField } from "../src/app/editor/ndv/params/list-field";
 import type { Choice, ParamSpec } from "../src/app/editor/ndv/registry";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
-import { FormSession } from "../src/app/editor/ndv/params/form-session";
+import {
+  FormSession,
+  type FormName,
+} from "../src/app/editor/ndv/params/form-session";
+import type { FieldEntry } from "../src/app/editor/ndv/params/form-model";
 import { formulaPreviews } from "../src/app/editor/formula/preview";
 import { StepDetailsController } from "../src/app/editor/ndv/step-details-controller";
 import { openRequest } from "../src/app/editor/ndv/step-details-service";
@@ -1880,59 +1884,99 @@ describe("formula scope in loop bodies", () => {
   });
 });
 
-describe("a transaction's business key", () => {
-  /** move maps its business key and its result from the test input's moveId. */
-  function transactionSession() {
-    const model = new StructuredCanvasAdapter();
-    model.replace({
-      apiVersion: "weave/v1alpha1",
-      kind: "Workflow",
-      metadata: { name: "move-between-systems", version: "1.0.0" },
-      spec: {
-        inputSchema: {
-          type: "object",
-          properties: { moveId: { type: "string" } },
-        },
-        outputSchema: {},
-        steps: [
-          {
-            id: "move",
-            kind: "transaction",
-            businessKey: { ref: "/input/moveId" },
-            steps: [{ id: "note", kind: "transform", value: { literal: {} } }],
-            output: { ref: "/input/moveId" },
+/** Step details of `target` in `definition`, with the formula previews the app uses. */
+function sessionOn(definition: unknown, target: string) {
+  const model = new StructuredCanvasAdapter();
+  model.replace(definition as Workflow);
+  const host = {
+    model,
+    perform: (edit: () => void) => edit(),
+    notify: () => undefined,
+    catalogContracts: new Map(),
+    decisionContracts: new Map(),
+    actionVersions: [],
+    label: (kind: string) => kind,
+    editingLocked: false,
+    profile: null,
+    api: {} as never,
+    diagnostics: null,
+    diagnosticsDefinition: null,
+    can: () => true,
+    refreshView: () => undefined,
+  } as unknown as StepDetailsHost;
+  const controller: StepDetailsController = new StepDetailsController(
+    host,
+    () => Date.now(),
+    formulaPreviews(() => controller.previewData()),
+  );
+  const form = new FormSession(host, controller, openRequest(target), {
+    confirm: async () => true,
+    announce: () => undefined,
+  });
+  return { form, controller, host };
+}
+/** Step details on the Runs tab read the run's own input. */
+const recordedRun = () =>
+  ({
+    runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
+    environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+    version: () => 0,
+    input: () => ({ moveId: "m-0193" }),
+    read: () => undefined,
+    refused: () => undefined,
+    output: () => ({ kind: "missing" }),
+    state: () => "finished",
+    iterations: () => [],
+    failure: () => null,
+    handled: () => null,
+    childRun: () => null,
+    label: () => "run 1c0d7f8a",
+    definitionVersion: () => "1.0.0",
+    workflow: () => null,
+    transaction: () => null,
+  }) satisfies Partial<RunDataPort>;
+
+describe("a business key", () => {
+  /**
+   * move maps its business key and its result from the test input's moveId;
+   * notify, a call after it, maps its business key from the same value.
+   */
+  function transactionSession(target = "move") {
+    return sessionOn(
+      {
+        apiVersion: "weave/v1alpha1",
+        kind: "Workflow",
+        metadata: { name: "move-between-systems", version: "1.0.0" },
+        spec: {
+          inputSchema: {
+            type: "object",
+            properties: { moveId: { type: "string" } },
           },
-        ],
-        output: { literal: null },
+          outputSchema: {},
+          steps: [
+            {
+              id: "move",
+              kind: "transaction",
+              businessKey: { ref: "/input/moveId" },
+              steps: [
+                { id: "note", kind: "transform", value: { literal: {} } },
+              ],
+              output: { ref: "/input/moveId" },
+            },
+            {
+              id: "notify",
+              kind: "callWorkflow",
+              uses: "notify-customer@1.0.0",
+              mode: "wait",
+              with: { literal: {} },
+              businessKey: { ref: "/input/moveId" },
+            },
+          ],
+          output: { literal: null },
+        },
       },
-    } as unknown as Workflow);
-    const host = {
-      model,
-      perform: (edit: () => void) => edit(),
-      notify: () => undefined,
-      catalogContracts: new Map(),
-      decisionContracts: new Map(),
-      actionVersions: [],
-      label: (kind: string) => kind,
-      editingLocked: false,
-      profile: null,
-      api: {} as never,
-      diagnostics: null,
-      diagnosticsDefinition: null,
-      can: () => true,
-      refreshView: () => undefined,
-    } as unknown as StepDetailsHost;
-    // The formula previews step details use in the app.
-    const controller: StepDetailsController = new StepDetailsController(
-      host,
-      () => Date.now(),
-      formulaPreviews(() => controller.previewData()),
+      target,
     );
-    const form = new FormSession(host, controller, openRequest("move"), {
-      confirm: async () => true,
-      announce: () => undefined,
-    });
-    return { form, controller, host };
   }
   /** Result shows the value the input gives; the business key never does, in previewOf or in line(). */
   function expectWithheld(form: FormSession) {
@@ -1942,6 +1986,7 @@ describe("a transaction's business key", () => {
     const key = form
       .state("settings")
       .fields.find((entry) => entry.spec.id === "businessKey")!;
+    expectKeyWithheld(form, key);
     // The test input reaches the preview: Result, and the Result panel, show it.
     expect(form.previewOf(result.spec, form.read(result.spec))).toEqual({
       ok: true,
@@ -1951,13 +1996,20 @@ describe("a transaction's business key", () => {
       kind: "preview",
       text: "= m-0193",
     });
-    // The business key shows its mapping only: no preview, no "=" line.
+  }
+  /** The business key shows its mapping only: no preview, no "=" line. */
+  function expectKeyWithheld(form: FormSession, key: FieldEntry) {
     expect(form.read(key.spec)).toMatchObject({ mode: "mapped" });
     expect(form.previewOf(key.spec, form.read(key.spec))).toBeNull();
     const line = form.line(key.spec, key);
     expect(line.kind).not.toBe("preview");
     expect(JSON.stringify(line)).not.toContain("m-0193");
   }
+  /** A call's business key, an option of its form, set here. */
+  const callKey = (form: FormSession) =>
+    form
+      .state("parameters")
+      .fields.find((entry) => entry.spec.id === "businessKey")!;
 
   it("never shows what it resolves to with test data, while Result does", async () => {
     const { form, controller } = transactionSession();
@@ -1967,26 +2019,184 @@ describe("a transaction's business key", () => {
 
   it("never shows what it resolved to in a recorded run, while Result does", () => {
     const { form, host } = transactionSession();
-    // Step details on the Runs tab read the run's own input.
-    Object.assign(host, {
-      runData: {
-        runId: "1c0d7f8a-4d66-4e7c-8b62-5a2c1d3e8f12",
-        environmentId: "4a1b2c3d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-        version: () => 0,
-        input: () => ({ moveId: "m-0193" }),
-        read: () => undefined,
-        refused: () => undefined,
-        output: () => ({ kind: "missing" }),
-        state: () => "finished",
-        iterations: () => [],
-        failure: () => null,
-        handled: () => null,
-        childRun: () => null,
-        label: () => "run 1c0d7f8a",
-        definitionVersion: () => "1.0.0",
-        transaction: () => null,
-      } satisfies Partial<RunDataPort>,
-    });
+    Object.assign(host, { runData: recordedRun() });
     expectWithheld(form);
+  });
+
+  it("of a call never shows what it resolves to with test data", async () => {
+    const { form, controller } = transactionSession("notify");
+    await controller.setTestEvent({ moveId: "m-0193" });
+    // The same test input reaches move's Result.
+    const move = transactionSession("move");
+    await move.controller.setTestEvent({ moveId: "m-0193" });
+    expectWithheld(move.form);
+    expectKeyWithheld(form, callKey(form));
+  });
+
+  it("of a call never shows what it resolved to in a recorded run", () => {
+    const { form, host } = transactionSession("notify");
+    Object.assign(host, { runData: recordedRun() });
+    const move = transactionSession("move");
+    Object.assign(move.host, { runData: recordedRun() });
+    expectWithheld(move.form);
+    expectKeyWithheld(form, callKey(form));
+  });
+});
+
+describe("step details on the Runs tab", () => {
+  /**
+   * move-between-systems at `version`: move holds reservations `hold` seconds
+   * and runs note, which writes `note`, then `body`; `more` follows move.
+   */
+  const workflow = (
+    version: string,
+    hold: number,
+    note: string,
+    more: object[] = [],
+    body: object[] = [],
+  ) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "move-between-systems", version },
+    spec: {
+      inputSchema: { type: "object" },
+      outputSchema: {},
+      steps: [
+        {
+          id: "move",
+          kind: "transaction",
+          policy: { holdSeconds: hold },
+          steps: [
+            { id: "note", kind: "transform", value: { literal: note } },
+            ...body,
+          ],
+        },
+        ...more,
+      ],
+      output: { literal: null },
+    },
+  });
+  const call = (uses: string) => ({
+    kind: "action",
+    uses,
+    with: { literal: {} },
+  });
+  /** An action that reserves stock, which its transaction confirms or releases. */
+  const reserve = (id: string) => ({
+    id,
+    ...call("source-system.hold-quantity@1.0.0"),
+    confirm: call("source-system.confirm-hold@1.0.0"),
+    cancel: call("source-system.release-hold@1.0.0"),
+  });
+  /**
+   * The draft: 10 minutes, "draft", hold moved out of move, and two steps
+   * the run's version doesn't have: added, and rehold inside move.
+   */
+  const draft = workflow(
+    "1.1.0",
+    600,
+    "draft",
+    [
+      { id: "added", kind: "transform", value: { literal: "new" } },
+      reserve("hold"),
+    ],
+    [reserve("rehold")],
+  );
+  /** The version the run used: 1 hour, "ran", and hold inside move. */
+  const ran = workflow("1.0.0", 3600, "ran", [], [reserve("hold")]);
+  /** Step details of `target` on a run of `version`; null when Studio couldn't read it. */
+  function onRun(target: string, version: object | null) {
+    const { form, host, controller } = sessionOn(draft, target);
+    Object.assign(host, {
+      runData: { ...recordedRun(), workflow: () => version },
+    });
+    // The target's language lists how a step is undone.
+    controller.features.set(["flow.transaction"]);
+    controller.manifest.set({
+      step_fields: [
+        {
+          name: "undo",
+          feature: "flow.transaction",
+          kinds: ["action", "callWorkflow"],
+          values: ["reserve", "compensate", "irreversible"],
+          paths: {},
+          only_inside: "transaction",
+          studio: "ready",
+        },
+      ],
+    } as never);
+    return form;
+  }
+  /**
+   * The hold a reserving step keeps unless it sets its own, as its Settings
+   * show it; null when they don't offer one (the step is outside a transaction).
+   */
+  const holdDefault = (form: FormSession) =>
+    form.state("settings").fields.find(({ spec }) => spec.id === "undoHold")
+      ?.spec.default ?? null;
+  /** What a field of a form reads, found by its path. */
+  const read = (form: FormSession, name: FormName, path: string) => {
+    const entry = form
+      .state(name)
+      .fields.find((found) => found.spec.path.join("/") === path);
+    expect(entry, path).toBeDefined();
+    return form.read(entry!.spec);
+  };
+
+  it("show the transaction's Settings and a step's fields as the version the run used has them", () => {
+    expect(read(onRun("move", ran), "settings", "policy/holdSeconds")).toEqual({
+      mode: "fixed",
+      value: 3600,
+    });
+    expect(read(onRun("note", ran), "parameters", "value")).toMatchObject({
+      value: "ran",
+    });
+  });
+
+  it("show the draft's values for a step that version doesn't have, or when it couldn't be read", () => {
+    expect(read(onRun("added", ran), "parameters", "value")).toMatchObject({
+      value: "new",
+    });
+    expect(read(onRun("move", null), "settings", "policy/holdSeconds")).toEqual(
+      { mode: "fixed", value: 600 },
+    );
+    expect(read(onRun("note", null), "parameters", "value")).toMatchObject({
+      value: "draft",
+    });
+  });
+
+  it("show how a step is undone as the version the run used holds it, with that transaction's hold", () => {
+    // Only the run's version has hold inside move, which holds for an hour.
+    expect(holdDefault(onRun("hold", ran))).toBe(3600);
+  });
+
+  it("show how a step the run's version doesn't have is undone in the draft, or when that version couldn't be read", () => {
+    // rehold is only in the draft, inside move, which holds for 10 minutes.
+    expect(holdDefault(onRun("rehold", ran))).toBe(600);
+    // The draft has hold outside any transaction: nothing to hold.
+    expect(holdDefault(onRun("hold", null))).toBeNull();
+  });
+
+  /** The read-only note above step details of `target` on a run of `version`. */
+  const note = (target: string, version: object | null) =>
+    onRun(target, version).controller.runNote(target);
+  const LOOKING =
+    "You're looking at run 1c0d7f8a. Go back to editing to change this step.";
+
+  it("end their note by saying the values are the draft's for a step the run's version doesn't have", () => {
+    expect(note("added", ran)).toBe(
+      `${LOOKING} This run's version didn't have this step, so these are the draft's values.`,
+    );
+    // A step the run's version has shows its values, and the note says nothing more.
+    expect(note("note", ran)).toBe(LOOKING);
+    // The trigger and End aren't steps, so their note never says a step is missing.
+    expect(note("$trigger", ran)).toBe(LOOKING);
+    expect(note("$end", ran)).toBe(LOOKING);
+  });
+
+  it("end their note by saying the values are the draft's when Studio couldn't read the run's version", () => {
+    expect(note("note", null)).toBe(
+      `${LOOKING} Studio couldn't read this run's version, so these are the draft's values.`,
+    );
   });
 });

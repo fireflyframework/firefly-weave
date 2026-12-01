@@ -30,7 +30,7 @@ from pydantic import Field, field_validator
 from pyfly.container import service
 
 from firefly_weave.compiler.canonical import canonical_digest
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.connections.models import unavailable
 from firefly_weave.contracts.connectors import ConnectionRequest, ConnectionRevision
 from firefly_weave.contracts.definitions import ContractModel
@@ -256,7 +256,7 @@ class TelegramVerifier:
             raise denied() from None
         try:
             event = normalize(
-                parse_source(raw_body, format="json").value, TelegramConfig.model_validate(connection.config), secret
+                parse_value(raw_body, format="json"), TelegramConfig.model_validate(connection.config), secret
             )
         except (ValueError, RecursionError, OverflowError, OSError):
             raise invalid() from None

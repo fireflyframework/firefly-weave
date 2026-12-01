@@ -18,8 +18,10 @@
 
 import asyncio
 import re
+import threading
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from functools import partial
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -28,7 +30,9 @@ from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 from firefly_weave.access.authorization import AccessDenied
 from firefly_weave.contracts.access import Scope
-from firefly_weave.definitions.models import CatalogError
+from firefly_weave.definitions.models import CatalogError, capacity_rejected
+from firefly_weave.operations import execution
+from firefly_weave.operations.execution import ReservedSlots, bounded, execute_pure
 from firefly_weave.operations.telemetry import COUNTERS, attributes
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime import run_failures
@@ -138,9 +142,19 @@ class Session:
         return SimpleNamespace(is_active=True)
 
 
-def opened(environment=None):
+class Counted:
+    """The process's counters, which keep what is recorded whatever becomes of a transaction."""
+
+    def __init__(self):
+        self.seen = []
+
+    def record(self, kind, *, operation, status):
+        self.seen.append((kind, operation, status))
+
+
+def opened(environment=None, telemetry=None):
     scope = Scope(tenant_id=uuid4(), project_id=uuid4(), environment_id=environment or uuid4())
-    return Transaction(session=Session(), scope=scope)
+    return Transaction(session=Session(), scope=scope, telemetry=telemetry)
 
 
 async def fails():
@@ -148,7 +162,7 @@ async def fails():
 
 
 async def works():
-    return 7
+    return await execute_pure(lambda: 7)
 
 
 async def test_the_wait_doubles_to_a_bound_and_a_success_forgets_it():
@@ -221,6 +235,208 @@ async def test_a_scan_canceled_while_an_item_fails_stops_there():
     assert failures.waiting(tx, "retry") == []
 
 
+async def computes(expire):
+    """A pure call that runs until its caller leaves it; the bound around it runs out once it has begun."""
+    loop, left = asyncio.get_running_loop(), threading.Event()
+    try:
+        await execute_pure(lambda: loop.call_soon_threadsafe(expire) and left.wait(10))
+    finally:
+        left.set()
+
+
+@asynccontextmanager
+async def scan():
+    """A scan's bound, and what makes it run out."""
+    async with bounded(60):
+        timeout, loop = execution._bound.get(), asyncio.get_running_loop()
+        yield lambda: timeout.reschedule(loop.time()) or True
+
+
+async def cut(failures, tx, item, work=computes, *, kind="deadline", name=None):
+    """Guard one item's work in a scan whose bound runs out when the work says so; the error that left the guard."""
+    raised = None
+    with pytest.raises(TimeoutError):
+        async with scan() as expire:
+            try:
+                await failures.guard(tx, kind, item, partial(work, expire), name=name)
+            except BaseException as error:
+                raised = error
+                raise
+    return raised
+
+
+async def test_an_item_cut_while_it_computes_waits_longer_each_time_and_a_success_forgets_it():
+    failures, now = RunFailures(), [0.0]
+    failures.clock = lambda: now[0]
+    tx, item, waits = opened(), uuid4(), []
+    for _ in range(8):
+        assert isinstance(await cut(failures, tx, item), asyncio.CancelledError)
+        start = now[0]
+        while failures.waiting(tx, "deadline"):
+            now[0] += 5
+        waits.append(now[0] - start)
+    assert waits == [5, 10, 20, 40, 80, 160, 300, 300]
+    assert await failures.guard(tx, "deadline", item, works) == 7
+    await cut(failures, tx, item)
+    now[0] += 5
+    assert failures.waiting(tx, "deadline") == []
+
+
+async def passes_its_refusal():
+    """Like a dispatch: a call refused for want of capacity is left for the next scan; whether it computed."""
+    try:
+        await execute_pure(lambda: None)
+    except CatalogError as error:
+        if not capacity_rejected(error):
+            raise
+        return False
+    return True
+
+
+async def test_an_item_refused_before_it_computes_keeps_its_wait():
+    # Tried again while the call of its cut is still running, the item's call is refused at once: its owner has one
+    # place. The work lets that pass, but nothing was computed, so the next cut waits twice as long.
+    failures, now = RunFailures(), [0.0]
+    failures.clock = lambda: now[0]
+    tx, item = opened(), uuid4()
+    await cut(failures, tx, item)
+    now[0] += FIRST_WAIT
+    assert failures.waiting(tx, "deadline") == []
+    places, running, release = ReservedSlots(2, per_owner=1), threading.Event(), threading.Event()
+    async with places.execution("tenant"):
+        outliving = asyncio.create_task(execute_pure(lambda: running.set() or release.wait(10)))
+        try:
+            assert await asyncio.to_thread(running.wait, 10)
+            assert await failures.guard(tx, "deadline", item, passes_its_refusal) is False
+        finally:
+            release.set()
+            await outliving
+    await cut(failures, tx, item)
+    start = now[0]
+    while failures.waiting(tx, "deadline"):
+        now[0] += FIRST_WAIT
+    assert now[0] - start == 2 * FIRST_WAIT
+
+
+async def test_a_cut_is_logged_with_its_run_and_counted_once_though_its_transaction_is_undone(caplog):
+    counted = Counted()
+    failures, tx, item, call, run = RunFailures(), opened(telemetry=counted), uuid4(), uuid4(), uuid4()
+    await cut(failures, tx, item)
+    await cut(failures, tx, call, kind="dispatch", name=f"call {call} of run {run}")
+    environment = tx.scope.environment_id
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        (
+            "ERROR",
+            f"Recovery was cut: deadline of run {item} in environment {environment}; the scan tries it again in 5 s",
+        ),
+        (
+            "ERROR",
+            f"Recovery was cut: dispatch of call {call} of run {run} in environment {environment}; "
+            "the scan tries it again in 5 s",
+        ),
+    ]
+    assert counted.seen == [
+        ("recovery_failure", "recovery.deadline", "failed"),
+        ("recovery_failure", "recovery.dispatch", "failed"),
+    ]
+    # Nothing waits for a commit that never comes.
+    assert "weave_after_commit" not in tx.session.info
+
+
+async def test_a_cut_without_an_identifier_puts_off_the_run_the_work_locked():
+    failures, tx, run = RunFailures(), opened(), uuid4()
+
+    async def locks(expire):
+        tx.session.info["weave_runtime_candidate"] = run
+        await computes(expire)
+
+    await cut(failures, tx, None, locks, kind="retry")
+    assert failures.waiting(tx, "retry") == [run]
+
+
+async def test_a_counter_that_fails_changes_nothing_of_a_cut():
+    def broken(kind, **labels):
+        raise RuntimeError
+
+    failures, tx, item = RunFailures(), opened(telemetry=SimpleNamespace(record=broken)), uuid4()
+    assert isinstance(await cut(failures, tx, item), asyncio.CancelledError)
+    assert failures.waiting(tx, "deadline") == [item]
+
+
+async def test_a_cut_that_ends_in_another_error_is_still_a_cut():
+    # What follows a cancelled statement: its connection closes, and the savepoint's end fails on it.
+    failures, tx, item = RunFailures(), opened(), uuid4()
+
+    async def loses_its_connection(expire):
+        try:
+            await computes(expire)
+        except asyncio.CancelledError:
+            raise refused("08003", lost=True) from None
+
+    with pytest.raises(DBAPIError):
+        async with scan() as expire:
+            await failures.guard(tx, "deadline", item, partial(loses_its_connection, expire))
+    assert failures.waiting(tx, "deadline") == [item]
+
+
+async def shut_down(failures, tx, item):
+    async def loop():
+        async with scan():
+            await failures.guard(tx, "deadline", item, partial(computes, asyncio.current_task().cancel))
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(loop())
+
+
+async def left_by_a_plain_timeout(failures, tx, item):
+    with pytest.raises(TimeoutError):
+        async with scan(), asyncio.timeout(60) as timeout:
+            now = asyncio.get_running_loop().time()
+            await failures.guard(tx, "deadline", item, partial(computes, lambda: timeout.reschedule(now) or True))
+
+
+async def waiting_for_a_slot(failures, tx, item):
+    slots = ReservedSlots(1)
+
+    async def waits(expire):
+        # Its first call ended in time; the second one finds the slot taken.
+        await execute_pure(lambda: None)
+        assert slots.slots.acquire(blocking=False)
+        asyncio.get_running_loop().call_soon(expire)
+        await execute_pure(lambda: None)
+
+    async with slots.execution(wait=60):
+        await cut(failures, tx, item, waits)
+    slots.slots.release()
+
+
+async def slow_before_any_computation(failures, tx, item):
+    async def queries(expire):
+        expire()
+        await asyncio.Event().wait()
+
+    await cut(failures, tx, item, queries)
+
+
+async def no_run_locked_yet(failures, tx, item):
+    await cut(failures, tx, None)
+
+
+@pytest.mark.parametrize(
+    "ended",
+    [shut_down, left_by_a_plain_timeout, waiting_for_a_slot, slow_before_any_computation, no_run_locked_yet],
+    ids=lambda ended: ended.__name__,
+)
+async def test_only_a_bound_that_runs_out_on_an_items_own_computation_puts_it_off(ended, caplog):
+    counted = Counted()
+    failures, tx, item = RunFailures(), opened(telemetry=counted), uuid4()
+    await ended(failures, tx, item)
+    assert failures.waiting(tx, "deadline") == [] and counted.seen == [] and caplog.messages == []
+    # The same item, cut on its own computation, is put off.
+    await cut(failures, tx, item)
+    assert failures.waiting(tx, "deadline") == [item]
+
+
 async def test_effects_registered_before_the_error_are_dropped():
     failures, tx = RunFailures(), opened()
     tx.session.info["weave_after_commit"] = ["kept"]
@@ -235,7 +451,7 @@ async def test_effects_registered_before_the_error_are_dropped():
     assert tx.session.info["weave_runtime_candidate"] is None
 
 
-@pytest.mark.parametrize("kind", ["deadline", "cancel", "expired", "retry", "dispatch", "event_start"])
+@pytest.mark.parametrize("kind", ["deadline", "cancel", "expired", "retry", "dispatch", "event_start", "schedule"])
 def test_every_kind_of_work_has_its_own_metric_label(kind):
     assert COUNTERS["recovery_failure"] == "weave.recovery_failures"
     assert attributes(f"recovery.{kind}", "failed")["operation"] == f"recovery.{kind}"

@@ -23,6 +23,7 @@ destination, the options, and a credential only when the policy entry requires o
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -46,12 +47,14 @@ from firefly_weave.contracts.workers import (
     TaskLease,
 )
 from firefly_weave.private_origins import PrivateOrigins
+from firefly_weave.sdk._retry import raise_if_cancelled
+from firefly_weave.sdk.task_log import task_log
 from fireflyframework_agentic.models import ModelFactory, ModelOptions, ModelSpec
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_ai.models import Model
 
 from weave_agentic_worker.egress import PinnedModelTransport, Resolver, resolve
-from weave_agentic_worker.execution import private_framework_logging, run_model
+from weave_agentic_worker.execution import Meter, private_framework_logging, run_model
 from weave_agentic_worker.providers import BuildOptions, ProviderModel, build_model
 from weave_agentic_worker.turn import run_turn
 
@@ -122,13 +125,40 @@ class _Profiled(Protocol):
     def profile(self) -> LLMProfile: ...
 
 
+LOG = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True)
 class Prepared:
-    """What a model task may use once every check passed: the policy entry, the settings and the model."""
+    """What a model task may use once every check passed: the policy entry, the settings and the model, and the
+    meter its requests count on."""
 
     entry: PolicyEndpoint
     settings: dict[str, Any]
     model: Model
+    meter: Meter = field(default_factory=Meter)
+
+
+def write_usage(meter: Meter, profile: LLMProfile, turn: int | None) -> None:
+    """One attempt's ``AI.USAGE`` entry, when it reached the model: its totals and the leased profile's names.
+
+    Writing it never changes the attempt's outcome: a refused or unsent entry is dropped with one warning, and only
+    a pending cancellation goes on.
+    """
+    if meter.requests == 0:
+        return
+    try:
+        task_log().ai_usage(
+            meter.input_tokens,
+            meter.output_tokens,
+            requests=meter.requests,
+            provider=profile.provider,
+            model=profile.model,
+            turn=turn,
+        )
+    except Exception as error:
+        raise_if_cancelled(error)
+        LOG.warning("The AI usage entry of this attempt wasn't written (%s)", type(error).__name__)
 
 
 class _ModelTaskHandler[Request: _Profiled]:
@@ -165,13 +195,20 @@ class _ModelTaskHandler[Request: _Profiled]:
             provider_started = True
 
         budget = asyncio.timeout(remaining)
+        meter = Meter()
         try:
             async with budget:
-                return await self._execute(lease, request, options, remaining, starting_provider)
+                return await self._execute(lease, request, options, remaining, starting_provider, meter)
         except TimeoutError:
             raise ConnectorFailure(
                 "LLM_TIMEOUT", "not_started" if budget.expired() and not provider_started else "unknown"
             ) from None
+        finally:
+            write_usage(meter, profile, self.turn_of(request))
+
+    def turn_of(self, request: Request) -> int | None:
+        """The turn an attempt answers, for its usage entry; a typed call has none."""
+        return None
 
     async def _execute(
         self,
@@ -180,13 +217,14 @@ class _ModelTaskHandler[Request: _Profiled]:
         options: ModelOptions,
         remaining_seconds: float,
         starting_provider: Callable[[], None],
+        meter: Meter,
     ) -> JsonValue:
         entry, spec, settings, secret = await self._prepare(lease, request.profile, options)
         starting_provider()
         owned = self.model_builder(spec, secret, remaining_seconds, self.policy.options(entry))
         model = owned.model if isinstance(owned, ProviderModel) else owned
         try:
-            return await self.answer(request, Prepared(entry, settings, model))
+            return await self.answer(request, Prepared(entry, settings, model, meter))
         finally:
             if isinstance(owned, ProviderModel):
                 await owned.close()
@@ -264,6 +302,7 @@ async def _generate(invocation: Invocation, prepared: Prepared) -> JsonValue:
         context_tokens=entry.context_tokens,
         output_mode=entry.output_mode,
         ollama=entry.compat == "ollama",
+        meter=prepared.meter,
     )
 
 
@@ -325,4 +364,8 @@ class TurnTaskHandler(_ModelTaskHandler[TurnInput]):
             output_mode=entry.output_mode,
             ollama=ollama,
             ollama_version=await self.versions(entry, self.policy) if ollama else None,
+            meter=prepared.meter,
         )
+
+    def turn_of(self, request: TurnInput) -> int | None:
+        return request.turn

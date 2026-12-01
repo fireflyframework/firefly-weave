@@ -449,7 +449,7 @@
           "type": "string"
         },
         "label": "Combine text",
-        "studio": "pending"
+        "studio": "ready"
       },
       {
         "name": "join",
@@ -476,7 +476,7 @@
           "type": "string"
         },
         "label": "Join list",
-        "studio": "pending"
+        "studio": "ready"
       }
     ],
     "workflow_fields": [

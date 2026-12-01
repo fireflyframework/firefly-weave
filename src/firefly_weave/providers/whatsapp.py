@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pyfly.container import service
 
 from firefly_weave.compiler.canonical import canonical_digest
-from firefly_weave.compiler.parser import parse_source
+from firefly_weave.compiler.parser import parse_value
 from firefly_weave.contracts.connectors import ConnectionRevision
 from firefly_weave.contracts.providers import (
     ProviderEvent,
@@ -214,7 +214,7 @@ class WhatsAppVerifier:
         if not hmac.compare_digest(hmac.digest(secret, raw_body, hashlib.sha256), bytes.fromhex(signatures[0][7:])):
             raise denied()
         try:
-            document = parse_source(raw_body, format="json").value
+            document = parse_value(raw_body, format="json")
             events = normalize(source, document)
         except CatalogError:
             raise

@@ -321,8 +321,10 @@ accepts it. The rules for using a key:
   HTTP 429 with `WV-OPERATION-CAPACITY` or `WV-REQUEST-CAPACITY`, and HTTP 503
   with `WV-COMPATIBILITY`. For these, Studio sends a read, or a change that
   carries a key, again with the same key, honoring `Retry-After`, for at most
-  four attempts in all. Studio sends a `WV-COMPATIBILITY` refusal again only
-  when its `Retry-After` is 5 seconds or less.
+  four attempts in all. Studio sends a refusal again only when it has no
+  `Retry-After`, or one of 5 seconds or less. One that asks for a longer wait
+  stands, and so does one whose `Retry-After` Studio can't read: an HTTP date,
+  an empty value, or a negative number.
 - A `WV-COMPATIBILITY` refusal carries `Retry-After` with the whole seconds
   until the server's next automatic compatibility rescan. An explicit
   compatibility check can lift a restricted verdict sooner.
@@ -590,10 +592,12 @@ expires. The server checks, in this order, and refuses before writing anything:
 | Answer | When |
 | --- | --- |
 | 403 `WV-FORBIDDEN` | `step.test` or `catalog.read` is missing |
+| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here, has 4 step tests or test activations being checked here at once, or started or was refused 30 test runs here in the last minute; `Retry-After` says when to try again. Checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off; nothing about the draft is read |
 | 404 `WV-NOT-FOUND` | The draft, its revision or the step isn't there |
-| 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, or its kind can't run for real |
+| 422 `WV-STEPTEST-KIND` | The saved step doesn't match the request, its kind can't run for real, or the request sends `tool_mocks` or `real_tools`, which no step test takes |
 | 404 `WV-NOT-FOUND` | The step's action isn't in the catalog |
+| 422 `WV-STEPTEST-AGENT-TOOL` | An AI agent has a tool that isn't a read-only action nobody reviews; `result.tools` names each with `workflow`, `person`, `reviewed`, `changes_data` or `unresolved` |
 | 403 `WV-FORBIDDEN` | `connection.bind` is missing on a connection revision the request names |
 | 422 `WV-STEPTEST-CONNECTION` | A slot the step needs has no connection; `result.slots` says which |
 | 409 `WV-STEPTEST-CONFIRM` | The step changes data and `acknowledged_side_effect` isn't exactly its effect; `result` names the effect, the action and the environment |
@@ -601,29 +605,54 @@ expires. The server checks, in this order, and refuses before writing anything:
 | 422 `WV-STEPTEST-INPUT` | The input breaks the action's input schema; `result.diagnostics` holds paths and codes, never values |
 | 422 `WV-STEPTEST-CONNECTION` | A chosen connection can't be used here; `result.slots` says which and why |
 | 422 `WV-STEPTEST-KIND` | The step can't run on its own as saved |
+| 422 `WV-STEPTEST-AGENT-TOOL` | The AI agent's compiled copy runs a tool that isn't the read-only action the draft resolves to, or a person reviews its calls |
 | 422 `WV-ACTIVATION-AI-RESERVED` | The step would run a model task that only another kind of AI step runs, as for an activation |
-| 422 `WV-ACTIVATION-AI-PROVIDER`, 422 `WV-ACTIVATION-AI-MODEL`, 503 `WV-AI-POLICY` | An AI task's connection, or its model on that connection, doesn't pass the AI policy, as for an activation |
-| 422 `WV-STEPTEST-DRAFT` | What an AI task's prompt and context read in the saved draft doesn't pass a compile's checks, or can't be checked; `result.diagnostics` holds paths in the draft and codes |
+| 422 `WV-ACTIVATION-AI-PROVIDER`, 422 `WV-ACTIVATION-AI-MODEL`, 503 `WV-AI-POLICY` | An AI step's connection, or its model on that connection, doesn't pass the AI policy, as for an activation |
+| 422 `WV-STEPTEST-DRAFT` | What an AI step's texts read in the saved draft doesn't pass a compile's checks, or can't be checked; `result.diagnostics` holds paths in the draft and codes |
 | 422 `WV-STEPTEST-RELEASE` | Several releases, or none, can run a dependency; `result.choices` lists them to send back in `releases` |
-| 429 `WV-STEPTEST-BUSY` | The person already runs 4 step tests here or started 30 in the last minute; `Retry-After` says when to try again |
 
-An AI task's step test checks the step's inputs like a compile. The part of the
-saved draft that is compiled is the step, the steps its prompt and context read,
+An AI step's step test checks the step's texts like a compile: an AI task's
+prompt and context, and an AI agent's instructions, prompt, context and its
+tools' fixed values. The part of the
+saved draft that is compiled is the step, the steps its texts read,
 the blocks around them, every earlier step those read in turn, the workflow's
 input schema, and the profiles and connections those steps name. The test starts
 only when that compile reaches the step and leaves no error out, when every step
-the prompt and the context read (through transforms, loops and branches too)
+the texts read (through transforms, loops and branches too)
 resolves, and when the compile finds no value marked `x-secret` or `writeOnly` in
 what an AI step reads. This covers every AI step in that part: an earlier one
-too, when the prompt or the context reads its output. A draft that isn't
-finished elsewhere still tests its step, but a repeated step ID, a step without
-a valid ID and an unfinished `fail` step have to be fixed first. The check covers
-what the draft's expressions read; the texts in `input` are sent as they are.
+too, when the texts read its output. A draft that isn't finished elsewhere
+still tests its step, but a repeated step ID and a step without a valid ID have
+to be fixed first. The check covers what the draft's expressions read; the
+texts in `input` are sent as they are, so it stops mistakes, not a person who
+types their own data into a test.
+
+An AI agent's step test runs the agent alone, with every tool real, so only an
+agent whose tools are all read-only actions that nobody reviews can run: its
+draft and its compiled copy are both checked, and the copy reads each action by
+the digest the draft resolves it to. Read-only actions may still send data to
+the systems they call, and the model decides what it sends. `input` is
+`{instructions, prompt, context, fixed}`: `context` exactly when the step has
+one, and `fixed` with one object per tool that fixes fields, each value checked
+against the schema its action gives that field. `connections` names the model's
+slot and each tool's slot. The test remembers only its own turns: it neither
+loads nor keeps a conversation. Its limits are the draft's, at most 6 turns, 12
+tool calls, 4 calls at once and 60,000 tokens, and its timeout is the lower of
+the draft's and `timeout_seconds`, which is at most 900 seconds for an agent.
+Its side effect is `non_idempotent`, as for an AI task, so every agent test
+needs `acknowledged_side_effect: "non_idempotent"`.
+
+A step test whose step fails for good ends `failed` with the step's code, such
+as `WV-STEP-WV-AGENT-ITERATIONS` or `WV-STEP-LLM_MODEL_NOT_FOUND`, and no longer
+counts toward the 4 running step tests.
 
 Only the person who started a step test can read
 (`GET {environment}/step-tests/{id}`) or cancel it through these routes;
 anyone else gets 404. Its run is a test run like any other: `run.read` lists it
-when you send `include_test=true`, and `run.cancel` can cancel it. The
+when you send `include_test=true`, and `run.cancel` can cancel it. Anyone with
+`run.read` in the environment can open that run: its steps with the output as
+the run views classify it, its logs, and an agent's agent log with its calls and
+their results; `step.test` alone shows the step test's answer and nothing else. The
 view carries the run's status, the step's attempts and timing, its error as
 `{code, message}`, and its output as the run views classify it: an output left
 out reads `output: null` with `omitted` naming why, such as
@@ -645,13 +674,13 @@ and when it expires. The server refuses before writing anything:
 
 | Answer | When |
 | --- | --- |
+| 429 `WV-STEPTEST-BUSY` | The person started, or was refused, 30 test runs, step tests or test activations here in the last minute, or has 4 of them being checked here at once; checked before the draft is read, and again before anything is written |
 | 403 `WV-STEPTEST-DISABLED` | The environment's test calls are off |
 | 404 `WV-NOT-FOUND` | The draft or its revision isn't there |
 | 409 `WV-REVISION` | The draft was saved again after this revision |
 | 422 `WV-TESTACTIVATION-COMPILE` | The draft doesn't compile; `result.diagnostics` holds each problem's code, path and message |
 | 409 `WV-STEPTEST-CONFIRM` | The draft changes data and `acknowledged_side_effect` isn't exactly its strongest effect, counting agent tools and the whole tree of every pinned called workflow; `result` names the effect and the steps that cause it |
 | 422 `WV-TESTACTIVATION-LIFETIME` | A step may take longer than an hour |
-| 429 `WV-STEPTEST-BUSY` | The person started 30 test runs, step tests or test activations here in the last minute |
 
 It lives `lifetime_seconds` (900 by default, at most 3,600), never less than its
 longest step timeout, and its runs never run longer than an hour. It is a test
@@ -663,7 +692,17 @@ Only its creator can use it; anyone else gets 404:
   run (HTTP 201, a run view) without `run.start`, and an `Idempotency-Key` sent
   again answers the same run. Step tests and draft test runs share the limits: 4
   running and 30 started a minute per person and environment (HTTP 429
-  `WV-STEPTEST-BUSY`).
+  `WV-STEPTEST-BUSY`). A step test or test activation counts as a start from
+  the moment it passes the limit check, in the API process that checks it, so
+  starts sent at once count each other; one that ends in a refusal or an error
+  keeps counting, so a draft that keeps failing its checks waits like one that
+  keeps starting. Each API process checks at most 4 of a person's step tests
+  and test activations at once and answers the rest with 429. A step test or a
+  test activation compiles before it takes the project's lock, so its compile
+  never holds up other changes to the project. Some checks still run under the
+  lock: whether test calls are on, the limit, and the readiness of the
+  releases, and for a test activation also its connection slots, workflow
+  calls, assignments and AI policy.
 - `POST {environment}/test-activations/{id}/listen` with `{secret_ref}` also
   needs `trigger.manage` and answers `{test_url, expires_at}`: a signed webhook
   URL, with no secret in it, whose events start test runs of the draft. Sign
@@ -725,6 +764,13 @@ current grants, and the latest revision.
 - Reads and exports keep every revision with its retirement metadata. Lists
   leave retired drafts out by default, and a later save cannot bring the ID
   back.
+- A draft whose newest revision can't be read is listed with `unavailable:
+  true` and its `revision`, and reading or exporting it answers HTTP 409
+  `WV-LEGACY-UNAVAILABLE` whose `result` has the same `revision`. A save with
+  `If-Match: "<revision>"` replaces it. An export still answers HTTP 200 when an
+  older revision can't be read, such as one over the CPU time of a draft
+  ([schema limits](schema-profile.md#limits)): it lists that revision with
+  `unavailable: true`, its `revision`, and `omissions`.
 
 **Studio documents.** A draft also keeps two documents beside its workflow:
 `drafts/{identifier}/studio/canvas` (notes, trigger choices and the recipes of

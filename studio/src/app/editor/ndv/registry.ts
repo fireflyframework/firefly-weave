@@ -212,6 +212,11 @@ export interface ParamSpec {
   placeholder?: string;
   /** One short sentence under the field. */
   hint?: string;
+  /**
+   * The hint shows only while the field's text is empty. The spec stays the
+   * same as the text is typed, so the field keeps what is being typed.
+   */
+  hintWhileEmpty?: boolean;
   /** What the field takes, said quietly beside its label ("List"), before any error says it. */
   typeTag?: string;
   /**
@@ -360,6 +365,8 @@ export interface StepKindDescriptor {
   keywords: string;
   /** A `<weave-icon>` name. */
   icon: string;
+  /** The icon of one step when it differs by configuration; `icon` otherwise. */
+  iconOf?(step: Step): string;
   role: NodeRole;
   category: PanelCategory;
   idPrefix: string;
@@ -702,6 +709,12 @@ export class NdvRegistry {
 
   kind(kind: string): StepKindDescriptor | undefined {
     return this.descriptors.get(kind);
+  }
+  /** The `<weave-icon>` of one step, or null when its kind isn't registered. */
+  stepIcon(step: Step): string | null {
+    const descriptor = this.descriptors.get(step.kind);
+    if (!descriptor) return null;
+    return descriptor.iconOf?.(step) ?? descriptor.icon;
   }
   /** Every kind, in registration order. */
   kinds(): StepKindDescriptor[] {

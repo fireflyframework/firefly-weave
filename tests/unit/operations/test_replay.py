@@ -783,3 +783,93 @@ def test_a_loop_that_yields_replays_its_wake_up_as_a_duration_deadline():
     )
     events = (first, last.model_copy(update={"evidence": evidence.model_dump(mode="json")}))
     assert replay(artifact, events).status == "consistent"
+
+
+def replayed(artifact, events, until, **values):
+    """The platform's replay, in a copy of this context as in its thread; ``values`` are context variables."""
+    from contextvars import copy_context
+
+    from firefly_weave.compiler.work import abandoned
+    from firefly_weave.operations import history
+    from firefly_weave.runtime.capacity import capacity_failures
+
+    context = copy_context()
+    for name, variable in (("abandoned", abandoned), ("capacity_failures", capacity_failures)):
+        context.run(variable.set, values.get(name))
+    return context.run(history._replayed, artifact, events, until)
+
+
+@pytest.mark.parametrize("reached", ["before the first event", "between two events", "inside an event"])
+def test_a_replay_that_reaches_its_time_is_incomplete(worker_runtime_fixture, recorded_events, monkeypatch, reached):
+    """It keeps what it verified so far, and says nothing of the event it stopped at, whatever that event's evidence."""
+    from firefly_weave.operations import history, replay
+    from firefly_weave.runtime import kernel
+
+    artifact, clock = worker_runtime_fixture["artifact"], [100.0]
+    monkeypatch.setattr(history, "monotonic", lambda: clock[0], raising=False)
+    until = 130.0
+    reduce, advance = replay.transition, kernel._advance_owned
+
+    def transition(state, event, artifact):
+        result = reduce(state, event, artifact)
+        if reached == "between two events":
+            clock[0] = until
+        return result
+
+    def advance_owned(cursor, *args, **settings):
+        if reached == "inside an event" and cursor.event.sequence == 2:
+            clock[0] = until
+        return advance(cursor, *args, **settings)
+
+    monkeypatch.setattr(replay, "transition", transition)
+    monkeypatch.setattr(kernel, "_advance_owned", advance_owned)
+    if reached == "before the first event":
+        clock[0] = until
+        recorded_events = tuple(event.model_copy(update={"evidence": None}) for event in recorded_events)
+    report = replayed(artifact, recorded_events, until)
+    verified = 0 if reached == "before the first event" else 1
+    assert (report.status, report.last_verified_sequence) == ("incomplete", verified)
+    assert [(d.code, d.sequence) for d in report.diagnostics] == [("WV-REPLAY-LIMIT", verified + 1)]
+    assert (report.final_state is not None) == bool(verified)
+    if verified:
+        assert report.final_state.status == "waiting"
+
+
+def test_a_replay_within_its_time_or_without_one_is_complete(worker_runtime_fixture, recorded_events, monkeypatch):
+    from firefly_weave.operations import history
+    from firefly_weave.operations.replay import replay
+
+    artifact = worker_runtime_fixture["artifact"]
+    monkeypatch.setattr(history, "monotonic", lambda: 129.9, raising=False)
+    report = replayed(artifact, recorded_events, 130.0)
+    assert report.status == "consistent"
+    # The CLI's replay of a saved export has no time and nobody who could leave.
+    assert replay(artifact, recorded_events) == report
+
+
+def test_a_replay_whose_caller_left_ends(worker_runtime_fixture, recorded_events, monkeypatch):
+    from firefly_weave.operations import history
+
+    monkeypatch.setattr(history, "monotonic", lambda: 0.0, raising=False)
+    asked = []
+
+    def left():
+        asked.append(None)
+        return len(asked) == 4
+
+    report = replayed(worker_runtime_fixture["artifact"], recorded_events, 130.0, abandoned=left)
+    assert (report.status, len(asked)) == ("incomplete", 4)
+
+
+def test_a_replay_past_todays_limits_marks_nothing(worker_runtime_fixture, recorded_events, monkeypatch):
+    """An old event over the limits is nothing the reader's own transaction did."""
+    from firefly_weave.operations import replay
+    from firefly_weave.runtime.capacity import RuntimeCapacityError
+
+    def transition(state, event, artifact):
+        raise RuntimeCapacityError()
+
+    monkeypatch.setattr(replay, "transition", transition)
+    failures = []
+    report = replayed(worker_runtime_fixture["artifact"], recorded_events, float("inf"), capacity_failures=failures)
+    assert (report.status, failures) == ("inconsistent", [])

@@ -190,7 +190,11 @@ character instead.
 
 **Rejected before compilation:** backreferences, lookaround, named groups, flags,
 atomic and possessive constructs, recursion and subroutines, backtracking verbs,
-fuzzy matching, and engine-specific escapes.
+fuzzy matching, and engine-specific escapes. A compile and a saved draft also refuse
+groups nested more than 32 deep, with `WV-SCHEMA-RESOURCE_LIMIT`. Stored artifacts and
+drafts are read without this limit, but a pattern nested too deep for the engine is
+refused there too, and such a stored draft is unavailable, with HTTP 409
+`WV-LEGACY-UNAVAILABLE`.
 
 Patterns run with the timeout-enabled `regex` engine, never Python's unbounded
 matcher; this also applies when `additionalProperties` decides which names
@@ -201,15 +205,30 @@ counted repetition), so some complex patterns are rejected even though their rea
 cost is lower. Costs add up across a schema's patterns and are charged again when
 a pattern is compiled at run time.
 
-A match that spends more than its limit is refused.
+A match that spends more than its limit is refused. A match isn't started when the
+length of its pattern times the length of its string is more than 67,108,864
+(`max_pattern_search`): the value is refused. In this length, a shorthand such as
+`\d` inside a character class counts as 12 characters. A string of at most 10,922
+characters is always within this limit. For a pattern without such shorthands, a string
+of at most 65,536 characters is within it too, and for a pattern of at most 64, any payload.
+
+One compile also has a CPU-time budget for all its matches together
+(`max_compile_regex_seconds`, 1 second by default): its schemas, expressions, type
+checks, and action configuration share it, and a refused match counts too. When the
+budget is spent, the checks that still need a match report a limit. Saving a draft,
+starting a debug session, listing the data an expression can read, and comparing two
+schemas outside a compile each have a budget of the same size. Artifacts that are
+already stored load without one, except the called workflows that a debug request
+resolves: they share the budget of the request.
 
 Only the CPU time of the thread that validates counts, so waiting for the
 processor makes a validation slower but doesn't spend its budget. A match that
 stops before it spends its limit is tried again, up to 8 times with twice the time
 each try. Stopped tries aren't charged to the budget. Together, the stopped tries
 of one validation may last 100 times its CPU-time budget (10 seconds by default)
-before it's refused. A payload is checked twice, once for classified secrets and
-once against its schema, and each check has its own budget and its own wait.
+before it's refused, and so may those of one compile. A payload is checked twice, once
+for classified secrets and once against its schema. The two checks share one CPU-time
+budget and one wait, and the second reuses what the first found for property names.
 
 A match holds Python's interpreter lock when the length of its pattern times the
 length of its string is at most 262,144. A larger match lets the other threads of
@@ -291,14 +310,58 @@ argument. Definitions cannot raise it, and it is separate from
 | `max_diagnostics` | 100 | Returned diagnostics, including any overflow marker |
 | `max_pattern_length` | 1,024 | Unicode code points in one pattern |
 | `regex_timeout_seconds` | 0.01 | CPU time of one match |
-| `max_regex_seconds` | 0.1 | CPU time of all matches in one validation |
+| `max_regex_seconds` | 0.1 | CPU time of all matches in one validation; a payload's two checks share it |
+| `max_pattern_search` | 67,108,864 | Length of a pattern times the length of the string that it searches |
+| `max_compile_regex_seconds` | 1.0 | CPU time of all matches in one compile |
+| `max_compile_schema_nodes` | 20,000 | Nodes of the distinct schema documents that one compile checks, with those of the catalog |
+| `max_compile_schema_work` | 2,000,000 | Work of all schemas, bindings, and expression types in one compile |
+| `max_compile_cpu_seconds` | 20.0 | CPU time that one compile spends checking its schemas and bindings |
+
+The last three also apply to a saved draft. The nodes and the work count the same on
+every machine, and the CPU time limits all these checks. The work counts:
+
+- 10 each time that a schema is checked or bound to;
+- 40, and 8 for each node, of a schema that the compile hasn't checked yet, 1 for each
+  node of another schema with the same content, and 1 for every 200 bytes of either;
+- 60, and 4 for each character, each time that a pattern is compiled. One compile or
+  draft keeps the patterns that it compiled up to 1,000,000 of this work, so it compiles
+  most patterns once;
+- 4 for each search that the regular-expression engine runs, beside the validation work
+  that it is part of;
+- the validation work that the checks do;
+- 1 for each node that the type of an expression reads or makes, such as the outputs of
+  all the steps that `/steps` reads. The schema of each step's output is measured once
+  per compile, so an expression that reads one step counts the same however many steps
+  the workflow has.
+
+Weave's own contracts don't count, but a schema that Weave provides to workflows, such
+as `weave.platform-event-v1`, does.
+
+A compile over one of these limits is refused and reports `WV-SCHEMA-RESOURCE_LIMIT`; a
+type check that reaches it also reports `WV-COMP-RESOURCE_LIMIT`. A draft over one
+answers HTTP 422 `WV-DRAFT-CLASSIFICATION`. Stored artifacts load without them. A stored
+draft over the nodes or the work can still be read, listed, and exported. A stored draft
+that takes more than the CPU time is unavailable, with HTTP 409 `WV-LEGACY-UNAVAILABLE`,
+until a smaller revision replaces it. The 409 answer and the list name the revision to
+replace. An export marks each older revision that can't be read, such as one over the
+CPU time, as unavailable.
+
+A page of drafts and an export share one CPU time of this size for all the drafts or
+revisions that they read. The drafts of a page after that time is spent are listed as
+unavailable, and so are the older revisions of an export. A page that starts after them,
+or a read of the draft, reads them with a time of its own.
 
 **Generated platform contracts get more work budget.** Weave's own outer
 contracts use the public `DEFAULT_CONTRACT_LIMITS`: the same values except
 `max_validation_work=5,000,000`, because their recursive step and expression
 unions try several alternatives per node. With it, a 1,000-step workflow and a
-shallow 9,991-expression workflow validate (about 439,000 and 901,000 work units).
+shallow 9,991-expression workflow validate (about 684,000 and 1,146,000 work units).
 Author schemas keep the 100,000 ceiling.
+
+The searches of these checks with their contracts' own patterns, which a test
+reviews, have no time limit. Each one up to a size of 262,144 counts one unit of
+this work for each 16 of its size, and a check searches each value once. A larger
+one has the time limits of any other search.
 
 An explicit `limits=` replaces the default exactly, including a lower work limit.
 To change other contract bounds while keeping the contract work budget, use

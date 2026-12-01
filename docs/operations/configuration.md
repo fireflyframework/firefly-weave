@@ -160,7 +160,9 @@ the error never echoes a secret value; see
 **The `env` secret provider reads only variables named
 `WEAVE_CONNECTION_SECRET_*`.** A grant's `locator` names that variable. With the
 `file` provider, the `locator` is a relative path under `WEAVE_SECRET_ROOT`; each
-file holds one value of at most 64 KiB. An integration connection references the
+file holds one value of at most 64 KiB. A value with no printable character other
+than white space, such as an empty one or one of only spaces or NUL bytes, counts
+as missing: nothing resolves it. An integration connection references the
 handle, never the value; see [Give integrations their secrets](identity-and-secrets.md#give-integrations-their-secrets).
 
 The `Settings` model also has scheduler poll, database timeout, and shutdown
@@ -229,6 +231,26 @@ included), paths that end in `/cancel`, `/disable`, or `/revoke`, and
 A request that finds every slot of its kind busy waits, in arrival order, up
 to 250 ms for one to free, then answers 429 `WV-OPERATION-CAPACITY` with
 `Retry-After: 1`. These limits have no setting.
+
+**Computation of a request.** The steps that one request runs through,
+such as a start, a signal, or a worker's report, may take 30 seconds to compute
+in all. A request that needs more answers 429 `WV-OPERATION-CAPACITY` with
+`Retry-After: 30` and records nothing: a refused start created no run, and a
+refused report leaves its task leased. The same request, with the same key, may
+be sent again. Everything a debug request computes counts. Requests that end a
+run at once have no such limit: a cancel with nothing to undo, a cancel that
+skips undoing, and **Terminate** of a run whose transactions are settled. The
+limit has no setting. A run whose next step always takes longer can't go on by
+request, but it can still be ended: while one of its transactions is in doubt,
+by **Force end**, which runs none of the run's next steps. Force end still
+undoes the run's other open transactions, and first applies the results of
+their steps that arrived while the run was stopped; pausing the run first
+doesn't keep those results out. When that takes longer than the request may
+compute, Force end ends every transaction of the run where it is, undoing none
+of them, and cancels the run, as a cancel that skips undoing does. The same
+holds when the run's timeout has passed: applying it undoes the other
+transactions too, so a Force end that runs out of time cancels the run instead
+of timing it out.
 
 **Request bodies.** Each API process receives at most 16 request bodies and
 128 MiB at a time. Ordinary traffic can use 12 receivers and 96 MiB; four

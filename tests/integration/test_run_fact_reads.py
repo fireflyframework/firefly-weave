@@ -17,6 +17,7 @@
 """Real PostgreSQL operational reads, classification, pagination and legacy coverage."""
 
 import pytest
+from held_checks import held
 from sqlalchemy import text
 
 from firefly_weave.access.audit import AuditContext
@@ -1145,3 +1146,25 @@ async def test_one_run_summary_reads_metadata_only(operations_case, monkeypatch)
     summary = await service.summary(case.actor, case.scope, run.id, context=AuditContext())
     assert summary is not None and summary.id == run.id and summary.workflow.name == "worker-flow"
     assert await service.summary(case.actor, case.scope, uuid4(), context=AuditContext()) is None
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("worker_runtime_fixture", ["secret"], indirect=True)
+@pytest.mark.parametrize("name", ["import_artifact", "project"])
+async def test_step_outputs_are_projected_in_a_worker_thread(operations_case, monkeypatch, name):
+    from firefly_weave.compiler import api
+    from firefly_weave.operations import redaction
+
+    case = operations_case
+    run = await case.start()
+    service = RunViewService(UnitOfWork(case.sessions), AuthorizationService())
+    page, threads, _ = await held(
+        monkeypatch,
+        api if name == "import_artifact" else redaction,
+        name,
+        lambda: service.steps(
+            case.actor, case.scope, run.id, RunStepQuery(include="output"), None, context=AuditContext()
+        ),
+    )
+    assert page.items and page.items[0].omissions[0].reason == "classified_secret"
+    assert threads and set(threads) == {"weave-pure"}

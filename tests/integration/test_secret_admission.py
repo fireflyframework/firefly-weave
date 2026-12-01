@@ -595,6 +595,7 @@ async def test_future_legacy_signal_deadline_after_claim_block(
 ):
     import asyncio
 
+    from firefly_weave.definitions.models import CatalogError
     from firefly_weave.runtime.deadlines import DeadlineService
 
     async with access_db[1].begin() as session:
@@ -620,7 +621,14 @@ async def test_future_legacy_signal_deadline_after_claim_block(
         async with transaction_factory() as tx:
             return await service.tick(tx, 1)
 
-    assert sum(await asyncio.gather(tick(), tick())) == (0 if earlier else 1)
+    # Two ticks meet at the project's lock: the later one waits for the earlier one's result or, past the lock's
+    # 250 ms, is refused for now, as a scheduled scan is. Either way the run is settled once.
+    results = await asyncio.gather(tick(), tick(), return_exceptions=True)
+    refused = [result for result in results if isinstance(result, CatalogError)]
+    assert len(refused) < 2 and all(error.code == "WV-OPERATION-CAPACITY" for error in refused), results
+    settled = [result for result in results if result not in refused]
+    assert all(type(result) is int for result in settled), results
+    assert sum(settled) == (0 if earlier else 1)
     assert await tick() == 0
     async with access_db[1]() as session:
         assert await session.scalar(text("SELECT state->>'status' FROM runs")) == (

@@ -36,7 +36,7 @@ from typing import Final, cast
 
 from firefly_weave.compiler.catalog import FrozenDocument
 from firefly_weave.compiler.schemas import contract_schema
-from firefly_weave.compiler.source_map import pointer_child
+from firefly_weave.compiler.source_map import Place, pointer_text
 from firefly_weave.contracts.instance_keys import INSTANCE_KEY_PATTERN
 from firefly_weave.contracts.transaction_resolve import PLATFORM_EVENT_SCHEMA
 from firefly_weave.contracts.values import JsonObject, JsonValue
@@ -126,25 +126,25 @@ def platform_references(schema: JsonValue) -> dict[str, str]:
     there that looks like a reference references nothing. Paths are relative to the schema.
     """
     found: dict[str, str] = {}
-    stack: list[tuple[JsonValue, str]] = [(schema, "")]
+    stack: list[tuple[JsonValue, Place]] = [(schema, "")]
     while stack:
-        node, path = stack.pop()
+        node, place = stack.pop()
         if isinstance(node, list):
-            stack.extend((value, pointer_child(path, str(index))) for index, value in enumerate(node))
+            stack.extend((value, (place, str(index))) for index, value in enumerate(node))
         elif isinstance(node, dict):
             reference = node.get("$ref")
             if isinstance(reference, str):
                 name = reference.partition("#")[0]
                 if name in _SCHEMAS:
-                    candidate = pointer_child(path, "$ref")
+                    candidate = pointer_text((place, "$ref"))
                     found[name] = min(found.get(name, candidate), candidate)
             for key, value in node.items():
-                child = pointer_child(path, key)
+                within = place, key
                 if key in _DATA_KEYWORDS:
                     continue
                 if key in _SCHEMA_MAPS and isinstance(value, dict):
                     # The map's keys are names, so a property called $ref is not a reference.
-                    stack.extend((item, pointer_child(child, name)) for name, item in value.items())
+                    stack.extend((item, (within, name)) for name, item in value.items())
                 else:
-                    stack.append((value, child))
+                    stack.append((value, within))
     return found

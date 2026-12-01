@@ -30,7 +30,7 @@ import hashlib
 import json
 import keyword
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal, NamedTuple, NoReturn, cast
 from urllib.parse import parse_qsl, urlsplit
 
@@ -44,7 +44,7 @@ from firefly_weave.compiler.schema_profile import DIALECT, SCHEMA_ARRAYS, SCHEMA
 from firefly_weave.compiler.schemas import validate_schema
 from firefly_weave.connectors.packages import PackageMetadata
 from firefly_weave.contracts.definitions import ConnectorDefinition, ContractModel, ResourceName, SemVer
-from firefly_weave.contracts.diagnostics import Diagnostic, RelatedLocation
+from firefly_weave.contracts.diagnostics import MAX_PATH_CHARACTERS, Diagnostic, RelatedLocation, bounded_path
 from firefly_weave.contracts.http_profiles import (
     AuthProfile,
     HttpOperation,
@@ -318,7 +318,10 @@ def _credential_url(value: str) -> bool:
 
 
 def sanitize_import_diagnostic(diagnostic: Diagnostic) -> Diagnostic:
-    """Mask unsafe pointer tokens on every import error channel, retaining source ranges."""
+    """Mask unsafe pointer tokens on every import error channel, retaining source ranges.
+
+    A copy of a diagnostic is not validated again, so its paths are bounded here as a new one's are.
+    """
 
     def safe(path: str) -> str:
         if len(path) > 16384:
@@ -336,14 +339,17 @@ def sanitize_import_diagnostic(diagnostic: Diagnostic) -> Diagnostic:
                 tokens[index] = "*"
         return "/".join(tokens)
 
+    edit = diagnostic.suggested_edit
+    edit_path = safe(edit.path) if edit is not None else ""
     return diagnostic.model_copy(
         update={
-            "path": safe(diagnostic.path),
-            "related": [related.model_copy(update={"path": safe(related.path)}) for related in diagnostic.related],
-            "suggested_edit": diagnostic.suggested_edit.model_copy(
-                update={"path": safe(diagnostic.suggested_edit.path)}
-            )
-            if diagnostic.suggested_edit is not None
+            "path": bounded_path(safe(diagnostic.path)),
+            "related": [
+                related.model_copy(update={"path": bounded_path(safe(related.path))}) for related in diagnostic.related
+            ],
+            # An edit can't apply to a place above its own.
+            "suggested_edit": edit.model_copy(update={"path": edit_path})
+            if edit is not None and len(edit_path) <= MAX_PATH_CHARACTERS
             else None,
         }
     )
@@ -1236,7 +1242,7 @@ type ImportTarget = Literal["package", "builtin"]
 _GENERIC = "OpenAPI input is outside the supported import policy."
 
 
-def _diagnostic(failure: _Failure, engine: _Importer | None, locations: dict[str, Any]) -> Diagnostic:
+def _diagnostic(failure: _Failure, engine: _Importer | None, locations: Mapping[str, Any]) -> Diagnostic:
     if failure.diagnostic is not None:
         diagnostic = failure.diagnostic
         if diagnostic.hint is None and diagnostic.code in _SCHEMA_HINTS:
@@ -1265,12 +1271,12 @@ def _diagnostic(failure: _Failure, engine: _Importer | None, locations: dict[str
     return sanitize_import_diagnostic(diagnostic)
 
 
-def _failures(error: _Failure | _Failures, engine: _Importer | None, locations: dict[str, Any]) -> list[Diagnostic]:
+def _failures(error: _Failure | _Failures, engine: _Importer | None, locations: Mapping[str, Any]) -> list[Diagnostic]:
     failures = error.failures if isinstance(error, _Failures) else [error]
     return [_diagnostic(failure, engine, locations) for failure in failures]
 
 
-def _warning(code: str, path: str, locations: dict[str, Any], related: Sequence[str] = ()) -> Diagnostic:
+def _warning(code: str, path: str, locations: Mapping[str, Any], related: Sequence[str] = ()) -> Diagnostic:
     message, hint = _WARNINGS[code]
     return sanitize_import_diagnostic(
         Diagnostic(
@@ -1286,7 +1292,7 @@ def _warning(code: str, path: str, locations: dict[str, Any], related: Sequence[
     )
 
 
-def _engine_warnings(engine: _Importer | None, locations: dict[str, Any]) -> list[Diagnostic]:
+def _engine_warnings(engine: _Importer | None, locations: Mapping[str, Any]) -> list[Diagnostic]:
     if engine is None:
         return []
     return [_warning(code, path, locations) for code, path in engine.warnings]
@@ -1509,7 +1515,7 @@ def import_openapi(
     """
     from firefly_weave.sdk.http_actions import HTTP_CONNECTOR, connection_example
 
-    locations: dict[str, Any] = {}
+    locations: Mapping[str, Any] = {}
     engine: _Importer | None = None
     warnings: list[Diagnostic] = []
     try:
@@ -1717,7 +1723,7 @@ def _verdict(
     value: dict[str, Any],
     entry: _Entry,
     relax: ImportRelaxations,
-    locations: dict[str, Any],
+    locations: Mapping[str, Any],
     cache: dict[str, tuple[Diagnostic, ...]] | None = None,
 ) -> tuple[bool, list[Diagnostic]]:
     where = _ptr(_ptr("/paths", entry.path), entry.method)

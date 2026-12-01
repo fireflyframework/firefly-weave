@@ -396,3 +396,26 @@ def test_checked_in_offline_examples_match_real_contracts():
     TextInput.model_validate_json((folder / "text.input.json").read_text())
     TemplateInput.model_validate_json((folder / "template.input.json").read_text())
     assert not validate_schema(json.loads((folder / "event-target.schema.json").read_text()), {})
+
+
+def recorded(monkeypatch, module) -> list[str]:
+    """The threads that ``module`` checks payloads in."""
+    import threading
+
+    threads: list[str] = []
+    real = module.validate_payload
+
+    def check(*args, **options):
+        threads.append(threading.current_thread().name)
+        return real(*args, **options)
+
+    monkeypatch.setattr(module, "validate_payload", check)
+    return threads
+
+
+async def test_a_send_checks_its_input_and_its_acceptance_in_a_worker_thread(monkeypatch):
+    module = connector()
+    threads = recorded(monkeypatch, module)
+    result = await module.WhatsAppConnector(Transport()).execute({"recipient": "15550000001", "text": "hi"}, context())
+    assert result == {"message_id": "wamid.accepted", "acceptance": "accepted"}
+    assert threads and set(threads) == {"weave-pure"}

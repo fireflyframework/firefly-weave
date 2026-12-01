@@ -164,3 +164,24 @@ async def test_the_mover_needs_what_creating_the_trigger_needs(platform, access_
     with pytest.raises(AccessDenied):
         await retarget(platform, resolving, third, 1, mover)
     assert (await retarget(platform, resolving, third, 1, actor)).principal_id == actor.id
+
+
+async def test_a_bind_and_a_retarget_import_the_artifact_in_a_worker_thread(
+    platform,  # noqa: F811
+    access_db,
+    provisioned,
+    monkeypatch,
+):
+    from held_checks import held as held_check
+
+    from firefly_weave.triggers import event_triggers
+
+    mover = await person(access_db, provisioned, platform, "deployer", "operator", "viewer")
+    first = await platform.publish(reaction())
+    trigger, bound, _ = await held_check(monkeypatch, event_triggers, "import_artifact", lambda: platform.bind(first))
+    second = await next_version(platform, reaction(), version="1.1.0", expected=1)
+    moved, threads, _ = await held_check(
+        monkeypatch, event_triggers, "import_artifact", lambda: retarget(platform, trigger, second, 1, mover)
+    )
+    assert moved.revision == 2
+    assert set(bound) == set(threads) == {"weave-pure"}

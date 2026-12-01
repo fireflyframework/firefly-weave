@@ -90,11 +90,16 @@ class LLMReasoning(BaseModel):
     max_steps: int = Field(default=6, ge=1, le=32, alias="maxSteps")
 
 
+# A plain alias, not a type statement, so a profile's JSON schema keeps these inline, without a reference.
+LLMProvider = Literal["openai-chat", "openai-responses", "azure-chat", "azure-responses", "anthropic"]  # noqa: UP040
+MODEL_NAME = r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+
+
 class LLMProfile(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", populate_by_name=True)
 
-    provider: Literal["openai-chat", "openai-responses", "azure-chat", "azure-responses", "anthropic"]
-    model: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
+    provider: LLMProvider
+    model: str = Field(min_length=1, max_length=200, pattern=MODEL_NAME)
     options: LLMOptions
     reasoning: LLMReasoning = Field(default_factory=LLMReasoning)
     max_calls: int = Field(default=8, ge=1, le=64, alias="maxCalls")

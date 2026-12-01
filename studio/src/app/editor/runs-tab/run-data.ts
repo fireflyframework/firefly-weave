@@ -402,6 +402,10 @@ export class RunData implements RunDataPort {
     return this.definition?.metadata.version ?? null;
   }
 
+  workflow(): Workflow | null {
+    return this.definition;
+  }
+
   /** The run's transactions as read (runs.transactions); empty when they can't be. */
   setTransactions(views: readonly RunTransactionView[]): void {
     this.transactions = views;

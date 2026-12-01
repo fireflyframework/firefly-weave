@@ -23,10 +23,13 @@ from typing import Literal, cast
 
 from firefly_weave.compiler.expressions import json_equal
 from firefly_weave.compiler.schema_profile import SCHEMA_ARRAYS, SCHEMA_MAPS, SCHEMA_SINGLE, SchemaLimits
-from firefly_weave.compiler.schemas import validate_payload
+from firefly_weave.compiler.schemas import ValueLimit, pattern_total, spend, timed, validate_payload
+from firefly_weave.contracts.diagnostics import Diagnostic
 from firefly_weave.contracts.values import JsonObject, JsonValue
 
 _DEFAULT_LIMITS = SchemaLimits()
+# What comparing two schemas at one place counts as until the clock of the whole definition is read again.
+_CHECK_WORK = 100
 
 Compatibility = Literal["compatible", "incompatible", "unknown"]
 _ANNOTATIONS = {
@@ -67,10 +70,22 @@ class _Containment:
     limits: SchemaLimits
     work: int = 0
 
+    def _issues(self, schema: JsonObject, value: JsonValue) -> tuple[Diagnostic, ...]:
+        """What a schema says of a value that the source names; a limit that its check reaches ends the type check."""
+        try:
+            return validate_payload(schema, value, self.bundle, limits=self.limits, raising=(ValueLimit,))
+        except ValueLimit:
+            raise TypeCheckLimit("Schema validation budget exceeded") from None
+
     def check(self, source: JsonValue, target: JsonValue, depth: int = 0) -> Compatibility:
         self.work += 1
         if self.work > self.limits.max_validation_work or depth > self.limits.max_ref_depth:
             raise TypeCheckLimit("Schema containment budget exceeded")
+        try:
+            # Only its time is limited for the whole definition.
+            spend(work=_CHECK_WORK, counted=False)
+        except ValueLimit:
+            raise TypeCheckLimit("Schema containment budget exceeded") from None
         if target is True or target == {} or source is False:
             return "compatible"
         if target is False:
@@ -92,10 +107,11 @@ class _Containment:
                     self.work += 1
                     if self.work > self.limits.max_validation_work:
                         raise TypeCheckLimit("Schema containment budget exceeded")
-                    if validate_payload(source, value, self.bundle, limits=self.limits):
+                    # A source that doesn't fit its own limits proves nothing of the target.
+                    if self._issues(source, value):
                         return "unknown"
-                    issues = validate_payload(target, value, self.bundle, limits=self.limits)
-                    if any(d.code == "WV-SCHEMA-RESOURCE_LIMIT" for d in issues):
+                    issues = self._issues(target, value)
+                    if any(issue.code == "WV-SCHEMA-RESOURCE_LIMIT" for issue in issues):
                         raise TypeCheckLimit("Schema validation budget exceeded")
                     outcomes.append("incompatible" if issues else "compatible")
                 return _all(outcomes)
@@ -178,6 +194,7 @@ class _Containment:
         return _all(outcomes)
 
 
+@timed()
 def check_compatibility(
     source: JsonObject,
     target: JsonObject,
@@ -205,4 +222,5 @@ def check_compatibility(
             for key in SCHEMA_SINGLE:
                 if type(schema.get(key)) is dict:
                     stack.append(cast(JsonObject, schema[key]))
-    return checker.check(source, target)
+    with pattern_total(limits):
+        return checker.check(source, target)

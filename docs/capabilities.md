@@ -51,8 +51,18 @@ permissions, and real delivery still need checking in your deployment.
 ## Which release this page describes
 
 Weave is an alpha workflow and integration platform. This documentation targets
-**`0.1.0a19`**, with PyFly 26.9.15 and database schema revision
-`0042_operations_alerts`. Alpha19 alerts on operations signals: people with the
+**`0.1.0a20`**, with PyFly 26.9.15 and database schema revision
+`0050_usage_charge_per_statement`. Alpha20 keeps run logs: workers and native
+connectors write log entries about the tasks they run, a run's log merges them
+with the engine's own entries, and people can read entries across runs or ask a
+deployment runner for a snapshot of what its worker containers printed.
+Triggers move to new versions of their workflow, AI agents can remember a
+conversation across runs, and a transaction inside a loop records how it ended
+and sends its events. In Studio, people build transactions on the canvas, see
+how each step is undone, and simulate failures before they publish. Alpha20
+adds eight migrations and the `deployment_log_reader` role, described in the
+[upgrade procedure](operations/upgrades.md). Alpha19 moved to schema revision
+`0042_operations_alerts` and alerts on operations signals: people with the
 `alert_manager` role set rules on a fixed list of signals, firing alerts show in
 the environment summary and reach signed webhook subscribers, and alert email
 goes to project members and to outside addresses an administrator allowed. It
@@ -62,9 +72,7 @@ reactions. Workers and the operations runner keep claiming while the platform's
 API restarts, and workers that local operations deploy start again when they
 stop on their own. Studio says why it has no account, and after a background
 sign-in as another person it holds bulk actions on Workers and resends of
-changes refused for capacity until it has checked the new account.
-Alpha19 adds two migrations and the `alert_manager` role, described in the
-[upgrade procedure](operations/upgrades.md#what-changes-in-alpha19). Alpha18
+changes refused for capacity until it has checked the new account. Alpha18
 moved to schema revision `0040_editor_step_tests` and runs workflow
 transactions, which stop behind an in-doubt incident for a person to resolve
 when Weave can't tell what happened; lets steps handle their own failures

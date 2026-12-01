@@ -57,6 +57,7 @@ from firefly_weave.contracts.workers import (
     UnavailableCompletionReceipt,
 )
 from firefly_weave.definitions.models import CatalogError
+from firefly_weave.operations.execution import execute_pure
 from firefly_weave.operations.execution_logs import ExecutionLogWriter, lease_gone
 from firefly_weave.operations.facts import FactRepository
 from firefly_weave.operations.redaction import Omission
@@ -304,7 +305,7 @@ class _TaskOperation:
 
         if live:
             await RuntimeRepository(tx).require_work(run["id"], run["state"])
-            require_available(run)
+            await execute_pure(partial(require_available, run))
         return VerifiedTask(tx, run, task, attempt, checked_at)
 
     async def heartbeat(self, tx: Transaction, lease: LeaseProof) -> TaskLease:
@@ -366,9 +367,12 @@ class _TaskOperation:
                         payload_match="unavailable",
                         omissions=[Omission(path="/accepted_output_hash", reason="uncertain_derived")],
                     )
-            require_available(verified.run)
+            await execute_pure(partial(require_available, verified.run))
             measure_value(output)
-            rejection = None if failed else self.runtime.classify_task_output(verified, output)
+            # The output is classified against the action's output schemas in a worker thread.
+            rejection = (
+                None if failed else await execute_pure(partial(self.runtime.classify_task_output, verified, output))
+            )
             fingerprint = (
                 None
                 if rejection

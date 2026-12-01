@@ -28,7 +28,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 from sqlalchemy import text
 
-from firefly_weave.compiler.ir import accepted_ir_versions
+from firefly_weave.compiler.ir import Node, WorkflowIR, accepted_ir_versions
 from firefly_weave.contracts import language_features
 from firefly_weave.contracts.incident_queries import IncidentQuery
 from firefly_weave.contracts.instance_keys import split_instance
@@ -44,6 +44,7 @@ from firefly_weave.contracts.run_views import (
     StepKind,
 )
 from firefly_weave.contracts.transactions import IN_DOUBT_CODES, PHASE_SEGMENTS
+from firefly_weave.contracts.values import JsonObject
 from firefly_weave.definitions.models import CatalogError, ir_unsupported
 from firefly_weave.operations.fact_positions import RunPosition, StepPosition
 from firefly_weave.operations.facts import FactRepository, author_instance
@@ -902,17 +903,20 @@ class FactReadRepository(FactRepository):
 
     async def outputs(self, run_id: UUID, rows: list[dict[str, Any]]) -> dict[str, SafeProjection]:
         from firefly_weave.compiler.api import import_artifact
-        from firefly_weave.compiler.ir import ActionNode, HumanTaskNode, SignalNode, WaitNode
-        from firefly_weave.contracts.definitions import ActionDefinition, load_definition
-        from firefly_weave.contracts.values import JsonObject
+        from firefly_weave.operations.execution import execute_pure
         from firefly_weave.operations.redaction import project
-        from firefly_weave.runtime.kernel import action_schemas, workflow
+        from firefly_weave.runtime.kernel import workflow
         from firefly_weave.runtime.repository import RuntimeRepository
 
         await self.metadata(run_id)
         retained = await RuntimeRepository(self.tx).run(run_id)
-        admission.require_available(retained)
-        ir = workflow(import_artifact(retained["artifact"]))
+
+        def readable() -> Any:
+            admission.require_available(retained)
+            return workflow(import_artifact(retained["artifact"]))
+
+        # The run's workflow is read, and its outputs are projected below, in worker calls.
+        ir = await execute_pure(readable)
         bundle = {
             dependency.reference: dependency.document for dependency in ir.dependencies if dependency.kind == "Schema"
         }
@@ -942,33 +946,53 @@ class FactReadRepository(FactRepository):
         )
         if any(output["oversized"] for output in outputs):
             raise CatalogError(429, "WV-PAGE-LIMIT", "Selected page exceeds the logical byte limit")
-        for output in outputs:
-            identity = author_instance(output["node_id"])
-            if identity is None:
-                continue
-            node = nodes.get(identity.node_id)
-            schemas: list[JsonObject] = []
-            if isinstance(node, ActionNode):
-                definition = load_definition(
-                    next(dependency.document for dependency in ir.dependencies if dependency.digest == node.dependency)
-                )
-                schemas = action_schemas(ir, cast(ActionDefinition, definition), "output", node=node)
-            elif isinstance(node, SignalNode):
-                schemas = [ir.schemas[node.schema_ref]]
-            elif isinstance(node, HumanTaskNode):
-                schemas = [{"type": "object", "properties": {"data": node.form_schema, "decision": {"type": "string"}}}]
-            elif isinstance(node, WaitNode):
-                schemas = [{"type": "null"}]
-            elif node is not None:
-                schemas = [
-                    ir.schemas[guard.schema_ref]
-                    for guard in ir.guards
-                    if guard.path in {node.path, node.path + "/value"}
-                    and guard.purpose in {"transform_output", "decision_output", "branch_output"}
-                ]
-            if schemas:
-                projections = [project(output["output"], schema, bundle) for schema in schemas]
-                result[output["node_id"]] = next(
-                    (projection for projection in projections if not projection.available), projections[0]
-                )
+
+        def projected() -> dict[str, SafeProjection]:
+            found: dict[str, SafeProjection] = {}
+            for output in outputs:
+                identity = author_instance(output["node_id"])
+                if identity is None:
+                    continue
+                node = nodes.get(identity.node_id)
+                schemas = output_schemas(ir, node) if node is not None else []
+                if schemas:
+                    projections = [project(output["output"], schema, bundle) for schema in schemas]
+                    found[output["node_id"]] = next(
+                        (projection for projection in projections if not projection.available), projections[0]
+                    )
+            return found
+
+        result.update(await execute_pure(projected))
         return result
+
+
+def output_schemas(ir: WorkflowIR, node: Node) -> list[JsonObject]:
+    """What classifies a step's own output, read from its compiled workflow; none leaves the output withheld."""
+    from firefly_weave.compiler.ir import ActionNode, AgentNode, HumanTaskNode, SignalNode, WaitNode
+    from firefly_weave.contracts.definitions import ActionDefinition, load_definition
+    from firefly_weave.runtime.kernel import action_schemas
+
+    if isinstance(node, ActionNode):
+        definition = load_definition(
+            next(dependency.document for dependency in ir.dependencies if dependency.digest == node.dependency)
+        )
+        return action_schemas(ir, cast(ActionDefinition, definition), "output", node=node)
+    if isinstance(node, SignalNode):
+        return [ir.schemas[node.schema_ref]]
+    if isinstance(node, HumanTaskNode):
+        return [{"type": "object", "properties": {"data": node.form_schema, "decision": {"type": "string"}}}]
+    if isinstance(node, WaitNode):
+        return [{"type": "null"}]
+    if isinstance(node, AgentNode):
+        # Its answer only: its turns, calls and reviews have keys of their own, which stay withheld here.
+        return [
+            ir.schemas[guard.schema_ref]
+            for guard in ir.guards
+            if (guard.path, guard.purpose) == (node.path, "agent_output")
+        ]
+    return [
+        ir.schemas[guard.schema_ref]
+        for guard in ir.guards
+        if guard.path in {node.path, node.path + "/value"}
+        and guard.purpose in {"transform_output", "decision_output", "branch_output"}
+    ]
