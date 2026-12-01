@@ -33,7 +33,9 @@ SPDX-License-Identifier: Apache-2.0
 // platform draft: it lives in memory until the platform has it, and comes
 // back from the platform (under its own check of who may read the run) when
 // the draft opens. A draft on this computer has no platform copy: its
-// agents' entries from a run last the session, its other entries stay.
+// agents' entries from a run last the session, and so does a called
+// workflow's test output from a run for an agent, or for a step of a workflow
+// Studio can't read; its other entries stay.
 import { signal } from "@angular/core";
 import type { StudioApi } from "../../api";
 import {
@@ -61,6 +63,7 @@ import {
 import { canonicalJson } from "../../forms/core/json";
 import type { CheckCode } from "./execution";
 import { readTestData } from "./test-data-read";
+import { instanceStep } from "./instance-keys";
 import type { Provenance, StudioDocument, StudioTestData } from "./test-data";
 
 const unescapePointer = (segment: string) =>
@@ -144,6 +147,19 @@ export interface TestDataHost {
   changed?(): void;
   /** Whether a step of the open workflow is an AI agent (its run data stays off a local draft's copy). */
   isAgent?(stepId: string): boolean;
+  /**
+   * Whether a step of a called workflow (`notify@1.0.0`) is an AI agent;
+   * undefined when Studio can't read that workflow. Test output from a run
+   * for one that is, or may be, stays off a local draft's copy, as an
+   * agent's own does. Without it, none of those is kept on this computer.
+   */
+  calleeIsAgent?(reference: string, stepId: string): boolean | undefined;
+  /**
+   * Reads what `calleeIsAgent` needs (the project's published workflows);
+   * it settles when Studio has them or can't read them. Opening waits for
+   * it at most 3 s before it decides which entries stay.
+   */
+  calleesRead?(): Promise<unknown>;
 }
 /**
  * Why an entry lasts this session only: the platform couldn't check it yet
@@ -177,6 +193,13 @@ export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
   | { ok: false; message: string; pointer?: string };
 
+/**
+ * Why an output Execute made from a run's data can't be kept as edited by
+ * hand: it names no one run, so the platform couldn't keep it only for
+ * people who may read that run.
+ */
+export const MADE_FROM_RUN =
+  "This output was made from a run's data, so Studio can't keep an edited copy of it as test data.";
 const UNREADABLE =
   "Studio couldn't read the test data kept for this workflow, so it starts empty.";
 const REFUSED_RUN_DATA =
@@ -205,6 +228,8 @@ function withoutEntry(data: StudioTestData, pointer: string): StudioTestData {
   return next;
 }
 const KEEP_MS = 800;
+/** How long opening waits to learn which called steps are agents. */
+const CALLEES_WAIT_MS = 3_000;
 
 export class TestDataService {
   readonly version = signal(0);
@@ -217,6 +242,8 @@ export class TestDataService {
   private problem: string | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> = Promise.resolve();
+  /** A read of what tells which called steps are agents is running, for `writeWhenKnown`. */
+  private rereading = false;
   /** Pointers of entries kept on this computer until the platform can classify them. */
   private waiting = new Set<string>();
   private waitingKey: string | null = null;
@@ -303,6 +330,8 @@ export class TestDataService {
     const key = await this.keyOf(place);
     const raw = key ? await this.host.backend.get(key) : null;
     if (opening !== this.opened) return;
+    await this.readCallees(place, raw);
+    if (opening !== this.opened) return;
     this.deleted.clear();
     this.sampleIds.clear();
     // Opened again for that account: it signed in again.
@@ -348,11 +377,13 @@ export class TestDataService {
       else this.problem = UNREADABLE;
     }
     // A copy an earlier Studio wrote may hold run data: it leaves at once.
-    const copy = this.copyOf(data);
+    // An entry whose called step Studio can't tell yet stays in memory for
+    // this session, off this computer's copy until Studio can tell.
+    const copy = this.copyOf(data, { keepUnknown: true });
     this.loaded++;
     this.set(copy);
     this.carried = carried;
-    if (copy !== data) this.write();
+    if (this.copyOf(data) !== data) this.write();
   }
   /**
    * Carries what was set in memory into this copy: entries it lacks are
@@ -557,7 +588,8 @@ export class TestDataService {
       if (this.unreadableRun(entry)) return "no-read";
       return this.waiting.has(pointer) ? "unchecked" : null;
     }
-    return this.where.kind === "local" && this.agentRunEntry(pointer, entry)
+    return this.where.kind === "local" &&
+      this.agentRunEntry(pointer, entry) !== false
       ? "local"
       : null;
   }
@@ -906,23 +938,69 @@ export class TestDataService {
    * entry from a run of a platform draft, and no agent's entry from a run of
    * a local draft. The same document when nothing is left out.
    */
-  private copyOf(data: StudioTestData): StudioTestData {
+  private copyOf(
+    data: StudioTestData,
+    { keepUnknown = false }: { keepUnknown?: boolean } = {},
+  ): StudioTestData {
     const kept = this.withoutKeptFailures(data);
     if (this.where.kind === "connected")
       return withoutRunData(kept, kept.updatedAt);
     if (this.where.kind !== "local") return kept;
     let next = kept;
-    for (const { path, entry } of entriesOf(kept))
-      if (runDerived(entry) && this.agentRunEntry(path, entry))
+    for (const { path, entry } of entriesOf(kept)) {
+      if (!runDerived(entry)) continue;
+      const agent = this.agentRunEntry(path, entry);
+      if (agent || (agent === undefined && !keepUnknown))
         next = withEntry(next, path, undefined);
+    }
     return next;
   }
-  /** Whether the entry at `pointer` is an agent step's own (not a called workflow's mock). */
-  private agentRunEntry(pointer: string, entry: unknown): boolean {
-    const isAgent = this.host.isAgent;
+  /**
+   * Whether the entry at `pointer` is an AI agent's: an agent step's own, or
+   * the test output of a called workflow's step that is an agent. Undefined
+   * for a called workflow's step Studio can't tell is not one (yet).
+   */
+  private agentRunEntry(pointer: string, entry: unknown): boolean | undefined {
     const at = locate(pointer);
-    if (!isAgent || !at || !("key" in at) || "reference" in at) return false;
-    return isAgent(ownerOf(at.key, entry));
+    if (!at || !("key" in at)) return false;
+    if ("reference" in at)
+      return this.host.calleeIsAgent?.(at.reference, instanceStep(at.key));
+    const isAgent = this.host.isAgent;
+    return !!isAgent && isAgent(ownerOf(at.key, entry));
+  }
+  /** The pointers of entries from a run whose called step Studio can't tell yet. */
+  private unknownRunEntries(data: StudioTestData): string[] {
+    return entriesOf(data)
+      .filter(
+        ({ path, entry }) =>
+          runDerived(entry) && this.agentRunEntry(path, entry) === undefined,
+      )
+      .map(({ path }) => path);
+  }
+  /**
+   * Waits, at most 3 s, for what tells which called steps are agents, when
+   * the copy `raw` of a draft on this computer holds an entry from a run for
+   * one Studio can't tell yet.
+   */
+  private async readCallees(
+    place: TestDataPlace,
+    raw: string | null,
+  ): Promise<void> {
+    const read = this.host.calleesRead;
+    if (!read || place.kind !== "local" || raw === null) return;
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const reading = readTestData(parsed);
+    if (!reading.ok || !this.unknownRunEntries(reading.data).length) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      read().catch(() => undefined),
+      new Promise((done) => (timer = setTimeout(done, CALLEES_WAIT_MS))),
+    ]).finally(() => clearTimeout(timer));
   }
   private write(): void {
     const key = this.key;
@@ -932,5 +1010,35 @@ export class TestDataService {
       if (this.forgotten.has(key)) return;
       await this.host.backend.set(key, JSON.stringify(data));
     });
+    this.writeWhenKnown();
+  }
+  /**
+   * Entries left off this computer's copy only because Studio couldn't yet
+   * tell whether their called step is an agent: once it can, the copy is
+   * written again, so an entry that is no agent's lands there.
+   */
+  private writeWhenKnown(): void {
+    const read = this.host.calleesRead;
+    if (!read || this.where.kind !== "local" || this.rereading) return;
+    const unknown = this.unknownRunEntries(this.current);
+    if (!unknown.length) return;
+    const opening = this.opened;
+    this.rereading = true;
+    void read()
+      .catch(() => undefined)
+      .then(() => {
+        this.rereading = false;
+        if (opening !== this.opened) return;
+        const known = unknown.some((path) => {
+          const entry = entryAt(this.current, path);
+          return (
+            runDerived(entry) && this.agentRunEntry(path, entry) !== undefined
+          );
+        });
+        if (known) {
+          this.write();
+          this.version.update((value) => value + 1);
+        }
+      });
   }
 }

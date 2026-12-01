@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 // This computer's copy of test data keeps no entry that came from a run or a
 // test call: a platform draft's live in memory until the platform has them
 // and come back from it, and a local draft's agent entries last the session.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StoreBackend } from "../src/app/editor/state/browser-store";
 import type {
   PinEntry,
@@ -97,7 +97,10 @@ const FROM_RUNS: StudioTestData = {
   },
 };
 
-function host(agents: readonly string[] = []) {
+function host(
+  agents: readonly string[] = [],
+  calleeIsAgent?: TestDataHost["calleeIsAgent"],
+) {
   const values = new Map<string, string>();
   const backend: StoreBackend = {
     keys: async (prefix) =>
@@ -118,6 +121,7 @@ function host(agents: readonly string[] = []) {
       schemaOf: () => ({ type: "object" }) as never,
     }),
     isAgent: (stepId) => agents.includes(stepId),
+    ...(calleeIsAgent ? { calleeIsAgent } : {}),
   };
   /** Everything kept on this computer, as one text. */
   const stored = () => [...values.values()].join("\n");
@@ -214,7 +218,7 @@ describe("this computer's copy of a platform draft's test data", () => {
 
 describe("this computer's copy of a local draft's test data", () => {
   it("leaves out an agent's entries from a run, and keeps other steps' as before", async () => {
-    const { value, stored } = host(["support"]);
+    const { value, stored } = host(["support"], () => false);
     const service = new TestDataService(value);
     await service.open(LOCAL);
     await service.change(FROM_RUNS, []);
@@ -240,6 +244,153 @@ describe("this computer's copy of a local draft's test data", () => {
     );
     await reopened.flush();
     expect(markers(stored())).not.toContain("RUN-TURNS");
+  });
+
+  /** Test output from runs for steps inside three called workflows, and one typed by hand. */
+  const CALLED: StudioTestData = {
+    schemaVersion: 1,
+    kind: "weave.studio/testData",
+    updatedAt: ISO,
+    workflows: {
+      "assist@1.0.0": {
+        mocks: {
+          helper: { output: { v: "RUN-CALLED-AGENT" }, source: "run", ...RUN },
+          "helper[1]": {
+            output: { v: "RUN-CALLED-AGENT-ITEM" },
+            source: "run",
+            ...RUN,
+          },
+          lookup: { output: { v: "RUN-CALLED-ACTION" }, source: "run", ...RUN },
+          typed: { output: { v: "TYPED-CALLED" }, source: "manual" },
+        },
+      },
+      "unread@2.0.0": {
+        mocks: {
+          step: { output: { v: "RUN-CALLED-UNKNOWN" }, source: "run", ...RUN },
+        },
+      },
+    },
+  };
+  /** `assist@1.0.0` is known, and its `helper` is an AI agent; Studio can't read `unread@2.0.0`. */
+  const known = (reference: string, stepId: string) =>
+    reference === "assist@1.0.0" ? stepId === "helper" : undefined;
+
+  it("leaves out a called workflow's agent's test output from a run, and one of a workflow Studio can't read", async () => {
+    const { value, stored } = host([], known);
+    const service = new TestDataService(value);
+    await service.open(LOCAL);
+    await service.change(CALLED, []);
+    await service.flush();
+    expect(markers(stored())).toEqual(["RUN-CALLED-ACTION"]);
+    expect(stored()).toContain("TYPED-CALLED");
+    // In memory for this session, and said to last only that long.
+    expect(service.data()).toEqual(CALLED);
+    expect(service.sessionOnly("/workflows/assist@1.0.0/mocks/helper")).toBe(
+      "local",
+    );
+    expect(service.sessionOnly("/workflows/assist@1.0.0/mocks/helper[1]")).toBe(
+      "local",
+    );
+    expect(service.sessionOnly("/workflows/unread@2.0.0/mocks/step")).toBe(
+      "local",
+    );
+    expect(
+      service.sessionOnly("/workflows/assist@1.0.0/mocks/lookup"),
+    ).toBeNull();
+    expect(service.sessionOnlyWork()).toBe(true);
+    // An earlier Studio's copy loses them when the draft opens.
+    const reopened = new TestDataService(value);
+    const key = await reopened.keyOf(LOCAL);
+    await value.backend.set(key!, JSON.stringify(CALLED));
+    await reopened.open(LOCAL);
+    await reopened.flush();
+    expect(markers(stored())).toEqual(["RUN-CALLED-ACTION"]);
+  });
+
+  it("keeps a called workflow's test output from a run off this computer when the shell can't say what its steps are", async () => {
+    const { value, stored } = host();
+    const service = new TestDataService(value);
+    await service.open(LOCAL);
+    await service.change(CALLED, []);
+    await service.flush();
+    expect(markers(stored())).toEqual([]);
+    expect(stored()).toContain("TYPED-CALLED");
+  });
+
+  /** Test output kept from a run for a step of the published `billing@2.0.0`, which is no agent. */
+  const BILLED: StudioTestData = {
+    schemaVersion: 1,
+    kind: "weave.studio/testData",
+    updatedAt: ISO,
+    workflows: {
+      "billing@2.0.0": {
+        mocks: {
+          charge: { output: { v: "RUN-BILLED" }, source: "run", ...RUN },
+        },
+      },
+    },
+  };
+  /**
+   * A shell that can tell what `billing@2.0.0`'s steps are only once it has
+   * read the project's published workflows, which `publish()` answers.
+   */
+  function publishedLater() {
+    let read = false;
+    let publish: () => void = () => {};
+    const answer = new Promise<void>((done) => (publish = done)).then(() => {
+      read = true;
+    });
+    const made = host([], (reference) =>
+      read && reference === "billing@2.0.0" ? false : undefined,
+    );
+    made.value.calleesRead = () => answer;
+    return { ...made, publish };
+  }
+
+  it("waits for the published workflows before it decides what an opened copy keeps", async () => {
+    const { value, stored, publish } = publishedLater();
+    const service = new TestDataService(value);
+    const key = await service.keyOf(LOCAL);
+    await value.backend.set(key!, JSON.stringify(BILLED));
+    // The answer comes after everything else opening does.
+    setTimeout(publish, 20);
+    await service.open(LOCAL);
+    await service.flush();
+    expect(service.data()).toEqual(BILLED);
+    expect(service.sessionOnly("/workflows/billing@2.0.0/mocks/charge")).toBe(
+      null,
+    );
+    expect(markers(stored())).toEqual(["RUN-BILLED"]);
+  });
+
+  it("keeps in memory what it can't tell yet after 3 seconds, and writes it once it can", async () => {
+    const { value, stored, publish } = publishedLater();
+    const service = new TestDataService(value);
+    const key = await service.keyOf(LOCAL);
+    await value.backend.set(key!, JSON.stringify(BILLED));
+    vi.useFakeTimers();
+    let opened = false;
+    try {
+      const opening = service.open(LOCAL).then(() => (opened = true));
+      await vi.advanceTimersByTimeAsync(2_900);
+      expect(opened).toBe(false);
+      await vi.advanceTimersByTimeAsync(100);
+      await opening;
+    } finally {
+      vi.useRealTimers();
+    }
+    await service.flush();
+    // Not on this computer while Studio can't tell, but not lost: it lasts
+    // the session, and closing Studio says so.
+    expect(service.data()).toEqual(BILLED);
+    expect(service.sessionOnly("/workflows/billing@2.0.0/mocks/charge")).toBe(
+      "local",
+    );
+    expect(service.sessionOnlyWork()).toBe(true);
+    expect(markers(stored())).toEqual([]);
+    publish();
+    await vi.waitFor(() => expect(markers(stored())).toEqual(["RUN-BILLED"]));
+    expect(service.sessionOnlyWork()).toBe(false);
   });
 });
 

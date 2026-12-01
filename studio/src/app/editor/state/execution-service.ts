@@ -138,8 +138,12 @@ export class ExecutionService {
   readonly results = signal<LastResults | null>(null);
   /** The last answer, for the run log and a decision's paths: this workflow's steps only. */
   readonly last = signal<ExecuteResponse | null>(null);
-  /** What the last answer ran inside the workflows it called, for the run log alone. */
-  readonly called = signal<CalledRuns | null>(null);
+  /**
+   * What the last answer ran inside the workflows it called, for the run log
+   * alone; `fromRun` when that execution carried a run's data, so every
+   * output in it was made from that data.
+   */
+  readonly called = signal<(CalledRuns & { fromRun?: true }) | null>(null);
   /** The last execution ran with a sample of the input fields (no test input). */
   readonly sampledInput = signal(false);
   /** That sample of the input fields, shown as the workflow input it ran with. */
@@ -345,7 +349,7 @@ export class ExecutionService {
     if (prints) results = pruneResults(results, (id) => prints.has(id));
     this.results.set(results);
     this.last.set(answer);
-    this.called.set(called);
+    this.called.set(called && runData ? { ...called, fromRun: true } : called);
     this.sampledInput.set(sampled);
     // Only a sample with fields is worth showing: none keeps "Add test input".
     const sample = body.input as Json | undefined;

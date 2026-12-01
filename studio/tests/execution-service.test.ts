@@ -542,6 +542,80 @@ describe("the execution service", () => {
     expect(service.called()).toBeNull();
   });
 
+  it("says what ran inside called workflows was made from a run's data when the test data came from a run", async () => {
+    const { service, sent, state } = fixture({
+      ...WORKFLOW,
+      spec: {
+        steps: [
+          {
+            id: "notify",
+            kind: "callWorkflow",
+            uses: "notify-customer@1.0.0",
+            mode: "wait",
+            with: { literal: {} },
+          },
+        ],
+      },
+    } as unknown as Workflow);
+    state.prints = new Map([["notify", print(1)]]);
+    state.testData = {
+      ...EMPTY,
+      input: {
+        value: { id: "c-1" },
+        source: "run",
+        runId: "9d8c7b6a-1111-4222-8333-444455556666",
+        runEnvironmentId: "3f2a9c1e-1111-4222-8333-444455556666",
+      },
+    };
+    await service.open("d-1");
+    const answer = {
+      ...RESPONSE,
+      trace: [
+        {
+          index: 0,
+          nodeId: "notify",
+          instanceKey: "",
+          kind: "callWorkflow",
+          status: "completed",
+          output: {},
+        },
+        {
+          index: 0,
+          nodeId: "send",
+          instanceKey: "",
+          kind: "action",
+          status: "completed",
+          output: { to: "c-1" },
+          frame: "notify",
+        },
+      ],
+      frames: [
+        {
+          key: "notify",
+          workflow: "notify-customer@1.0.0",
+          callNode: "notify",
+          status: "completed",
+        },
+      ],
+    };
+    const fromRun = service.execute({ mode: "workflow" });
+    await settle();
+    sent[0].answer(answer);
+    await fromRun;
+    expect(service.called()?.fromRun).toBe(true);
+    // Test data typed by hand, and no earlier result fed in: nothing from a run.
+    state.testData = {
+      ...EMPTY,
+      input: { value: { id: "c-2" }, source: "manual" },
+    };
+    const typed = service.execute({ mode: "workflow" }, { fresh: true });
+    await settle();
+    sent[1].answer(answer);
+    await typed;
+    expect(service.called()?.trace).toHaveLength(1);
+    expect(service.called()).not.toHaveProperty("fromRun");
+  });
+
   it("sends a sample of the input fields when there is no test input", async () => {
     const { service, sent } = fixture();
     await service.open("d-1");

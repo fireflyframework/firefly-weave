@@ -90,7 +90,12 @@ import type {
   SignalEntry,
   StudioTestData,
 } from "../state/test-data";
-import { withCalleeMock, withScript } from "../state/test-data-ops";
+import {
+  runProvenance,
+  withCalleeMock,
+  withScript,
+} from "../state/test-data-ops";
+import { MADE_FROM_RUN } from "../state/test-data-service";
 import { isAiStep } from "../agents/ai-steps";
 import { transactionSummary } from "../state/run-summary";
 import {
@@ -145,6 +150,26 @@ export interface RunLogHost {
 /** A key as one segment of a JSON pointer. */
 const segment = (key: string) =>
   "/" + key.replace(/~/g, "~0").replace(/\//g, "~1");
+/** The run test data names: its source, run and environment. */
+type RunProvenance = NonNullable<ReturnType<typeof runProvenance>>;
+/** The data with the test output of `step` inside `workflow` marked as that run's, when `from` names one. */
+function withRunOf(
+  data: StudioTestData,
+  workflow: string,
+  step: string,
+  from: RunProvenance | null,
+): StudioTestData {
+  const mocks = data.workflows?.[workflow]?.mocks;
+  const mock = mocks?.[step];
+  if (!from || !mocks || !mock) return data;
+  return {
+    ...data,
+    workflows: {
+      ...data.workflows,
+      [workflow]: { mocks: { ...mocks, [step]: { ...mock, ...from } } },
+    },
+  };
+}
 
 export interface RunLogEntry {
   id: string;
@@ -1500,8 +1525,17 @@ export class RunLogPanel {
   readonly reasonId = `run-log-reason-${Math.random().toString(36).slice(2, 8)}`;
   readonly setJson = signal("{}");
   readonly setProblem = signal("");
-  /** The step inside a called workflow whose test output is being set. */
-  readonly editing = signal<{ frame: FrameKey; step: string } | null>(null);
+  /**
+   * The step inside a called workflow whose test output is being set, and
+   * what the edit started from, read when it opened: a run's test output
+   * (an edit stays that run's), or an output made from a run's data, which
+   * names no run and isn't kept.
+   */
+  readonly editing = signal<{
+    frame: FrameKey;
+    step: string;
+    from: RunProvenance | "made-from-run" | null;
+  } | null>(null);
   /** Called workflows opened or closed by hand, for the answer they belong to. */
   private readonly opened = signal<{
     called: CalledRuns | null;
@@ -1563,14 +1597,18 @@ export class RunLogPanel {
   }
   readonly settable = takesTestOutput;
   startEdit(frame: FrameLog, step: FrameStep) {
-    const kept =
-      this.host().testData?.data().workflows?.[frame.workflow]?.mocks[step.id]
-        ?.output ??
-      step.output ??
-      {};
+    const host = this.host();
+    const mock =
+      host.testData?.data().workflows?.[frame.workflow]?.mocks[step.id];
+    const kept = mock?.output ?? step.output ?? {};
+    const from = mock
+      ? runProvenance(mock)
+      : step.output !== undefined && host.execution?.called()?.fromRun
+        ? "made-from-run"
+        : null;
     this.setJson.set(JSON.stringify(kept, null, 2));
     this.setProblem.set("");
-    this.editing.set({ frame: frame.key, step: step.id });
+    this.editing.set({ frame: frame.key, step: step.id, from });
     this.focusOn(`#${this.setId}`, true);
   }
   cancelEdit(frame: FrameLog, step: FrameStep, event?: Event) {
@@ -1590,10 +1628,27 @@ export class RunLogPanel {
       );
       return;
     }
+    const editing = this.editing();
+    const from =
+      editing?.frame === frame.key && editing.step === step.id
+        ? editing.from
+        : null;
+    // Made from a run's data, it names no run: kept as typed by hand, it
+    // would reach people who may not read that run.
+    if (from === "made-from-run") {
+      this.setProblem.set(MADE_FROM_RUN);
+      return;
+    }
     this.setProblem.set("");
     // Under the called workflow's test data; the last execution runs again when it stopped here.
     const saved = await this.host().keepForRunLog(
-      (data, now) => withCalleeMock(data, frame.workflow, step.id, value, now),
+      (data, now) =>
+        withRunOf(
+          withCalleeMock(data, frame.workflow, step.id, value, now),
+          frame.workflow,
+          step.id,
+          from,
+        ),
       segment("workflows") +
         segment(frame.workflow) +
         segment("mocks") +
