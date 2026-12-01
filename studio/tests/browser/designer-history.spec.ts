@@ -15,69 +15,48 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
+// The browser's Back and Forward leave a workflow with step details open and
+// come back to it with what was typed there.
 import { test, expect } from "@playwright/test";
-import {
-  withClassicDesigner,
-  offline,
-  newWorkflow,
-  insertStep,
-} from "./support";
-import { DesignerPage } from "./designer-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
+import { openNewWorkflow } from "./canvas-po";
+import { StepDetailsPage } from "./step-details-po";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
 for (const direction of ["back", "forward"] as const) {
-  test(`browser ${direction} keeps invalid edits and preserves the destination for retry`, async ({
+  test(`browser ${direction} leaves step details and comes back to what was typed`, async ({
     page,
   }) => {
-    await offline(page);
-    await newWorkflow(page);
-    await insertStep(page, "Fail");
-    const designer = new DesignerPage(page);
+    const canvas = await openNewWorkflow(page);
     const workflowUrl = page.url();
     if (direction === "forward") {
       await page.getByRole("button", { name: "Home", exact: true }).click();
-      await page.getByRole("button", { name: "Leave", exact: true }).click();
       await expect(page).toHaveURL(/\/home$/);
       await page.goBack();
       await expect(page).toHaveURL(workflowUrl);
+      await canvas.ready();
     }
-    await designer.selectStep("fail-1");
-    const field = designer.inspectorField("Error code");
-    await field.fill("not valid!");
-    // The reload/close guard must also see raw edits that cannot be committed.
-    expect(
-      await page.evaluate(() => {
-        const event = new Event("beforeunload", { cancelable: true });
-        window.dispatchEvent(event);
-        return event.defaultPrevented;
-      }),
-    ).toBe(true);
-    await page.evaluate((direction) => history[direction](), direction);
-    await expect(
-      page.getByText(
-        "Fix the invalid fields before continuing. Your edits are still here.",
-        { exact: true },
-      ),
-    ).toBeVisible();
-    await expect(page).toHaveURL(workflowUrl);
-    await expect(field).toHaveValue("not valid!");
-    await field.fill("corrected-error");
+    await canvas.addFirstStep("Stop with error");
+    const details = new StepDetailsPage(page);
+    const code = details
+      .dialogFor("fail-1")
+      .getByRole("textbox", { name: "Error code" });
+    await code.fill("not valid!");
+    await code.press("Tab");
+    const typed = await code.inputValue();
     await page.evaluate((direction) => history[direction](), direction);
     await expect(page).toHaveURL(/\/home$/);
     await expect(page.locator(".editor-bar")).not.toBeVisible();
+    await expect(details.dialog).toHaveCount(0);
     await page.evaluate(
       (direction) => history[direction === "back" ? "forward" : "back"](),
       direction,
     );
     await expect(page).toHaveURL(workflowUrl);
-    await designer.selectStep("fail-1");
-    await expect(designer.inspectorField("Error code")).toHaveValue(
-      "corrected-error",
-    );
+    await canvas.ready();
+    await details.open("fail-1");
+    await expect(
+      details.dialogFor("fail-1").getByRole("textbox", { name: "Error code" }),
+    ).toHaveValue(typed);
   });
 }
