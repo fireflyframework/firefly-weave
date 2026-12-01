@@ -65,6 +65,26 @@ function runs only in a worker handler, selected through an admitted Action.
 `WeaveClient` sends HTTP requests; it never runs that handler inside your
 product.
 
+### WorkflowBuilder methods
+
+`WorkflowBuilder(name, version, *, input_schema, output_schema, output)` starts
+a workflow with no steps. Each method returns a new builder and leaves the
+original unchanged, so you can chain them:
+
+| Method | Writes |
+| --- | --- |
+| `add_step(step)` | Appends a step model, such as `TransformStep` or `ForEachStep`, with its nested branches, to `spec.steps` |
+| `with_output(output)` | Replaces `spec.output` with an expression |
+| `with_connection(name, requirement)` | Sets the connection slot `name` in `spec.connections` to a `ConnectionRequirement` |
+| `with_llm_profile(name, profile)` | Sets the entry `name` in `spec.llmProfiles` to an `LLMProfile`: provider, model, reasoning, and budgets |
+| `with_timeout(seconds)` | Sets `spec.timeoutSeconds`, a positive whole-run timeout |
+| `with_callable(allowed_callers=None)` | Sets `spec.callable`: `{}` lets any workflow in the project call this version, and a list of names allows only those workflows |
+| `to_definition()` | Returns a validated `WorkflowDefinition` model |
+| `to_document()` | Returns the definition as a JSON document with camelCase field names |
+
+The builder checks the definition's shape only; compile its document to check
+references and types.
+
 ## Install in your application's environment
 
 Install the SDK where your application runs. The [CLI installer](../installation.md)
