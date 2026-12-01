@@ -744,7 +744,7 @@ test.describe("the agent log of a run", () => {
             ...(index === 12
               ? {
                   status: "failed",
-                  error: { code: "HTTP_TIMEOUT" },
+                  error: { code: "HTTP_DEADLINE" },
                   output: null,
                 }
               : {}),
@@ -885,7 +885,7 @@ test.describe("the agent log's words for each call and memory", () => {
                     instance_key: "assistant#2.1",
                     status: "failed",
                     output: null,
-                    error: { code: "HTTP_TIMEOUT" },
+                    error: { code: "HTTP_DEADLINE" },
                   }),
                 ],
               }),
@@ -907,7 +907,7 @@ test.describe("the agent log's words for each call and memory", () => {
       ["assistant#1.4", "The agent stopped first."],
       ["assistant#1.5", "The platform left this out (too large)."],
       ["assistant#1.6", "The platform left this out (no reason given)."],
-      ["assistant#2.1", "HTTP_TIMEOUT"],
+      ["assistant#2.1", "HTTP_DEADLINE"],
     ])
       await expect(callRow(log, key), key).toContainText(words);
     await expect(callRow(log, "assistant#1.4")).toContainText("Not run");
