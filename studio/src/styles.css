@@ -2950,6 +2950,21 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 .editor-identity .version-badge {
   flex: none;
 }
+/* On the name's line, as tall as the name: the line stays 24 px, so the
+   view tabs line up with the name and the bar keeps to 100 px. Touch and
+   phones keep the 44 px target. */
+.editor-identity .workflow-settings-button {
+  width: var(--target-min);
+  min-height: var(--target-min);
+  height: var(--target-min);
+}
+@media (max-width: 767px), (pointer: coarse) {
+  .editor-identity .workflow-settings-button {
+    width: var(--control-touch);
+    min-height: var(--control-touch);
+    height: var(--control-touch);
+  }
+}
 /* Lifecycle status stays readable when the toolbar wraps. */
 .editor-identity .status-chip {
   flex: none;
@@ -2968,6 +2983,8 @@ body:has(.sheet-modal.over-step-details) > .sheet-scrim {
 .editor-views {
   display: inline-flex;
   flex: none;
+  /* Level with the workflow's name, not centered on the name and progress. */
+  align-self: start;
   padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
