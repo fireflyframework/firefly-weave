@@ -229,6 +229,13 @@ export interface ParamSpec {
   /** "both": Fixed | Mapped (expression paths only); "fixed": structure; "mapped": references only. */
   mapping?: "both" | "fixed" | "mapped";
   /**
+   * mapping "both" only: no Fixed | Mapped switch beside the label, where a
+   * choice of its own holds the field's place (a tool's fixed field: The
+   * model decides or Fixed). Use data… in the field menu, "=" or "{{" in an
+   * empty box, and a drop still map it.
+   */
+  noModeSwitch?: boolean;
+  /**
    * Read a whole reference as individual input fields without rewriting it.
    * The first changed field writes these mappings as an object. Options stay
    * at their default until that object is written or the option is added.
