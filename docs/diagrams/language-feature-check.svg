@@ -19,8 +19,8 @@ SPDX-License-Identifier: Apache-2.0
 <title id="dk-title">The language feature check</title>
 <desc id="dk-desc">The compiler turns a weave/v1alpha1 source into an artifact that records its IR version and the language features it needs. Before it publishes, imports, or activates the workflow, the platform compares those features with the ones its manifest and capabilities list: when it lists every one, the workflow publishes, activates, and runs; otherwise it refuses with WV-IR-UNSUPPORTED and result.missing_features, and a run already in progress waits for a platform that runs the feature.</desc>
 <rect width="1216" height="568" fill="#F3F1EB"/>
-<g font-family="Manrope, 'Manrope Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif">
-<circle cx="68" cy="74" r="4" fill="#FFB34A"/>
+<g font-family="Arial,Helvetica,sans-serif">
+<circle cx="68" cy="74" r="4" fill="#F0A33C"/>
 <text x="80" y="78.5" font-size="12" font-weight="600" fill="#62645B" letter-spacing="0.48">THE LANGUAGE FEATURE CHECK</text>
 <g transform="translate(64.0,100.0)">
 <path d="M208.0,48.0 L392.5,48.0" fill="none" stroke="#62645B" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/><polygon points="400.0,48.0 392.0,52.0 392.0,44.0" fill="#62645B"/>
@@ -50,13 +50,13 @@ SPDX-License-Identifier: Apache-2.0
 <rect x="400.0" y="8.0" width="224.0" height="80.0" rx="6.0" fill="#FFFFFF" stroke="#BFB8AB" stroke-width="1.5"/>
 <text x="512.0" y="42.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Compiler</text>
 <text x="512.0" y="64.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">picks the IR version</text>
-<path d="M832.0,12.0 A104.0,8 0 0 1 1040.0,12.0 L1040.0,84.0 A104.0,8 0 0 1 832.0,84.0 Z" fill="#D8DCDA" stroke="#6B8795" stroke-width="1.5"/><path d="M832.0,12.0 A104.0,8 0 0 0 1040.0,12.0" fill="none" stroke="#6B8795" stroke-width="1.5"/>
+<path d="M832.0,12.0 A104.0,8 0 0 1 1040.0,12.0 L1040.0,84.0 A104.0,8 0 0 1 832.0,84.0 Z" fill="#E6E8E6" stroke="#4A5D65" stroke-width="1.5"/><path d="M832.0,12.0 A104.0,8 0 0 0 1040.0,12.0" fill="none" stroke="#4A5D65" stroke-width="1.5"/>
 <text x="936.0" y="50.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Artifact</text>
-<text x="936.0" y="72.0" font-size="13" font-weight="400" fill="#39464B" text-anchor="middle">irVersion and features</text>
-<rect x="0.0" y="168.0" width="208.0" height="80.0" rx="6.0" fill="#DBDBCF" stroke="#7A8460" stroke-width="1.5"/>
+<text x="936.0" y="72.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">irVersion and features</text>
+<rect x="0.0" y="168.0" width="208.0" height="80.0" rx="6.0" fill="#EAE7DF" stroke="#BFB8AB" stroke-width="1.5"/>
 <text x="104.0" y="202.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Platform features</text>
-<text x="104.0" y="224.0" font-size="13" font-weight="400" fill="#4A5040" text-anchor="middle">manifest and capabilities</text>
-<polygon points="936.0,164.0 1084.0,208.0 936.0,252.0 788.0,208.0" fill="#FFB34A" stroke="#F0A33C" stroke-width="2" stroke-linejoin="round"/>
+<text x="104.0" y="224.0" font-size="13" font-weight="400" fill="#62645B" text-anchor="middle">manifest and capabilities</text>
+<polygon points="936.0,164.0 1084.0,208.0 936.0,252.0 788.0,208.0" fill="#F0A33C" stroke="#F0A33C" stroke-width="2" stroke-linejoin="round"/>
 <text x="936.0" y="213.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">Lists every feature?</text>
 <path d="M0.0,326.0 Q0.0,320.0 6.0,320.0 L194.0,320.0 L208.0,334.0 L208.0,394.0 Q208.0,400.0 202.0,400.0 L6.0,400.0 Q0.0,400.0 0.0,394.0 Z" fill="#EAE7DF" stroke="#D8D4CA" stroke-width="1"/><path d="M194.0,320.0 L194.0,334.0 L208.0,334.0" fill="none" stroke="#D8D4CA" stroke-width="1"/>
 <text x="104.0" y="354.0" font-size="16" font-weight="600" fill="#272820" text-anchor="middle">A started run waits</text>
