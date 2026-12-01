@@ -573,4 +573,26 @@ describe("Debug in editor from the Runs tab", () => {
       },
     });
   });
+
+  it("clears what the copy left out only when its own Undo puts the test data back", async () => {
+    for (const restored of [true, false]) {
+      const { host } = debugHost();
+      const calls: string[] = [];
+      Object.assign(host.testData!, {
+        restore: () => (calls.push("restore"), restored),
+        dismissCopyNotes: () => calls.push("dismiss"),
+      });
+      let undo: (() => void) | undefined;
+      host.notify = (_text, action) => {
+        if (action?.label === "Undo") undo = action.run;
+      };
+      await new DebugRun().run(
+        host,
+        chosen({ views: [UNDONE], more: false }),
+        "debug",
+      );
+      undo!();
+      expect(calls).toEqual(restored ? ["restore", "dismiss"] : ["restore"]);
+    }
+  });
 });

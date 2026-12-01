@@ -275,11 +275,14 @@ export class DebugRun {
           run: () => {
             if (!service.restore(kept.previous, kept.version))
               host.notify("The test data changed since, so Undo did nothing.");
+            // What the copy left out goes with it.
+            else service.dismissCopyNotes();
           },
         },
         "neutral",
         [stop, left].filter(Boolean).join(" ") || undefined,
-        leftOutItems(lines.map((line) => line.text)),
+        // The toast says a line once, whichever agents it holds for.
+        leftOutItems([...new Set(lines.map((line) => line.text))]),
       );
     await host.selectTab("Designer");
     if (!holds()) return { kind: "stale" };

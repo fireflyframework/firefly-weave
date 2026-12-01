@@ -558,7 +558,8 @@ export class TestDataService {
   /**
    * What the latest copy from a run left out, line by line, after its toast
    * has gone: names and turns only, never a value. Memory only; it goes when
-   * another draft opens, on sign-out, on Undo of the copy and when dismissed.
+   * another draft opens, on sign-out, when dismissed, and on the copy's own
+   * Undo (Debug in editor clears it then).
    */
   readonly copyNotes = signal<{
     runId: string;
@@ -575,7 +576,6 @@ export class TestDataService {
   }
   restore(previous: StudioTestData, ifVersion: number): boolean {
     if (this.version() !== ifVersion) return false;
-    this.copyNotes.set(null);
     this.set(previous);
     this.keep();
     return true;

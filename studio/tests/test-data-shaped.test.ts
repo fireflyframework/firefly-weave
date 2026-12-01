@@ -254,3 +254,32 @@ describe("what a copy from a run left out, after its toast", () => {
     expect(service.copyNotes()).toBeNull();
   });
 });
+
+describe("what a copy from a run left out, on sign-out", () => {
+  it("goes when the account signs out", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    service.keepCopyNotes("run-1", [
+      { agent: "assistant", turn: null, text: "Left out." },
+    ]);
+    service.forget();
+    expect(service.copyNotes()).toBeNull();
+  });
+});
+
+describe("what a copy from a run left out, on another Undo", () => {
+  it("stays when an Undo of anything else puts the test data back", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    service.keepCopyNotes("run-1", [
+      { agent: "assistant", turn: null, text: "Left out." },
+    ]);
+    const changed = await service.change(
+      { ...emptyTestData(ISO), input: { value: { a: 1 }, source: "manual" } },
+      [],
+    );
+    if (!changed.ok) throw new Error(changed.message);
+    expect(service.restore(changed.previous, service.version())).toBe(true);
+    expect(service.copyNotes()?.runId).toBe("run-1");
+  });
+});

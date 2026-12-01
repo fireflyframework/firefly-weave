@@ -29,6 +29,7 @@ SPDX-License-Identifier: Apache-2.0
 import type { Step, Workflow } from "../../model";
 import type { Json } from "../ndv/registry";
 import { allSteps } from "../ndv/step-walk";
+import { instanceStep } from "../state/instance-keys";
 import type {
   AiTurnsEntry,
   PinEntry,
@@ -96,7 +97,8 @@ export function agentDataFromLogs(
     turns: {},
   };
   const note = (agent: string, turn: number | null, text: string) => {
-    if (!copy.notes.some((item) => item.text === text))
+    // The same line for two agents stays for each: each Test answer shows its own.
+    if (!copy.notes.some((item) => item.agent === agent && item.text === text))
       copy.notes.push({ agent, turn, text });
   };
   for (const log of logs) {
@@ -314,4 +316,22 @@ export function agentPointer(copy: AgentCopy, pointer: string): boolean {
   return section === "aiTurns"
     ? Object.hasOwn(copy.aiTurns, key)
     : section === "pins" && Object.hasOwn(copy.calls, key);
+}
+
+/**
+ * The left-out lines one Test answer shows: an item's own when it is the
+ * item's answer; for the step's, every item's, each led by the item it is of.
+ */
+export function answerLeftOut(
+  notes: readonly AgentNote[],
+  stepId: string,
+  key: string,
+): string[] {
+  if (key !== stepId)
+    return notes.filter((note) => note.agent === key).map((note) => note.text);
+  return notes
+    .filter((note) => instanceStep(note.agent) === stepId)
+    .map((note) =>
+      note.agent === stepId ? note.text : `${note.agent}: ${note.text}`,
+    );
 }
