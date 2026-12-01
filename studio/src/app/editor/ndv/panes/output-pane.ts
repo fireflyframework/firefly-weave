@@ -360,9 +360,10 @@ import { SessionOnlyNotice } from "./session-only-notice";
             "
             (click)="openRun(real.runId)"
           >
+            <!-- Short of room, the words shorten, never the run's ID. -->
             <span class="pane-real-text"
-              >From {{ real.environmentName }} · run
-              <span class="pane-real-run">{{ short(real.runId) }}</span></span
+              >From {{ real.environmentName }} · run</span
+            >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
         } @else if (ran) {
