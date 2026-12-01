@@ -680,7 +680,7 @@ is not classified. Safe ordinary artifacts keep their canonical digests.
 | Incident `WV-RUNTIME-LOOP-ITEMS` on a loop | `items` was not a list when the loop started | Terminate the run, then fix the step that produces the list or point `items` at a list |
 | Incident `WV-RUNTIME-LOOP-LIMIT` on a loop | `items` had more elements than the loop's `maxItems` | Terminate the run; raise `maxItems` (at most 10,000) or split the list before the loop |
 | Incident `WV-RUNTIME-LOOP-OUTPUT` on a loop | The collected results would exceed the 1 MiB payload limit | Terminate the run; return only what later steps need from the body, or use `collect: nonNull` to drop empty results |
-| `WV-COMP-UNKNOWN_ACTION` (or `_CONNECTOR`, `_TASK`, `_ADAPTER`) | The catalog does not contain that exact reference | Add the exact version to the catalog, or fix the reference |
+| `WV-COMP-UNKNOWN_ACTION`, `WV-COMP-UNKNOWN_CONNECTOR`, `WV-COMP-UNKNOWN_TASK` or `WV-COMP-UNKNOWN_ADAPTER` | The catalog does not contain that exact reference | Add the exact version to the catalog, or fix the reference |
 | `WV-COMP-UNKNOWN_RESOURCE` at `…/uses` | A decision table step names a decision table version that the catalog does not contain | Publish that decision table version first, or fix the reference |
 | `WV-COMP-UNKNOWN_CONNECTOR_ACTION` at `…/implementation/action` | An action's connector implementation names an action that the connector's manifest doesn't list | Use an action name from the connector's `actions` |
 | `WV-COMP-ROUTING_CONTRACT` at `…/routing` | An action with a connector implementation sets `routing`; a queue routes only worker tasks | Remove `routing`, or use a worker implementation |

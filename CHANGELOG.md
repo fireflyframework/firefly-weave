@@ -28,7 +28,7 @@ SPDX-License-Identifier: Apache-2.0
 - Add the guides "Loop over a list" and "Build text with templates" and a
   reference page for platform-event triggers, with a complete example of a
   workflow that reacts to transaction events.
-- Check in the unit tests that every complete workflow definition in the
+- The unit tests now check that every complete workflow definition in the
   documentation validates, and compile the language examples that need no
   published action.
 - The language manifest marks the `agent` step ready for Studio. Studio adds

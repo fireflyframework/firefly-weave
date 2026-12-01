@@ -243,8 +243,8 @@ In `overdue-reminders`, the workflow's `output` returns that list as
 
 By default, a step that fails for good inside a loop stops the whole run behind
 an incident. The results of the other items are kept and used once a person
-resolves the incident. A Fail step in any item fails the run and cancels the
-items still running.
+resolves the incident. A **Stop with error** step in any item fails the run and
+cancels the items still running.
 
 The loop step itself has no **On error** setting. Give it to the step in the
 body that can fail, here `reminder`:
@@ -390,7 +390,7 @@ explains how.
 | `WV-COMP-LOOP_ITEMS` at `…/items` | `items` can never be a list | Point `items` at a list, such as an array field of the input or of a step's output |
 | `WV-COMP-LOOP_SCOPE` at `…/ref` | `/item`, `/index`, or `/loops/<id>` is read outside the loop's body, in the loop's own `items`, or names a loop that isn't around the expression | Read loop data only inside the body; for an outer loop, use `/loops/<id>/item` |
 | `WV-COMP-LOOP_SIGNAL` | The body has a **Wait for signal** step | Move the wait before or after the loop |
-| `WV-COMP-LOOP_BODY_INCOMPLETE` at `…/body` | Every path through the body ends in a Fail step | Let the body finish with a result for each item |
+| `WV-COMP-LOOP_BODY_INCOMPLETE` at `…/body` | Every path through the body ends in a **Stop with error** step | Let the body finish with a result for each item |
 | `WV-COMP-LOOP_DEPTH` | A loop is nested more than three deep | Flatten the inner loops, or move one into a called workflow |
 | `WV-COMP-LOOP_MAX_ITEMS` at `…/maxItems` | `maxItems` is more than 10,000 | Lower `maxItems`, or split the list before the loop |
 | `WV-COMP-LOOP_BUDGET` | All loops together could need more than 100,000 items in one run | Apply the suggested edit, which lowers an inner loop's `maxItems` |
