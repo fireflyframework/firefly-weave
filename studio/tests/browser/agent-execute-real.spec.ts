@@ -349,10 +349,16 @@ test("asks first, sends the AI effect and no tool mocks, keeps the turns, and no
   await expect(asked).toBeVisible();
   await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
   await asked.getByRole("button", { name: "Cancel" }).click();
+  // Cancel and Esc give focus back to what opened the question.
+  const more = details.dialog.getByRole("button", {
+    name: "More ways to execute",
+  });
+  await expect(more).toBeFocused();
   await (await executeIn(details, "Production")).click();
   await expect(asked.getByRole("button", { name: "Cancel" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(asked).toHaveCount(0);
+  await expect(more).toBeFocused();
   await expect(details.dialog).toBeVisible();
   expect(steps.posts).toHaveLength(0);
 
