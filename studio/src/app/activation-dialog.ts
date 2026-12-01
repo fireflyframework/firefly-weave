@@ -288,8 +288,12 @@ function onceEach(api: StudioApi): StudioApi {
                   }
                 }
                 @if (aiProblemOf(slot.name); as problem) {
-                  <p class="field-error" [id]="'slot-problem-' + slot.name">
-                    <weave-icon name="failCircle" [size]="16" />{{ problem }}
+                  <!-- Advice, never blocking: the warning tone, not an error's. -->
+                  <p
+                    class="field-error slot-advice"
+                    [id]="'slot-problem-' + slot.name"
+                  >
+                    <weave-icon name="warning" [size]="16" />{{ problem }}
                   </p>
                 }
               } @else if (state() !== "loading") {
@@ -343,11 +347,6 @@ function onceEach(api: StudioApi): StudioApi {
           <span class="loading-spinner small"></span>Setting up the triggers…
         </p>
       }
-      @if (!activated() && waitsFor(); as missing) {
-        <p class="hint activation-missing" id="activation-missing">
-          {{ missing }}
-        </p>
-      }
       <div class="dialog-footer">
         @if (activated()) {
           <!-- The activation is done: the triggers' rows say what happened. -->
@@ -365,6 +364,14 @@ function onceEach(api: StudioApi): StudioApi {
             Done
           </button>
         } @else {
+          @if (waitsFor(); as missing) {
+            <!-- Why Activate waits, beside it: what the button describes. -->
+            <p class="activation-missing" id="activation-missing">
+              <weave-icon name="warning" [size]="16" /><span>{{
+                missing
+              }}</span>
+            </p>
+          }
           <button
             type="button"
             class="tertiary"
@@ -401,6 +408,25 @@ function onceEach(api: StudioApi): StudioApi {
     </form>
   </weave-modal>`,
   styles: `
+    .slot-advice {
+      color: var(--warning);
+    }
+    /* Beside Cancel from 768 px, on a line of its own above the buttons below. */
+    .activation-missing {
+      display: flex;
+      gap: var(--space-1);
+      align-items: center;
+      align-self: center;
+      margin: 0 auto 0 0;
+      color: var(--muted);
+      font: var(--type-small);
+    }
+    @media (max-width: 767px) {
+      .activation-missing {
+        flex-basis: 100%;
+        margin: 0;
+      }
+    }
     .slot-detail {
       display: block;
       color: var(--muted);

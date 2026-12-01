@@ -259,6 +259,10 @@ SPDX-License-Identifier: Apache-2.0
   font: var(--type-title-sm);
   overflow-wrap: anywhere;
 }
+/* The task detail's helper lines wrap without leaving one word alone. */
+.record-detail :is(.hint, .review-lead, .review-answer p) {
+  text-wrap: pretty;
+}
 /* The review of an AI agent's call: the effect, then the arguments. */
 .review-effect {
   margin: 0 0 var(--space-4);

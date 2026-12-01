@@ -72,8 +72,10 @@ import {
   agentReview,
   answerAfterExpiry,
   answerAfterRefusal,
+  answerSettled,
   answerWords,
   approvalLine,
+  leadFor,
   missingAnswers,
   reviewFormSchema,
   readAnswer,
@@ -528,7 +530,7 @@ const NO_ERRORS: Record<string, string> = {};
                   <weave-icon name="close" />
                 </button>
               </header>
-              @if (pill(v, record); as status) {
+              @if (shownPill(v, record); as status) {
                 <p class="detail-status">
                   <span
                     class="status-pill"
@@ -606,8 +608,8 @@ const NO_ERRORS: Record<string, string> = {};
       @let card = agentCard();
       @if (card) {
         <!-- An AI model wrote this task: everything it wrote is plain text. -->
-        @if (card.lead) {
-          <p class="review-lead">{{ card.lead }}</p>
+        @if (leadFor(card, answerState()); as lead) {
+          <p class="review-lead">{{ lead }}</p>
         }
         @if (card.allHidden) {
           <p class="notice review-all-hidden">
@@ -1228,14 +1230,22 @@ export class RecordsView {
   }
   /** The answer reached an end the platform won't change: no decision is left to send. */
   answerOver(): boolean {
-    const kind = this.answerState()?.kind;
-    return (
-      kind === "sent" ||
-      kind === "other" ||
-      kind === "taken" ||
-      kind === "expired" ||
-      kind === "ended"
-    );
+    return answerSettled(this.answerState());
+  }
+  readonly leadFor = leadFor;
+  /**
+   * The detail's chip: an agent's task whose answer Studio knows expired, or
+   * whose run ended, says so before the platform's record catches up.
+   */
+  shownPill(view: ListView, record: Json) {
+    const kind = view === "tasks" ? this.answerState()?.kind : undefined;
+    if (kind === "expired")
+      return this.pill(view, { ...record, status: "expired" });
+    if (kind === "ended") {
+      const ended = this.pill(view, { ...record, status: "cancelled" });
+      return ended ? { ...ended, label: "Run ended" } : ended;
+    }
+    return this.pill(view, record);
   }
   /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
   answering(): boolean {
@@ -1335,6 +1345,17 @@ export class RecordsView {
     if (Object.keys(missing).length) {
       this.answerErrors.update((all) => new Map(all).set(id, missing));
       this.cdr.markForCheck();
+      // Focus the first field that needs an answer: its description and
+      // invalid mark say why nothing was sent.
+      afterNextRender(
+        () =>
+          document
+            .querySelector<HTMLElement>(
+              '.human-decision-form [aria-invalid="true"]',
+            )
+            ?.focus(),
+        { injector: this.injector },
+      );
       return;
     }
     // A question's answer is its form: kept to compare with what the platform records.

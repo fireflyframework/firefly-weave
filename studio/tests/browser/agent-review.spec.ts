@@ -512,6 +512,10 @@ test("a question's answer starts empty and asks to choose one before it is sent"
   await expect(choice).toHaveValue("Choose an answer");
   await detail.getByRole("button", { name: "Send answer" }).click();
   await expect(choice).toHaveAccessibleDescription("Choose an answer.");
+  // Focus goes to the field that needs an answer, marked invalid, so a
+  // screen reader says why nothing was sent.
+  await expect(choice).toBeFocused();
+  await expect(choice).toHaveAttribute("aria-invalid", "true");
   expect(sent).toBe(0);
 });
 
@@ -622,6 +626,12 @@ test("a review reassigned to someone else says so, and no answer is left to send
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
   await expect(detail).toContainText("Claimed by someone else.");
+  // Helper lines wrap without leaving a word alone on the last line.
+  expect(
+    await detail
+      .getByText("Claimed by someone else.", { exact: false })
+      .evaluate((line) => getComputedStyle(line).textWrapStyle),
+  ).toBe("pretty");
   expect(sent).toEqual([3]);
 });
 
@@ -651,6 +661,9 @@ test("a review whose time ran out says it expired, even before the platform clos
   await expect(status).not.toContainText("Couldn't send your answer.");
   // The review is still the person's own: nobody else has it.
   await expect(detail).not.toContainText("Claimed by someone else.");
+  // Nothing waits any more, and the chip says what Studio now knows.
+  await expect(detail).not.toContainText("The call waits for you.");
+  await expect(detail.locator(".detail-status")).toHaveText("Expired");
   await expect(
     detail.getByRole("button", { name: "Approve", exact: true }),
   ).toHaveCount(0);
@@ -931,6 +944,8 @@ test("a refusal for a passed deadline says the run ended when it did", async ({
   await expect(status).toContainText("The run ended.");
   await expect(status).toContainText("There is nothing left to review.");
   await expect(status).not.toContainText("This review expired.");
+  await expect(detail).not.toContainText("The call waits for you.");
+  await expect(detail.locator(".detail-status")).toHaveText("Run ended");
 });
 
 test("a Refresh while an answer is on its way keeps the buttons waiting", async ({

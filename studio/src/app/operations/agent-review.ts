@@ -54,6 +54,8 @@ export interface AgentReviewCard {
    * "The call waits for you."; "" for a question.
    */
   lead: string;
+  /** The tool's description alone, as text. */
+  description: string;
   arguments: ReviewArgument[];
   /** The platform hid the whole input: nothing of what the call sends shows here. */
   allHidden: boolean;
@@ -164,6 +166,7 @@ export function agentReview(task: unknown): AgentReviewCard | null {
       effect: null,
       tool: shownText(tool),
       lead: "",
+      description: "",
       arguments: argumentsOf(context["question"], []),
       allHidden: context["question"] === REDACTED,
     };
@@ -178,12 +181,29 @@ export function agentReview(task: unknown): AgentReviewCard | null {
     effect: effectWords(context["sideEffect"]),
     tool: shownText(tool),
     lead: `${lead ? `${lead} ` : ""}The call waits for you.`,
+    description: lead || "",
     arguments: argumentsOf(
       context["arguments"],
       Array.isArray(context["fixed"]) ? context["fixed"] : [],
     ),
     allHidden: context["arguments"] === REDACTED,
   };
+}
+
+/** Whether an answer reached an end the platform won't change. */
+export function answerSettled(state: AnswerState | null): boolean {
+  return (
+    !!state &&
+    ["sent", "other", "taken", "expired", "ended"].includes(state.kind)
+  );
+}
+
+/** The card's lead: the call waits until its answer is over, then only the tool's description. */
+export function leadFor(
+  card: AgentReviewCard,
+  state: AnswerState | null,
+): string {
+  return answerSettled(state) ? card.description : card.lead;
 }
 
 /** What approving runs: never "exactly these arguments" when none of them show. */

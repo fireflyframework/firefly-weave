@@ -174,10 +174,29 @@ for (const [width, height] of [
     await expect(submit).toHaveAccessibleDescription(
       "Choose who answers ask_helper.",
     );
+    // The reason sits beside the button: in the footer, start-aligned against
+    // Cancel from 768 px, above the buttons below that.
+    const reason = dialog.locator(".dialog-footer #activation-missing");
+    await expect(reason).toBeVisible();
+    const box = (await reason.boundingBox())!;
+    const cancel = (await dialog
+      .getByRole("button", { name: "Cancel" })
+      .boundingBox())!;
+    if (width >= 768) {
+      expect(box.x + box.width).toBeLessThanOrEqual(cancel.x);
+      expect(box.y).toBeLessThan(cancel.y + cancel.height);
+      expect(box.y + box.height).toBeGreaterThan(cancel.y);
+    } else expect(box.y + box.height).toBeLessThanOrEqual(cancel.y);
+    // Before Activate is pressed, the rows say what they need quietly.
+    await expect(helpers).not.toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.locator(".binding-row .field-error")).toHaveCount(0);
     // It stays focusable (aria-disabled): pressed from the keyboard, focus moves.
     await submit.focus();
     await page.keyboard.press("Enter");
     await expect(helpers).toBeFocused();
+    // Then the rows that need a choice take the error look.
+    await expect(helpers).toHaveAttribute("aria-invalid", "true");
+    await expect(dialog.locator(".binding-row .field-error")).toHaveCount(2);
     expect(captured.body).toBeNull();
     await selectChoice(helpers, helpersBinding);
     await expect(submit).toHaveAccessibleDescription(
@@ -237,6 +256,12 @@ test("without the version's export, the dialog says it can't list who reviews an
   await expect(dialog).toContainText(
     "Studio couldn't read this version's tools, so it doesn't list who reviews their calls. Activating says what is missing.",
   );
+  // It stands where the People rows would, under their heading.
+  expect(
+    await dialog
+      .locator(".tools-unread")
+      .evaluate((note) => note.previousElementSibling?.textContent?.trim()),
+  ).toBe("People and teams");
   // No row is guessed from the draft's review.
   await expect(dialog.getByLabel(/^leads/)).toHaveCount(0);
 });
@@ -371,6 +396,17 @@ test("an AI step's connection says what activation would refuse, as advice", asy
   const provider =
     "assistant needs an Ollama connection. openai-dev is an OpenAI connection.";
   await expect(model).toHaveAccessibleDescription(provider);
+  // Advice, not a blocking error: the warning tone, as the effect line in My tasks.
+  expect(
+    await dialog.locator("#slot-problem-ai").evaluate((element) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--warning)";
+      element.append(probe);
+      const warning = getComputedStyle(probe).color;
+      probe.remove();
+      return getComputedStyle(element).color === warning;
+    }),
+  ).toBe(true);
   for (const [width, height] of [
     [1440, 900],
     [390, 844],

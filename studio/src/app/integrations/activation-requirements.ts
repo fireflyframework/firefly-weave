@@ -790,15 +790,18 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
       @if (notice()) {
         <p class="hint">{{ notice() }}</p>
       }
-      @if (toolsNotice()) {
-        <!-- Information, not a warning: nothing here is the builder's to fix. -->
-        <p class="notice tools-unread" data-tone="neutral">
-          <weave-icon name="info" [size]="16" /><span>{{ toolsNotice() }}</span>
-        </p>
-      }
       @for (group of groups; track group[0]) {
-        @if (rowsOf(group[0]).length) {
+        <!-- Without the export, the agents' people aren't listed: the note
+             stands where their rows would, under People and teams. -->
+        @let unread = group[0] === "assignment" ? toolsNotice() : "";
+        @if (rowsOf(group[0]).length || unread) {
           <h3>{{ group[1] }}</h3>
+          @if (unread) {
+            <!-- Information, not a warning: nothing here is the builder's to fix. -->
+            <p class="notice tools-unread" data-tone="neutral">
+              <weave-icon name="info" [size]="16" /><span>{{ unread }}</span>
+            </p>
+          }
           <div class="binding-list">
             @for (row of rowsOf(group[0]); track $index) {
               <div class="binding-row">
@@ -837,7 +840,9 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                   <select
                     [id]="pinId(row, 'value')"
                     [attr.aria-describedby]="describedBy(row)"
-                    [attr.aria-invalid]="row.people ? !row.value : null"
+                    [attr.aria-invalid]="
+                      row.people && pressed() ? !row.value : null
+                    "
                     (change)="row.value = text($event); changed.emit()"
                   >
                     <option value="" [selected]="!row.value">
@@ -875,11 +880,18 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
                   <p class="hint" [id]="pinId(row, 'note')">{{ row.note }}</p>
                 }
                 @if (row.people && !row.value) {
-                  <p class="field-error" [id]="pinId(row, 'missing')">
-                    <weave-icon name="failCircle" [size]="16" />{{
-                      peopleMissing(row.people)
-                    }}
-                  </p>
+                  <!-- Quiet until Activate is pressed, then the error look. -->
+                  @if (pressed()) {
+                    <p class="field-error" [id]="pinId(row, 'missing')">
+                      <weave-icon name="failCircle" [size]="16" />{{
+                        peopleMissing(row.people)
+                      }}
+                    </p>
+                  } @else {
+                    <p class="hint" [id]="pinId(row, 'missing')">
+                      {{ peopleMissing(row.people) }}
+                    </p>
+                  }
                 }
                 @if (row.options.length) {
                   <details class="release-details">
@@ -999,8 +1011,11 @@ export class ActivationPinsPicker implements OnInit {
     const row = this.rows().find((item) => item.people && !item.value.trim());
     return row?.people ? peopleMissing(row.people) : null;
   }
+  /** Activate was pressed while a row needs a choice: the rows take the error look. */
+  readonly pressed = signal(false);
   /** A refused Activate: focus goes to the first row that needs a choice. */
   focusMissing() {
+    this.pressed.set(true);
     const row = this.rows().find((item) => item.people && !item.value.trim());
     if (row)
       this.host.nativeElement

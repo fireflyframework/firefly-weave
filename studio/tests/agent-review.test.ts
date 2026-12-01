@@ -22,6 +22,7 @@ import {
   agentReview,
   answerWords,
   approvalLine,
+  leadFor,
   missingAnswers,
   reviewFormSchema,
   effectWords,
@@ -474,6 +475,28 @@ describe("answering a question", () => {
     expect(readAnswer(answered, "me", "submit", { decision: "close" })).toEqual(
       { kind: "sent", decision: "submit", first: false },
     );
+  });
+});
+
+describe("the card's lead once the answer settles", () => {
+  const card = reviewOf(review())!;
+  it("says the call waits while it does", () => {
+    expect(leadFor(card, null)).toBe(
+      "Change the status of a record. The call waits for you.",
+    );
+    expect(leadFor(card, { kind: "waiting" })).toBe(
+      "Change the status of a record. The call waits for you.",
+    );
+  });
+  it("keeps only the tool's description once the answer is over", () => {
+    for (const state of [
+      { kind: "sent", decision: "approve", first: false },
+      { kind: "other" },
+      { kind: "taken" },
+      { kind: "expired" },
+      { kind: "ended" },
+    ] as const)
+      expect(leadFor(card, state)).toBe("Change the status of a record.");
   });
 });
 
