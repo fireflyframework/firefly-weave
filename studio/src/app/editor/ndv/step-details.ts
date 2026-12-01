@@ -672,6 +672,27 @@ export class StepDetails {
       target?.focus({ preventScroll: true });
     });
   }
+  /** Test answer's empty state offers Execute in the environment while it can run: the menu entry's label. */
+  answerRealLabel(): string | null {
+    const item = this.realItem();
+    return item && !item.disabled ? item.label : null;
+  }
+  /**
+   * Execute in the environment from Test answer's empty state: the editor
+   * closes so Output shows the run, and focus waits on Output's pencil, so
+   * the question gives it back there when it closes.
+   */
+  executeFromAnswer(): void {
+    this.controller().answering.set(null);
+    setTimeout(() => {
+      this.dialog()
+        .nativeElement.querySelector<HTMLElement>(
+          "#sd-region-output .pane-edit",
+        )
+        ?.focus({ preventScroll: true });
+      void this.executeReal();
+    });
+  }
   private readonly panes = viewChild<ElementRef<HTMLElement>>("panes");
   private total = 0;
   private dragging: {

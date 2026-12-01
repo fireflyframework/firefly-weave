@@ -527,6 +527,56 @@ test("while it runs, the agent says so with Cancel, which cancels the test", asy
   );
 });
 
+test("Test answer's empty state offers Execute in Production, which asks the same question and shows the result in Output", async ({
+  page,
+}) => {
+  const { details, steps } = await openAgent(page);
+  let pane = await showOutput(details);
+  const pencil = pane.getByRole("button", { name: "Edit test answer" });
+  await pencil.click();
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  await expect(answer).toContainText(
+    "Say what the model does, turn by turn, or run it once for real.",
+  );
+  // After Add a turn and Generate a sample.
+  await expect(
+    answer.locator(".answer-empty .pane-empty-actions > button"),
+  ).toHaveText(["Add a turn", "Generate a sample", "Execute in Production"]);
+  await answer.getByRole("button", { name: "Execute in Production" }).click();
+  // The same question, over Output; Cancel sends nothing and leaves focus on Output.
+  const asked = question(page);
+  await expect(asked).toBeVisible();
+  await expect(answer).toHaveCount(0);
+  await asked.getByRole("button", { name: "Cancel" }).click();
+  await expect(asked).toHaveCount(0);
+  expect(steps.posts).toHaveLength(0);
+  pane = await showOutput(details);
+  await expect(
+    pane.getByRole("button", { name: "Edit test answer" }),
+  ).toBeFocused();
+  // Asked again from there, Execute runs it and Output shows the result.
+  await pane.getByRole("button", { name: "Edit test answer" }).click();
+  await answer.getByRole("button", { name: "Execute in Production" }).click();
+  await asked.getByRole("button", { name: "Execute in Production" }).click();
+  await sent(steps, 1);
+  pane = await showOutput(details);
+  await expect(pane.locator(".pane-answer-text")).toHaveText(CANARY.answer);
+});
+
+test("Test answer's empty state offers no Execute in Production while a tool keeps it off", async ({
+  page,
+}) => {
+  const { details } = await openAgent(page, { sideEffect: "non_idempotent" });
+  const pane = await showOutput(details);
+  await pane.getByRole("button", { name: "Edit test answer" }).click();
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  await expect(answer).toContainText("Say what the model does, turn by turn.");
+  await expect(answer).not.toContainText("run it once for real");
+  await expect(
+    answer.getByRole("button", { name: "Execute in Production" }),
+  ).toHaveCount(0);
+});
+
 test("a tool that changes data keeps Execute in Production off and says why", async ({
   page,
 }, testInfo) => {

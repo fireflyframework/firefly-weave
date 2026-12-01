@@ -501,7 +501,9 @@ SPDX-License-Identifier: Apache-2.0
             #answerEditor
             [session]="session()"
             [opening]="opened"
+            [realLabel]="answerRealLabel()"
             (closed)="answerClosed($event)"
+            (executeReal)="executeFromAnswer()"
           />
         } @placeholder {
           <p class="pane-empty-text">Opening the editor…</p>
