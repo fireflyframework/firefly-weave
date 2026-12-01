@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 // agent without a model is applied as the editor adds one, and its card
 // asks for the model.
 import { expect, test } from "@playwright/test";
+import { stringify } from "yaml";
 import { useNewEditor } from "./canvas-po";
 import { hasPython, routeValidate } from "./local-authoring";
 import { allCapabilities, connected, newWorkflow, sourceText } from "./support";
@@ -146,7 +147,14 @@ test("a proposed agent shows the safeguards Weave AI kept, and opens in the edit
 });
 
 /** Changes to the proposal that a model doesn't explain: each still blocks Apply. */
-const OTHER_ERRORS: [string, (document: any) => void][] = [
+/** As YAML: the proposal with an anchor on its input schema and an alias to it as its result. */
+const withAlias = (d: any) => {
+  const text = stringify(d);
+  return text
+    .replace("inputSchema:", "inputSchema: &kept")
+    .replace("literal: null", "literal: *kept");
+};
+const OTHER_ERRORS: [string, (document: any) => void | string][] = [
   [
     "an input schema that isn't one",
     (d) => (d.spec.inputSchema = { type: "nothing" }),
@@ -175,6 +183,7 @@ const OTHER_ERRORS: [string, (document: any) => void][] = [
   ],
   ["negative limits", (d) => (d.spec.steps[0].limits = { maxToolCalls: -5 })],
   ["connections that are a list", (d) => (d.spec.connections = [])],
+  ["a YAML alias, which Weave refuses", withAlias],
 ];
 for (const [what, change] of OTHER_ERRORS)
   test(`a proposed agent without a model and with ${what} isn't applied, and says the error`, async ({
@@ -188,7 +197,7 @@ for (const [what, change] of OTHER_ERRORS)
       }),
     );
     const broken = JSON.parse(PROPOSAL);
-    change(broken);
+    const yaml = change(broken);
     await page.route("**/lumi/ask", (route) =>
       route.fulfill({
         json: {
@@ -197,8 +206,11 @@ for (const [what, change] of OTHER_ERRORS)
             {
               title: "Support agent",
               kind: "workflow",
-              format: "json",
-              source: JSON.stringify(broken, null, 2),
+              format: typeof yaml === "string" ? "yaml" : "json",
+              source:
+                typeof yaml === "string"
+                  ? yaml
+                  : JSON.stringify(broken, null, 2),
             },
           ],
           followUps: [],

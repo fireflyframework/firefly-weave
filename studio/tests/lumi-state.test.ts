@@ -16,6 +16,7 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { describe, it, expect } from "vitest";
+import { parse } from "yaml";
 import {
   LumiConversation,
   proposalProblems,
@@ -186,6 +187,41 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
     expect(withModelPlaceholders("{not json", "json")).toBeNull();
     expect(withModelPlaceholders("spec: [1", "yaml")).toBeNull();
   });
+
+  it.each([
+    [
+      "an alias",
+      "output: {literal: &kept {a: 1}}\n  outputSchema: *kept",
+      ["&kept", "*kept"],
+    ],
+    ["a custom tag", "output: {literal: !custom null}", ["!custom"]],
+  ])(
+    "keeps a YAML proposal's %s in its copy, checked as YAML",
+    (_, extra, kept) => {
+      const source = `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata: {name: support, version: 1.0.0}
+spec:
+  steps:
+    - id: assistant
+      kind: agent
+      uses: weave-agentic-turn@1.0.0
+      instructions: {literal: Answer.}
+  ${extra}
+`;
+      const placed = withModelPlaceholders(source, "yaml")!;
+      expect(placed.format).toBe("yaml");
+      for (const text of kept) expect(placed.source).toContain(text);
+      const copy = parse(placed.source, { customTags: [], logLevel: "silent" });
+      expect(copy.spec.steps[0]).toMatchObject({
+        profile: "model-to-choose",
+        connection: "model-to-choose",
+      });
+      expect(copy.spec.llmProfiles["model-to-choose"].provider).toBe(
+        "openai-chat",
+      );
+    },
+  );
 
   it.each([
     ["llmProfiles", []],

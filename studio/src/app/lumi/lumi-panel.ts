@@ -617,7 +617,7 @@ export class LumiPanel implements DoCheck {
           : null;
       const result = await this.host.api.validate(
         placed?.source ?? source,
-        placed ? "json" : item.format,
+        placed?.format ?? item.format,
       );
       if (generation !== this.conversation.generation || item.source !== source)
         return;

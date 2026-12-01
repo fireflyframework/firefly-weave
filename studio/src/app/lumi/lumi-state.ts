@@ -15,7 +15,7 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-import { parse } from "yaml";
+import { parseDocument, type Document } from "yaml";
 import type { Diagnostic } from "../api";
 import { AI_CONNECTOR } from "../editor/ndv/kinds/ai-task-model";
 import {
@@ -116,8 +116,9 @@ export const unchangedDraft = (base: DraftRevision, current: DraftRevision) =>
 
 /** A proposal made checkable for every AI step without a model: see `withModelPlaceholders`. */
 export interface ModelPlaceholders {
-  /** The copy to validate, as JSON. */
+  /** The copy to validate, in the proposal's own format. */
   source: string;
+  format: "yaml" | "json";
   /** The AI steps that had no model, by ID. */
   steps: string[];
   /** Where an error is about the placeholder, which the editor asks a model for. */
@@ -136,15 +137,22 @@ export function withModelPlaceholders(
   source: string,
   format: "yaml" | "json",
 ): ModelPlaceholders | null {
+  // A YAML proposal's copy stays YAML, edited in place: its aliases and tags
+  // reach the check as written, which refuses them as it would the original.
   let document: unknown;
+  let yamlDocument: Document | null = null;
   try {
-    document = format === "json" ? JSON.parse(source) : parse(source);
+    if (format === "json") document = JSON.parse(source);
+    else {
+      yamlDocument = parseDocument(source);
+      if (yamlDocument.errors.length) return null;
+      document = yamlDocument.toJS();
+    }
   } catch {
     return null;
   }
   if (!isAiWorkflow(document)) return null;
-  const copy = structuredClone(document);
-  const spec = copy.spec as Record<string, unknown>;
+  const spec = document.spec as Record<string, unknown>;
   // A section that is there but isn't a mapping is the proposal's own error:
   // the copy would replace it, so the original is checked as it is.
   for (const section of ["llmProfiles", "connections"])
@@ -156,48 +164,72 @@ export function withModelPlaceholders(
     name = `${PLACEHOLDER}-${n}`;
   const steps: string[] = [];
   const placeholder: string[] = [];
+  /** Where each step without a model is, as keys from the document's root. */
+  const places: (string | number)[][] = [];
   // Walked with a list, not by recursion: a proposal's nesting is the model's to choose.
-  const pending: { value: unknown; at: string }[] = [
-    { value: spec["steps"], at: "/spec/steps" },
+  const pending: { value: unknown; path: (string | number)[] }[] = [
+    { value: spec["steps"], path: ["spec", "steps"] },
   ];
   while (pending.length) {
-    const { value, at } = pending.pop()!;
+    const { value, path } = pending.pop()!;
     if (Array.isArray(value)) {
       value.forEach((item, index) =>
-        pending.push({ value: item, at: `${at}/${index}` }),
+        pending.push({ value: item, path: [...path, index] }),
       );
       continue;
     }
     if (!isRecord(value)) continue;
-    if (typeof value["id"] === "string" && aiTaskSetup(copy, value as Step)) {
+    if (
+      typeof value["id"] === "string" &&
+      aiTaskSetup(document, value as Step)
+    ) {
       steps.push(value["id"]);
-      value["profile"] = name;
-      value["connection"] = name;
+      places.push(path);
+      const at = `/${path
+        .map((key) => String(key).replace(/~/g, "~0").replace(/\//g, "~1"))
+        .join("/")}`;
       placeholder.push(`${at}/profile`, `${at}/connection`);
     }
     for (const [key, child] of Object.entries(value))
-      pending.push({
-        value: child,
-        at: `${at}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`,
-      });
+      pending.push({ value: child, path: [...path, key] });
   }
   if (!steps.length) return null;
-  spec["llmProfiles"] = {
-    ...profiles,
-    [name]: {
-      provider: "openai-chat",
-      model: PLACEHOLDER,
-      options: { max_tokens: 1024 },
-      outputSchema: {},
-    },
+  const profile = {
+    provider: "openai-chat",
+    model: PLACEHOLDER,
+    options: { max_tokens: 1024 },
+    outputSchema: {},
   };
-  spec["connections"] = {
-    ...slots,
-    [name]: { connector: AI_CONNECTOR, required: true },
-  };
+  const slot = { connector: AI_CONNECTOR, required: true };
   placeholder.push(`/spec/llmProfiles/${name}`, `/spec/connections/${name}`);
+  let copied: string;
+  if (yamlDocument) {
+    try {
+      for (const path of places) {
+        yamlDocument.setIn([...path, "profile"], name);
+        yamlDocument.setIn([...path, "connection"], name);
+      }
+      yamlDocument.setIn(["spec", "llmProfiles", name], profile);
+      yamlDocument.setIn(["spec", "connections", name], slot);
+      copied = yamlDocument.toString();
+    } catch {
+      // A step behind an alias can't be edited in place: check the original.
+      return null;
+    }
+  } else {
+    for (const path of places) {
+      let step: unknown = document;
+      for (const key of path) step = (step as Record<string, unknown>)[key];
+      (step as Record<string, unknown>)["profile"] = name;
+      (step as Record<string, unknown>)["connection"] = name;
+    }
+    spec["llmProfiles"] = { ...profiles, [name]: profile };
+    spec["connections"] = { ...slots, [name]: slot };
+    copied = JSON.stringify(document);
+  }
   return {
-    source: JSON.stringify(copy),
+    source: copied,
+    format,
     steps: [...new Set(steps)],
     placeholder,
   };
