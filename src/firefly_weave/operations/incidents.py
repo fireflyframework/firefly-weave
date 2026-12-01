@@ -57,6 +57,7 @@ from firefly_weave.operations.fact_reads import (
     transaction_facts,
 )
 from firefly_weave.operations.facts import task_fact_update
+from firefly_weave.operations.incident_codes import INCIDENT_CODES
 from firefly_weave.persistence.paging import PAGE_BYTES
 from firefly_weave.persistence.uow import Transaction
 from firefly_weave.runtime.agent_tools import reconciled_schema
@@ -83,6 +84,18 @@ SAFE_RETRY_POLICIES = frozenset({"read_only", "idempotent", "idempotency_key"})
 
 def retry_allowed(policy: str, ambiguous: bool) -> bool:
     return policy in SAFE_RETRY_POLICIES
+
+
+def terminate_only(code: str) -> str:
+    """Why only terminate applies to an incident whose step has nothing to run again, and what to do instead: the
+    incident guide's note for a code that takes only terminate, or the general way out."""
+    entry = INCIDENT_CODES.get(code)
+    way_out = (
+        entry.note
+        if entry is not None and entry.decisions == ("terminate",) and entry.note
+        else "Fix the cause, then start a linked retry of the run."
+    )
+    return f"Only terminate applies to this incident. {way_out}"
 
 
 # The transaction records an incident view names, each called step with the run of its latest call.
@@ -381,6 +394,10 @@ class IncidentService:
                 # A budget stop runs no task: the kernel grants the agent one forced final turn.
                 if incident["incident_key"] not in previous.state.incidents:
                     raise CatalogError(409, "WV-RUNTIME-STATE", "Incident is no longer active")
+            elif request.kind != "terminate" and isinstance(node, AgentNode) and "#" not in incident["node_id"]:
+                # The agent's own key runs no task: the agent never sent turn 1, or it stopped for good. A retry would
+                # run nothing, and a result has no turn to fit.
+                raise CatalogError(409, "WV-RUNTIME-RECONCILIATION_REQUIRED", terminate_only(incident["code"]))
             elif request.kind != "terminate":
                 # An AI agent's turn and tool tasks resolve like an action's: by the action the task runs, and an
                 # accepted output must fit the turn's output or the tool's.
