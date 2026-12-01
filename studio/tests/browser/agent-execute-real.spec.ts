@@ -1208,7 +1208,7 @@ for (const size of [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
 ]) {
-  test(`at ${size.width} px Keep's toast with Add turn 1 fits the window, and Enter on Add turn 1 opens Test answer`, async ({
+  test(`at ${size.width} px Keep's toast with Add turn 1 fits the window, and Add turn 1 is reached by keyboard`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize(size);
@@ -1240,9 +1240,16 @@ for (const size of [
     await page.screenshot({
       path: testInfo.outputPath(`keep-add-turn-${size.width}.png`),
     });
-    // Pressed with Enter once focused. Tab can't reach a toast's actions
-    // while step details is open yet: its Tab trap wraps inside the dialog.
-    await add.focus();
+    // Tab from where Keep left focus goes through step details to the
+    // toast's buttons after its last control; Enter presses Add turn 1.
+    for (
+      let presses = 0;
+      presses < 200 &&
+      !(await add.evaluate((button) => button === document.activeElement));
+      presses++
+    )
+      await page.keyboard.press("Tab");
+    await expect(add).toBeFocused();
     await page.keyboard.press("Enter");
     const answer = details.dialog.locator("weave-agent-answer-editor");
     await expect(
