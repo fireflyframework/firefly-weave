@@ -1207,9 +1207,15 @@ export class RecordsView {
   answerState(): AnswerState | null {
     const id = this.selectedId();
     const answer = this.answers().get(id);
-    // The task changed since (released, claimed back, reassigned back): the
-    // stored state no longer says where it stands.
-    return answer && this.revisionOf(id) <= answer.revision
+    if (!answer) return null;
+    // An answer on its way, or one Studio doesn't know arrived, holds the
+    // buttons whatever the task's revision: a Refresh never frees them.
+    const pending = ["sending", "unknown", "unread"].includes(
+      answer.state.kind,
+    );
+    // A settled state ends when the task changed since (released, claimed
+    // back, reassigned back): it no longer says where the task stands.
+    return pending || this.revisionOf(id) <= answer.revision
       ? answer.state
       : null;
   }

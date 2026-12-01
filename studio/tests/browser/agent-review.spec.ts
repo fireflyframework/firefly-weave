@@ -932,3 +932,44 @@ test("a refusal for a passed deadline says the run ended when it did", async ({
   await expect(status).toContainText("There is nothing left to review.");
   await expect(status).not.toContainText("This review expired.");
 });
+
+test("a Refresh while an answer is on its way keeps the buttons waiting", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let answers = 0;
+  let release: () => Promise<void> = async () => {};
+  const detail = await answering(
+    page,
+    (route) => {
+      answers++;
+      // Held: the answer is on its way until released below.
+      release = () => route.fulfill({ json: decided("approve") });
+      return Promise.resolve();
+    },
+    [() => task],
+  );
+  // Meanwhile the task moved on: a newer revision, and a due date the page
+  // shows once its read has landed.
+  await page.route("**/human-tasks/task-1", (route) =>
+    route.fulfill({
+      json: { ...task, revision: 6, due_at: "2026-12-01T09:00:00Z" },
+    }),
+  );
+  const approve = detail.getByRole("button", { name: "Approve", exact: true });
+  await approve.click();
+  await expect(approve).toHaveAttribute("aria-disabled", "true");
+  await expect(detail).toContainText("No due date");
+  await detail.getByRole("button", { name: "Refresh" }).click();
+  await expect(detail).not.toContainText("No due date");
+  // The newer revision is on the page; the answer is still on its way.
+  await expect(approve).toHaveAttribute("aria-disabled", "true");
+  await approve.focus();
+  await page.keyboard.press("Enter");
+  await release();
+  await expect(detail.locator(".review-answer")).toContainText(
+    "Approved update_record.",
+  );
+  // Pressed while it waited, Approve sent nothing more.
+  expect(answers).toBe(1);
+});
