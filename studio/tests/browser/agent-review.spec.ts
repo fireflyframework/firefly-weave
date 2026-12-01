@@ -512,6 +512,10 @@ test("a question's answer starts empty and asks to choose one before it is sent"
   await expect(choice).toHaveValue("Choose an answer");
   await detail.getByRole("button", { name: "Send answer" }).click();
   await expect(choice).toHaveAccessibleDescription("Choose an answer.");
+  // Focus goes to the field that needs an answer, marked invalid, so a
+  // screen reader says why nothing was sent.
+  await expect(choice).toBeFocused();
+  await expect(choice).toHaveAttribute("aria-invalid", "true");
   expect(sent).toBe(0);
 });
 

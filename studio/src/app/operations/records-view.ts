@@ -1345,6 +1345,17 @@ export class RecordsView {
     if (Object.keys(missing).length) {
       this.answerErrors.update((all) => new Map(all).set(id, missing));
       this.cdr.markForCheck();
+      // Focus the first field that needs an answer: its description and
+      // invalid mark say why nothing was sent.
+      afterNextRender(
+        () =>
+          document
+            .querySelector<HTMLElement>(
+              '.human-decision-form [aria-invalid="true"]',
+            )
+            ?.focus(),
+        { injector: this.injector },
+      );
       return;
     }
     // A question's answer is its form: kept to compare with what the platform records.
