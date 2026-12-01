@@ -14,7 +14,14 @@
 # Author: Firefly Software Foundation
 # SPDX-License-Identifier: Apache-2.0
 
-"""A connector checks its payloads in a worker thread; a check refused for capacity ran nothing."""
+"""A connector checks its payloads in a worker thread; a check refused for capacity ran nothing.
+
+``capacity_rejected`` also matches ComputedTooLong, which has the same 429 code: a request whose limited pure calls
+used up their time. It can't reach these checks today. They run without ``limited``, so only the lease of a debug
+session would time them, and a debug session runs no connector. If one did, ``check_output`` would check again until
+the deadline, and ``check_input`` would report a transient failure for computation that takes as long when tried
+again.
+"""
 
 import asyncio
 from collections.abc import Callable
