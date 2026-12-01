@@ -51,11 +51,8 @@ import {
   type OwnedRecipe,
 } from "../ndv/owned/owned-actions";
 import { ownedActionsOf, unpublished } from "../ndv/owned/owned-store";
-import {
-  NESTED_TRANSACTION,
-  enclosingTransaction,
-  holdsTransaction,
-} from "../transactions/group";
+import { enclosingTransaction } from "../transactions/group";
+import { insideTransactionRefusal } from "../transactions/points";
 import { emptyCanvas, type CanvasSidecar } from "./canvas-sidecar";
 import { isAiStep } from "../agents/ai-steps";
 import { usesSlot } from "../agents/agent-slots";
@@ -848,11 +845,10 @@ export function planPaste(
       reason:
         "That place in the workflow changed. Choose where to paste again.",
     };
-  if (
-    holdsTransaction(content.steps) &&
-    enclosingTransaction(workflow, at.owner)
-  )
-    return { reason: NESTED_TRANSACTION };
+  const refused =
+    enclosingTransaction(workflow, at.owner) &&
+    insideTransactionRefusal(content.steps);
+  if (refused) return { reason: refused };
   // 1. IDs: a free one stays; a taken one takes the next free ID on its base.
   const pasted = structuredClone(content.steps);
   const used = new Set(taken);

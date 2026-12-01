@@ -27,6 +27,7 @@ import {
   undoBadge,
   undoText,
 } from "../src/app/editor/canvas/transaction-frame";
+import { newAgentStep } from "../src/app/editor/agents/agent-model";
 import { planPaste, readClipboard } from "../src/app/editor/state/clipboard";
 import { newTransactionStep } from "../src/app/editor/transactions/group";
 import {
@@ -531,5 +532,54 @@ describe("moving or pasting a transaction into another", () => {
       ids: ["other-1"],
     });
     expect(paste([other], "root")).toMatchObject({ ids: ["other-1"] });
+  });
+});
+
+const AGENT = "An AI agent can't run inside a transaction.";
+describe("moving or pasting an AI agent into a transaction", () => {
+  const workflow = freshWorkflow();
+  const agent = newAgentStep("assistant", workflow);
+  workflow.spec.steps = [
+    { ...newTransactionStep("move"), steps: [plain("check")] },
+    agent,
+    loop("each", plain("work")),
+  ];
+  const looped = loop("again", newAgentStep("helper", workflow));
+  it("is refused wherever the transaction's own steps would hold it", () => {
+    expect(
+      moveRefusal(workflow, agent, { owner: "move/steps", index: 0 }),
+    ).toBe(AGENT);
+    expect(
+      moveRefusal(workflow, agent, { owner: "move/steps", index: 1 }),
+    ).toBe(AGENT);
+    expect(
+      moveRefusal(workflow, looped, { owner: "move/steps", index: 0 }),
+    ).toBe(AGENT);
+    // Places no transaction holds take it.
+    expect(
+      moveRefusal(workflow, agent, { owner: "each/body", index: 0 }),
+    ).toBeNull();
+    expect(
+      moveRefusal(workflow, agent, { owner: "root", index: 0 }),
+    ).toBeNull();
+  });
+
+  const paste = (steps: Step[], owner: string) => {
+    const reading = readClipboard(JSON.stringify({ weaveClipboard: 1, steps }));
+    if (!reading.ok) throw new Error(reading.reason);
+    return planPaste(
+      workflow,
+      reading.content,
+      { owner, index: 0 },
+      new Set(["move", "check", "assistant", "each", "work"]),
+    );
+  };
+  it("is refused when pasted inside, with nothing changed", () => {
+    expect(paste([agent], "move/steps")).toEqual({ reason: AGENT });
+    expect(paste([looped], "move/steps")).toEqual({ reason: AGENT });
+    expect(paste([agent], "each/body")).toMatchObject({
+      ids: ["assistant-1"],
+    });
+    expect(paste([agent], "root")).toMatchObject({ ids: ["assistant-1"] });
   });
 });

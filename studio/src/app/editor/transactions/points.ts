@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 // and what is reserved when a step runs. The platform's compiler decides; this
 // reads the same paths for what Studio shows and offers. Pure, and loaded with
 // the editor.
+import { describeDiagnostic } from "../../designer/diagnostic-copy";
 import type { Step, Workflow } from "../../model";
 import { blocksOf } from "../step-blocks";
 import {
@@ -28,6 +29,30 @@ import {
   holdsTransaction,
 } from "./group";
 import type { UndoMode } from "./transaction-words";
+
+/** The platform's rule, in the words of its compiler finding (TXN_AGENT). */
+export const AGENT_IN_TRANSACTION = describeDiagnostic({
+  code: "WV-COMP-TXN_AGENT",
+}).text;
+
+/** An AI agent among these steps, or anywhere inside them. */
+export const holdsAgent = (steps: readonly Step[]): boolean =>
+  steps.some(
+    (step) =>
+      (step.kind as string) === "agent" ||
+      blocksOf(step).some((block) => holdsAgent(block.branch.steps)),
+  );
+
+/**
+ * Why these steps can't go where a transaction would hold them, or null: a
+ * transaction can't hold another one, nor an AI agent.
+ */
+export function insideTransactionRefusal(
+  steps: readonly Step[],
+): string | null {
+  if (holdsTransaction(steps)) return NESTED_TRANSACTION;
+  return holdsAgent(steps) ? AGENT_IN_TRANSACTION : null;
+}
 
 /** How a step is undone; null while nothing is chosen. */
 export type UndoChoice = UndoMode | null;
@@ -291,7 +316,8 @@ export function moveRefusal(
 ): string | null {
   const transaction = enclosingTransaction(workflow, at.owner);
   if (!transaction) return null;
-  return holdsTransaction([moving])
-    ? NESTED_TRANSACTION
-    : dropAfterPointOfNoReturn(transaction, moving, at.owner, at.index);
+  return (
+    insideTransactionRefusal([moving]) ??
+    dropAfterPointOfNoReturn(transaction, moving, at.owner, at.index)
+  );
 }
