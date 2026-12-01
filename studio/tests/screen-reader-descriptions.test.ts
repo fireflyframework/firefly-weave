@@ -16,7 +16,9 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // A control's description reaches screen readers through aria-describedby,
-// pointing at a visually hidden element with the words. The desktop app on
+// pointing at an element with the words. That element is hidden: the
+// description still reads it, and browse mode doesn't read it a second time
+// as text of its own. The desktop app on
 // macOS runs in WebKit, where VoiceOver isn't known to read aria-description,
 // so a description given that way may never be heard there.
 import { readdirSync, readFileSync, statSync } from "node:fs";

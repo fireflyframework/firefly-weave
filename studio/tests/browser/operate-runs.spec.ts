@@ -2255,6 +2255,10 @@ test.describe("transactions", () => {
     await expect(needsAttention(page)).toHaveAccessibleDescription(
       "Runs with a transaction in doubt",
     );
+    // Only as the box's description: browse mode doesn't read it again.
+    expect(await secondRow.ariaSnapshot()).not.toContain(
+      "Runs with a transaction in doubt",
+    );
     await needsAttention(page).check();
     await expect
       .poll(() => last(runs).getAll("transaction_state"))

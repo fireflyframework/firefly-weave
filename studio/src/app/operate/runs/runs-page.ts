@@ -380,7 +380,7 @@ interface BulkResult {
                 [checked]="attention()"
                 (change)="setNeedsAttention(checked($event))"
               />Needs attention</label
-            ><span class="sr-only" id="runs-attention-hint"
+            ><span hidden id="runs-attention-hint"
               >Runs with a transaction in doubt</span
             >
             <button

@@ -174,6 +174,13 @@ for (const size of sizes)
         const palette = page.getByRole("complementary", { name: "Steps" });
         await expect(palette).toBeVisible();
         await expect(palette).not.toHaveAttribute("aria-modal", "true");
+        // A step's words are its description, which browse mode doesn't read again.
+        await expect(
+          palette.getByRole("button", { name: "Transform", exact: true }),
+        ).toHaveAccessibleDescription("Shape and map data");
+        expect(await palette.ariaSnapshot()).not.toContain(
+          "Shape and map data",
+        );
         return;
       }
       await insert.click();

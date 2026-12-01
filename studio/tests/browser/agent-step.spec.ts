@@ -524,6 +524,13 @@ test.describe("an AI agent", () => {
     // Try again with an answer: the action shows, focus on its first fixed field.
     held.clear();
     const retry = tools.getByRole("button", { name: "Try again", exact: true });
+    await expect(retry).toHaveAccessibleDescription(
+      "Read records.update 1.0.0 again",
+    );
+    // Only as Try again's description: browse mode doesn't read it again.
+    expect(await tools.ariaSnapshot()).not.toContain(
+      "Read records.update 1.0.0 again",
+    );
     await retry.click();
     await expect(retry).toHaveAttribute("aria-disabled", "true");
     await expect.poll(() => held.size).toBe(1);

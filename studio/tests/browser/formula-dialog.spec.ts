@@ -230,6 +230,12 @@ for (const size of sizes)
       const row = dialog.locator(
         '.data-tree > li[data-ref="/steps/check/output/large"]',
       );
+      // A field's title is its row's description, which browse mode doesn't read again.
+      const customer = dialog.locator(
+        '.data-tree > li[data-ref="/steps/check/output/customer"]',
+      );
+      await expect(customer).toHaveAccessibleDescription("Customer ID");
+      expect(await customer.ariaSnapshot()).not.toContain("Customer ID");
       await row.focus();
       await page.keyboard.press("Enter");
       await expect(formulaBox(dialog)).toHaveAttribute(

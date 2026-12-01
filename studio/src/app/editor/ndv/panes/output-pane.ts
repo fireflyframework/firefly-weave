@@ -368,9 +368,7 @@ import { SessionOnlyNotice } from "./session-only-notice";
             >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
-          <span class="sr-only" [id]="realHintId"
-            >Opens this run in Operate.</span
-          >
+          <span hidden [id]="realHintId">Opens this run in Operate.</span>
         } @else if (ran) {
           <span class="pill pane-source-tag">{{ simulatedWords() }}</span>
         } @else if (draftEvent()) {

@@ -84,9 +84,7 @@ let treeSequence = 0;
           />
         }
         @if (row.title && row.title !== row.label) {
-          <span class="sr-only" [id]="hintId + '-' + $index">{{
-            row.title
-          }}</span>
+          <span hidden [id]="hintId + '-' + $index">{{ row.title }}</span>
         }
       </li>
     }

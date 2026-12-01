@@ -64,8 +64,9 @@ let approvalsSequence = 0;
   template: `
     <section class="operations-panel">
       <h2>Approvals</h2>
-      <!-- Why Approve plan is unavailable, for screen readers. -->
-      <span class="sr-only" [id]="fourEyesId">{{ fourEyesCopy }}</span>
+      <!-- Why Approve plan is unavailable: its description, kept out of
+           browse mode, which would read it under the heading too. -->
+      <span hidden [id]="fourEyesId">{{ fourEyesCopy }}</span>
       <p class="hint">
         Changes waiting for an approval, the soonest to approve first. Approving
         signs the exact plan; applying checks the approval and the target again.
