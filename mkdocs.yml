@@ -96,6 +96,8 @@ nav:
       - Install the Studio desktop app: guides/desktop.md
       - Connect the CLI to a platform: guides/connect-to-api.md
       - Author, check, and simulate workflows: guides/workflow-authoring.md
+      - Loop over a list: guides/loop-over-items.md
+      - Build text with templates: guides/build-text.md
       - Publish and run with the CLI: guides/cli-tutorial.md
       - Add human approvals: guides/human-tasks.md
       - Call another workflow: guides/call-workflows.md

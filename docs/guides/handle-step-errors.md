@@ -23,7 +23,7 @@ person decides what happens next. The **On error** setting (`onError`) lets a
 step handle its own failure instead, the way n8n's "On error" setting does:
 
 | `onError` | What a final failure does |
-|---|---|
+| --- | --- |
 | `stop` (default, omitted) | The run stops behind an incident, as before. |
 | `continue` | The run goes on. The step's output is `null`, and its error is recorded. |
 | `errorOutput` | The step's **error path** (`errorPath`) runs, and its `output` becomes the step's output. The run then goes on after the step. |
@@ -43,11 +43,12 @@ You need a platform that lists `flow.onError` in its language manifest
 
 ## Which steps can handle errors
 
-Actions (including Call an API, email, and file steps), AI tasks, transforms,
-decision tables, human tasks, signals, transactions, and calls that wait for the
-called workflow's result (`mode: wait`). Switches, parallel steps, loops, waits,
-and Fail steps cannot. Detached calls cannot either: there is no result to wait
-for.
+Actions (including Call an API, email, and file steps), AI tasks, AI agents,
+transforms, decision tables, human tasks, signals, transactions, and calls that
+wait for the called workflow's result (`mode: wait`). Switches, parallel steps,
+loops, waits, and Fail steps cannot. Detached calls cannot either: there is no
+result to wait for. Inside a loop, give the setting to the steps in its body;
+see [Loop over a list](loop-over-items.md#5-let-one-item-fail-without-stopping-the-run).
 
 Some failures are never handled, whatever the setting says: platform invariants
 (`WV-RUNTIME-*`), capacity errors, the run's own timeout, cancellation, and
@@ -112,9 +113,9 @@ succeeds, the path never runs.
 ## The error object
 
 | Field | Meaning |
-|---|---|
-| `code` | The failure's code, such as `RATE_LIMITED`, `WV-TASK-DEADLINE` or `WV-SIGNAL-TIMEOUT`. |
-| `message` | Product copy for the code (a called workflow's Fail step keeps its own message). Never worker, provider or input text. |
+| --- | --- |
+| `code` | The failure's code, such as `RATE_LIMITED`, `WV-TASK-DEADLINE`, `WV-SIGNAL-TIMEOUT`, or `WV-AGENT-ITERATIONS`. |
+| `message` | Product copy for the code (a called workflow's Fail step keeps its own message). Never worker, provider, or input text. |
 | `outcome` | Over every attempt: `not_started` (no attempt started), `failed` (it ran and reported a failure; for a called workflow, the child run shows what it did), or `unknown` (it may have applied, for example a worker that stopped responding on an earlier attempt). |
 | `attempts` | How many attempts started. |
 | `instanceKey` | The step instance that failed, such as `verify[2]` inside a loop. |
@@ -169,7 +170,24 @@ timed out (`outcome: unknown`), and a call that could not start
 (`WV-CALL-START`; `outcome: not_started`, or the outcome of earlier children when
 the call was retried).
 
-## Loops, parallel steps and transactions
+## AI agents
+
+An AI agent step (`agent`) takes the setting for its own failure: it used its
+turns without a final answer (`WV-AGENT-ITERATIONS`), crossed its token budget
+(`WV-AGENT-BUDGET`), passed its deadline (`WV-AGENT-TIMEOUT`), or stopped at a
+tool failure under `onToolError: incident` (`WV-AGENT-TOOL-FAILED`). The agent
+is the step's one attempt, so `attempts` is `1`. `outcome` is `unknown` when a
+tool call that changes data was still running, and `failed` otherwise. With the
+setting, a budget stop fails the step at once; without it, a retry of the
+incident grants one forced final turn.
+
+A tool failure that the agent hands back to its model (`onToolError:
+return_to_model`, the default) is not a failure of the step. A tool call that
+changes data and is never retried, still running when the agent fails, keeps its
+own `WV-TASK-AMBIGUOUS` incident first; once a person settles it, the agent's
+failure goes to the setting. See [AI agent steps](../reference/ai-agents.md#failures).
+
+## Loops, parallel steps, and transactions
 
 Inside a loop, each iteration handles its own failure; the loop still returns
 one entry per item, in item order. A handled failure inside a parallel branch
