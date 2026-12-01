@@ -270,6 +270,7 @@ export class TestDataService {
         ? this.current
         : null;
     this.carried = null;
+    this.copyNotes.set(null);
     await this.flush();
     const opening = ++this.opened;
     const key = await this.keyOf(place);
@@ -368,6 +369,7 @@ export class TestDataService {
     for (const key of [this.key, this.waitingKey])
       if (key && this.where.kind === "connected") this.forgotten.add(key);
     this.opened++;
+    this.copyNotes.set(null);
     this.deleted.clear();
     this.sampleIds.clear();
     this.where = { kind: "memory" };
@@ -553,8 +555,27 @@ export class TestDataService {
       (this.where.kind !== "connected" || this.platformRead)
     );
   }
+  /**
+   * What the latest copy from a run left out, line by line, after its toast
+   * has gone: names and turns only, never a value. Memory only; it goes when
+   * another draft opens, on sign-out, on Undo of the copy and when dismissed.
+   */
+  readonly copyNotes = signal<{
+    runId: string;
+    notes: readonly { agent: string; turn: number | null; text: string }[];
+  } | null>(null);
+  keepCopyNotes(
+    runId: string,
+    notes: readonly { agent: string; turn: number | null; text: string }[],
+  ): void {
+    this.copyNotes.set(notes.length ? { runId, notes } : null);
+  }
+  dismissCopyNotes(): void {
+    this.copyNotes.set(null);
+  }
   restore(previous: StudioTestData, ifVersion: number): boolean {
     if (this.version() !== ifVersion) return false;
+    this.copyNotes.set(null);
     this.set(previous);
     this.keep();
     return true;

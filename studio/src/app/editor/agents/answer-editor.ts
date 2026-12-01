@@ -34,6 +34,7 @@ import {
   signal,
 } from "@angular/core";
 import { Icon } from "../../icon";
+import { shortId } from "../../format";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import { Select, type SelectOption } from "../../forms/ui/select";
 import { formatPointer } from "../../forms/core/json";
@@ -84,6 +85,26 @@ type Field = AnswerPlace["field"];
       @if (sessionOnly(); as lines) {
         <!-- Kept turns that closing or reloading Studio loses, above them. -->
         <weave-session-only-notice [lines]="lines" />
+      }
+      @if (copied(); as left) {
+        <!-- What the latest copy from a run left out of this agent, after its toast. -->
+        <section
+          class="notice answer-copied"
+          data-tone="neutral"
+          [attr.aria-labelledby]="ids + '-copied'"
+        >
+          <div class="answer-copied-head">
+            <h4 [id]="ids + '-copied'">{{ left.heading }}</h4>
+            <button type="button" class="tertiary sm" (click)="dismissCopied()">
+              Dismiss
+            </button>
+          </div>
+          <ul>
+            @for (line of left.lines; track $index) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        </section>
       }
       @if (!turns.length) {
         <div class="pane-empty answer-empty">
@@ -439,6 +460,21 @@ type Field = AnswerPlace["field"];
       font: var(--type-small);
       white-space: nowrap;
     }
+    .answer-copied-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-2);
+    }
+    .answer-copied h4 {
+      margin: 0;
+      font: var(--type-small);
+      font-weight: 600;
+    }
+    .answer-copied ul {
+      margin: var(--space-1) 0 0;
+      padding-inline-start: var(--space-4);
+    }
     .answer-body {
       display: flex;
       flex-direction: column;
@@ -790,6 +826,22 @@ export class AgentAnswerEditor {
     this.tools().some((tool) => this.reviews(String(tool["name"] ?? ""))),
   );
   /** The kept turns' notice when closing or reloading Studio loses them (D70's words, one place). */
+  /** What the latest copy from a run left out of this agent, every item of it; null when nothing was. */
+  copied(): { heading: string; lines: string[] } | null {
+    const kept = this.session().controller.testData.copyNotes();
+    const lines = (kept?.notes ?? [])
+      .filter((note) => instanceStep(note.agent) === this.stepId())
+      .map((note) => note.text);
+    return kept && lines.length
+      ? {
+          heading: `Left out when copied from run ${shortId(kept.runId)}`,
+          lines,
+        }
+      : null;
+  }
+  dismissCopied(): void {
+    this.session().controller.testData.dismissCopyNotes();
+  }
   sessionOnly(): readonly [string, string] | null {
     const data = this.session().controller.testData;
     const held = answerEntry(data.data(), this.key())?.key;

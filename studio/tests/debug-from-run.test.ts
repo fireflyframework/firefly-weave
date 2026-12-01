@@ -17,6 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { describe, expect, it } from "vitest";
 import {
+  leftOutItems,
   leftOutText,
   mergeQuestion,
   mergedTestData,
@@ -597,7 +598,7 @@ describe("the agent logs Debug in editor reads", () => {
     const read = await readAgentLogs(api as never, RUN, facts, withAgent, null);
     expect(read.logs).toEqual([]);
     expect(reads).toHaveLength(2);
-    expect(read.notes).toEqual([
+    expect(read.notes.map((note) => note.text)).toEqual([
       "assistant[60]'s turns aren't copied: Studio didn't find it in the first 40 activations of the agent log.",
       "assistant[61]'s turns aren't copied: Studio didn't find it in the first 40 activations of the agent log.",
     ]);
@@ -618,5 +619,20 @@ describe("the agent logs Debug in editor reads", () => {
     );
     expect(read.logs).toHaveLength(1);
     expect(read.notes).toEqual([]);
+  });
+});
+
+describe("the left-out lines a toast shows", () => {
+  it("shows at most three, then how many more", () => {
+    const lines = ["a.", "b.", "c.", "d.", "e."];
+    expect(leftOutItems(lines)).toEqual(["a.", "b.", "c.", "and 2 more"]);
+    expect(leftOutItems(lines.slice(0, 4))).toEqual([
+      "a.",
+      "b.",
+      "c.",
+      "and 1 more",
+    ]);
+    expect(leftOutItems(lines.slice(0, 3))).toEqual(["a.", "b.", "c."]);
+    expect(leftOutItems([])).toEqual([]);
   });
 });

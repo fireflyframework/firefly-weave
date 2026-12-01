@@ -1565,9 +1565,10 @@ export class App implements CanvasHost {
     action?: ToastAction,
     tone: "neutral" | "danger" = "neutral",
     detail?: string,
+    items?: readonly string[],
   ) {
     this.message = "";
-    this.toasts.show({ text, detail, action, tone });
+    this.toasts.show({ text, detail, action, tone, items });
     this.cdr.markForCheck();
   }
   async initialize() {

@@ -41,6 +41,8 @@ import type {
   AgentTurn,
 } from "../../src/app/editor/agents/agent-log-api";
 import { agentLog, call, turn } from "../agent-log-fixture";
+import { StepDetailsPage } from "./step-details-po";
+import { outputPane } from "./test-data-po";
 
 test.skip(
   !hasPython,
@@ -204,6 +206,13 @@ function agentRun(): RunFixture {
   };
 }
 
+/** What the copy leaves out of the agent, in the order Studio lists it. */
+const LEFT_OUT = [
+  "Messages from earlier conversations aren't copied.",
+  "look_up_record, turn 2 · Left out: this result holds text that looks like a key or a token.",
+  "look_up_record, turn 3 · Left out: these arguments hold text that looks like a key or a token.",
+];
+
 /** Every key and value this page keeps in localStorage, sessionStorage and IndexedDB. */
 const storage = (page: Page) =>
   page.evaluate(async () => {
@@ -291,13 +300,8 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
   await expect(page.locator(".toast")).toContainText(
     "Test data now holds run 3e5d7a91's data.",
   );
-  await expect(page.locator(".toast-detail")).toHaveText(
-    [
-      "Messages from earlier conversations aren't copied.",
-      "look_up_record, turn 2 · Left out: this result holds text that looks like a key or a token.",
-      "look_up_record, turn 3 · Left out: these arguments hold text that looks like a key or a token.",
-    ].join(" "),
-  );
+  // One line each: what holds for the whole run, then by turn.
+  await expect(page.locator(".toast .toast-items li")).toHaveText(LEFT_OUT);
   // One read of the agent's log, by its step: a page holds its activations.
   expect(logReads).toEqual([
     expect.stringMatching(new RegExp(`/runs/${RUN}/agents/assistant/log$`)),
@@ -328,4 +332,21 @@ test("Copy to editor keeps an agent's turns and results, leaves out what looks l
   for (const canary of Object.values(CANARY))
     expect(stored).not.toContain(canary);
   expect(stored).not.toContain("q8Zt1mW4xP0aLk7r");
+
+  // After the toast, Test answer keeps the whole list above the agent's turns.
+  await page
+    .locator(".toast")
+    .getByRole("button", { name: "Dismiss notification" })
+    .click();
+  const details = new StepDetailsPage(page);
+  await details.openWithKeyboard("assistant");
+  const pane = await outputPane(details);
+  await pane.getByRole("button", { name: "Edit test answer" }).click();
+  const answer = details.dialog.locator("weave-agent-answer-editor");
+  const leftOut = answer.getByRole("region", {
+    name: `Left out when copied from run ${RUN.slice(0, 8)}`,
+  });
+  await expect(leftOut.locator("li")).toHaveText(LEFT_OUT);
+  await leftOut.getByRole("button", { name: "Dismiss" }).click();
+  await expect(leftOut).toHaveCount(0);
 });

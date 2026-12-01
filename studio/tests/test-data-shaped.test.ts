@@ -221,3 +221,36 @@ describe("a run's data shaped like a key or a token", () => {
       });
   });
 });
+
+describe("what a copy from a run left out, after its toast", () => {
+  const NOTES = [
+    {
+      agent: "assistant",
+      turn: null,
+      text: "Messages from earlier conversations aren't copied.",
+    },
+  ];
+  it("stays with the draft's test data until it is dismissed", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    expect(service.copyNotes()).toBeNull();
+    service.keepCopyNotes("9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e", NOTES);
+    expect(service.copyNotes()).toEqual({
+      runId: "9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e",
+      notes: NOTES,
+    });
+    service.dismissCopyNotes();
+    expect(service.copyNotes()).toBeNull();
+  });
+
+  it("goes when another draft opens, and when a copy with nothing left out replaces it", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    service.keepCopyNotes("run-1", NOTES);
+    service.keepCopyNotes("run-2", []);
+    expect(service.copyNotes()).toBeNull();
+    service.keepCopyNotes("run-1", NOTES);
+    await service.open({ kind: "local", draftId: "d-2" });
+    expect(service.copyNotes()).toBeNull();
+  });
+});

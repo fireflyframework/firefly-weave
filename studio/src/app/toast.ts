@@ -38,13 +38,16 @@ export interface ToastOptions {
   text: string;
   /** A second, quieter line under the text, which then reads as a title. */
   detail?: string;
+  /** Lines under the detail, one list item each. */
+  items?: readonly string[];
   action?: ToastAction;
   tone?: "neutral" | "danger";
 }
 export interface Toast
-  extends Required<Omit<ToastOptions, "action" | "detail">> {
+  extends Required<Omit<ToastOptions, "action" | "detail" | "items">> {
   id: number;
   detail?: string;
+  items?: readonly string[];
   action?: ToastAction;
 }
 
@@ -76,6 +79,7 @@ export class ToastService {
       id: ++this.sequence,
       text: options.text,
       detail: options.detail,
+      ...(options.items?.length ? { items: options.items } : {}),
       action: options.action,
       tone: options.tone ?? "neutral",
     });
@@ -108,7 +112,9 @@ export class ToastService {
     const toast = this.current();
     this.timer = setTimeout(
       () => this.dismiss(toast?.id),
-      toastTime(`${toast?.text ?? ""} ${toast?.detail ?? ""}`),
+      toastTime(
+        [toast?.text, toast?.detail, ...(toast?.items ?? [])].join(" "),
+      ),
     );
   }
   private stop() {
@@ -157,7 +163,20 @@ export class ToastService {
         (focusin)="toasts.hold('focus')"
         (focusout)="toasts.release('focus')"
       >
-        @if (toast.detail) {
+        @if (toast.items; as items) {
+          <!-- Lines a list reads best as: one item each, under the title. -->
+          <div class="toast-text">
+            <strong>{{ toast.text }}</strong>
+            @if (toast.detail) {
+              <span class="toast-detail">{{ toast.detail }}</span>
+            }
+            <ul class="toast-items">
+              @for (item of items; track $index) {
+                <li>{{ item }}</li>
+              }
+            </ul>
+          </div>
+        } @else if (toast.detail) {
           <span class="toast-text"
             ><strong>{{ toast.text }}</strong
             ><span class="toast-detail">{{ toast.detail }}</span></span
@@ -168,7 +187,7 @@ export class ToastService {
         @if (toast.action; as action) {
           <button
             type="button"
-            [class.toast-action-box]="!!toast.detail"
+            [class.toast-action-box]="!!toast.detail || !!toast.items"
             (click)="toasts.act()"
           >
             {{ action.label }}
