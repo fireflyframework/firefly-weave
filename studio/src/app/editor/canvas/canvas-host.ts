@@ -27,6 +27,8 @@ import type { ErrorEntry, PinEntry } from "../state/test-data";
 import type { CanvasSidecar } from "../state/canvas-sidecar";
 import type { ClipboardContent, PastePlan } from "../state/clipboard";
 import type { KindContext } from "../ndv/registry";
+import type { ToolReadsEditor } from "../agents/tool-reads";
+import type { CallSourcesHost } from "../calls/call-sources";
 import type { Insertion } from "./layout-ltr";
 import type { CanvasRun } from "./run-state";
 import type { StepFacts } from "./tile-facts";
@@ -70,6 +72,14 @@ export interface CanvasHost {
   /** The open draft's ID. */
   readonly draftId?: string;
   kindContext(): KindContext;
+  /**
+   * The editor that reads agents' tool actions, as step details and
+   * Problems read them, so a Tools chip names the same problems; absent,
+   * chips read only the documents Studio holds.
+   */
+  readonly toolReadsEditor?: ToolReadsEditor & CallSourcesHost;
+  /** Opens an AI agent's step details on one slot's section (a chip under it was pressed). */
+  openSubNode?(step: string, slot: string): void;
   label(kind: string): string;
   /** Selects a step; `open` also shows it in the inspector. */
   selectStep(id: string, open: boolean): Promise<void>;

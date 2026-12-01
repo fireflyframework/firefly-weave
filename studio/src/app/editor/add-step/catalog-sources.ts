@@ -20,13 +20,50 @@ SPDX-License-Identifier: Apache-2.0
 // Connected, the platform's `language.read`; locally, the Studio host's copy.
 // Connected, also the installed apps, kept per platform, account and
 // workspace. A read that fails is tried again the next time the panel opens.
+// An agent's tool panel says what the project's action list read answered.
 import type { StudioApi } from "../../api";
-import type { ConnectorInfo, LanguageTarget } from "./entries";
+import type { ToolPanelSource } from "../agents/tool-panel";
+import type { AddStepHost } from "./add-step-host";
+import type { CatalogState, ConnectorInfo, LanguageTarget } from "./entries";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const records = (value: unknown) =>
   Array.isArray(value) ? value.filter(isRecord) : [];
+
+/**
+ * What an agent's tool panel says of the project's actions. A 403 from the
+ * platform's action list means this account can't read them, as a missing
+ * catalog.read does: reading again can't succeed until someone gives the
+ * account access, so the panel shows that, not a failed read with Try again.
+ */
+export function toolCatalogStatus(
+  status: ToolPanelSource["status"],
+  catalogError: { readonly status: number } | null,
+): ToolPanelSource["status"] {
+  return status === "error" && catalogError?.status === 403
+    ? "forbidden"
+    : status;
+}
+
+/**
+ * What the panel's Actions part says of the project's published actions. A
+ * 403 from the action list is no access, as the tool panel says it: Try
+ * again can't succeed until someone gives the account access.
+ */
+export function actionCatalogState(
+  host: Pick<
+    AddStepHost,
+    "profile" | "identity" | "can" | "catalogState" | "catalogError"
+  >,
+): CatalogState {
+  if (!host.profile) return "offline";
+  if (!host.identity) return "loading";
+  if (!host.can("catalog.read") || host.catalogError?.status === 403)
+    return "forbidden";
+  if (host.catalogState === "error") return "error";
+  return host.catalogState === "ready" ? "ready" : "loading";
+}
 
 /** The panel's view of a language manifest; null when the value isn't one. */
 export function languageTarget(manifest: unknown): LanguageTarget | null {

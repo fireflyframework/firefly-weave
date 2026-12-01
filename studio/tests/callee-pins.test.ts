@@ -77,12 +77,93 @@ describe("finding the workflows a definition calls", () => {
       reference: "slash@1.0.0",
       path: "/spec/steps/0/branches/a~1b/steps/0/uses",
     });
+    // An agent's tool also names the agent and the tool that call it.
     expect(
       calledReferenceSites(byName("agent tools that call workflows"))[1],
     ).toEqual({
       reference: "escalate@2.1.0",
       path: "/spec/steps/0/tools/4/workflow",
+      tool: { step: "helper", name: "escalate" },
     });
+  });
+});
+
+describe("a workflow an AI agent's tool calls", () => {
+  const team: CalleeVersion[] = [
+    { id: "v-t", name: "notify-team", version: "1.2.0" },
+  ];
+  const active: CalleeActivation[] = [
+    {
+      id: "act-t",
+      name: "notify-team",
+      revision: 2,
+      retired: false,
+      versionId: "v-t",
+      createdAt: "2026-11-12T12:00:00Z",
+    },
+  ];
+  const tool = (name: string, step = "assistant", index = 0) => ({
+    reference: "notify-team@1.2.0",
+    path: `/spec/steps/0/tools/${index}/workflow`,
+    tool: { step, name },
+  });
+
+  it("says which tool calls it, that this version keeps calling it, and that it is active here", () => {
+    const rows = proposePins(
+      [tool("notify_team")],
+      team,
+      active,
+      [],
+      "development",
+    );
+    expect(rows).toEqual([
+      {
+        kind: "proposed",
+        reference: "notify-team@1.2.0",
+        activationId: "act-t",
+        title: "notify-team 1.2.0",
+        detail:
+          "Called by assistant's tool notify_team. This version keeps calling 1.2.0.",
+        text: "Active here",
+      },
+    ]);
+    expect(callPins(rows)).toEqual({ "notify-team@1.2.0": "act-t" });
+  });
+
+  it("says the called version isn't active in the environment, and to activate it first", () => {
+    const rows = proposePins(
+      [tool("notify_team")],
+      team,
+      [{ ...active[0], retired: true }],
+      [],
+      "development",
+    );
+    expect(rows).toEqual([
+      {
+        kind: "missing",
+        reference: "notify-team@1.2.0",
+        title: "notify-team 1.2.0",
+        detail:
+          "Called by assistant's tool notify_team. This version keeps calling 1.2.0.",
+        text: "notify-team 1.2.0 isn't active in development. Activate it first.",
+      },
+    ]);
+    expect(callPins(rows)).toEqual({});
+  });
+
+  it("names every tool that calls the same version, agent by agent", () => {
+    const [row] = proposePins(
+      [
+        tool("notify_team"),
+        tool("alert_team", "assistant", 1),
+        tool("notify", "helper"),
+      ],
+      team,
+      active,
+    );
+    expect(row.detail).toBe(
+      "Called by assistant's tools notify_team and alert_team, and helper's tool notify. This version keeps calling 1.2.0.",
+    );
   });
 });
 

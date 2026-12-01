@@ -219,7 +219,10 @@ export async function insertEntry(
   const own = ndvRegistry.kind(insert.step);
   if (own && !(kinds as readonly string[]).includes(insert.step)) {
     // A kind the palette doesn't list (Call a workflow) is made by its descriptor.
-    const step = own.create(nextFreeId(own.idPrefix, model.stepIdSet()));
+    const step = own.create(
+      nextFreeId(own.idPrefix, model.stepIdSet()),
+      model.definition,
+    );
     const failed = host.edit(() =>
       model.insertSteps(request.at.owner, request.at.index, [step]),
     );

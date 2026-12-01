@@ -37,9 +37,10 @@ from agent_fixtures import (
 
 from firefly_weave.compiler.ir import ActionNode, WorkflowIR
 from firefly_weave.contracts.llm import LLMProfile
+from firefly_weave.operations.exports import transition_digest
 from firefly_weave.runtime.agent_tools import reconciled_schema
 from firefly_weave.runtime.kernel import error_policy
-from firefly_weave.runtime.models import ControlCommand, HumanTaskIntent
+from firefly_weave.runtime.models import ControlCommand, HumanTaskIntent, IncidentState, Transition
 from firefly_weave.runtime.recovery import side_effect
 from firefly_weave.runtime.step_failures import final_failure
 
@@ -359,6 +360,110 @@ def test_a_granted_budget_runs_one_forced_final_turn_under_a_new_key():
     assert forced.node_id == "support#2" and forced.input["toolsEnabled"] is False
     run.answer("support#2", final("Shipped."))
     assert (run.state.status, run.state.output) == ("succeeded", "Shipped.")
+
+
+def out_of_turns() -> Run:
+    run = run_with(maxIterations=1)
+    looked_up(run)
+    run.answer("support#1.1", SHIPPED)
+    run.answer("support#2", tool_calls(("lookup_order", {"id": "A-18"}), turn=2))
+    return run
+
+
+def out_of_time() -> Run:
+    run = run_with()
+    looked_up(run)
+    run.at = NOW + timedelta(seconds=900)
+    run.send("wait_elapsed", node_id="support", deadline=run.at.isoformat())
+    return run
+
+
+def stopped_by_a_tool() -> Run:
+    run = run_with(onToolError="incident")
+    looked_up(run)
+    tool_failed(run)
+    return run
+
+
+@pytest.mark.parametrize(
+    ("stopped", "code"),
+    [
+        (out_of_turns, "WV-AGENT-ITERATIONS"),
+        (out_of_time, "WV-AGENT-TIMEOUT"),
+        (stopped_by_a_tool, "WV-AGENT-TOOL-FAILED"),
+    ],
+    ids=["iterations", "timeout", "tool-failed"],
+)
+def test_a_retry_of_a_stopped_agent_is_refused_and_its_incident_stays_open(stopped, code):
+    # The stop ended the agent's turns and dropped its state: a retry has no turn to run again.
+    run = stopped()
+    assert incidents(run) == {("support", code)}
+
+    result = resolved(run, "support", "retry_safe", generation=0)
+
+    assert (run.state.status, incidents(run)) == ("suspended", {("support", code)})
+    assert result.commands == [] and result.steps == []
+
+
+@pytest.mark.parametrize("key", ["@run", "ghost"], ids=["the-run", "no-step"])
+def test_a_retry_of_an_incident_at_a_key_that_is_no_step_is_refused(key):
+    # A refused event opens its incident where it was refused, which may be the run itself or a key the workflow
+    # doesn't have: a retry there has nothing to run again.
+    run = run_with()
+    run.send("started")
+    opened = {f"{key}:0": IncidentState(node_id=key, generation=0, code="WV-RUNTIME-EVENT")}
+    update = {"incidents": opened, "incident": "WV-RUNTIME-EVENT", "status": "suspended"}
+    run.state = run.state.model_copy(deep=True, update=update)
+
+    result = resolved(run, key, "retry_safe", generation=0)
+
+    assert (run.state.status, incidents(run)) == ("suspended", {(key, "WV-RUNTIME-EVENT")})
+    assert result.commands == [] and result.steps == []
+
+
+@pytest.mark.parametrize("key", ["@run", "ghost"], ids=["the-run", "no-step"])
+def test_an_accepted_result_of_an_incident_at_a_key_that_is_no_step_is_refused(key):
+    # No step waits for a result at the run itself or at a key the workflow doesn't have: the resolution changes
+    # nothing and the incident stays open for one that fits.
+    run = run_with()
+    run.send("started")
+    opened = {f"{key}:0": IncidentState(node_id=key, generation=0, code="WV-RUNTIME-EVENT")}
+    update = {"incidents": opened, "incident": "WV-RUNTIME-EVENT", "status": "suspended"}
+    run.state = run.state.model_copy(deep=True, update=update)
+    before = run.state.model_dump(exclude={"accepted_sequence"})
+
+    result = resolved(run, key, "accept_reconciled_result", generation=0, output={"ok": True})
+
+    assert run.state.model_dump(exclude={"accepted_sequence"}) == before
+    assert (run.state.status, incidents(run)) == ("suspended", {(key, "WV-RUNTIME-EVENT")})
+    assert result.commands == [] and result.steps == []
+
+
+def budget_retry() -> Transition:
+    run = run_with(maxTotalTokens=1000)
+    run.send("started")
+    run.answer("support#1", tool_calls(("lookup_order", {"id": "A-17"}), tokens=1200))
+    return resolved(run, "support", "retry_safe", generation=0)
+
+
+def turn_retry() -> Transition:
+    run = run_with()
+    run.send("started")
+    run.send("incident_opened", node_id="support#1", generation=1, code="WV-TASK-RETRIES-EXHAUSTED")
+    return resolved(run, "support#1", "retry_safe", generation=1)
+
+
+@pytest.mark.parametrize(
+    ("retry", "digest"),
+    [
+        (budget_retry, "80b1a5043718322d62128430bb535344e1d353fae8eefbd9432dca0e307f7811"),
+        (turn_retry, "9e20493be1a16d141d34ccb6d125812d6dc09852b32e2802424fc7756b1a7a74"),
+    ],
+    ids=["budget-stop", "failed-turn"],
+)
+def test_a_retry_with_something_to_run_keeps_the_transition_recorded_before_retries_were_checked(retry, digest):
+    # Replay checks each recorded transition by this digest: a retry the kernel took before is taken the same way.
+    assert transition_digest(retry()) == digest
 
 
 def test_a_late_tool_result_after_a_failure_reaches_nothing():

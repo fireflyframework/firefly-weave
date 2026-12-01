@@ -918,7 +918,7 @@ for (const viewport of [
         refuse
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fallback(),
       );
@@ -960,7 +960,7 @@ for (const viewport of [
         return cursor
           ? r.fulfill({
               status: 403,
-              json: { code: "WV-DENIED", message: "Denied" },
+              json: { code: "WV-FORBIDDEN", message: "Access denied" },
             })
           : r.fulfill({
               json: { items: [incident(active)], next_cursor: "more" },
@@ -1001,7 +1001,7 @@ for (const viewport of [
       await page.route(`${environment}/runs/${runId}/history?*`, (r) =>
         r.fulfill({
           status: 403,
-          json: { code: "WV-DENIED", message: "Denied" },
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
         }),
       );
       await page.goto("/operate/incidents");

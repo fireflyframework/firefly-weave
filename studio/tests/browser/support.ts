@@ -20,7 +20,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { createInterface } from "node:readline";
 import { python, repository } from "../python-path";
-import { expect, Locator, Page } from "@playwright/test";
+import { ConsoleMessage, expect, Locator, Page } from "@playwright/test";
 
 /** Exercise a native or shared Select through its public keyboard/pointer UI. */
 export async function selectChoice(
@@ -186,6 +186,20 @@ export async function pauseClock(page: Page) {
   }
 }
 
+/**
+ * The browser's own log of the platform's 404 for a draft's Studio document,
+ * which is how the platform answers until the draft has one. Console checks
+ * skip only this line: a page error, any other status and any other failed
+ * request still count.
+ */
+export function draftDocumentNotFound(message: ConsoleMessage): boolean {
+  return (
+    message.text().startsWith("Failed to load resource") &&
+    message.text().includes("status of 404") &&
+    /\/drafts\/[^/?]+\/studio\/[^/?]+(?:\?|$)/.test(message.location().url)
+  );
+}
+
 export async function connected(
   page: Page,
   options: ConnectedOptions = {},
@@ -217,6 +231,17 @@ export async function connected(
     r.fulfill({ json: { items: [], next_cursor: null } }),
   );
   // The last registered matching route wins, so specific routes follow the catch-all.
+  // A draft's studio documents (test data, canvas): the platform holds none
+  // and answers 404, as it does for a new draft. A list here would be an
+  // answer that isn't a document, which Studio reads as a failed read.
+  await page.route("**/projects/*/drafts/*/studio/*", (r) =>
+    r.request().method() === "GET"
+      ? r.fulfill({
+          status: 404,
+          json: { status: 404, code: "WV-NOT-FOUND", message: "Not found" },
+        })
+      : r.fallback(),
+  );
   await page.route("**/studio/api/api/v1/identity", async (r) => {
     if (options.identityDelay)
       await new Promise((resolve) =>

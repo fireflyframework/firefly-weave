@@ -505,6 +505,27 @@ weave-step-details {
   border-radius: 0 var(--radius-md) var(--radius-md) 0;
   margin-top: 0;
 }
+/* An AI agent's Test answer covers both columns until Save test answer or
+   Cancel: Parameters and the data tabs leave the page and the tab order, and
+   its title names the step they showed. */
+.step-details[data-layout="two"][data-answering] :is(.sd-main, .sd-data-tabs) {
+  display: none;
+}
+.step-details[data-layout="two"][data-answering] .sd-output {
+  grid-column: 1 / -1;
+  grid-row: 1 / span 2;
+  border-left: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.step-details:not([data-layout="two"]) .answer-of {
+  display: none;
+}
+/* A field of an agent's Limits that scrolls into view or takes focus (Open
+   Limits on the turn-limit stop) brings the group's heading row with it, 8 px
+   clear: 24 px with a mouse, 44 px on touch and on a phone. */
+.step-details [data-param="limits"] [data-param] {
+  scroll-margin-block-start: calc(var(--sd-label-row) + var(--space-2));
+}
 .step-details[data-layout="sheet"] {
   --sd-inset: 0px;
   inset: 0;
@@ -555,6 +576,30 @@ weave-step-details {
 }
 .step-details[data-layout="sheet"] :is(.sd-tabpanel, .sd-pane-body) {
   overflow: visible;
+}
+/* An agent's open tool has a sticky back line (36 px and its 1 px rule, 44
+   on touch): whatever scrolls to the top or takes focus stops 8 px below it
+   (WCAG 2.4.11), and a control brings its field's label row with it
+   (params.css). Outside the sheet the tab panel scrolls, and the line sticks
+   flush with the panel's top edge, over its top padding, so no field shows
+   in a strip above it. In the sheet the line sticks under the pane tabs and
+   the step header, which --sd-sticky-top measures. */
+.step-details:not([data-layout="sheet"]) .sd-tabpanel {
+  --sd-sticky-top: calc(-1 * var(--space-4));
+}
+.sd-tabpanel:has(.agent-tool-back) {
+  scroll-padding-top: calc(36px + 1px + 8px);
+}
+.step-details[data-layout="sheet"] .sd-panes {
+  --sd-sticky-top: var(--sd-sticky, var(--control-touch) + 2 * 2px + 1px);
+}
+.step-details[data-layout="sheet"] .sd-panes:has(.agent-tool-back) {
+  scroll-padding-top: calc(var(--sd-sticky-top) + 44px + 1px + 8px);
+}
+@media (pointer: coarse) {
+  .sd-tabpanel:has(.agent-tool-back) {
+    scroll-padding-top: calc(44px + 1px + 8px);
+  }
 }
 .sd-yaml {
   width: 100%;
@@ -974,6 +1019,23 @@ weave-issues-indicator {
   color: var(--text);
   -webkit-text-fill-color: var(--text);
   cursor: default;
+}
+/* A rich select shows its value (or its placeholder) in its own overlay: its
+   input's text and placeholder stay unpainted, so one string shows, and a
+   Model field without a model asks for one in the warning ink. */
+.step-details.step-details[data-run-mode] .choice-field.is-rich input:disabled,
+.step-details.step-details[data-run-mode]
+  .choice-field.is-rich
+  input:disabled::placeholder {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+.step-details.step-details[data-run-mode]
+  .param-model
+  .choice-value-placeholder {
+  color: var(--warning-ink);
+  /* Past run mode's text fill for its fields, which paints over color. */
+  -webkit-text-fill-color: var(--warning-ink);
 }
 .step-details.step-details[data-run-mode] .param-resource-modes {
   border: 0;

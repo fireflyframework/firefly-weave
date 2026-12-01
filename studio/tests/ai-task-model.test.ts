@@ -29,6 +29,8 @@ import {
   deferredToSetup,
   isTextResult,
   modelOptions,
+  modelSummary,
+  providerName,
   modelValue,
   profileNameOf,
   profileOf,
@@ -40,7 +42,10 @@ import {
   applyChange,
   FormWriteError,
 } from "../src/app/editor/ndv/params/value-io";
-import type { BindableConnection } from "../src/app/integrations/ai-setup-api";
+import type {
+  AiEndpoint,
+  BindableConnection,
+} from "../src/app/integrations/ai-setup-api";
 import {
   createStep,
   freshWorkflow,
@@ -393,6 +398,8 @@ describe("choosing a model", () => {
 
 describe("the model list", () => {
   it("groups models by AI connection and shows what each can do", () => {
+    // A group is headed by its connection and provider, as the field names
+    // them; by the connection alone when Studio couldn't name the provider.
     const offered = [
       {
         ...groups[0],
@@ -400,6 +407,7 @@ describe("the model list", () => {
           ...groups[0].models!,
           { ...small, name: "llama3.2:3b", available: false },
         ],
+        providerName: "Ollama",
       },
       groups[1],
     ];
@@ -408,27 +416,27 @@ describe("the model list", () => {
         value: modelValue("r-ollama", "qwen3:4b"),
         label: "qwen3:4b",
         description: "Calls tools · 8,192 tokens of context · Local",
-        group: "Ollama · ollama-local",
+        group: "ollama-local · Ollama",
       },
       {
         value: modelValue("r-ollama", "qwen2.5:1.5b"),
         label: "qwen2.5:1.5b",
         description: "Calls tools · Local",
-        group: "Ollama · ollama-local",
+        group: "ollama-local · Ollama",
       },
       {
         value: modelValue("r-ollama", "gemma3:270m"),
         label: "gemma3:270m",
         description:
           "Not approved for this connection. Approve it in Settings › AI models.",
-        group: "Ollama · ollama-local",
+        group: "ollama-local · Ollama",
         disabled: true,
       },
       {
         value: modelValue("r-openai", "gpt-5-mini"),
         label: "gpt-5-mini",
         description: "Calls tools",
-        group: "OpenAI · openai",
+        group: "openai",
       },
     ]);
   });
@@ -440,7 +448,7 @@ describe("the model list", () => {
         label: "Models unavailable",
         description:
           "This AI connection doesn't name its provider. Edit it in Settings › AI models.",
-        group: "Ollama · ollama-local",
+        group: "ollama-local",
         disabled: true,
       },
     ]);
@@ -466,7 +474,7 @@ describe("the model list", () => {
         value: modelValue("r-ollama", ""),
         label: "Models unavailable",
         description: "The AI gateway is not running.",
-        group: "Ollama · ollama-local",
+        group: "ollama-local",
         disabled: true,
       },
     ]);
@@ -515,6 +523,79 @@ describe("the model list", () => {
       { connection: ollama, models: [{ ...qwen, available: false }] },
     ];
     expect(currentModelValue(workflow, step, gone)).toBe("");
+  });
+});
+
+describe("the chosen model in the field", () => {
+  const endpoint = (url: string, compat: "ollama" | null): AiEndpoint => ({
+    id: url,
+    label: url,
+    url,
+    providers: ["openai-chat"],
+    compat,
+    credential: "none",
+    models: "served",
+    context_tokens: null,
+    development_only: false,
+  });
+  const ollamaEndpoint = endpoint("http://ollama:11434/v1", "ollama");
+  it("names the provider people chose it as, not the API it speaks", () => {
+    const named = (connection: Partial<BindableConnection>) =>
+      providerName({ ...ollama, ...connection }, [ollamaEndpoint]);
+    expect(named({})).toBe("Ollama");
+    expect(named({ endpoint_origin: "http://lab-server:8000" })).toBe(
+      "OpenAI compatible",
+    );
+    expect(named({ endpoint_origin: "https://api.openai.com" })).toBe("OpenAI");
+    expect(
+      named({
+        provider: "openai-responses",
+        endpoint_origin: "https://api.openai.com",
+      }),
+    ).toBe("OpenAI");
+    expect(
+      named({
+        provider: "anthropic",
+        endpoint_origin: "https://api.anthropic.com",
+      }),
+    ).toBe("Anthropic");
+    expect(
+      named({
+        provider: "azure-chat",
+        endpoint_origin: "https://team.openai.azure.com",
+      }),
+    ).toBe("Azure OpenAI");
+    // Without the approved endpoints a local server is still an OpenAI compatible one.
+    expect(providerName(ollama, [])).toBe("OpenAI compatible");
+  });
+  it("says where the data goes and whether the model calls tools", () => {
+    const named: ConnectionModels[] = [
+      { ...groups[0], providerName: "Ollama" },
+      groups[1],
+    ];
+    expect(modelSummary(named, modelValue("r-ollama", "qwen3:4b"))).toEqual({
+      detail: "on ollama-local · Ollama",
+      tag: "Calls tools",
+    });
+    expect(
+      modelSummary(
+        [
+          {
+            connection: ollama,
+            models: [{ ...small, tools: "unknown" }],
+            providerName: "Ollama",
+          },
+        ],
+        modelValue("r-ollama", "qwen2.5:1.5b"),
+      ),
+    ).toEqual({ detail: "on ollama-local · Ollama", tag: null });
+    // A connection whose provider couldn't be named still says where the data goes.
+    expect(modelSummary(named, modelValue("r-openai", "gpt-5-mini"))).toEqual({
+      detail: "on openai",
+      tag: "Calls tools",
+    });
+    expect(modelSummary(named, modelValue("r-ollama", "llama3"))).toBeNull();
+    expect(modelSummary(named, "")).toBeNull();
   });
 });
 

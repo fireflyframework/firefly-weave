@@ -55,7 +55,9 @@ import {
   KEY_STEP,
   fitted,
   largest,
+  MIN_SIDE,
   RAIL,
+  widened,
   TABLE_PANES,
   readFolds,
   readWidths,
@@ -105,6 +107,8 @@ import type {
 import { sideEffectOf } from "../state/step-test-service";
 import type { SideEffect } from "../state/execution";
 import { effectToAcknowledge, withoutAsking } from "./kinds/ai-task-model";
+import { agentToolRefusal } from "../agents/agent-real";
+import { toolsOf } from "../agents/agent-slots";
 import { realEndWords, refusalWords, upstreamMissing } from "./real-words";
 import { pendingOwned } from "./owned/owned-versions";
 import { sliceStepIds } from "../state/execute-request";
@@ -117,8 +121,14 @@ import { TestEventPane } from "./panes/test-event-pane";
 import { TriggerEventPane } from "../triggers/test-event-pane";
 import { TriggerSetup } from "../triggers/trigger-setup";
 import { Icon } from "../../icon";
-import { coveredBy, keepUsable } from "../../modal-sheet";
-import { revealTop, scrollingParent, visibleBox } from "./scroll-area";
+import { coveredBy, keepUsable, toastStops } from "../../modal-sheet";
+import {
+  clearOfLine,
+  PaneOffsets,
+  revealTop,
+  scrollingParent,
+  visibleBox,
+} from "./scroll-area";
 import { moveToStep } from "./step-move";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import {
@@ -132,6 +142,7 @@ import { docsUrl, headerSubtitle } from "./header";
 import { adjacent, breadcrumb, neighbors } from "./navigation";
 import { recipeOf } from "./owned/owned-actions";
 import { FormSession } from "./params/form-session";
+import { samePath } from "./params/paths";
 import { IssuesIndicator } from "./issues-indicator";
 import {
   fieldFor,
@@ -151,6 +162,7 @@ import {
   type ParamSpec,
   type ParameterComponent,
   type ParameterPanes,
+  type RealQuestion,
 } from "./registry";
 import { renameHint, renameWithExtras, type RenameResult } from "./rename";
 import { reservedActionNames } from "./owned/insert-owned";
@@ -158,6 +170,15 @@ import { SettingsTab } from "./settings/settings-tab";
 import { pendingStopsOf } from "../activation/stored-resources";
 import { handOverLinkedRun } from "../runs-tab/run-links";
 import { EventStartsTab } from "../triggers/event-starts-tab";
+import { AgentAnswerEditor } from "../agents/answer-editor";
+import {
+  agentStopOf,
+  maxTurns,
+  stopWords,
+  type AnswerOpening,
+} from "../agents/agent-answers";
+import { resultSchemaOf } from "./kinds/ai-task-model";
+
 import { retryOn, settingsChanged } from "./settings/settings-rules";
 import { stepNotesOf, type TriggerIntent } from "../state/canvas-sidecar";
 import {
@@ -181,6 +202,21 @@ import {
   type StepDetailsTab,
 } from "./step-details-service";
 
+/** The narrowest Output pane an AI agent's Test answer opens in, beside Parameters. */
+const ANSWER_WIDTH = 440;
+/** The narrowest Output pane an AI agent's log opens in, beside Parameters. */
+const AGENT_LOG_WIDTH = 440;
+/** Two layouts that draw alike. */
+const sameWidths = (a: PaneWidths, b: PaneWidths): boolean =>
+  a.input === b.input && a.output === b.output;
+/** An open edit of a step's output: the Output pane's, or an AI agent's Test answer. */
+interface EditPane {
+  editDirty(): boolean;
+  saveEdit(): Promise<boolean>;
+  focusEditor(): void;
+  closeEditor(): void;
+}
+
 interface MapMenu {
   drag: DragRef;
   label: string;
@@ -201,6 +237,40 @@ const inView = (element: HTMLElement): boolean => {
   return bounds.top >= view.top - 0.5 && bounds.bottom <= view.bottom + 0.5;
 };
 
+/**
+ * Keyboard focus on a field of an agent's open tool that starts under the
+ * tool's sticky back line, or less than 8 px below it, brings the whole
+ * field, label included, to 8 px below the line when it fits there (WCAG
+ * 2.4.11). The browser scrolls a text box's caret into view, not its field,
+ * and a control's scroll margin leaves out a hint line above it. A fixed
+ * field is named on its row, above its choice and value: the row comes
+ * into view when it fits, else the value's own field. A field taller than
+ * the room keeps the browser's own scroll.
+ */
+function clearOfBackLine(control: HTMLElement) {
+  const details = control.closest<HTMLElement>(".agent-tool-details");
+  const line = details?.parentElement?.querySelector<HTMLElement>(
+    ":scope > .agent-tool-back",
+  );
+  if (!details || !line) return;
+  for (const field of [
+    control.closest<HTMLElement>(".agent-fixed-row"),
+    control.closest<HTMLElement>(".param"),
+  ]) {
+    if (!field || !details.contains(field)) continue;
+    const scroller = scrollingParent(field);
+    if (!scroller) return;
+    const box = field.getBoundingClientRect();
+    const top = line.getBoundingClientRect().bottom;
+    const bottom = Math.min(visibleBox(scroller).bottom, window.innerHeight);
+    const move = clearOfLine(box, top, bottom);
+    if (move !== null) scroller.scrollTop += move;
+    // Placed, or already clear of the line; only a field too tall for the
+    // room gives way to the smaller one inside it.
+    if (move !== null || box.top >= top + 8 - 0.5) return;
+  }
+}
+
 const FOCUSABLE =
   'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 const CONTROL =
@@ -215,8 +285,17 @@ export function noticeOf(
     case "done": {
       const blocked = outcome.response.blocked;
       if (blocked && blocked.nodeId === target)
-        return { target, message: blocked.message, reason: blocked.reason };
-      if (outcome.response.status === "failed")
+        return {
+          target,
+          message: blocked.message,
+          reason: blocked.reason,
+          instanceKey: blocked.instanceKey,
+        };
+      if (outcome.response.status === "failed") {
+        // The step's own failure, when it is what failed (an agent's limit of turns).
+        const code = outcome.response.trace.find(
+          (entry) => entry.nodeId === target && entry.error && !entry.handled,
+        )?.error?.code;
         return {
           target,
           message:
@@ -224,7 +303,9 @@ export function noticeOf(
               ? "The workflow doesn't compile. Fix the issues it lists, then execute again."
               : "The simulated run failed. Check the run's issues, then execute again.",
           reason: null,
+          ...(code ? { code } : {}),
         };
+      }
       if (blocked)
         return {
           target,
@@ -265,7 +346,13 @@ export function noticeOf(
           reason: null,
           input: true,
         };
-      return { target, message: outcome.message, reason: null };
+      return {
+        target,
+        message: outcome.message,
+        reason: null,
+        code: outcome.code,
+        ...(outcome.paths.length ? { paths: outcome.paths } : {}),
+      };
     }
     case "busy":
       return {
@@ -331,10 +418,16 @@ const visible = (element: HTMLElement): boolean =>
     EventStartsTab,
     SettingsTab,
     IssuesIndicator,
+    AgentAnswerEditor,
   ],
   templateUrl: "./step-details.html",
   styleUrls: ["./step-details.css", "./panes/panes.css"],
-  host: { "(document:focusin)": "focusIn($event)" },
+  host: {
+    "(document:focusin)": "focusIn($event)",
+    "(document:keydown)": "toastKey($event)",
+    "(document:pointerdown)": "pressing = true",
+    "(document:pointercancel)": "pressing = false",
+  },
 })
 export class StepDetails {
   host = input.required<StepDetailsHost>();
@@ -414,9 +507,21 @@ export class StepDetails {
   }
   readonly renaming = signal<string | null>(null);
   renameText = "";
-  private readonly renames: { from: string; to: string }[] = [];
+  /** Renames made here, for an Undo or Redo of one to follow its step. */
+  private renames: { from: string; to: string }[] = [];
+  /**
+   * The step the last request opened, under the name it has now: a rename
+   * and its Undo set the new name before they open it, so only another
+   * step's request differs.
+   */
+  private openedStep: string | null = null;
   private lastInside: HTMLElement | null = null;
   private lastRegion: Region | null = null;
+  /**
+   * A press is under way: focus it moves leaves the scroll alone. It ends at
+   * its click or the next key, since a tap moves focus after its pointerup.
+   */
+  pressing = false;
   private renderedLayout: ReturnType<StepDetails["layout"]> | null = null;
   readonly titles = {
     previous: `Previous step (${formatCombo("Mod+Alt+Shift+ArrowLeft", KEY_PLATFORM)})`,
@@ -424,6 +529,10 @@ export class StepDetails {
   };
 
   readonly pane = signal<"input" | "parameters" | "output">("parameters");
+  /** The phone sheet scrolls its panes as one: where each was left. */
+  private readonly paneOffsets = new PaneOffsets<
+    ReturnType<StepDetails["pane"]>
+  >();
   readonly dataPane = signal<"input" | "output">("input");
   /** The side panes the person folded to rails in table view. */
   readonly folds = signal<PaneFolds>({
@@ -540,12 +649,68 @@ export class StepDetails {
   readonly widths = signal<PaneWidths>({ input: 0, output: 0 });
   private readonly inputPane = viewChild(InputPane);
   private readonly outputPane = viewChild(OutputPane);
+  /**
+   * The open Test answer editor, queried by name: naming its class here
+   * would load it with step details instead of on first use.
+   */
+  private readonly answerEditor = viewChild<EditPane>("answerEditor");
+  /** Where an unsaved edit of the output is: the Test answer editor, else the Output pane's. */
+  private editPane(): EditPane | undefined {
+    return this.answerEditor() ?? this.outputPane();
+  }
+  /** An AI agent's Test answer editor, open for this step; null while it's closed. */
+  answering(): AnswerOpening | null {
+    const opened = this.controller().answering();
+    return opened && opened.target === this.target() ? opened : null;
+  }
+  /** The editor closed: a save returns to Execute step, Cancel to the Output pane's pencil. */
+  answerClosed(saved: boolean) {
+    const controller = this.controller();
+    controller.answering.set(null);
+    if (saved) {
+      controller.executeNotice.set(null);
+      this.say("Test answer saved.");
+    }
+    // Execute step after a save where it shows; else, and after Cancel, the pencil.
+    setTimeout(() => {
+      const root = this.dialog().nativeElement;
+      const execute = root.querySelector<HTMLElement>(".sd-execute > button");
+      const target =
+        saved && execute && visible(execute)
+          ? execute
+          : root.querySelector<HTMLElement>("#sd-region-output .pane-edit");
+      target?.focus({ preventScroll: true });
+    });
+  }
+  /** Test answer's empty state offers Execute in the environment while it can run: the menu entry's label. */
+  answerRealLabel(): string | null {
+    const item = this.realItem();
+    return item && !item.disabled ? item.label : null;
+  }
+  /**
+   * Execute in the environment from Test answer's empty state: the editor
+   * closes so Output shows the run, and focus waits on Output's pencil, so
+   * the question gives it back there when it closes.
+   */
+  executeFromAnswer(): void {
+    this.controller().answering.set(null);
+    setTimeout(() => {
+      this.dialog()
+        .nativeElement.querySelector<HTMLElement>(
+          "#sd-region-output .pane-edit",
+        )
+        ?.focus({ preventScroll: true });
+      void this.executeReal();
+    });
+  }
   private readonly panes = viewChild<ElementRef<HTMLElement>>("panes");
   private total = 0;
   private dragging: {
     side: keyof PaneWidths;
     x: number;
     start: PaneWidths;
+    /** The person's widths as the drag started. */
+    stored: PaneWidths;
     pointer: number;
     handle: HTMLElement;
   } | null = null;
@@ -562,10 +727,20 @@ export class StepDetails {
           () => resolve(false),
         ),
       );
-    this.details.outputEditDirty = () => !!this.outputPane()?.editDirty();
+    this.details.outputEditDirty = () => !!this.editPane()?.editDirty();
+    // Captured, so a handler that stops the event can't leave a press on.
+    const pressEnds = new AbortController();
+    for (const event of ["click", "keydown"])
+      document.addEventListener(event, () => (this.pressing = false), {
+        capture: true,
+        signal: pressEnds.signal,
+      });
     this.lifetime.onDestroy(() => {
+      pressEnds.abort();
       this.details.askBeforeLeaving = null;
       this.details.outputEditDirty = null;
+      // Step details open again on Output, not on a Test answer left open.
+      this.controller().answering.set(null);
       // A question still open when step details goes keeps editing.
       this.guarding()?.keep?.();
     });
@@ -573,7 +748,18 @@ export class StepDetails {
       this.details.opening();
       const request = this.request();
       untracked(() => {
+        // Another step opens on its Output pane, not on an earlier Test answer.
+        const answering = this.controller().answering();
+        if (answering && answering.target !== request.target)
+          this.controller().answering.set(null);
         this.chosenTab.set(request.tab);
+        // Another step's panes open at their tops on a phone; a rename and
+        // its Undo keep the step, and where its panes were left. The open
+        // request is read from the service: a run that the opening count
+        // starts can come before this dialog's input has the new request.
+        const target = (this.details.request() ?? request).target;
+        if (this.openedStep !== target) this.paneOffsets.forget();
+        this.openedStep = target;
         this.startsRead.set(null);
         this.renaming.set(null);
         // Opening a step shows its form; the grid opens from Edit table.
@@ -684,7 +870,8 @@ export class StepDetails {
           if (this.lifetime.destroyed) return;
           this.loadedComponent.set({
             key,
-            type,
+            // Opened in place of the form, it is a parameter component.
+            type: type as Type<ParameterComponent>,
             wide: !!registration.wide,
           });
           this.host().refreshView();
@@ -704,6 +891,7 @@ export class StepDetails {
       this.paneRefs?.input.setInput("foldable", this.foldable());
       this.paneRefs?.output.setInput("foldable", this.foldable());
       this.coverShell();
+      this.keepPaneOffset();
       this.recoverLayoutFocus();
       this.measureSticky(sticky);
       const menu = this.mapMenu();
@@ -724,7 +912,14 @@ export class StepDetails {
     afterNextRender(
       () => {
         const panes = this.panes()?.nativeElement;
-        if (panes) observer.observe(panes);
+        if (!panes) return;
+        observer.observe(panes);
+        // Where the sheet scrolls to belongs to the pane it shows.
+        panes.addEventListener(
+          "scroll",
+          () => this.paneOffsets.scrolled(panes.scrollTop),
+          { passive: true },
+        );
       },
       { injector: this.injector },
     );
@@ -761,6 +956,21 @@ export class StepDetails {
     if (panes.style.getPropertyValue("--sd-sticky") === value) return;
     if (value) panes.style.setProperty("--sd-sticky", value);
     else panes.style.removeProperty("--sd-sticky");
+  }
+
+  /**
+   * A pane the phone sheet shows again goes back to where it was left, and
+   * one it shows for the first time to its top, never to the offset of the
+   * pane before it. A move that reveals a field (Open Limits to Turns)
+   * scrolls on from there, after this.
+   */
+  private keepPaneOffset() {
+    const panes = this.panes()?.nativeElement;
+    if (!panes) return;
+    const offset = this.paneOffsets.show(
+      this.layout() === "sheet" ? this.pane() : null,
+    );
+    if (offset !== null) panes.scrollTop = offset;
   }
 
   // ---------------------------------------------------------- modality
@@ -995,14 +1205,14 @@ export class StepDetails {
   readonly guarding = signal<{ next(): void; keep?(): void } | null>(null);
   /** Runs `next` at once when no output edit is unsaved; otherwise asks first. */
   guard(next: () => void, keep?: () => void) {
-    if (!this.outputPane()?.editDirty()) return next();
+    if (!this.editPane()?.editDirty()) return next();
     this.guarding.set({ next, keep });
   }
   async answerGuard(answer: GuardAnswer) {
     const pending = this.guarding();
     this.guarding.set(null);
     if (!pending) return;
-    const pane = this.outputPane();
+    const pane = this.editPane();
     if (answer === "save" && !(await pane?.saveEdit())) answer = "keep";
     if (answer === "keep") {
       pending.keep?.();
@@ -1043,13 +1253,14 @@ export class StepDetails {
     const target = this.target();
     if (target.startsWith("$") || this.controller().step(target)) return;
     const selected = this.host().model.selected;
-    const followsRename = this.renames.some(
-      ({ from, to }) =>
-        (from === target && to === selected) ||
-        (to === target && from === selected),
-    );
-    if (followsRename && this.controller().step(selected)) {
+    // The target is gone (returned above when it isn't), so the same step
+    // here is the one a rename or its Undo named.
+    if (
+      this.renamedBetween(target, selected) &&
+      this.controller().step(selected)
+    ) {
       this.controller().renamePending(target, selected);
+      this.openedStep = selected;
       this.details.open({
         ...this.request(),
         target: selected,
@@ -1058,6 +1269,12 @@ export class StepDetails {
       return;
     }
     this.details.close();
+  }
+  /** Whether a rename here gave one step both names, either way round. */
+  private renamedBetween(a: string, b: string): boolean {
+    return this.renames.some(
+      ({ from, to }) => (from === a && to === b) || (to === a && from === b),
+    );
   }
 
   // ------------------------------------------------------------- panes
@@ -1070,10 +1287,35 @@ export class StepDetails {
   /** The widths drawn: a folded pane is its rail. */
   private effective(): PaneWidths {
     const w = this.widths();
-    return {
+    const drawn = {
       input: this.folded("input") ? RAIL : w.input,
       output: this.folded("output") ? RAIL : w.output,
     };
+    if (this.folded("output")) return drawn;
+    // An AI agent's log or Test answer opens Output at 440 where the window
+    // has room, Input giving way first; the person's widths come back with
+    // another view. Only three columns read these widths.
+    const needs = this.viewWidth();
+    return needs
+      ? widened(drawn, needs, this.total, this.profile(), this.folded("input"))
+      : drawn;
+  }
+  /** The width Output's view needs beside Parameters: an agent's log or Test answer, else none. */
+  private viewWidth(): number {
+    if (this.layout() !== "three") return 0;
+    return Math.max(
+      this.agentLogShown() ? AGENT_LOG_WIDTH : 0,
+      this.answering() && this.widths().output ? ANSWER_WIDTH : 0,
+    );
+  }
+  /** Output shows an AI agent's log beside Parameters. */
+  private agentLogShown(): boolean {
+    const controller = this.controller();
+    return (
+      this.layout() === "three" &&
+      controller.agentLogView() &&
+      (controller.step(this.target())?.kind as string | undefined) === "agent"
+    );
   }
   showPane(which: "input" | "parameters" | "output"): boolean {
     const layout = this.layout();
@@ -1085,12 +1327,29 @@ export class StepDetails {
       return which === "parameters" || which === this.dataPane();
     return which === this.pane();
   }
+  /** A side's width on screen, which a separator says. */
+  drawnWidth(side: keyof PaneWidths): number {
+    return this.effective()[side];
+  }
+  /** The narrowest a side draws: Output keeps the width its agent log or Test answer needs, where the window has it. */
+  leastWidth(side: keyof PaneWidths): number {
+    const needs = side === "output" ? this.viewWidth() : 0;
+    return needs ? Math.min(needs, this.maxOf("output")) : MIN_SIDE;
+  }
   maxOf(side: keyof PaneWidths): number {
     return largest(this.effective(), side, this.total, this.profile());
   }
-  /** A side's new width, with the other side as drawn (its rail when folded). */
-  private withSide(side: keyof PaneWidths, next: PaneWidths): PaneWidths {
-    return { ...this.widths(), [side]: next[side] };
+  /**
+   * The widths a resize keeps: both open sides as the resize drew them (it
+   * starts from the widths on screen, which a view may have widened), a
+   * folded side its own width.
+   */
+  private kept(next: PaneWidths): PaneWidths {
+    const kept = this.widths();
+    return {
+      input: this.folded("input") ? kept.input : next.input,
+      output: this.folded("output") ? kept.output : next.output,
+    };
   }
   private setWidths(next: PaneWidths) {
     this.widths.set(next);
@@ -1102,10 +1361,17 @@ export class StepDetails {
     event.preventDefault();
     const handle = event.currentTarget as HTMLElement;
     handle.setPointerCapture(event.pointerId);
+    // A drag starts from the widths on screen; a folded side keeps its own.
+    const drawn = this.effective();
+    const kept = this.widths();
     this.dragging = {
       side,
       x: event.clientX,
-      start: this.widths(),
+      start: {
+        input: this.folded("input") ? kept.input : drawn.input,
+        output: this.folded("output") ? kept.output : drawn.output,
+      },
+      stored: kept,
       pointer: event.pointerId,
       handle,
     };
@@ -1119,12 +1385,10 @@ export class StepDetails {
       input: this.folded("input") ? RAIL : drag.start.input,
       output: this.folded("output") ? RAIL : drag.start.output,
     };
-    this.widths.set(
-      this.withSide(
-        drag.side,
-        resized(start, drag.side, delta, this.total, this.profile()),
-      ),
-    );
+    const next = resized(start, drag.side, delta, this.total, this.profile());
+    // A drag that ends where it started leaves the person's widths as they
+    // were, so they come back with another view.
+    this.widths.set(sameWidths(next, start) ? drag.stored : this.kept(next));
   }
   dragEnd(event?: PointerEvent) {
     const drag = this.dragging;
@@ -1132,6 +1396,8 @@ export class StepDetails {
     this.dragging = null;
     if (drag.handle.hasPointerCapture(drag.pointer))
       drag.handle.releasePointerCapture(drag.pointer);
+    // A click, or a drag that ends where it started, saves nothing.
+    if (sameWidths(this.widths(), drag.stored)) return;
     writeWidths(this.widths(), this.total, undefined, this.profile());
   }
   separatorKey(event: KeyboardEvent, side: keyof PaneWidths) {
@@ -1152,7 +1418,10 @@ export class StepDetails {
       next = toEdge(now, side, "max", this.total, profile);
     if (!next) return;
     event.preventDefault();
-    this.setWidths(this.withSide(side, next));
+    // A key that moves nothing on screen saves nothing: the person's widths
+    // come back with another view.
+    if (sameWidths(next, now)) return;
+    this.setWidths(this.kept(next));
   }
   resetWidths() {
     this.setWidths(this.profile().defaults(this.total));
@@ -1375,7 +1644,17 @@ export class StepDetails {
     // What the step itself still needs (an action, a connection, data from
     // earlier steps) is said after trying, with the way out: working it out
     // evaluates the step's input, which the menu must not do while it draws.
-    return null;
+    // A kind that knows more without it (an AI agent's tools) says it here.
+    const id = this.target();
+    const controller = this.controller();
+    return (
+      controller
+        .descriptor(id)
+        ?.real?.blocked?.(
+          controller.ndvContext(id),
+          controller.kindContext(),
+        ) ?? null
+    );
   }
   /** The step's slot without a connection chosen in this environment, or "". */
   private missingSlot(): string {
@@ -1437,7 +1716,7 @@ export class StepDetails {
     const issues = this.blockingIssues([id]);
     const gate = executeGate(issues, [id], false);
     if (gate.kind === "fix") {
-      this.question.set({ ...gate, issues: gate.issues as ExecuteIssue[] });
+      this.ask({ ...gate, issues: gate.issues as ExecuteIssue[] });
       return;
     }
     const slot = this.missingSlot();
@@ -1467,6 +1746,8 @@ export class StepDetails {
     }
     const uses = String(controller.step(id)?.["uses"] ?? "");
     const effect = sideEffectOf(controller.kindContext().actionContract(uses));
+    // An AI agent asks every time, its own question.
+    if (request.question) return this.askAgent(request.body, request.question);
     // An AI task on a local connection: a model call with no cost to name.
     const accepted = withoutAsking(request, effect);
     if (accepted) return this.runReal(request.body, accepted);
@@ -1479,7 +1760,7 @@ export class StepDetails {
         body: request.body,
         ack: effectToAcknowledge(request.body, effect),
       };
-      this.question.set({
+      this.ask({
         kind: "real",
         title: `Execute ${id} in ${env}?`,
         stepId: id,
@@ -1489,6 +1770,25 @@ export class StepDetails {
       return;
     }
     await this.runReal(request.body, null);
+  }
+  /**
+   * An AI agent's question: what it calls, its tools and connections, who
+   * can read the run, its limits. Its answer acknowledges the AI effect and
+   * nothing else, whatever the turn action declares.
+   */
+  private askAgent(body: StepTestBody, asked: RealQuestion) {
+    const port = connectionsPort(this.host());
+    if (!port) return;
+    const env = port.environment.name;
+    const stepId = this.target();
+    this.realPending = { body, ack: effectToAcknowledge(body, null) };
+    this.ask({
+      kind: "agent",
+      title: `Execute ${stepId} in ${env}?`,
+      stepId,
+      environment: env,
+      question: asked,
+    });
   }
   /** The step test a question waits on: its body and the effect it acknowledges. */
   private realPending: { body: StepTestBody; ack: SideEffect | null } | null =
@@ -1521,7 +1821,11 @@ export class StepDetails {
     const env = port.environment.name;
     const service = port.stepTests(host);
     controller.executeNotice.set(null);
-    this.say(`Executing ${id} in ${env}.`);
+    this.say(
+      body.kind === "agent"
+        ? "Running the agent."
+        : `Executing ${id} in ${env}.`,
+    );
     // The service tells the canvas which step it follows (the live border), and when it stops.
     const outcome: StepTestOutcome = await service.execute({
       stepId: id,
@@ -1556,15 +1860,20 @@ export class StepDetails {
     }
     const refusal = outcome.refusal;
     switch (refusal.kind) {
-      case "confirm":
+      case "confirm": {
+        // An AI agent asks its own question again, for the AI effect only.
+        const again = body.kind === "agent" ? this.realRequest() : null;
+        if (again && "question" in again && again.question)
+          return this.askAgent(again.body, again.question);
         this.realPending = { body, ack: refusal.sideEffect };
-        this.question.set({
+        this.ask({
           kind: "real",
           title: `Execute ${id} in ${env}?`,
           stepId: id,
           environment: env,
         });
         return;
+      }
       case "release":
         // No release here can run a dependency: there's nothing to choose.
         if (Object.values(refusal.choices).some((list) => !list.length)) {
@@ -1572,7 +1881,7 @@ export class StepDetails {
           return;
         }
         this.realPending = { body, ack };
-        this.question.set({
+        this.ask({
           kind: "release",
           title: "Choose a release",
           stepId: id,
@@ -1586,6 +1895,21 @@ export class StepDetails {
           label: "Fix",
           run: () => this.openConnection(),
         });
+        return;
+      }
+      case "agent-tool": {
+        // Its published version changed since Studio read it: Refresh tools
+        // reads them again, and the menu then says why it can't run.
+        const said = agentToolRefusal(refusal.tools);
+        this.realNotice(
+          said.detail ? `${said.title} ${said.detail}` : said.title,
+          said.refresh
+            ? {
+                label: "Refresh tools",
+                run: () => this.refreshTools(Object.keys(refusal.tools)),
+              }
+            : undefined,
+        );
         return;
       }
       default:
@@ -1654,7 +1978,7 @@ export class StepDetails {
         !!(controller.pinOfTarget(item ?? id) ?? controller.pinOfTarget(id)),
     );
     if (gate.kind === "fix") {
-      this.question.set({ ...gate, issues: gate.issues as ExecuteIssue[] });
+      this.ask({ ...gate, issues: gate.issues as ExecuteIssue[] });
       return;
     }
     // Inside an error path its step won't take: simulate that step's failure first.
@@ -1682,7 +2006,7 @@ export class StepDetails {
       return;
     }
     if (gate.kind === "unpin") {
-      this.question.set({ ...gate, stepId: id });
+      this.ask({ ...gate, stepId: id });
       return;
     }
     await this.executeNow(target);
@@ -1778,13 +2102,19 @@ export class StepDetails {
     const id = this.target();
     const workflow = host.model.definition;
     controller.executeNotice.set(null);
+    // An AI agent's limit of turns as it runs: its stop explains this Execute.
+    const executed = controller.step(id);
+    const turns =
+      (executed?.kind as string | undefined) === "agent"
+        ? maxTurns(executed!)
+        : undefined;
     const outcome = await host.executeIn!(target);
     if (this.lifetime.destroyed) return;
     const undo =
       outcome.kind === "done"
         ? phaseBlock(workflow, outcome.response.blocked)
         : null;
-    const notice = undo
+    const said = undo
       ? {
           target: id,
           message: undo.message,
@@ -1796,10 +2126,25 @@ export class StepDetails {
           },
         }
       : noticeOf(outcome, id);
+    const notice = said && turns !== undefined ? { ...said, turns } : said;
     controller.executeNotice.set(notice);
     if (undo && outcome.kind === "done" && askOnce(outcome.response))
       this.phaseAsked.set(undo);
-    if (outcome.kind === "done") {
+    // An AI agent's stop is said in its own words, never the raw ones.
+    const step = controller.step(id);
+    const stop =
+      notice && (step?.kind as string | undefined) === "agent"
+        ? agentStopOf(
+            notice,
+            step!,
+            controller.testData.data(),
+            controller.pinKey(id),
+            controller.kindContext(),
+            resultSchemaOf(workflow, step!),
+          )
+        : null;
+    if (stop) this.say(stopWords(stop));
+    else if (outcome.kind === "done") {
       const blocked = outcome.response.blocked;
       this.say(
         blocked
@@ -1820,10 +2165,25 @@ export class StepDetails {
     this.host().execution?.stop();
     this.say("Stopped executing.");
   }
+  /** Refresh tools: reads the named tools' actions again, then clears the refusal. */
+  private refreshTools(names: readonly string[]) {
+    const controller = this.controller();
+    const step = controller.step(this.target());
+    const kind = controller.kindContext();
+    for (const tool of step ? toolsOf(step) : [])
+      if (
+        names.includes(String(tool["name"])) &&
+        typeof tool["action"] === "string"
+      )
+        kind.retryToolRead?.("action", tool["action"]);
+    controller.executeNotice.set(null);
+    this.say("Reading the tools again.");
+  }
   /** The question's primary answer: Unpin and execute, or Run it for a step test. */
   confirmQuestion() {
     const asked = this.question();
-    if (asked?.kind !== "real") return void this.unpinAndExecute();
+    if (asked?.kind !== "real" && asked?.kind !== "agent")
+      return void this.unpinAndExecute();
     this.question.set(null);
     const pending = this.realPending;
     this.realPending = null;
@@ -1876,7 +2236,27 @@ export class StepDetails {
     // Cancel sends nothing.
     this.realPending = null;
     this.question.set(null);
-    setTimeout(() => this.focusExecute());
+    // Esc and Cancel give focus back to what opened the question (More ways
+    // to execute), else to Execute step.
+    const opener = this.questionOpener;
+    this.questionOpener = null;
+    setTimeout(() =>
+      opener?.isConnected && visible(opener)
+        ? opener.focus({ preventScroll: true })
+        : this.focusExecute(),
+    );
+  }
+  /** What had focus in step details when the question opened. */
+  private questionOpener: HTMLElement | null = null;
+  /** Opens a question, remembering what opened it. */
+  private ask(question: ExecuteQuestion) {
+    const active = document.activeElement;
+    this.questionOpener =
+      active instanceof HTMLElement &&
+      this.dialog().nativeElement.contains(active)
+        ? active
+        : null;
+    this.question.set(question);
   }
   private focusExecute() {
     this.dialog()
@@ -1893,7 +2273,34 @@ export class StepDetails {
    * `open` also opens its choices (a connection's list, the data picker), and
    * `press` presses a button of the field (its document's Open).
    */
-  focusField(field: PlacedSpec, open = false, press = ""): void {
+  /**
+   * A field of the version a run used is read-only, and its control takes no
+   * focus: its label takes it instead, with the field's top in view, so focus
+   * lands on the field asked for, never on the top of Parameters or on a
+   * button a phone's sheet just hid. A label only assistive technology reads
+   * (a card's header names the field) can't show focus: the field takes it.
+   * False outside a run, where every field a jump opens has its own control.
+   */
+  private focusReadOnly(field: HTMLElement): boolean {
+    if (!this.controller().viewingRuns()) return false;
+    const label = field.querySelector<HTMLElement>(".param-label");
+    const target = label && !label.matches(".sr-only") ? label : field;
+    if (target === field && label?.id && !field.hasAttribute("role")) {
+      // Named by its label, as a group of what it holds.
+      field.setAttribute("role", "group");
+      field.setAttribute("aria-labelledby", label.id);
+    }
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    revealTop(field);
+    return true;
+  }
+  focusField(
+    field: PlacedSpec,
+    open = false,
+    press = "",
+    revealed = false,
+  ): void {
     if (this.layout() === "sheet" && this.pane() !== "parameters") {
       this.pane.set("parameters");
       afterNextRender(() => this.focusField(field, open, press), {
@@ -1916,6 +2323,15 @@ export class StepDetails {
       panel?.querySelector<HTMLElement>(
         `[data-param="${id}"][data-param-path="${CSS.escape(JSON.stringify(field.spec.path))}"]`,
       ) ?? panel?.querySelector<HTMLElement>(`[data-param="${id}"]`);
+    if (panel && !host && !revealed) {
+      // A field shown only once its part opens (one tool's details): open
+      // it, then focus the field.
+      this.session().revealed.set(field.spec.path);
+      afterNextRender(() => this.focusField(field, open, press, true), {
+        injector: this.injector,
+      });
+      return;
+    }
     if (!panel || !host)
       return this.applyFocus({ kind: "region", region: "parameters" });
     const controls = [...host.querySelectorAll<HTMLElement>(".param-control")]
@@ -1929,12 +2345,16 @@ export class StepDetails {
     const control =
       controls.find((element) => !element.matches('[role="radio"]')) ??
       controls[0];
+    if (!control && this.focusReadOnly(host)) return;
     if (!control)
       return this.applyFocus({ kind: "region", region: "parameters" });
     control.focus({ preventScroll: true });
     revealTop(host);
     if (!inView(control))
       control.scrollIntoView({ block: "center", inline: "nearest" });
+    // Revealed at the pane's top, a field of an open tool sits under the
+    // tool's sticky back line: it moves clear of it.
+    clearOfBackLine(control);
     if (open) this.openChoices(host, control);
     if (press) this.pressInside(host, press);
   }
@@ -2246,7 +2666,12 @@ export class StepDetails {
     });
     const renamed = result as RenameResult | null;
     if (!renamed || renamed.id === old) return this.focusName();
-    this.renames.push({ from: old, to: renamed.id });
+    // A rename that takes the name an earlier one gave up: that name is
+    // another step's now, so the earlier pair no longer names one step.
+    this.renames = [
+      ...this.renames.filter(({ from }) => from !== renamed.id),
+      { from: old, to: renamed.id },
+    ];
     this.controller().renamePending(old, renamed.id);
     const revision = host.model.revision;
     const count = renamed.references;
@@ -2258,6 +2683,7 @@ export class StepDetails {
           void host.undoIfUnchanged(() => host.model.revision === revision),
       },
     );
+    this.openedStep = renamed.id;
     this.details.open({
       ...this.request(),
       target: renamed.id,
@@ -2386,22 +2812,35 @@ export class StepDetails {
     ) {
       // The field of the issue, on its tab: Settings for a Settings field.
       const session = this.session();
+      const placed =
+        focus.kind === "path"
+          ? session
+              .placedSpecs()
+              .filter(
+                ({ spec }) =>
+                  (spec.scope ?? "step") ===
+                  (this.pseudo() ? "workflow" : "step"),
+              )
+          : [];
+      const holder =
+        focus.kind === "path" ? fieldFor(focus.path, placed) : null;
       const reported =
         focus.kind === "path"
-          ? fieldFor(
-              focus.path,
-              session
-                .placedSpecs()
-                .filter(
+          ? // A custom field's part with fields of its own (one tool of an
+            // agent) opens on its first field.
+            ((holder?.spec.type === "custom" &&
+            focus.path.length > holder.spec.path.length
+              ? placed.find(
                   ({ spec }) =>
-                    (spec.scope ?? "step") ===
-                    (this.pseudo() ? "workflow" : "step"),
-                ),
-            )
+                    spec.path.length > focus.path.length &&
+                    samePath(spec.path.slice(0, focus.path.length), focus.path),
+                )
+              : null) ?? holder)
           : focus.kind === "issue"
             ? (session.issues().find((issue) => issue.key === focus.key)
                 ?.field ?? null)
             : null;
+      if (focus.kind === "path") session.revealed.set(focus.path);
       if (focus.kind === "path" && !reported) this.focusOnceLoaded(focus);
       const field = reported ?? firstIssueField(session.issues());
       if (field) {
@@ -2468,9 +2907,16 @@ export class StepDetails {
         });
         return;
       }
-      found = control(
-        panel?.querySelector(`[data-param="${CSS.escape(focus.id)}"]`),
+      const asked = panel?.querySelector<HTMLElement>(
+        `[data-param="${CSS.escape(focus.id)}"]`,
       );
+      found = control(asked);
+      if (
+        asked &&
+        (!found || found.matches(':disabled, [aria-disabled="true"]')) &&
+        this.focusReadOnly(asked)
+      )
+        return;
     } else if (focus.kind === "firstRequiredEmpty")
       found = control(
         panel?.querySelector("[data-param][data-required-empty]"),
@@ -2529,20 +2975,38 @@ export class StepDetails {
   }
   private trapTab(event: KeyboardEvent) {
     const root = this.dialog().nativeElement;
-    const items = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    const inside = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
       visible,
     );
+    // A toast's actions come after the last control, as in the page's own
+    // tab order: the toast region comes last in the page.
+    const toast = toastStops();
+    const items = [...inside, ...toast];
     if (!items.length) return;
     const first = items[0];
     const last = items[items.length - 1];
     const active = document.activeElement;
-    if (event.shiftKey && (active === first || active === root)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && active === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    let next: HTMLElement | undefined;
+    if (event.shiftKey) {
+      if (active === first || active === root) next = last;
+      else if (toast.length && active === toast[0]) next = inside.at(-1);
+    } else if (active === last) next = first;
+    else if (toast.length && active === inside.at(-1)) next = toast[0];
+    if (!next) return;
+    event.preventDefault();
+    next.focus();
+  }
+  /** Tab in a toast over step details goes on in their Tab cycle. */
+  toastKey(event: KeyboardEvent) {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    if (!(event.target as Element | null)?.closest?.(".toast-region")) return;
+    // A confirmation or a modal sheet over step details has its own cycle.
+    if (
+      this.dialog().nativeElement.closest("[inert]") ||
+      document.querySelector(".modal-panel, .sheet-modal")
+    )
+      return;
+    this.trapTab(event);
   }
   focusIn(event: FocusEvent) {
     const target = event.target as HTMLElement | null;
@@ -2553,6 +3017,7 @@ export class StepDetails {
         this.lastInside = target;
         this.lastRegion = this.regionOf(target);
       }
+      if (!this.pressing) clearOfBackLine(target);
       return;
     }
     // Confirmations and toasts sit above step details; everything else is behind it.

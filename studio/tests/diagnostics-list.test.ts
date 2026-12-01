@@ -20,9 +20,11 @@ import { describe, expect, it } from "vitest";
 import {
   diagnosticRows,
   fieldName,
+  listedResult,
   suggestedChange,
   withPointer,
 } from "../src/app/designer/diagnostics-list";
+import type { ToolRead } from "../src/app/editor/agents/agent-tools";
 
 const definition = {
   apiVersion: "weave/v1alpha1",
@@ -90,6 +92,329 @@ describe("diagnostic rows", () => {
     // A diagnostic without a pointer cannot be opened.
     expect(problems[2].location).toBeNull();
     expect(notes).toHaveLength(1);
+  });
+
+  it("says each cause of an unreviewed tool in its own words, as the tool's lock does", () => {
+    const tool = (target: Record<string, string>) => ({
+      name: "t",
+      description: "d",
+      approval: "auto",
+      ...target,
+    });
+    const agents = {
+      ...definition,
+      spec: {
+        ...definition.spec,
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            tools: [
+              tool({ action: "records.update@1.0.0" }),
+              tool({ workflow: "notify@1.0.0" }),
+              tool({ action: "records.unread@1.0.0" }),
+            ],
+          },
+        ],
+      },
+    };
+    const documents: Record<string, unknown> = {
+      "records.update@1.0.0": {
+        kind: "Action",
+        spec: { sideEffect: "non_idempotent" },
+      },
+    };
+    const { problems } = diagnosticRows(
+      [0, 1, 2].map((index) => ({
+        code: "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+        severity: "error",
+        path: `/spec/steps/0/tools/${index}/approval`,
+        message:
+          "This tool changes data, so a person reviews each call before it runs; remove approval: auto.",
+      })),
+      agents,
+      false,
+      {
+        toolRead: (kind, uses) => ({
+          state: "read",
+          document: (documents[uses] ?? null) as never,
+        }),
+      },
+    );
+    expect(problems.map((row) => row.view.text)).toEqual([
+      "This tool changes data but is set to run without a review.",
+      "This tool runs a workflow, which may change data, but is set to run without a review.",
+      "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+    ]);
+    for (const row of problems)
+      expect(row.view.hint).toBe(
+        "Turn on Ask a person to review each call in the tool's details.",
+      );
+  });
+
+  describe("an agent's review findings, by what Studio read of each tool's action", () => {
+    const tools = [
+      { name: "update", action: "records.update@1.0.0" },
+      { name: "look_up", action: "records.get@1.0.0" },
+      { name: "notify", workflow: "notify@1.0.0" },
+      { name: "pending", action: "records.slow@1.0.0" },
+      { name: "failed", action: "records.down@1.0.0" },
+      { name: "secret", action: "records.secret@1.0.0" },
+      { name: "gone", action: "records.look-up@1.2.0" },
+      { name: "vague", action: "records.vague@1.0.0" },
+      { name: "far", action: "records.far@1.0.0" },
+      { name: "blank", action: "records.blank@1.0.0" },
+    ];
+    const reads: Record<string, ToolRead> = {
+      "records.update@1.0.0": {
+        state: "read",
+        document: { spec: { sideEffect: "non_idempotent" } },
+      },
+      "records.get@1.0.0": {
+        state: "read",
+        document: { spec: { sideEffect: "read_only" } },
+      },
+      "notify@1.0.0": { state: "reading" },
+      "records.slow@1.0.0": { state: "reading" },
+      "records.down@1.0.0": { state: "failed", cause: "unavailable" },
+      "records.secret@1.0.0": { state: "failed", cause: "forbidden" },
+      "records.look-up@1.2.0": { state: "missing" },
+      "records.vague@1.0.0": { state: "read", document: { spec: {} } },
+      "records.far@1.0.0": { state: "unfound" },
+      "records.blank@1.0.0": { state: "failed", cause: "no-definition" },
+    };
+    const agentWith = (extra: Record<string, unknown>) => ({
+      ...definition,
+      spec: {
+        ...definition.spec,
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            tools: tools.map((tool) => ({ ...tool, ...extra })),
+          },
+        ],
+      },
+    });
+    const findings = (code: string, end: string) =>
+      tools.map((_, index) => ({
+        code: `WV-COMP-${code}`,
+        severity: "error",
+        path: `/spec/steps/0/tools/${index}${end}`,
+        message: "The compiler's sentence.",
+      }));
+    const rows = (
+      code: string,
+      end: string,
+      extra: Record<string, unknown>,
+      options: Parameters<typeof diagnosticRows>[3] = {},
+    ) =>
+      diagnosticRows(findings(code, end), agentWith(extra), false, {
+        toolRead: (_kind, uses) => reads[uses],
+        ...options,
+      }).problems.map((row) => [
+        row.location!.fieldPath.slice(1),
+        row.view.text,
+        row.view.hint,
+      ]);
+    const NOBODY = "Choose who reviews this tool's calls.";
+    const ADD =
+      "Set Who reviews in the tool's details, or add Reviewers from Add option for all the agent's tools.";
+    const UNREAD_REVIEW =
+      "Studio couldn't read this tool's action, so each call needs a review, and nobody reviews it.";
+    const UNREAD_AUTO =
+      "Studio couldn't read this action, but this tool is set to run without a review.";
+    const MISSING = [
+      "records.look-up@1.2.0 isn't in this project.",
+      "Remove the tool and add it again from Add a tool.",
+    ];
+    const UNFOUND = [
+      "Studio couldn't find records.far@1.0.0 in this project.",
+      "Validate checks it against the whole project.",
+    ];
+
+    it("says who reviews nobody: none while reading or for an action that reads data, the couldn't-read words after a failed read", () => {
+      expect(rows("AGENT_REVIEW", "", {})).toEqual([
+        ["tools/0", NOBODY, ADD],
+        ["tools/2", NOBODY, ADD],
+        [
+          "tools/4",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+        ["tools/5", UNREAD_REVIEW, "Set Who reviews in the tool's details."],
+        ["tools/6", ...MISSING],
+        ["tools/7", NOBODY, ADD],
+        ["tools/8", ...UNFOUND],
+        [
+          "tools/9",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+      ]);
+    });
+    it("counts only what Problems lists: a dropped review is no error of the check", () => {
+      const found = findings("AGENT_REVIEW", "");
+      const definition = agentWith({});
+      const options = { toolRead: (_k: string, uses: string) => reads[uses] };
+      const lookUp = found[1];
+      const result = {
+        validationOk: false,
+        errorCount: 1,
+        diagnostics: [lookUp],
+      };
+      const { problems, notes } = diagnosticRows(
+        result.diagnostics,
+        definition,
+        false,
+        options,
+      );
+      expect(listedResult(result, [...problems, ...notes])).toEqual({
+        validationOk: true,
+        errorCount: 0,
+        diagnostics: [],
+      });
+      // Another error the check counted keeps it failed, listed or not.
+      const more = {
+        validationOk: false,
+        errorCount: 3,
+        diagnostics: [found[0], lookUp],
+      };
+      const both = diagnosticRows(more.diagnostics, definition, false, options);
+      expect(listedResult(more, both.problems)).toEqual({
+        validationOk: false,
+        errorCount: 2,
+        diagnostics: [found[0]],
+      });
+    });
+    it("points to Reviewers in the form once the agent has that option, empty", () => {
+      expect(
+        rows("AGENT_REVIEW", "", {}, { reviewersAdded: () => true })[0][2],
+      ).toBe(
+        "Set Who reviews in the tool's details, or in Reviewers for all the agent's tools.",
+      );
+    });
+    it("says each cause of a tool set to run without a review, and nothing of one that reads data", () => {
+      const REVIEW_ON =
+        "Turn on Ask a person to review each call in the tool's details.";
+      expect(
+        rows("AGENT_UNREVIEWED_EFFECT", "/approval", { approval: "auto" }),
+      ).toEqual([
+        [
+          "tools/0/approval",
+          "This tool changes data but is set to run without a review.",
+          REVIEW_ON,
+        ],
+        [
+          "tools/2/approval",
+          "This tool runs a workflow, which may change data, but is set to run without a review.",
+          REVIEW_ON,
+        ],
+        [
+          "tools/4/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+        ],
+        ["tools/5/approval", UNREAD_AUTO, REVIEW_ON],
+        ["tools/6/approval", ...MISSING],
+        [
+          "tools/7/approval",
+          "Studio can't tell whether this action changes data, but this tool is set to run without a review.",
+          REVIEW_ON,
+        ],
+        ["tools/8/approval", ...UNFOUND],
+        [
+          "tools/9/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+        ],
+      ]);
+    });
+    it("keeps every finding of Validate against the catalog, worded as the after-edit check words it", () => {
+      const found = rows("AGENT_REVIEW", "", {}, { catalogChecked: true });
+      expect(found.map(([field]) => field)).toEqual(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((index) => `tools/${index}`),
+      );
+      expect(found.filter(([field]) => /\/[45689]$/.test(field))).toEqual([
+        [
+          "tools/4",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+        ["tools/5", UNREAD_REVIEW, "Set Who reviews in the tool's details."],
+        ["tools/6", ...MISSING],
+        ["tools/8", ...UNFOUND],
+        [
+          "tools/9",
+          UNREAD_REVIEW,
+          "Set Who reviews in the tool's details, or choose Try again there.",
+        ],
+      ]);
+      const auto = rows(
+        "AGENT_UNREVIEWED_EFFECT",
+        "/approval",
+        { approval: "auto" },
+        { catalogChecked: true },
+      );
+      expect(auto.filter(([field]) => /\/[45]\//.test(field))).toEqual([
+        [
+          "tools/4/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details, or choose Try again there.",
+        ],
+        [
+          "tools/5/approval",
+          UNREAD_AUTO,
+          "Turn on Ask a person to review each call in the tool's details.",
+        ],
+      ]);
+    });
+  });
+
+  it("says an Ask a person tool without Who answers needs one, at its field, never the schema's general sentence", () => {
+    const asked = {
+      ...definition,
+      spec: {
+        ...definition.spec,
+        steps: [
+          {
+            id: "assistant",
+            kind: "agent",
+            tools: [
+              { name: "look_up", action: "records.get@1.0.0" },
+              {
+                name: "ask_person",
+                human: { questionSchema: {}, formSchema: {}, assignment: "" },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const { problems } = diagnosticRows(
+      [
+        {
+          code: "WV-SCHEMA-INVALID_INSTANCE",
+          severity: "error",
+          path: "/spec/steps/0",
+          message: "Value does not satisfy the declared contract.",
+        },
+      ],
+      asked,
+    );
+    expect(
+      problems.map((row) => [
+        row.view.text,
+        row.view.hint,
+        row.location?.fieldPath,
+      ]),
+    ).toEqual([
+      [
+        "Choose who answers.",
+        "Set Who answers in the tool's details.",
+        "/tools/1/human/assignment",
+      ],
+    ]);
   });
 
   it("labels case, branch and workflow fields", () => {

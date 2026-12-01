@@ -73,7 +73,7 @@ for (const viewport of [
     const id = /\/workflows\/([^/]+)\/designer/.exec(
       new URL(page.url()).pathname,
     )![1];
-    await keepDrafts(page, [{ id, document: runsWorkflow }]);
+    const platform = await keepDrafts(page, [{ id, document: runsWorkflow }]);
     await localAuthoring(page);
     await page.goto(`/workflows/${id}/designer?tab=runs`);
     await expect(runs.rows).toHaveCount(listedKinds.length + 1);
@@ -123,6 +123,13 @@ for (const viewport of [
       "In run 1c0d7f8a, this step failed: SMTP_REJECTED.",
     );
     await details.close();
+    // The run's data is kept on the platform, which gives it back when the
+    // draft opens again (this computer doesn't keep it).
+    await expect
+      .poll(() => Object.keys(platform.testData.get(id)?.["pins"] ?? {}), {
+        timeout: 15_000,
+      })
+      .toContain("fetch");
 
     // From Operate: the older version's run opens in this draft, the newest.
     await page.goto(`/operate/runs/${RUN_IDS.older}`);

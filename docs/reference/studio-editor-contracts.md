@@ -205,20 +205,23 @@ wins over a draft on this computer with the same name and version.
 ### Running a step in an environment
 
 A kind that can run in an environment sets `real` on its descriptor. Its
-`request(ctx, kind)` returns `{body, confirm?}` or `{blocked}` with the reason
-the step can't run, such as `Choose an action first.` `kind` is the
+`request(ctx, kind)` returns `{body, confirm?, question?}` or `{blocked}` with
+the reason the step can't run, such as `Choose an action first.` `kind` is the
 `KindContext`, which reads the contracts the editor already holds (an action's
 `timeoutSeconds`, for example). The `body` is a `StepTestRequest` (snake_case,
 see [In an environment](#in-an-environment)) without `draft_id` and
 `draft_revision`: the kind sets `kind`, `step_id`, `input`, the connection and
-release bindings, tool mocks, `real_tools` and `timeout_seconds`, and the
-editor adds the saved draft's `draft_id` and `draft_revision`, and the side
-effect the person acknowledged, when it sends `POST {ENV}/step-tests`.
+release bindings, and `timeout_seconds`, and the editor adds the saved
+draft's `draft_id` and `draft_revision`, and the side effect the person
+acknowledged, when it sends `POST {ENV}/step-tests`.
 `NdvContext` doesn't expose the draft, so a kind can't set those two fields.
 `confirm` is a sentence of the kind's own that the confirmation shows after
 "*step* changes data in *environment*. Repeating it repeats the change." (a
 cost notice, say); when a kind sets it, Studio asks even for a step that
-doesn't change data.
+doesn't change data. `question` is a kind's own question, asked every time in
+place of that confirmation. The optional `blocked(ctx, kind)` returns why the
+step can't run, or null, from what the kind knows without working out the
+step's input, so the menu entry can say it before a click.
 
 The built-in action kind sends the step's resolved input, `connections` with
 the revision bound to the step's slot in this environment, `releases: {}` and
@@ -229,6 +232,21 @@ while the input can't be computed. `NdvContext.connections.devBinding(slot)`
 returns `{connectionId, revisionId, name, tested}` from the binding kept on
 this computer (`tested` is `ok`, `failed` or null), and `bind(slot)` opens the
 slot's Connection field.
+
+The AI agent kind (`studio/src/app/editor/agents/agent-real.ts`) sends
+`kind: "agent"`, `step_id`, `uses`, `profile`, an `input` of `instructions`,
+`prompt`, `context` when the step has it, and `fixed` with each tool's fixed
+values by tool name, `connections` with the revision bound to the model's slot
+and to every tool's slot, and `timeout_seconds`: the agent's
+`limits.timeoutSeconds`, at most 900. It sends no `tool_mocks` or
+`real_tools`. Its `blocked` names the first tool that isn't a read-only
+action nobody reviews and counts the rest, then a missing model, then a
+tool's slot without a binding here. Its `question` holds the model and its
+connection, each tool with its bound connection's name, and the limits the
+test runs with: each the lower of the step's `limits` and the defaults (6
+turns, 12 tool calls, 60,000 tokens). The answer to it acknowledges
+`non_idempotent`, the effect of a model call, and nothing else, whatever the
+turn action declares.
 
 ### Coverage against the language manifest
 
@@ -335,6 +353,50 @@ such a step changes nothing outside the run, and Execute reports its failure
 as `not_started` whatever the entry holds. Studio's banners read that outcome
 for these kinds, also for an entry pasted with another one.
 
+### An AI agent's test answer
+
+An AI agent's **Test answer** editor keeps what the model does, and what each
+tool call returns, in two fields of the document:
+
+| What | Where |
+| --- | --- |
+| The turns, **Remembered messages**, and **Approve reviews in simulated runs** | `aiTurns[<agent key>]`: `{turns, memory?, autoApprove?}`. `memory` is the seed a conversation starts from in a simulation. Studio never writes `text` in an agent's turns |
+| A call's result, or a person's answer to an **Ask a person** call | `pins[<agent key>#<turn>.<call>]`, a pin under the call's key, such as `support#1.1` for turn 1, call 1 (both count from 1) |
+
+- **Fingerprints of a call's pin.** `configHash` covers the tool's name, target
+  kind, connection and fixed fields; `contractHash` the target's reference, or
+  a person tool's question and answer forms; `upstreamHash` the saved call's
+  name and arguments. A stale call pin shows on the call's row in the editor,
+  never on the agent's tile.
+- **Editing the turns.** Adding, moving, or removing a turn or a call renames
+  or removes the pins and review answers of the calls it moves, in the same
+  change, so one Undo takes back both. An edited entry keeps its `source`.
+- **Checks.** The host checks a call's pin against the result schemas of the
+  agent's tools: a value any of them marks secret is refused, one that fits
+  none is `WV-STUDIO-TESTDATA-SCHEMA`, and one whose tool can't be read is
+  `WV-STUDIO-TESTDATA-UNRESOLVED`.
+- **Execute.** Studio sends the agent's pin and its calls' pins as `node:`
+  mocks, and its saved turns from `aiTurns`. It never sends the agent's last
+  result while the agent has saved turns: a `node:` mock wins over turns, so
+  the replay would hide them.
+- **Run data.** **Debug in editor** and **Copy to editor** write an agent's
+  turns and results from its agent log with `source: "run"`, never the
+  messages a run loaded from a conversation. The copy of a platform draft's
+  test data on this computer never holds an entry from a run or a test call:
+  it lives in memory until the platform has saved it, and comes back from the
+  platform, under its `run.read` check, when the workflow opens. On a draft
+  kept on this computer, an agent's entries from a run last for the session.
+- **Test data from a step test.** **Keep as test data** on an agent's real
+  result reads the test run's agent log with the person's `run.read`, and
+  writes the answer, the turns, and each call's result with
+  `source: "test-call"`, after the host's check. It takes the account,
+  environment, draft, draft revision, step, and run before the read, and keeps
+  nothing when one of them changed. Without `run.read`, or on a `403`,
+  **Keep the answer only** keeps the answer alone, marked as data from a run
+  the person can't read. Studio never sends that entry to the platform, keeps
+  it through a read of the platform's copy, counts it as unsaved work on
+  reload, and forgets it when another draft or account opens.
+
 ### Stored on the platform
 
 When Studio is connected, the document is stored with its draft at
@@ -374,7 +436,7 @@ bodies are camelCase. The Python models are in
 | --- | --- | --- |
 | `POST /studio/local/debug/execute` | `ExecuteRequest` | `ExecuteResponse` |
 | `POST /studio/local/debug/sessions` | `SimulationRequest` (the Execute body without `target`) | A debug session, in the platform's `debug.*` shape |
-| `POST /studio/local/testdata/check` | `CheckTestDataRequest` | `{entries: [{path, ok, code?}]}` |
+| `POST /studio/local/testdata/check` | `CheckTestDataRequest` | `{entries: [{path, ok, code?, turns?}]}` |
 | `POST /studio/local/decision/evaluate` | `{table, input}` | `{output, matched_rule_ids, used_default}` |
 
 - **Trying a table.** `decision/evaluate` compiles the table against an empty
@@ -460,7 +522,14 @@ bodies are camelCase. The Python models are in
   and "A transaction is in doubt, so the simulated run stopped."
 - **Test data checks** report each entry by JSON pointer; refused entries name
   `WV-SCHEMA-SECRET_VALUE`, `WV-SCHEMA-CLASSIFICATION`,
-  `WV-STUDIO-TESTDATA-SCHEMA` or `WV-STUDIO-TESTDATA-UNRESOLVED`.
+  `WV-STUDIO-TESTDATA-SCHEMA`, `WV-STUDIO-TESTDATA-UNRESOLVED` or
+  `WV-STUDIO-TESTDATA-PATTERN`. The last refuses an entry recorded from a run
+  or a test call that its schema accepts but whose value holds text shaped like
+  a key or a token (a bearer token, an `sk-` key, a private key block): the
+  platform's redaction patterns, newest set. For an AI agent's saved turns it
+  names, in `turns`, the turns (from 0) whose arguments or answer hold such
+  text; without `turns`, its remembered messages do and the whole entry goes.
+  Values a builder typed are not checked this way.
 
 | Status | Code | When |
 | --- | --- | --- |
@@ -497,10 +566,15 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
 
 - **Side effects.** A step that changes data (`idempotency_key` or
   `non_idempotent`) runs only when `acknowledged_side_effect` names that
-  effect; otherwise the answer is `409 WV-STEPTEST-CONFIRM`. An AI agent's
-  non-idempotent tools use their `tool_mocks` unless listed in `real_tools`,
-  and each real call of such a tool waits for a `confirm` answer: `true` runs
-  the call, `false` returns its mock.
+  effect; otherwise the answer is `409 WV-STEPTEST-CONFIRM`. No step test takes
+  `tool_mocks` or `real_tools` (`422 WV-STEPTEST-KIND`). An AI agent's step
+  test runs every tool for real, so only an agent whose tools are all
+  read-only actions that nobody reviews runs (`422 WV-STEPTEST-AGENT-TOOL`
+  otherwise), and its side effect is `non_idempotent`. Studio reads the
+  refusal's `result.tools`, names one tool and counts the rest; when a tool's
+  published version changed, **Refresh tools** reads the actions again. The
+  [API reference](api.md#step-tests-and-the-test-policy) describes the
+  request.
 - **Waiting.** While `status` is `waiting`, `pending` lists `confirm`, `review`
   and `person` items by `node_id` and `instance_key`. A `confirm` item names its
   `tool`, `side_effect` and `arguments`; reviews and person answers are human
@@ -525,7 +599,8 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
   dependency, and Studio asks and sends the chosen IDs, remembered per
   environment for the session.
 - **Answers.** `POST {ENV}/step-tests/{id}/answers` is published but not served
-  yet (`501 WV-UNAVAILABLE`): action and AI task step tests never wait.
+  yet (`501 WV-UNAVAILABLE`): step tests of actions, AI tasks, and AI agents
+  never wait.
 - **Refusal results.** `WV-STEPTEST-CONFIRM` carries
   `{side_effect, action, environment}`; `WV-STEPTEST-INPUT`
   `{diagnostics: [{path, code}]}`; `WV-SCHEMA-SECRET_VALUE` `{paths}`;
@@ -567,9 +642,37 @@ in `firefly_weave.contracts.step_tests` and the TypeScript types in
 | 404 | `WV-NOT-FOUND` |
 | 409 | `WV-STEPTEST-CONFIRM`, `WV-REVISION`, `WV-PRINCIPAL-CHANGED` |
 | 410 | `WV-TESTACTIVATION-EXPIRED` |
-| 422 | `WV-STEPTEST-INPUT`, `WV-SCHEMA-SECRET_VALUE`, `WV-STEPTEST-CONNECTION`, `WV-STEPTEST-RELEASE`, `WV-STEPTEST-KIND`, `WV-STEPTEST-DRAFT`, `WV-STEPTEST-TOOL-MOCK`, `WV-ACTIVATION-AI-PROVIDER`, `WV-ACTIVATION-AI-MODEL`, `WV-ACTIVATION-AI-RESERVED`, `WV-TESTACTIVATION-COMPILE`, `WV-TESTACTIVATION-LIFETIME`, `WV-ETAG` |
+| 422 | `WV-STEPTEST-INPUT`, `WV-SCHEMA-SECRET_VALUE`, `WV-STEPTEST-CONNECTION`, `WV-STEPTEST-RELEASE`, `WV-STEPTEST-KIND`, `WV-STEPTEST-DRAFT`, `WV-STEPTEST-AGENT-TOOL`, `WV-ACTIVATION-AI-PROVIDER`, `WV-ACTIVATION-AI-MODEL`, `WV-ACTIVATION-AI-RESERVED`, `WV-TESTACTIVATION-COMPILE`, `WV-TESTACTIVATION-LIFETIME`, `WV-ETAG` |
 | 429 | `WV-STEPTEST-BUSY` |
 | 503 | `WV-COMPATIBILITY`, `WV-AI-POLICY` |
+
+## The agent log
+
+An AI agent's Output pane has a fourth view, **Agent log**. One component
+draws it from one model, `studio/src/app/editor/agents/agent-log-model.ts`,
+fed in three ways:
+
+- **After Execute step**, from the agent's saved turns and its calls' pins in
+  test data: turns and calls without times or tokens.
+- **For a recorded run**, from `runs.agent_log`:
+  `GET {ENV}/runs/{run}/agents/{key}/log?limit=20&cursor=…`, read with the
+  person's own `run.read`, as [AI agent steps](ai-agents.md#agent-log)
+  describes. `key` is the step's ID, which pages through its activations 20 at
+  a time, or one activation's instance key, such as `assistant[2]`.
+- **After Execute in _environment_**, from the same read of the step test's
+  run, tagged with the environment's name instead of the run.
+
+| Case | What Studio does |
+| --- | --- |
+| The agent still runs | Reads the log again until it ends |
+| `403` | Shows no permission to read runs, and doesn't read again |
+| Any other failure | Waits 5 seconds before **Try again** can read again, doubling after each failure up to 60 |
+| An activation that doesn't fit the contract | Shows that activation as one Studio can't read; the rest of the page still shows |
+| Another run, key, account or environment, or the view closes | Drops what it read, which it keeps in memory only; an answer to an earlier read is dropped too |
+
+Studio shows the names, arguments, results, final answers, comments, and error
+text that a model, a tool, or a person wrote as text only: no markup, no
+links.
 
 ## What an undo step reads
 
@@ -632,7 +735,8 @@ The dialog reads, before Activate:
 | --- | --- | --- |
 | Checks | `GET {PROJECT}/language` and the version's export (`artifact.executable.features`) | The first feature the platform doesn't run stops the dialog. |
 | Connections | `GET {ENV}/bindable-connections?connector=…` per slot connector | One row per slot. A required slot is chosen for the person from this computer's dev binding, else the connection named like the slot when exactly one candidate has that name, else the only candidate; an optional one only from a dev binding. The listing has no revision number, so several revisions with the slot's name are left for the person. |
-| Called workflows | The version's export (`document`), `GET {PROJECT}/workflows` and `GET {ENV}/activations` | Each callee's current activation, sent as `workflow_activation_ids`; a callee without one blocks Activate. |
+| Called workflows | The version's export (`document`), `GET {PROJECT}/workflows` and `GET {ENV}/activations` | Each callee's current activation, sent as `workflow_activation_ids`; a callee without one blocks Activate. A callee that an AI agent's tool calls also names the agent and the tool, and says the version keeps calling that callee version. |
+| People | `GET {ENV}/human-assignments`, when a human task or an agent's tool needs people | One row per assignment name. A binding keeps its `principal_ids` and `group_ids`. When a review with `distinctReviewer` goes to a binding with no group whose only principal is the signed-in one, the row warns; Activate still runs. On `403`, an agent's rows are locked, and for a version read from its export Activate waits; a human task's row takes a typed binding ID. |
 | The activation it replaces | `GET {ENV}/activations`, every page | No row: the revision of the workflow's newest activation, sent as `If-Match`, or none for a first one. When it was activated meanwhile, the platform answers `412 WV-ETAG`, and the dialog says so and turns **Activate version** off. |
 | Triggers | `GET {ENV}/triggers`, `schedules`, `broker-triggers`, `email/sources`, `provider-sources` and `event-triggers` | One row per trigger choice: create, move, a schedule to save, a choice the CLI sets up, or a resource this workflow ran that is left behind, with **Stop it**. A platform event trigger has rows of its own, below. |
 

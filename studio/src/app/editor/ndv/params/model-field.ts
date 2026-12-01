@@ -15,12 +15,15 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// An AI step's Model field: the approved models of every AI connection the
-// person may use, grouped by connection, with what each model can do, and Set
-// up AI for a connection that doesn't exist yet. Choosing one writes the
-// step's AI settings, its connection slot and its action as one undo step,
-// and keeps the chosen connection as the slot's binding on this computer for
-// Execute in an environment (never in the test data).
+// An AI step's Model field, the same for an AI task and an agent: one row with
+// the chosen model, the connection and provider its data goes to, and "Calls
+// tools"; its list holds the approved models of every AI connection the
+// person may use, grouped by connection, with what each model can do. Set up
+// AI, beside the field's label, adds a connection that doesn't exist yet.
+// Choosing one writes the step's AI settings, its connection slot and its
+// action as one undo step, and keeps the chosen connection as the slot's
+// binding on this computer for Execute in an environment (never in the test
+// data).
 import {
   ChangeDetectionStrategy,
   Component,
@@ -36,6 +39,7 @@ import {
   type BindableConnection,
 } from "../../../integrations/ai-setup-api";
 import type { StudioApi } from "../../../api";
+import { AGENT_RULES } from "../../agents/agent-model";
 import { connectionsPort } from "../../connections/connections-port";
 import {
   AI_CONNECTOR,
@@ -43,15 +47,18 @@ import {
   chooseModel,
   currentModelValue,
   modelOptions,
+  modelSummary,
   parseModelValue,
   profileNameOf,
   profileOf,
+  providerName,
   rememberConnections,
   sharingNote,
   type BoundTo,
   type ConnectionModels,
 } from "../kinds/ai-task-model";
 import type { ParamSpec } from "../registry";
+import type { StepDetailsHost } from "../step-details-host";
 import type { FormSession } from "./form-session";
 import { FormWriteError } from "./value-io";
 
@@ -63,7 +70,16 @@ const NONE = "No AI connection yet. Set up AI to add one.";
 /** The AI connections and their models, loaded once per account and AI setup change. */
 async function loadModels(api: StudioApi): Promise<ConnectionModels[]> {
   const setup = new AiSetupApi(api);
-  const connections = (await setup.bindable()).filter(
+  // The approved endpoints only name the provider ("Ollama"): without them the
+  // field still lists every model and says where its data goes.
+  const [bindable, endpoints] = await Promise.all([
+    setup.bindable(),
+    setup.endpoints().then(
+      (approved) => approved.endpoints ?? [],
+      () => [],
+    ),
+  ]);
+  const connections = bindable.filter(
     (connection: BindableConnection) =>
       connection.enabled && connection.connector === AI_CONNECTOR,
   );
@@ -71,20 +87,31 @@ async function loadModels(api: StudioApi): Promise<ConnectionModels[]> {
   rememberConnections(connections);
   return Promise.all(
     connections.map(async (connection) => {
+      const named = providerName(connection, endpoints);
       try {
         return {
           connection,
           models: (await setup.models(connection.revision_id)).models,
+          providerName: named,
         };
       } catch (error) {
         return {
           connection,
           models: null,
           error: describeError(error).message,
+          providerName: named,
         };
       }
     }),
   );
+}
+/** Set up AI can add a connection: Studio is connected and the app offers the sheet. */
+export function canSetUpAi(host: StepDetailsHost): boolean {
+  return !!host.profile && !!host.openAiConnectionDialog;
+}
+/** Opens the AI connection sheet over step details. */
+export function setUpAi(host: StepDetailsHost): void {
+  if (canSetUpAi(host)) host.openAiConnectionDialog?.({});
 }
 /**
  * The connection revision last chosen for each set of AI settings, per account:
@@ -103,43 +130,29 @@ const cache = new WeakMap<
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [Icon, Select],
   template: `<div class="param-model">
+    @let chosen = summary();
     <weave-select
-      class="param-select"
+      class="param-model-select"
       icon="chevronDown"
+      leadIcon="model"
       [label]="spec().label"
       [hideLabel]="true"
       [controlId]="controlId()"
       [options]="options()"
       [value]="value()"
+      [detail]="chosen?.detail ?? null"
+      [tag]="chosen?.tag ?? null"
       [disabled]="!!readOnly() || !session().host.profile"
-      [describedBy]="describedBy()"
+      [invalid]="invalid()"
+      [describedBy]="described()"
       placeholder="Choose a model"
       (choose)="choose($event)"
     />
-    @if (facts().length) {
-      <div
-        class="param-model-facts"
-        role="group"
-        aria-label="What this model can do"
-      >
-        @for (fact of facts(); track fact) {
-          <span class="pill">{{ fact }}</span>
-        }
-      </div>
+    @for (text of notices(); track text; let index = $index) {
+      <p class="param-model-notice" [id]="controlId() + '-notice-' + index">
+        <weave-icon name="info" [size]="16" /><span>{{ text }}</span>
+      </p>
     }
-    <div class="param-model-footer">
-      @if (notice(); as text) {
-        <span class="param-model-notice">{{ text }}</span>
-      }
-      <button
-        type="button"
-        class="text-link param-open"
-        [disabled]="!!readOnly() || !canSetUp()"
-        (click)="setUp()"
-      >
-        <weave-icon name="plus" [size]="16" />Set up AI
-      </button>
-    </div>
   </div>`,
 })
 export class ModelField {
@@ -148,6 +161,8 @@ export class ModelField {
   controlId = input.required<string>();
   describedBy = input("");
   readOnly = input<string | null>(null);
+  /** The field's own error: the picker says it (aria-invalid). */
+  invalid = input(false);
   private readonly lifetime = inject(DestroyRef);
   private groups: ConnectionModels[] | null = null;
   private failure = "";
@@ -195,9 +210,21 @@ export class ModelField {
       ? { label: profile["model"], provider: String(profile["provider"]) }
       : null;
   }
+  /** An agent lists the models that can call tools; an AI task every approved one. */
+  private agent(): boolean {
+    return (this.session().subject().step?.kind as string) === "agent";
+  }
   options(): SelectOption[] {
     const groups = this.load() ?? [];
-    const options = modelOptions(groups);
+    const options = modelOptions(
+      groups,
+      this.agent()
+        ? {
+            kind: "agent",
+            environment: connectionsPort(this.session().host)?.environment.name,
+          }
+        : { kind: "llm" },
+    );
     const current = this.current();
     if (current && !this.listedValue())
       options.unshift({
@@ -222,26 +249,46 @@ export class ModelField {
   value(): string {
     return this.listedValue() || (this.current() ? UNLISTED : "");
   }
-  facts(): string[] {
-    const chosen = this.options().find((o) => o.value === this.value());
-    return chosen && chosen.value !== UNLISTED && chosen.description
-      ? chosen.description.split(" · ")
-      : [];
+  /** Where the chosen model's data goes, and whether it calls tools. */
+  summary(): { detail: string; tag: string | null } | null {
+    const value = this.value();
+    return value === UNLISTED ? null : modelSummary(this.groups ?? [], value);
   }
-  notice(): string {
+  /** Why the list has nothing to choose: offline, no AI connection, or the list failed; else null. */
+  emptyReason(): string | null {
     if (!this.session().host.profile) return OFFLINE;
     if (this.failure) return this.failure;
     if (this.groups && !this.groups.length) return NONE;
+    return null;
+  }
+  /**
+   * The sentences under the field: why it is off or empty, then whether the
+   * settings are shared, and what Weave can't tell about the chosen model.
+   */
+  notices(): string[] {
+    const empty = this.emptyReason();
+    if (empty) return [empty];
     const { workflow, step } = this.session().subject();
-    return step ? sharingNote(workflow, step) : "";
+    const chosen = this.options().find(
+      (option) => option.value === this.value(),
+    );
+    return [step ? sharingNote(workflow, step) : "", chosen?.note ?? ""].filter(
+      Boolean,
+    );
   }
-  canSetUp(): boolean {
-    const host = this.session().host;
-    return !!host.profile && !!host.openAiConnectionDialog;
-  }
-  setUp(): void {
-    if (this.readOnly() || !this.canSetUp()) return;
-    this.session().host.openAiConnectionDialog?.({});
+  /**
+   * What describes the field: its notes, which take the hint's place under
+   * it, then the field's own line and help.
+   */
+  described(): string {
+    return [
+      ...this.notices().map(
+        (_, index) => `${this.controlId()}-notice-${index}`,
+      ),
+      this.describedBy(),
+    ]
+      .filter(Boolean)
+      .join(" ");
   }
   /** Keeps the chosen connection as the slot's binding in this environment; says so when it can't. */
   private async bind(
@@ -279,6 +326,7 @@ export class ModelField {
           model: parsed.model,
         },
         this.boundTo(),
+        this.agent() ? AGENT_RULES : undefined,
       );
       const name = changes.find((change) => change.path[1] === "llmProfiles")
         ?.path[2];

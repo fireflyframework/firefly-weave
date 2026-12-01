@@ -128,8 +128,27 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
         <h3>Called workflows</h3>
         <ul class="activation-rows" aria-label="Called workflows">
           @for (row of callees(); track row.reference) {
-            <li class="activation-row" [attr.data-kind]="row.kind">
-              {{ row.text }}
+            <li
+              class="activation-row"
+              [class.callee-row]="!!row.title"
+              [attr.data-kind]="row.kind"
+            >
+              @if (row.title) {
+                <!-- A version an agent's tool calls: what calls it, then whether it runs here. -->
+                <span class="callee-need">
+                  <strong>{{ row.title }}</strong>
+                  <small>{{ row.detail }}</small>
+                </span>
+                @if (row.kind === "proposed") {
+                  <span class="status-pill" data-tone="success">{{
+                    row.text
+                  }}</span>
+                } @else {
+                  <span class="callee-problem">{{ row.text }}</span>
+                }
+              } @else {
+                {{ row.text }}
+              }
             </li>
           }
         </ul>
@@ -273,6 +292,26 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
     .activation-row[data-kind="schedule-input"],
     .activation-row[data-kind="missing"],
     .activation-row[data-kind="not-callable"] {
+      color: var(--danger-ink);
+    }
+    /* A version an agent's tool calls: its name and callers read as text; only
+       why it can't be pinned takes the error ink, on a line of its own. */
+    .activation-row.callee-row {
+      align-items: flex-start;
+      padding: 10px var(--space-3);
+      color: var(--text);
+    }
+    .callee-need {
+      display: grid;
+      gap: 2px;
+      min-width: 0;
+    }
+    .callee-need small {
+      color: var(--muted);
+      font: var(--type-small);
+    }
+    .callee-problem {
+      flex-basis: 100%;
       color: var(--danger-ink);
     }
     .activation-connection {
@@ -683,7 +722,15 @@ export class ActivationSteps implements OnInit {
         : {}),
     }));
     this.callees.set(
-      proposePins(sites, published, callable, [...this.diagnostics()]),
+      proposePins(
+        sites,
+        published,
+        callable,
+        [...this.diagnostics()],
+        this.environment()?.short ||
+          this.environment()?.name ||
+          "this environment",
+      ),
     );
     if ((resourceful || mine.length) && known) {
       if (resourceful)

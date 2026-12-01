@@ -30,12 +30,13 @@ pytestmark = pytest.mark.integration
 
 # The agent of the runtime tests: it asks to cancel an order, and its call waits for a distinct reviewer.
 agent = runtime.agent
+calls_workflow = runtime.calls_workflow
 review_expiry = runtime.review_expiry
 
 
-def stopping_desk(review: dict) -> dict:
+def stopping_desk(review: dict, *, calls_workflow: bool = False) -> dict:
     """The runtime tests' support desk without an On error setting: a failure stops the run at an incident."""
-    document = runtime_desk(review)
+    document = runtime_desk(review, calls_workflow=calls_workflow)
     [step] = document["spec"]["steps"]
     del step["onError"]
     document["spec"]["output"] = {"ref": "/steps/support/output/result"}

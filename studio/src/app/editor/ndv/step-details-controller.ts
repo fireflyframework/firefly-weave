@@ -22,16 +22,18 @@ SPDX-License-Identifier: Apache-2.0
 // says so with an Undo toast. Registered parameter components get the
 // registry's NdvContext from here.
 import { connectionsPort } from "../connections/connections-port";
-import { signal, untracked } from "@angular/core";
+import { signal } from "@angular/core";
 import { safeSample } from "./panes/sample";
 import { errorData } from "./panes/views";
 import {
   canonicalJson,
+  formatPointer,
   getAt,
   isJsonObject,
   parsePointer,
   type JsonObject,
 } from "../../forms/core/json";
+import { keptUntilClosed, sessionOnlyNotice } from "../state/session-only";
 import { referenceScope, type ScopeOptions } from "../../forms/core/scope";
 import { locateDiagnostic } from "../../designer/diagnostic-location";
 import {
@@ -127,11 +129,18 @@ import {
   textSample,
   type TurnProvenance,
 } from "./kinds/ai-task-model";
+import {
+  savedAnswer,
+  type AnswerDraft,
+  type AnswerOpening,
+  type AnswerPlace,
+} from "../agents/agent-answers";
 import { TestDataService } from "../state/test-data-service";
 import { checkInputsOf } from "../state/test-data-inputs";
 import {
   failureOf,
   pinOf,
+  runProvenance,
   withFailure,
   withInput,
   withPin,
@@ -225,6 +234,14 @@ import {
   publishTable,
 } from "../decision-grid/publish-table";
 import type { TableSpec } from "../decision-grid/rules-model";
+import {
+  openToolPanel,
+  stepDetailsToolPort,
+  subNodeRequest,
+  type AgentToolPort,
+} from "../agents/tool-panel";
+import { editorToolRead, editorToolReads } from "../agents/tool-reads";
+import { unansweredPointer } from "../agents/agent-tools";
 import {
   callSources,
   workflowRows,
@@ -328,7 +345,7 @@ export type ControllerHost = Pick<
   | "refreshView"
   | "testData"
   | "testDataPrints"
-  | "openTestData"
+  | "openingTestData"
   | "pinFromElsewhere"
   | "execution"
   | "runAccount"
@@ -336,7 +353,20 @@ export type ControllerHost = Pick<
   | "runNotice"
   | "openedItem"
   | "draftId"
->;
+  | "draftRevision"
+> &
+  // An agent's tool panel and slots; hosts without them open neither.
+  Partial<
+    Pick<
+      StepDetailsHost,
+      | "openStepDetails"
+      | "catalogState"
+      | "loadActionCatalog"
+      | "openToolPanel"
+      | "actionNextCursor"
+      | "agentReviewersAdded"
+    >
+  >;
 /** A diagnostic of one step, located in it. */
 /** Whether a schema marks any value secret, anywhere in it. */
 const marksSecret = (schema: unknown): boolean =>
@@ -351,6 +381,14 @@ export interface ExecuteNotice {
   message: string;
   /** Why the run stopped there; null for a refusal or a failure. */
   reason: BlockedReason | null;
+  /** Where in the step it stopped: an AI agent's turn, call or review (`assistant#1.1`). */
+  instanceKey?: string;
+  /** Why Execute refused to run at all (`WV-DEBUG-MOCK-OUTPUT`). */
+  code?: string;
+  /** Where in the request a refusal points (`/scripts/aiTurns/assistant`). */
+  paths?: string[];
+  /** An AI agent's limit of turns when it was executed. */
+  turns?: number;
   /** "Edit test input" is the way out. */
   input?: boolean;
   /** The undo step whose test output is asked for, by its key. */
@@ -477,8 +515,12 @@ export class StepDetailsController {
     account: string | undefined;
     api: ControllerHost["api"];
   } | null = null;
-  /** An opening of the test data that belonged to the previous workflow or account: shown as nothing. */
-  private hidden: number | null = null;
+  /**
+   * Notes the workflow and account the test data on show belongs to. Templates
+   * call this through every read, so it opens nothing: the shell opens the
+   * test data when a workflow opens and when its account changes, and opening
+   * writes state that a template must not write while it draws.
+   */
   private syncTestEvent(): void {
     const { model, profile, api } = this.host;
     if (
@@ -497,25 +539,13 @@ export class StepDetailsController {
       account: this.host.stepDataScope,
       api,
     };
-    if (first) {
-      this.host.openTestData?.();
-      return;
-    }
-    // Another workflow, platform or account: what is open belongs to the
-    // previous one until the right test data opens.
-    if (!this.host.testData) {
-      this.ownTestData = this.memoryTestData();
-      return;
-    }
-    const generation = this.host.testData.generation();
-    if (this.host.openTestData?.() !== false)
-      untracked(() => (this.hidden = generation));
+    // Another workflow, platform or account without the shell's test data:
+    // this controller's own, kept for the previous one, starts again empty.
+    if (!first && !this.host.testData) this.ownTestData = this.memoryTestData();
   }
-  /** True while the test data on show belongs to an earlier workflow or account. */
+  /** True while the shell opens another workflow's or account's test data: what shows belongs to the one before. */
   private stale(): boolean {
-    if (this.hidden === null) return false;
-    if (this.testData.generation() !== this.hidden) this.hidden = null;
-    return this.hidden !== null;
+    return this.host.openingTestData?.() ?? false;
   }
   testEvent(): Json | undefined {
     // A run's own input, in run mode: never the draft's test data.
@@ -586,12 +616,27 @@ export class StepDetailsController {
         : { value: safeInput(schema, value) };
     if ("problem" in kept) return kept.problem;
     const data = service.data();
+    // An edit of a run's input stays that run's data, so reading it still
+    // needs run.read in its environment.
+    const origin = source === "manual" ? runProvenance(data.input) : null;
     const outcome =
       kept.value === undefined
         ? await service.change(withoutInput(data, now), [])
-        : await service.change(withInput(data, kept.value, source, now), [
-            "/input",
-          ]);
+        : await service.change(
+            withInput(
+              data,
+              kept.value,
+              origin?.source ?? source,
+              now,
+              origin
+                ? {
+                    runId: origin.runId,
+                    runEnvironmentId: origin.runEnvironmentId,
+                  }
+                : {},
+            ),
+            ["/input"],
+          );
     return outcome.ok ? null : outcome.message;
   }
   /** The IDs in the test event Studio put in place of real ones, as it was entered or received. */
@@ -665,6 +710,41 @@ export class StepDetailsController {
   }
   /** Each step's chosen iteration in run mode (its instance key). */
   readonly iteration = signal<Readonly<Record<string, string>>>({});
+  /** Output shows an AI agent's log, its fourth view: step details opens Output wider for it. */
+  readonly agentLogView = signal(false);
+  /** A turn the agent log opens, brings into view and focuses once it shows, with the run and item it was asked in. */
+  private readonly pendingTurn = signal<{
+    turn: number;
+    run: string;
+    key: string;
+  } | null>(null);
+  /** A failure banner's Open turn N: the agent log of the step at `target`, in the run and item shown, opens that turn. */
+  openAgentTurn(target: string, turn: number): void {
+    const run = this.run();
+    if (run)
+      this.pendingTurn.set({ turn, run: run.runId, key: this.runKey(target) });
+  }
+  /**
+   * The turn the agent log of the step at `target` opens; null when none is
+   * asked for. A turn asked in another run or item is never opened here,
+   * and is forgotten: the log it was asked of no longer shows.
+   */
+  agentLogTurn(target: string): number | null {
+    const pending = this.pendingTurn();
+    if (!pending) return null;
+    const run = this.run();
+    if (run?.runId === pending.run && this.runKey(target) === pending.key)
+      return pending.turn;
+    // Views ask while they draw; it is forgotten after.
+    queueMicrotask(() => {
+      if (this.pendingTurn() === pending) this.pendingTurn.set(null);
+    });
+    return null;
+  }
+  /** The asked-for turn is open, in view and focused. */
+  agentTurnOpened(): void {
+    this.pendingTurn.set(null);
+  }
   /**
    * The instance key run mode shows for a step: inside loops, the item the
    * Runs tab's chips show; else the chosen iteration, else the first
@@ -928,7 +1008,10 @@ export class StepDetailsController {
     key: string,
     value: Json,
     provenance: TurnProvenance,
-  ): Promise<{ ok: false; message: string } | { ok: true; replaced: boolean }> {
+  ): Promise<
+    | { ok: false; message: string }
+    | { ok: true; replaced: boolean; sessionOnly: boolean }
+  > {
     const locked = this.readOnlyReason(key);
     if (locked) return { ok: false, message: locked };
     const step = this.step(instanceStep(key));
@@ -945,23 +1028,35 @@ export class StepDetailsController {
     const replaced = Object.hasOwn(previous.aiTurns ?? {}, key);
     const kept = await this.setScript(key, made.entry as unknown as Json);
     if (!kept.ok) return kept;
-    if (replaced)
+    // Kept nowhere but in memory: the toast says until when, with Undo.
+    const sessionOnly =
+      this.testData.sessionOnly(formatPointer(["aiTurns", key])) !== null;
+    if (sessionOnly)
+      this.offerUndo(keptUntilClosed(made.entry.turns.length - 1), previous);
+    else if (replaced)
       this.offerUndo(
         `Replaced the kept answer for ${answerSubject(key)}.`,
         previous,
       );
-    return { ok: true, replaced };
+    return { ok: true, replaced, sessionOnly };
   }
   /**
    * Pin output on a real result: kept as test data that came from a run, with
    * the run and its environment, so the platform reads it back only for
    * people who may read that run. Null when pinned, else why not. An AI
-   * task's answer becomes the turn Execute step replays instead.
+   * task's answer becomes the turn Execute step replays instead. Without
+   * permission to read runs there (`cantReadRuns`: the agent log refused
+   * it), the platform won't save it, so it lasts this session only.
    */
-  async pinReal(target: string): Promise<string | null> {
+  async pinReal(
+    target: string,
+    options: { cantReadRuns?: boolean } = {},
+  ): Promise<string | null> {
     const run = this.testCallRun(target);
     const data = this.pickedStepData(target);
     if (!run || !data) return "There's no output from a real run to pin.";
+    if (options.cantReadRuns || !this.host.can("run.read"))
+      this.testData.cantReadRuns(run.runEnvironmentId);
     if (this.answerSection(target) === "aiTurns") {
       const answer = isJsonObject(data.value)
         ? data.value["result"]
@@ -969,10 +1064,15 @@ export class StepDetailsController {
       if (answer === undefined)
         return "There's no output from a real run to pin.";
       const key = this.pinKey(target);
+      const previous = this.testData.data();
       const kept = await this.keepTurn(key, answer, run);
       if (!kept.ok) return kept.message;
-      // A replaced answer's toast offers Undo instead.
-      if (!kept.replaced)
+      // A replaced or session-only answer's toast offers Undo instead.
+      if (kept.replaced || kept.sessionOnly) return null;
+      // An AI agent keeps its answer alone only when its turns can't be read.
+      if (this.isAgent(target))
+        this.offerUndo("Kept the answer as test data.", previous);
+      else
         this.host.notify(
           `Kept this answer as test data for ${answerSubject(key)}. Execute step replays it.`,
         );
@@ -980,6 +1080,96 @@ export class StepDetailsController {
     }
     const { source, ...provenance } = run;
     return this.pin(this.pinKey(target), data.value, source, provenance);
+  }
+  private isAgent(target: string): boolean {
+    return (this.step(instanceStep(target))?.kind as string) === "agent";
+  }
+  /**
+   * Keep as test data for an AI agent's real run: its answer and the turns
+   * its agent log shows, each call's result as the call's pin, as the test
+   * run's data. Reading the log needs permission to read runs there; without
+   * it, "no-read", and Keep the answer only stays. The account, environment,
+   * draft, its revision, the step and the run are taken before the read, and
+   * nothing is kept when one of them changed meanwhile.
+   */
+  async keepAgentRun(
+    target: string,
+  ): Promise<{ ok: true } | { ok: false; message: string } | "no-read"> {
+    const locked = this.readOnlyReason(target);
+    if (locked) return { ok: false, message: locked };
+    const run = this.testCallRun(target);
+    const real = this.realResult(target);
+    if (!run || !real)
+      return {
+        ok: false,
+        message: "There's no output from a real run to pin.",
+      };
+    if (!this.host.can("run.read")) return "no-read";
+    const host = this.host;
+    const taken = {
+      scope: host.stepDataScope,
+      environment: host.profile?.environmentId ?? null,
+      draftId: host.draftId,
+      revision: host.draftRevision,
+      runId: run.runId,
+    };
+    const holds = () =>
+      host.stepDataScope === taken.scope &&
+      (host.profile?.environmentId ?? null) === taken.environment &&
+      host.draftId === taken.draftId &&
+      host.draftRevision === taken.revision &&
+      !!this.step(target) &&
+      this.realResult(target)?.runId === taken.runId;
+    const { keepAgentTestRun } = await import("../agents/agent-keep");
+    if (!holds()) return { ok: true };
+    const outcome = await keepAgentTestRun(
+      {
+        api: host.api,
+        testData: this.testData,
+        definition: host.model.definition,
+        now: new Date().toISOString(),
+      },
+      {
+        stepId: target,
+        runId: run.runId,
+        environmentId: run.runEnvironmentId,
+        environment: real.environmentName,
+        holds,
+      },
+    );
+    switch (outcome.kind) {
+      case "stale":
+        return { ok: true };
+      case "no-read":
+        return "no-read";
+      case "refused":
+        return { ok: false, message: outcome.message };
+    }
+    // A turn left out for its arguments goes back at its own place, typed
+    // anew: the Test answer opens with it added there, and keeps naming
+    // what was left out after the toast.
+    const place = outcome.addTurn;
+    host.notify(
+      outcome.text,
+      {
+        label: "Undo",
+        run: () => {
+          if (!outcome.undo())
+            host.notify("The test data changed since, so Undo did nothing.");
+        },
+      },
+      "neutral",
+      undefined,
+      outcome.items,
+      place === null
+        ? undefined
+        : {
+            label: `Add turn ${(place + 1).toLocaleString("en-US")}`,
+            run: () =>
+              this.openAnswer(target, { turn: place, field: "insert" }),
+          },
+    );
+    return { ok: true };
   }
   /** The step test whose result the step shows, as test data names its run; null when it shows none. */
   private testCallRun(target: string): RunOrigin | null {
@@ -1045,6 +1235,44 @@ export class StepDetailsController {
       this.realResult(target)?.runId ?? null,
     );
   }
+  /**
+   * The notice when an AI step's kept answer lasts this session only: an
+   * agent's turns, or a plain AI task's one answer; null when it is kept.
+   */
+  answerNotice(target: string): readonly [string, string] | null {
+    if (this.answerSection(target) !== "aiTurns") return null;
+    const key = this.pinKey(target);
+    const held = Object.hasOwn(this.testData.data().aiTurns ?? {}, key)
+      ? key
+      : instanceStep(key);
+    const reason = this.testData.sessionOnly(formatPointer(["aiTurns", held]));
+    if (!reason) return null;
+    const agent = (this.step(instanceStep(key))?.kind as string) === "agent";
+    // An agent's entry kept without permission to read runs holds its answer alone.
+    if (agent && reason !== "no-read")
+      return sessionOnlyNotice("turns", reason);
+    // A plain AI task's one answer: "This answer" only while it is the output shown.
+    return sessionOnlyNotice(
+      this.keptAnswer(target) ? "answer" : "kept answer",
+      reason,
+      this.entryEnvironmentName(target, this.testData.data().aiTurns?.[held]),
+    );
+  }
+  /**
+   * The name of the environment the run behind a kept entry ran in, for the
+   * words that say which permission to ask for: the step's last real result
+   * names it, else the connected environment when it is that one; null when
+   * Studio can't name it.
+   */
+  entryEnvironmentName(target: string, entry: unknown): string | null {
+    const environmentId = runOf(entry)?.runEnvironmentId;
+    if (!environmentId) return null;
+    const real = this.lastResult(target)?.real;
+    if (real?.environmentId === environmentId) return real.environmentName;
+    return this.host.profile?.environmentId === environmentId
+      ? (this.host.environmentName ?? null)
+      : null;
+  }
   /** Removes the saved turn that holds the answer shown, with an Undo toast; true once removed. */
   async forgetAnswer(target: string): Promise<boolean> {
     if (this.readOnlyReason(target) || !this.keptAnswer(target)) return false;
@@ -1073,6 +1301,59 @@ export class StepDetailsController {
   /** Whether Execute is available here at all (the host loaded it). */
   canExecute(): boolean {
     return !!this.host.execution && !this.readOnlyReason();
+  }
+
+  // --------------------------------------------------- an AI agent's Test answer
+  /** The Test answer editor of an AI agent, open on a row (or on its first turn); null while it's closed. */
+  readonly answering = signal<AnswerOpening | null>(null);
+  openAnswer(target: string, at: AnswerPlace | null = null): void {
+    this.answering.set({ target, at });
+  }
+  /**
+   * Keeps an AI agent's test answer at `key` (the agent, or one of its
+   * items in a loop): its saved turns, its calls' results and review
+   * answers, in one change, checked as all test data is. Replacing an
+   * answer offers Undo, which takes back the turns and the results at once.
+   */
+  async keepAnswer(
+    key: string,
+    draft: AnswerDraft,
+  ): Promise<
+    { ok: true } | { ok: false; message: string; at: AnswerPlace | null }
+  > {
+    const locked = this.readOnlyReason(key);
+    if (locked) return { ok: false, message: locked, at: null };
+    if (this.stale())
+      return {
+        ok: false,
+        message: "This workflow's test data is still opening.",
+        at: null,
+      };
+    const step = this.step(instanceStep(key));
+    if (!step) return { ok: false, message: "This step is gone.", at: null };
+    const service = this.testData;
+    const previous = service.data();
+    const saved = savedAnswer(
+      previous,
+      step,
+      key,
+      draft,
+      this.kindContext(),
+      resultSchemaOf(this.host.model.definition, step),
+      new Date().toISOString(),
+    );
+    if ("problem" in saved) {
+      const { problem, ...at } = saved;
+      return { ok: false, message: problem, at };
+    }
+    const outcome = await service.change(saved.data, saved.pointers);
+    if (!outcome.ok) return { ok: false, message: outcome.message, at: null };
+    if (Object.hasOwn(previous.aiTurns ?? {}, key))
+      this.offerUndo(
+        `Replaced the test answer of ${answerSubject(key)}.`,
+        outcome.previous,
+      );
+    return { ok: true };
   }
 
   // --------------------------------------------------- test answers
@@ -1116,6 +1397,10 @@ export class StepDetailsController {
     const previous = service.data();
     // A time-out or an expiry is no value: it has no source. An AI turn
     // keeps where it came from (a sample, a real run), else it's typed in.
+    // An edit of a run's answer (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read there.
+    const answers = (previous[section] ?? {}) as Record<string, unknown>;
+    const origin = runProvenance(answers[key] ?? answers[instanceStep(key)]);
     const entry =
       value === null
         ? null
@@ -1123,10 +1408,10 @@ export class StepDetailsController {
             ? value
             : section === "aiTurns"
               ? { source: "manual", ...(value as object) }
-              : { ...(value as object), source: "manual" }) as unknown as
-            | SignalEntry
-            | HumanEntry
-            | AiTurnsEntry);
+              : {
+                  ...(value as object),
+                  ...(origin ?? { source: "manual" }),
+                }) as unknown as SignalEntry | HumanEntry | AiTurnsEntry);
     const pointer = `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
     const outcome = await service.change(
       withScript(previous, section, key, entry, new Date().toISOString()),
@@ -1161,9 +1446,23 @@ export class StepDetailsController {
     replacing: string | null = null,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const service = this.testData;
+    // An edit of a failure copied from a run (the item's, the step's it
+    // shows, or the one it moves from) stays that run's data.
+    const errors = service.data().errors ?? {};
+    const origin = runProvenance(
+      errors[key] ??
+        (replacing !== null ? errors[replacing] : undefined) ??
+        errors[instanceStep(key)],
+    );
     const entry: ErrorEntry | null = failure && {
       ...failure,
-      source: "manual",
+      ...(origin?.source === "run"
+        ? {
+            source: "run",
+            runId: origin.runId,
+            runEnvironmentId: origin.runEnvironmentId,
+          }
+        : { source: "manual" }),
     };
     const now = new Date().toISOString();
     const written = withFailure(service.data(), key, entry, now);
@@ -1262,11 +1561,21 @@ export class StepDetailsController {
     const service = this.testData;
     const at = new Date().toISOString();
     const replacing = !!service.data().pins?.[target];
+    // An edit of a run's output (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read in its environment.
+    const pins = service.data().pins ?? {};
+    const kept =
+      source === "manual" ? runProvenance(pins[target] ?? pins[stepId]) : null;
     const outcome = await service.change(
       withPin(
         service.data(),
         target,
-        stampedPin(value, source, now, at, provenance),
+        kept
+          ? stampedPin(value, kept.source, now, at, {
+              runId: kept.runId,
+              runEnvironmentId: kept.runEnvironmentId,
+            })
+          : stampedPin(value, source, now, at, provenance),
         at,
       ),
       [this.pinPointer(target)],
@@ -1600,6 +1909,12 @@ export class StepDetailsController {
     return { item: innermost.item, index: innermost.index, loops };
   }
   private addedBy = new Map<string, Set<string>>();
+  /** What forms keep while step details stay open, by step. */
+  private readonly keptBy = new Map<string, Map<string, unknown>>();
+  /** Step details closed: what the forms kept goes. */
+  forgetKept(): void {
+    this.keptBy.clear();
+  }
   private touchedBy = new Map<string, Set<string>>();
   private burst: { key: string; revision: number; at: number } | null = null;
   private session: { model: StructuredCanvasAdapter; opened: number } | null =
@@ -1614,7 +1929,12 @@ export class StepDetailsController {
     private readonly host: ControllerHost,
     private readonly now: () => number = () => Date.now(),
     private readonly previews: PreviewHook = NO_PREVIEW,
-  ) {}
+  ) {
+    // Problems words an agent's missing reviewers by whether its Reviewers
+    // option shows here, still empty.
+    host.agentReviewersAdded = (stepId) =>
+      this.added(stepId).has("review") && !this.step(stepId)?.["review"];
+  }
 
   /** The target's language features: the platform's when connected, the Studio host's otherwise. */
   loadFeatures(): Promise<void> {
@@ -1673,6 +1993,16 @@ export class StepDetailsController {
       workflow,
       features: this.features(),
       actionContract: (uses) => this.actionContract(uses),
+      toolRead: editorToolRead(this.host, (uses) => this.actionContract(uses)),
+      kept: (stepId) => {
+        let kept = this.keptBy.get(stepId);
+        if (!kept) this.keptBy.set(stepId, (kept = new Map()));
+        return kept;
+      },
+      retryToolRead: (kind, uses) => {
+        if (kind === "workflow") void this.callSources().lock.refresh();
+        else editorToolReads(this.host).retry(uses);
+      },
       tableContract: (uses) => this.tableContract(uses),
       workflowContract: (uses) => this.callSources().contract(uses),
       undoContract: (uses, kind) => this.undoContract(uses, kind),
@@ -2039,6 +2369,20 @@ export class StepDetailsController {
   private readonly startingTables = new Set<string>();
   /** Idempotency keys of table publishes whose answer never came, by `uses`. */
   private readonly publishKeys = new Map<string, string>();
+  /** What an agent's tool panel needs from step details: the agent, the workflows it may call, one undo step. */
+  private agentToolPort(
+    target: string,
+    model: StructuredCanvasAdapter,
+    opened: number,
+  ): AgentToolPort {
+    return stepDetailsToolPort(this.host, model, opened, {
+      id: target,
+      step: () => this.step(target),
+      callable: (caller) =>
+        this.ndvContext(target).catalog.workflows({ callableBy: caller }),
+      commit: (changes) => this.commit(target, changes, "tools").ok,
+    });
+  }
   /** The step's decision table as step details read and keep it. */
   private stepTables(
     target: string,
@@ -2798,10 +3142,15 @@ export class StepDetailsController {
     const out: StepDiagnostic[] = [];
     for (const d of result.diagnostics) {
       if (typeof d["path"] !== "string") continue;
-      const where = locateDiagnostic(
-        d["path"],
-        this.host.diagnosticsDefinition,
+      let where = locateDiagnostic(d["path"], this.host.diagnosticsDefinition);
+      // The schema's finding on an agent without Who answers is that field's.
+      const moved = unansweredPointer(
+        d,
+        this.step(where.stepId),
+        where.stepPointer,
       );
+      if (moved)
+        where = locateDiagnostic(moved, this.host.diagnosticsDefinition);
       const mine = pseudo(target)
         ? where.stepId === "$workflow"
         : where.stepId === target;
@@ -3039,8 +3388,19 @@ export class StepDetailsController {
           `ndv:${label}`,
         );
       },
-      openAddStep: () => undefined,
-      openSubNode: () => undefined,
+      // An agent's slots: the tool panel, and its sections in Parameters.
+      openAddStep: (request) => {
+        if (request.slot !== "tools") return;
+        const anchor = document.activeElement;
+        openToolPanel(
+          this.agentToolPort(target, model, opened),
+          anchor instanceof HTMLElement ? anchor : null,
+        );
+      },
+      openSubNode: (slot, index) => {
+        if (host.model !== model || model.opened !== opened) return;
+        void host.openStepDetails?.(target, subNodeRequest(slot, index));
+      },
       openParameterComponent: (kind, subNode) => {
         if (host.model !== model || model.opened !== opened) return;
         this.parameterComponent.set({ target, kind, subNode });

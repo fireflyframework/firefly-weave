@@ -30,7 +30,8 @@ import type {
   TriggerKind,
 } from "../src/app/editor/canvas/layout-ltr";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
-import { StructuredCanvasAdapter } from "../src/app/model";
+import { ndvRegistry } from "../src/app/editor/ndv/registry";
+import { StructuredCanvasAdapter, freshWorkflow } from "../src/app/model";
 import {
   catalogInput,
   entryById,
@@ -205,6 +206,55 @@ describe("choosing an entry", () => {
     expect(ids(host.model)).toEqual(["transform-1"]);
   });
 
+  it("adds an AI agent that reads the workflow it joins, as one undo step", async () => {
+    await loadKindRegistrations();
+    const workflow = freshWorkflow();
+    workflow.spec.inputSchema = {
+      type: "object",
+      properties: { message: { type: "string" } },
+    };
+    // An AI task's settings already use the name the agent would take.
+    workflow.spec["llmProfiles"] = {
+      "assistant-1": { provider: "openai-chat", model: "qwen3:4b" },
+    };
+    const model = new StructuredCanvasAdapter();
+    model.replace(workflow);
+    const host = fakeHost(model);
+    const agents = buildCatalog(
+      catalogInput({
+        // Every registered kind, as the panel lists them.
+        kinds: ndvRegistry.kinds().map((kind) => ({
+          kind: kind.kind,
+          label: kind.label,
+          description: kind.description,
+          keywords: kind.keywords,
+          icon: kind.icon,
+        })),
+        connectors: installed,
+        actions: published,
+        catalog: "ready",
+        language: { features: ["ai.agent"], pending: new Set() },
+        hasSteps: false,
+      }),
+    );
+    const outcome = await insertEntry(
+      host,
+      entryById(agents, "kind:agent"),
+      fresh(host, { owner: "root", index: 0 }),
+    );
+    expect(outcome).toBe("done");
+    const step = host.model.definition.spec.steps[0] as Record<string, unknown>;
+    expect(step).toMatchObject({
+      id: "assistant-1",
+      kind: "agent",
+      // The run's message becomes the prompt, and the settings get a free name.
+      prompt: { ref: "/input/message" },
+      profile: "assistant-1-2",
+    });
+    expect(host.calls).toEqual(["open assistant-1"]);
+    host.model.undo();
+    expect(ids(host.model)).toEqual([]);
+  });
   it("makes the workflow callable with Called by a workflow, in one undo step", async () => {
     const host = fakeHost();
     await insertEntry(

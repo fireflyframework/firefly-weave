@@ -20,7 +20,21 @@ SPDX-License-Identifier: Apache-2.0
 // (App) owns the state and the commands; this view renders them and loads
 // lazily (@defer), outside the initial bundle. Runs has its own page under
 // Operate.
-import { ChangeDetectionStrategy, Component, input } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  afterNextRender,
+  afterRenderEffect,
+  inject,
+  input,
+  linkedSignal,
+  signal,
+  viewChild,
+} from "@angular/core";
 import { NgTemplateOutlet } from "@angular/common";
 import type { App, View } from "../app";
 import { Icon } from "../icon";
@@ -59,6 +73,23 @@ import {
   type Pill,
   type RowContext,
 } from "./records-model";
+import {
+  agentReview,
+  answerAfterExpiry,
+  answerAfterRefusal,
+  answerSettled,
+  answerWords,
+  approvalLine,
+  leadFor,
+  missingAnswers,
+  reviewFormSchema,
+  reviewWarning,
+  readAnswer,
+  showAllLabel,
+  type AnswerState,
+} from "./agent-review";
+import { ApiError } from "../api";
+import { describeError } from "../errors";
 
 type Json = Record<string, unknown>;
 /** The lists this view shows; Runs has its own Operate page. */
@@ -96,6 +127,100 @@ const icons: Record<ShownView, string> = {
   connections: "connections",
 };
 
+/** One object for "no errors", so the form's input doesn't change on every check. */
+const NO_ERRORS: Record<string, string> = {};
+
+let reviewValues = 0;
+
+/**
+ * One argument's value on an agent's review card: the text the model wrote,
+ * cut at six lines so a long value never pushes the rows after it, or the
+ * Approve button, screens away. "Show all N characters" shows the rest in
+ * place; it appears only when the text is cut, as measured at the card's
+ * current width.
+ */
+@Component({
+  selector: "dd[weaveReviewValue]",
+  standalone: true,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `<!-- Text only, kept whole: no markup, link or extra space. -->
+    <div
+      #box
+      class="review-value"
+      [id]="id"
+      [class.review-hidden]="hiddenValue()"
+      [class.review-cut]="!expanded()"
+      [textContent]="text()"
+    ></div>
+    @if (cut() || expanded()) {
+      <button
+        type="button"
+        class="tertiary review-show-all"
+        [attr.aria-expanded]="expanded()"
+        [attr.aria-controls]="id"
+        (click)="expanded.set(!expanded())"
+      >
+        {{ expanded() ? "Show less" : label() }}
+      </button>
+    }`,
+  styles: `
+    .review-value {
+      white-space: pre-wrap;
+    }
+    .review-hidden {
+      color: var(--muted);
+    }
+    /* Six lines of the value, then the button. */
+    .review-cut {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 6;
+      line-clamp: 6;
+      overflow: hidden;
+    }
+    /* The button's text lines up with the value's. */
+    .review-show-all {
+      margin: var(--space-1) 0 0 -10px;
+    }
+  `,
+})
+export class ReviewValue {
+  /** The value as the card shows it: already plain, escaped text. */
+  readonly text = input.required<string>();
+  /** The platform hid the value: its words show in the muted ink. */
+  readonly hiddenValue = input(false);
+  readonly id = `review-value-${++reviewValues}`;
+  /** Shown whole; back to six lines when another task's value arrives. */
+  readonly expanded = linkedSignal(() => {
+    this.text();
+    return false;
+  });
+  /** The six lines leave part of the text out. */
+  readonly cut = signal(false);
+  private readonly box = viewChild.required<ElementRef<HTMLElement>>("box");
+
+  constructor() {
+    afterRenderEffect(() => {
+      this.text();
+      this.expanded();
+      this.measure();
+    });
+    // The card's width decides where the text is cut.
+    if (typeof ResizeObserver === "undefined") return;
+    const resizes = new ResizeObserver(() => this.measure());
+    afterNextRender(() => resizes.observe(this.box().nativeElement));
+    inject(DestroyRef).onDestroy(() => resizes.disconnect());
+  }
+  label() {
+    return showAllLabel(this.text());
+  }
+  private measure() {
+    if (this.expanded()) return;
+    const box = this.box().nativeElement;
+    this.cut.set(box.scrollHeight - box.clientHeight > 1);
+  }
+}
+
 @Component({
   selector: "weave-records-view",
   // A view of the shell's state: checked whenever the shell renders.
@@ -109,6 +234,7 @@ const icons: Record<ShownView, string> = {
     ConnectionDetail,
     NewMenu,
     NgTemplateOutlet,
+    ReviewValue,
   ],
   styleUrl: "./records-view.css",
   template: `@let h = host();
@@ -362,7 +488,7 @@ const icons: Record<ShownView, string> = {
               } @else {
                 @for (record of h.visibleRecords; track record["id"]) {
                   @let selected = h.selectedRecord?.["id"] === record["id"];
-                  @let status = pill(v, record);
+                  @let status = shownPill(v, record);
                   <div
                     class="resource-row"
                     role="row"
@@ -468,8 +594,31 @@ const icons: Record<ShownView, string> = {
               sheetInitialFocus="#record-detail-title"
               (sheetDismiss)="h.closeRecord()"
             >
+              @if (v === "tasks" && agentCard()?.effect; as effect) {
+                <!-- What the call does to data comes first, in words. -->
+                <p
+                  class="notice review-effect"
+                  id="review-effect"
+                  [attr.data-tone]="
+                    effect.tone === 'neutral' ? 'neutral' : null
+                  "
+                >
+                  <weave-icon
+                    [name]="effect.tone === 'neutral' ? 'info' : 'warning'"
+                    [size]="16"
+                  /><span>{{ effect.words }}</span>
+                </p>
+              }
               <header class="detail-header">
-                <h2 id="record-detail-title" tabindex="-1">
+                <h2
+                  id="record-detail-title"
+                  tabindex="-1"
+                  [attr.aria-describedby]="
+                    v === 'tasks' && agentCard()?.effect
+                      ? 'review-effect'
+                      : null
+                  "
+                >
                   {{ rowTitle(v, record, context()) }}
                 </h2>
                 <button
@@ -480,7 +629,7 @@ const icons: Record<ShownView, string> = {
                   <weave-icon name="close" />
                 </button>
               </header>
-              @if (pill(v, record); as status) {
+              @if (shownPill(v, record); as status) {
                 <p class="detail-status">
                   <span
                     class="status-pill"
@@ -555,8 +704,85 @@ const icons: Record<ShownView, string> = {
     <ng-template #taskDetail>
       @let record = h.selectedRecord!;
       @let facts = taskFacts();
+      @let card = agentCard();
+      @if (card) {
+        <!-- An AI model wrote this task: everything it wrote is plain text. -->
+        @if (leadFor(card, answerState()); as lead) {
+          <p class="review-lead">{{ lead }}</p>
+        }
+        <section class="review-arguments" aria-labelledby="review-arguments">
+          <header>
+            <h3 id="review-arguments">
+              {{ card.kind === "question" ? card.tool + " asks" : "Arguments" }}
+            </h3>
+            <span class="review-source"
+              ><weave-icon name="agent" [size]="16" />Written by the AI
+              model</span
+            >
+          </header>
+          <!-- What the platform's lists flag, before any long value. -->
+          @if (reviewWarning(card); as warning) {
+            <p class="review-warning">
+              <weave-icon name="warning" [size]="16" /><span>{{
+                warning
+              }}</span>
+            </p>
+          }
+          <dl>
+            @for (argument of card.arguments; track $index) {
+              <div class="review-argument">
+                <dt>{{ argument.name }}</dt>
+                <dd
+                  weaveReviewValue
+                  [text]="argument.value"
+                  [hiddenValue]="argument.hidden"
+                ></dd>
+                @if (argument.fixed) {
+                  <dd class="review-source review-fixed">
+                    <weave-icon name="lock" [size]="16" />Set by the workflow
+                  </dd>
+                }
+                <!-- Only the platform's lists set these marks, never the value's text. -->
+                @if (argument.partlyHidden) {
+                  <dd class="review-source review-fixed review-partly-hidden">
+                    <weave-icon name="lock" [size]="16" />Partly hidden by the
+                    platform
+                  </dd>
+                }
+                @if (argument.undeclared) {
+                  <dd class="review-source review-fixed review-undeclared">
+                    <weave-icon name="warning" [size]="16" />Not a field of this
+                    tool
+                  </dd>
+                }
+              </div>
+            }
+          </dl>
+        </section>
+        <!-- Where the answer stands: read once when it changes; once the answer
+             settles, focus moves to it. -->
+        <div class="review-answer" role="status">
+          @if (answerLines(); as lines) {
+            @if (lines.length) {
+              <div class="notice" tabindex="-1" [attr.data-tone]="answerTone()">
+                <p>
+                  <strong>{{ lines[0] }}</strong>
+                </p>
+                @for (line of lines.slice(1); track $index) {
+                  <p>{{ line }}</p>
+                }
+                @if (answerState()?.kind === "unread") {
+                  <button type="button" (click)="readAgain(undefined, true)">
+                    Read it again
+                  </button>
+                }
+              </div>
+            }
+          }
+        </div>
+      }
       <dl class="task-metadata">
-        @for (fact of facts.facts; track fact.label) {
+        @for (fact of card ? [] : facts.facts; track fact.label) {
           <dt>{{ fact.label }}</dt>
           <dd>{{ fact.value }}</dd>
         }
@@ -602,7 +828,7 @@ const icons: Record<ShownView, string> = {
           />
         }
       }
-      @if (hasKeys(facts.nested)) {
+      @if (!card && hasKeys(facts.nested)) {
         <details class="disclosure">
           <summary>Technical details</summary>
           <pre>{{ h.pretty(facts.nested) }}</pre>
@@ -622,7 +848,7 @@ const icons: Record<ShownView, string> = {
           </button>
         </div>
       }
-      @if (record["status"] === "claimed" && h.taskOwned()) {
+      @if (record["status"] === "claimed" && h.taskOwned() && !answerOver()) {
         <form class="human-decision-form" (submit)="$event.preventDefault()">
           <h3>Your decision</h3>
           <fieldset [disabled]="h.taskConflict">
@@ -630,7 +856,13 @@ const icons: Record<ShownView, string> = {
               <weave-task-form
                 [fileAccess]="h.taskFileAccess"
                 [schema]="taskSchema()"
-                (dataChange)="h.taskData = $event"
+                [choicePrompt]="
+                  card?.kind === 'question'
+                    ? 'Choose an answer'
+                    : 'Choose a value'
+                "
+                [extraErrors]="answerErrorsOf()"
+                (dataChange)="h.taskData = $event; clearAnswerErrors()"
                 (validityChange)="h.taskFormValid = $event"
               />
             }
@@ -675,16 +907,24 @@ const icons: Record<ShownView, string> = {
                       h.taskConflict ||
                       !h.taskFormValid
                     "
+                    [attr.aria-disabled]="(card && answering()) || null"
                     [attr.aria-describedby]="
                       h.taskFormValid ? null : 'task-form-invalid'
                     "
-                    (click)="h.askDecision(decision)"
+                    (click)="
+                      card ? answerTask(decision) : h.askDecision(decision)
+                    "
                   >
-                    {{ verb(decision) }}
+                    {{
+                      card?.kind === "question" ? "Send answer" : verb(decision)
+                    }}
                   </button>
                 }
               }
             </div>
+            @if (card?.kind === "review") {
+              <p class="hint">{{ approvalLine(card!) }}</p>
+            }
             @if (!h.taskFormValid) {
               <p class="field-error" id="task-form-invalid">
                 Correct the fields marked with an error.
@@ -694,8 +934,14 @@ const icons: Record<ShownView, string> = {
         </form>
         @if (h.can("human_task.release", text(record["id"]))) {
           <div class="action-row">
+            <!-- Not while Studio doesn't know whether an answer arrived. -->
             <button
-              [disabled]="h.busy !== '' || h.unknownCommand || h.taskConflict"
+              [disabled]="
+                h.busy !== '' ||
+                h.unknownCommand ||
+                h.taskConflict ||
+                answering()
+              "
               (click)="h.taskCommand('release')"
             >
               Release task
@@ -715,7 +961,7 @@ const icons: Record<ShownView, string> = {
             <dd>{{ fact.value }}</dd>
           }
         </dl>
-      } @else if (record["status"] === "claimed") {
+      } @else if (record["status"] === "claimed" && !h.taskOwned()) {
         <p class="hint">
           Claimed by someone else. It comes back to My tasks if they release it.
         </p>
@@ -839,7 +1085,9 @@ export class RecordsView {
   /** One object per label and tone, so template bindings stay stable. */
   private pills = new Map<string, Pill | null>();
   pill(view: ListView, record: Json): Pill | null {
-    const status = rowStatus(view, record, this.context());
+    return this.stable(rowStatus(view, record, this.context()));
+  }
+  private stable(status: Pill | null): Pill | null {
     const key = status ? `${status.label}|${status.tone}` : "";
     if (!this.pills.has(key)) this.pills.set(key, status);
     return this.pills.get(key)!;
@@ -1000,11 +1248,362 @@ export class RecordsView {
   hasKeys(value: Json) {
     return Object.keys(value).length > 0;
   }
+  /** The task's form; a review's comment says the model reads it when you reject. */
   taskSchema() {
-    return (this.host().selectedRecord?.["form_schema"] ?? {}) as Schema;
+    const form = (this.host().selectedRecord?.["form_schema"] ?? {}) as Schema;
+    const card = this.agentCard();
+    if (!card) return form;
+    // One object per form and card kind: a new one would reset what was typed.
+    if (this.formCache?.form !== form || this.formCache.kind !== card.kind)
+      this.formCache = {
+        form,
+        kind: card.kind,
+        shown: reviewFormSchema(card, form),
+      };
+    return this.formCache.shown;
+  }
+  private formCache: {
+    form: Schema;
+    kind: string;
+    shown: Schema;
+  } | null = null;
+  /** A question's required fields left empty when Send answer was pressed. */
+  private readonly answerErrors = signal<
+    ReadonlyMap<string, Record<string, string>>
+  >(new Map());
+  /** The open question's own errors: another question's never show on it. */
+  answerErrorsOf(): Record<string, string> {
+    return this.answerErrors().get(this.selectedId()) ?? NO_ERRORS;
+  }
+  clearAnswerErrors() {
+    const id = this.selectedId();
+    if (!this.answerErrors().has(id)) return;
+    this.answerErrors.update((all) => {
+      const next = new Map(all);
+      next.delete(id);
+      return next;
+    });
   }
   taskFacts() {
     return contextFacts(this.host().selectedRecord?.["context"]);
+  }
+  readonly approvalLine = approvalLine;
+  readonly reviewWarning = reviewWarning;
+  private cdr = inject(ChangeDetectorRef);
+  private injector = inject(Injector);
+  /**
+   * Where each answer to an agent's task stands, by task ID, with the button
+   * last pressed (the platform's recorded decision may differ). A reply for
+   * one task never changes another's.
+   */
+  private readonly answers = signal<
+    ReadonlyMap<
+      string,
+      {
+        state: AnswerState;
+        pressed: string;
+        sent?: unknown;
+        /** The task's revision the state was read at: a newer one means the platform moved on. */
+        revision: number;
+      }
+    >
+  >(new Map());
+  /** The revision Studio has for a task: the open record's, else its row's. */
+  private revisionOf(id: string): number {
+    const h = this.host();
+    const record =
+      h.selectedRecord?.["id"] === id
+        ? h.selectedRecord
+        : h.records.find((item) => item["id"] === id);
+    return Number(record?.["revision"]) || 0;
+  }
+  private selectedId(): string {
+    return this.text(this.host().selectedRecord?.["id"]);
+  }
+  answerState(): AnswerState | null {
+    return this.answerStateOf(this.selectedId());
+  }
+  /** Where a task's answer stands, while that still says where the task stands. */
+  private answerStateOf(id: string): AnswerState | null {
+    const answer = this.answers().get(id);
+    if (!answer) return null;
+    // An answer on its way, or one Studio doesn't know arrived, holds the
+    // buttons whatever the task's revision: a Refresh never frees them.
+    const pending = ["sending", "unknown", "unread"].includes(
+      answer.state.kind,
+    );
+    // A settled state ends when the task changed since (released, claimed
+    // back, reassigned back): it no longer says where the task stands.
+    return pending || this.revisionOf(id) <= answer.revision
+      ? answer.state
+      : null;
+  }
+  private pressedFor(id: string): string {
+    return this.answers().get(id)?.pressed ?? "";
+  }
+  /** A question's last answer sent, to tell when the platform recorded an earlier one. */
+  private sentFor(id: string): unknown {
+    return this.answers().get(id)?.sent;
+  }
+  /** The answer reached an end the platform won't change: no decision is left to send. */
+  answerOver(): boolean {
+    return answerSettled(this.answerState());
+  }
+  readonly leadFor = leadFor;
+  /**
+   * A record's chip, in its row and in its detail alike: an agent's task
+   * whose answer Studio knows expired, or whose run ended, says so before the
+   * platform's record catches up.
+   */
+  shownPill(view: ListView, record: Json): Pill | null {
+    const kind =
+      view === "tasks"
+        ? this.answerStateOf(this.text(record["id"]))?.kind
+        : undefined;
+    if (kind === "expired")
+      return this.pill(view, { ...record, status: "expired" });
+    if (kind === "ended") {
+      const ended = this.pill(view, { ...record, status: "cancelled" });
+      return ended && this.stable({ ...ended, label: "Run ended" });
+    }
+    return this.pill(view, record);
+  }
+  /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
+  answering(): boolean {
+    const kind = this.answerState()?.kind;
+    return kind === "sending" || kind === "unknown" || kind === "unread";
+  }
+  answerLines(): string[] {
+    const card = this.agentCard();
+    const state = this.answerState();
+    if (!card || !state) return [];
+    const comment = this.host().taskData["comment"];
+    return answerWords(state, card, typeof comment === "string" ? comment : "");
+  }
+  answerTone(): string {
+    switch (this.answerState()?.kind) {
+      case "sent":
+        return "success";
+      case "refused":
+        return "danger";
+      case "unknown":
+      case "unread":
+        return "";
+      default:
+        return "neutral";
+    }
+  }
+  private setAnswer(
+    task: string,
+    state: AnswerState,
+    pressed?: string,
+    /** The control that had focus is gone (Read it again): focus goes to what happened. */
+    focus = false,
+  ) {
+    this.answers.update((answers) =>
+      new Map(answers).set(task, {
+        state,
+        pressed: pressed ?? answers.get(task)?.pressed ?? "",
+        sent: answers.get(task)?.sent,
+        revision: this.revisionOf(task),
+      }),
+    );
+    this.cdr.markForCheck();
+    // A final state removes the decision form and its focused button.
+    const final = ["sent", "other", "taken", "expired", "ended"].includes(
+      state.kind,
+    );
+    if ((final || focus) && task === this.selectedId())
+      afterNextRender(
+        () =>
+          document
+            .querySelector<HTMLElement>(".review-answer .notice")
+            ?.focus(),
+        { injector: this.injector },
+      );
+  }
+  /**
+   * The task as the platform now has it, in the detail and the list. A task
+   * that still waits keeps its form, and the comment or answer in it: only
+   * its revision moves, for the next answer.
+   */
+  private keep(task: Record<string, unknown>) {
+    const h = this.host();
+    const id = task["id"];
+    const shown = h.selectedRecord?.["id"] === id ? h.selectedRecord : null;
+    const listed = h.records.find((item) => item["id"] === id);
+    // The same task, still in the same hands: only its revision moves.
+    const known = shown ?? listed;
+    if (
+      known?.["status"] === task["status"] &&
+      known?.["claimant_id"] === task["claimant_id"]
+    ) {
+      for (const item of [shown, listed])
+        if (item) item["revision"] = task["revision"];
+      return;
+    }
+    if (shown) h.selectedRecord = task;
+    h.records = h.records.map((item) => (item["id"] === id ? task : item));
+  }
+  /**
+   * Sends an answer to an agent's review or question. When no answer comes
+   * back, Studio says it doesn't know whether it arrived and reads the task
+   * again; it never sends the answer a second time by itself.
+   */
+  async answerTask(decision: string) {
+    const h = this.host();
+    const task = h.selectedRecord;
+    if (!task || this.answering()) return;
+    const id = this.text(task["id"]);
+    const form = document.querySelector<HTMLFormElement>(
+      ".human-decision-form",
+    );
+    if (form && !form.reportValidity()) return;
+    const card = this.agentCard();
+    const missing = card
+      ? missingAnswers(card, this.taskSchema(), h.taskData)
+      : {};
+    if (Object.keys(missing).length) {
+      this.answerErrors.update((all) => new Map(all).set(id, missing));
+      this.cdr.markForCheck();
+      // Focus the first field that needs an answer: its description and
+      // invalid mark say why nothing was sent.
+      afterNextRender(
+        () =>
+          document
+            .querySelector<HTMLElement>(
+              '.human-decision-form [aria-invalid="true"]',
+            )
+            ?.focus(),
+        { injector: this.injector },
+      );
+      return;
+    }
+    // A question's answer is its form: kept to compare with what the platform records.
+    this.answers.update((answers) =>
+      new Map(answers).set(id, {
+        state: { kind: "sending" },
+        pressed: decision,
+        sent:
+          card?.kind === "question" ? structuredClone(h.taskData) : undefined,
+        revision: this.revisionOf(id),
+      }),
+    );
+    this.cdr.markForCheck();
+    try {
+      const result = await h.api.mutate<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}/complete`,
+        "POST",
+        { expected_revision: task["revision"], decision, data: h.taskData },
+      );
+      this.keep(result);
+      this.setAnswer(
+        id,
+        readAnswer(
+          result,
+          h.identity?.principal_id,
+          decision,
+          this.sentFor(id),
+        ),
+      );
+    } catch (e) {
+      // A 409 changed nothing: the task is over or moved on, so read it and
+      // say what it holds (the first answer may have landed meanwhile).
+      // The platform refuses an expired task at once and closes it later. A
+      // passed workflow deadline reads the same, so the task says which.
+      if (e instanceof ApiError && e.code === "WV-HUMAN-TASK-EXPIRED")
+        await this.readAfterExpiry(id, describeError(e).message);
+      else if (e instanceof ApiError && e.status === 409)
+        await this.readAfterRefusal(id, describeError(e).message);
+      // Only an answer from the platform is a refusal; anything else may have arrived.
+      else if (e instanceof ApiError && e.status < 500 && e.status !== 408)
+        this.setAnswer(id, {
+          kind: "refused",
+          reason: describeError(e).message,
+        });
+      else await this.readAgain(id);
+    }
+  }
+  /**
+   * After a 409 expiry: "Task or workflow deadline has elapsed" also comes
+   * when the run ended, so it reads the task; the task's own expiry needs no
+   * read. A read Studio can't make leaves it expired, as the platform said.
+   */
+  private async readAfterExpiry(id: string, reason: string) {
+    if (!/deadline/i.test(reason)) {
+      this.setAnswer(id, { kind: "expired" });
+      return;
+    }
+    const h = this.host();
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        answerAfterExpiry(
+          task,
+          h.identity?.principal_id,
+          this.pressedFor(id),
+          this.sentFor(id),
+        ),
+      );
+    } catch {
+      this.setAnswer(id, { kind: "expired" });
+    }
+  }
+  /** Reads the task after a 409, taking its new revision; the refusal shows only while it still waits. */
+  private async readAfterRefusal(id: string, reason: string) {
+    const h = this.host();
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        answerAfterRefusal(
+          task,
+          h.identity?.principal_id,
+          this.pressedFor(id),
+          reason,
+          this.sentFor(id),
+        ),
+      );
+    } catch {
+      // Studio can't tell what the task holds now: Read it again is the way out.
+      this.setAnswer(id, { kind: "unread" });
+    }
+  }
+  /** Reads the task again; never sends the answer again. */
+  async readAgain(id = this.selectedId(), focus = false) {
+    const h = this.host();
+    if (!id) return;
+    this.setAnswer(id, { kind: "unknown" });
+    try {
+      const task = await h.api.request<Record<string, unknown>>(
+        `${h.api.environment}/human-tasks/${encodeURIComponent(id)}`,
+      );
+      this.keep(task);
+      this.setAnswer(
+        id,
+        readAnswer(
+          task,
+          h.identity?.principal_id,
+          this.pressedFor(id),
+          this.sentFor(id),
+        ),
+        undefined,
+        focus,
+      );
+    } catch {
+      this.setAnswer(id, { kind: "unread" }, undefined, focus);
+    }
+  }
+  /** The review card of a task an AI model wrote, or null. */
+  agentCard() {
+    return agentReview(this.host().selectedRecord);
   }
   taskFiles() {
     const record = this.host().selectedRecord;

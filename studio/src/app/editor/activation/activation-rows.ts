@@ -22,8 +22,12 @@ SPDX-License-Identifier: Apache-2.0
 // computer tested while it can still be bound, else from the only
 // connection the person can bind.
 import { relativeTime } from "../../format";
+import type { Step } from "../../model";
+import { isAiStep } from "../agents/ai-steps";
+import { shownText } from "../agents/agent-log-model";
 import type { BindableItem } from "../connections/connections-api";
 import type { DevBinding } from "../connections/dev-bindings";
+import { allSteps } from "../ndv/step-walk";
 
 /** Language features in words, as people know them from the steps that use them. */
 const FEATURE_WORDS: Record<string, string> = {
@@ -61,6 +65,9 @@ export interface SlotNeed {
   step?: string;
   /** The agent tool that needs it. */
   tool?: string;
+  /** The model an AI step runs on it, and its provider. */
+  model?: string;
+  provider?: string;
 }
 export interface ConnectionNeeds {
   /** The environment's name, as messages say it. */
@@ -164,6 +171,176 @@ export function connectionRows(needs: ConnectionNeeds): ConnectionRow[] {
     }
   }
   return rows;
+}
+
+type Json = Record<string, unknown>;
+const record = (value: unknown): Json =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Json)
+    : {};
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const steps = (value: unknown): Step[] =>
+  Array.isArray(value)
+    ? (value.filter((item) => record(item) === item) as Step[])
+    : [];
+
+/**
+ * The workflow's slots split by who uses them: each AI step's model slot
+ * and each agent tool's slot, and the rest, which stay the workflow's. A
+ * slot an action or any other step also uses stays the workflow's too.
+ */
+export function aiSlotNeeds(
+  definition: unknown,
+  slots: readonly Omit<SlotNeed, "step" | "tool" | "model">[],
+): Pick<ConnectionNeeds, "slots" | "aiSteps" | "agentToolSlots"> {
+  const spec = record(record(definition)["spec"]);
+  const profiles = record(spec["llmProfiles"]);
+  const declared = new Map(slots.map((slot) => [slot.name, slot]));
+  const aiSteps: SlotNeed[] = [];
+  const agentToolSlots: SlotNeed[] = [];
+  const others = new Set<string>();
+  for (const step of allSteps(steps(spec["steps"]))) {
+    const slot = declared.get(text(step["connection"]));
+    if (!isAiStep(step)) {
+      if (slot) others.add(slot.name);
+      continue;
+    }
+    const profile = record(profiles[text(step["profile"])]);
+    if (slot)
+      aiSteps.push({
+        ...slot,
+        step: step.id,
+        provider: text(profile["provider"]),
+        model: text(profile["model"]),
+      });
+    for (const tool of steps(step["tools"])) {
+      const used = declared.get(text(tool["connection"]));
+      if (used)
+        agentToolSlots.push({
+          ...used,
+          step: step.id,
+          tool: text(tool["name"]),
+        });
+    }
+  }
+  const claimed = new Set(
+    [...aiSteps, ...agentToolSlots].map((need) => need.name),
+  );
+  return {
+    slots: slots.filter(
+      (slot) => others.has(slot.name) || !claimed.has(slot.name),
+    ),
+    aiSteps,
+    agentToolSlots,
+  };
+}
+
+/** "a", "a and b", "a, b and c". */
+const listed = (names: readonly string[]) =>
+  names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/**
+ * What a row is for, in the words of the AI steps and tools that need it:
+ * "AI model of assistant" · "qwen3:4b · slot ai"; null for a workflow's slot.
+ */
+export function slotWords(
+  row: ConnectionRow,
+  needs: Pick<ConnectionNeeds, "aiSteps" | "agentToolSlots">,
+): { title: string; detail: string } | null {
+  const unique = (values: (string | undefined)[]) => [
+    ...new Set(values.filter((value): value is string => !!value)),
+  ];
+  if (row.source === "ai-step") {
+    const of = needs.aiSteps.filter((need) => need.name === row.slot);
+    const models = unique(of.map((need) => need.model));
+    return {
+      title: `AI model of ${listed(unique(of.map((need) => need.step)))}`,
+      detail: [...models, `slot ${row.slot}`].join(" · "),
+    };
+  }
+  if (row.source === "agent-tool") {
+    const of = needs.agentToolSlots.filter((need) => need.name === row.slot);
+    const tools = unique(of.map((need) => need.tool));
+    return {
+      title: `${tools.length === 1 ? "Tool" : "Tools"} ${listed(tools)}`,
+      detail: `Used by ${listed(unique(of.map((need) => need.step)))} · slot ${row.slot}`,
+    };
+  }
+  return null;
+}
+
+/** An AI step's model, as its settings name it. */
+export interface AiStepModel {
+  step: string;
+  provider: string;
+  model: string;
+}
+/** An AI connection the person can bind, and who serves its models ("Ollama"). */
+export interface AiConnectionFacts {
+  name: string;
+  provider: string;
+  word: string;
+}
+/** What a connection's model list says about one model. */
+export interface ModelList {
+  approval: string;
+  models: { name: string; approved: boolean }[];
+}
+
+/**
+ * Who serves a step's provider, as people know it: the word of the
+ * connections here that use it, when they agree; otherwise the provider's
+ * own family.
+ */
+export function providerWord(
+  provider: string,
+  connections: readonly Pick<AiConnectionFacts, "provider" | "word">[],
+): string {
+  const words = new Set(
+    connections
+      .filter((connection) => connection.provider === provider)
+      .map((connection) => connection.word),
+  );
+  if (words.size === 1) return [...words][0];
+  if (provider === "anthropic") return "Anthropic";
+  if (provider.startsWith("azure-")) return "Azure OpenAI";
+  return provider === "openai-responses" ? "OpenAI" : "OpenAI compatible";
+}
+
+/** A provider's word inside a sentence: the label "OpenAI compatible" reads "an OpenAI-compatible connection". */
+const inSentence = (word: string) =>
+  word === "OpenAI compatible" ? "OpenAI-compatible" : word;
+
+/**
+ * Why the platform would refuse this AI step on the chosen connection, as
+ * activation checks it: another provider, or a model the connection's policy
+ * doesn't approve. Null when it fits, and whenever Studio can't tell (the
+ * model isn't listed, or the platform doesn't say what it approves).
+ */
+export function aiConnectionProblem(
+  step: AiStepModel,
+  stepWord: string,
+  connection: AiConnectionFacts,
+  models: ModelList | null,
+  environment: string,
+): string | null {
+  // Connection names come from other people, model names from a provider:
+  // both are text, with direction marks and invisible characters escaped.
+  const name = shownText(connection.name);
+  // A connection that doesn't name its provider can't be compared: say nothing.
+  if (
+    step.provider &&
+    connection.provider &&
+    connection.provider !== step.provider
+  )
+    return `${shownText(step.step)} needs an ${inSentence(stepWord)} connection. ${name} is an ${inSentence(connection.word)} connection.`;
+  if (!models || models.approval === "unknown") return null;
+  const listed = models.models.find((model) => model.name === step.model);
+  return listed && !listed.approved
+    ? `${shownText(step.model)} isn't approved for ${name} in ${environment}. Ask an administrator to approve it.`
+    : null;
 }
 
 /** "3 chosen for you · Review", or null when Studio chose none. */

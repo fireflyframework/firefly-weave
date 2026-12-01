@@ -47,6 +47,7 @@ from firefly_weave.compiler.api import compile_source
 from firefly_weave.contracts.agent_conversations import conversation_key_hash
 from firefly_weave.contracts.agent_turns import turn_fits, wire_json
 from firefly_weave.contracts.operations import MemoryLoadFact, MemoryReceipt, RecordedEvidence
+from firefly_weave.operations.exports import transition_digest
 from firefly_weave.runtime import kernel
 from firefly_weave.runtime.agents import (
     ActivationValues,
@@ -63,7 +64,7 @@ from firefly_weave.runtime.conversations import (
     record_memory,
 )
 from firefly_weave.runtime.kernel import KernelError
-from firefly_weave.runtime.models import Deadline, MemoryIntent, RunState, RuntimeEvent, StepChange, Transition
+from firefly_weave.runtime.models import Deadline, MemoryIntent, RunState, RuntimeEvent, Transition
 
 HASH = hashlib.sha256(b"support-desk\x00C-4").hexdigest()
 PROMPT = "Where is order A-17? My token is Bearer abc.def.ghi"
@@ -427,17 +428,104 @@ def test_an_answer_the_output_guard_refuses_appends_nothing(monkeypatch):
     assert (run.state.status, run.state.output) == ("succeeded", "WV-SCHEMA-INVALID_INSTANCE")
 
 
-def test_a_key_outside_1_to_256_characters_fails_like_a_bad_prompt():
-    handled = kernel_run("C" * 257, onError="continue")
-    result = handled.send("started")
-    [change] = [change for change in result.steps if change.node_id == "support"]
-    assert isinstance(change, StepChange) and change.status == "failed"
-    assert change.error is not None and change.error["code"] == "WV-SCHEMA-INVALID_INSTANCE"
-    assert memory_intents(result) == [] and handled.state.output == "WV-SCHEMA-INVALID_INSTANCE"
+def untyped_key_run(value, **changes) -> Run:
+    """A run whose key reads an input field of any type, so only the runtime can tell the key isn't text."""
+    document = remembering(**changes)
+    document["spec"]["inputSchema"]["properties"]["customerId"] = {}
+    return Run(document, value={**RUN_INPUT, "customerId": value})
 
-    unhandled = kernel_run("")
-    unhandled.send("started")
-    assert {item.node_id for item in unhandled.state.incidents.values()} == {"support"}
+
+# Keys the step can't use: empty, blank or drawing nothing, one character over the limit, and values that aren't
+# text. A blank key would put every run whose input carries one into one shared conversation.
+UNUSABLE_KEYS = [
+    pytest.param(lambda **changes: kernel_run("", **changes), "", id="empty"),
+    pytest.param(lambda **changes: kernel_run("   ", **changes), "", id="spaces"),
+    pytest.param(lambda **changes: kernel_run("\u200b", **changes), "", id="zero-width-space"),
+    pytest.param(lambda **changes: kernel_run(" \t\u3164\u2800\ufe0f\u00a0", **changes), "", id="nothing-that-draws"),
+    pytest.param(lambda **changes: kernel_run("C" * 257, **changes), "C" * 257, id="257-characters"),
+    pytest.param(lambda **changes: untyped_key_run(4777, **changes), "4777", id="a-number"),
+    pytest.param(lambda **changes: untyped_key_run({"id": "C-4777"}, **changes), "C-4777", id="an-object"),
+]
+
+
+@pytest.mark.parametrize(("started_run", "raw"), UNUSABLE_KEYS)
+def test_an_unusable_key_fails_the_agent_with_the_conversation_key_code(started_run, raw):
+    run = started_run(onError="continue")
+
+    result = run.send("started")
+
+    [change] = [change for change in result.steps if change.node_id == "support" and change.status == "failed"]
+    assert change.error is not None
+    assert (change.error["code"], change.error["message"]) == (
+        "WV-AGENT-CONVERSATION-KEY",
+        "The conversation's key can't be used.",
+    )
+    assert memory_intents(result) == [] and run.state.output == "WV-AGENT-CONVERSATION-KEY"
+    if raw:
+        # The error and the step's record name the code, never the key's value.
+        assert raw not in change.model_dump_json()
+
+
+@pytest.mark.parametrize(("started_run", "raw"), UNUSABLE_KEYS)
+def test_an_unusable_key_without_an_error_setting_holds_the_agents_incident(started_run, raw):
+    run = started_run()
+
+    result = run.send("started")
+
+    assert run.state.status == "suspended" and run.state.incident == "WV-AGENT-CONVERSATION-KEY"
+    assert {key: (item.node_id, item.code) for key, item in run.state.incidents.items()} == {
+        "support:0": ("support", "WV-AGENT-CONVERSATION-KEY")
+    }
+    assert memory_intents(result) == [] and "support" not in run.state.agents
+
+
+def test_a_retry_of_an_unusable_key_is_refused_and_its_incident_stays_open():
+    # The agent never started, so a retry has nothing to run: accepting it would leave the run waiting on nothing.
+    run = kernel_run("")
+    run.send("started")
+
+    result = run.send(
+        "incident_resolved",
+        incident_key="support:0",
+        receipt_id=str(uuid4()),
+        node_id="support",
+        generation=0,
+        kind="retry_safe",
+        actor_id=str(uuid4()),
+    )
+
+    assert (run.state.status, run.state.incident) == ("suspended", "WV-AGENT-CONVERSATION-KEY")
+    assert {key: item.code for key, item in run.state.incidents.items()} == {"support:0": "WV-AGENT-CONVERSATION-KEY"}
+    assert result.commands == [] and result.steps == []
+
+
+@pytest.mark.parametrize(
+    "customer",
+    ["C", "C" * 256, " C ", "\u200bC", "\u0301"],
+    ids=["1-character", "256-characters", "spaces-around", "zero-width-before", "a-combining-mark"],
+)
+def test_a_key_at_either_limit_or_with_one_character_that_draws_still_loads_its_conversation(customer):
+    run = kernel_run(customer)
+
+    started = run.send("started")
+
+    key_hash = conversation_key_hash("support-desk", customer)
+    assert memory_intents(started) == [
+        MemoryIntent(op="load", node_id="support", workflow="support-desk", key_hash=key_hash)
+    ]
+    assert run.state.incidents == {} and run.state.agents["support"].phase == "memory"
+
+
+@pytest.mark.parametrize(
+    ("customer", "digest"),
+    [
+        (CUSTOMER, "1e317642501e4f6a56d818f01232cdf34cfee795fd38b3e94c55ce4369c6d706"),
+        ("C" * 256, "bf507e8e9dc7dbb634a0d5eb55e6a40bfbefa217206fcc8a4c3ffcc458fe64b0"),
+    ],
+)
+def test_a_usable_key_keeps_the_transition_runs_recorded_before_the_conversation_key_code(customer, digest):
+    # Replay checks each recorded transition by this digest: starting an agent with a usable key stays as recorded.
+    assert transition_digest(kernel_run(customer).send("started")) == digest
 
 
 def test_the_conversation_keys_value_appears_in_no_intent_state_or_event():

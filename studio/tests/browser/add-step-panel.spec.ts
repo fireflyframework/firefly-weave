@@ -19,9 +19,16 @@ SPDX-License-Identifier: Apache-2.0
 // open it; it starts with triggers on an empty workflow, searches by the
 // words people use, and is driven entirely by the keyboard.
 import { expect, test, type Page } from "@playwright/test";
+import { parse, stringify } from "yaml";
 import { AddStepPanel } from "./add-step-po";
-import { CanvasPage, openNewWorkflow, openWorkflow } from "./canvas-po";
-import { expectHitTarget, newWorkflow, showView } from "./support";
+import {
+  CanvasPage,
+  openNewWorkflow,
+  openStoredWorkflow,
+  openWorkflow,
+} from "./canvas-po";
+import { StepDetailsPage, withLanguageFeatures } from "./step-details-po";
+import { expectHitTarget, newWorkflow, showView, sourceText } from "./support";
 
 const triggers = [
   "Manual form",
@@ -509,3 +516,97 @@ for (const size of [
       else await expect(legend).toBeVisible();
     });
   });
+
+test.describe("Add a step inside a transaction", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  /** lookup, then the transaction move holding hold. */
+  const MOVE = stringify({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "agent-in-transaction", version: "1.0.0" },
+    spec: {
+      inputSchema: { type: "object" },
+      outputSchema: {},
+      steps: [
+        { id: "lookup", kind: "transform", value: { literal: {} } },
+        {
+          id: "move",
+          kind: "transaction",
+          steps: [{ id: "hold", kind: "transform", value: { literal: {} } }],
+          output: { literal: null },
+        },
+      ],
+      output: { literal: null },
+    },
+  });
+
+  test("AI agent says it can't run inside a transaction on its entry, and outside one it adds an agent", async ({
+    page,
+  }) => {
+    await withLanguageFeatures(page, [
+      "text.concat",
+      "flow.transaction",
+      "ai.agent",
+      "ai.memory",
+    ]);
+    const canvas = await openStoredWorkflow(page, {
+      id: "agent-in-transaction",
+      source: MOVE,
+    });
+    await canvas
+      .insertTarget("Add a step at the end of transaction move")
+      .click();
+    const panel = new AddStepPanel(page);
+    await expect(panel.search).toBeFocused();
+    await panel.option("AI").click();
+    const entry = panel.option("AI agent");
+    await expect(entry).toHaveAttribute("aria-disabled", "true");
+    await expect(entry).toContainText(
+      "An AI agent can't run inside a transaction.",
+    );
+    // Search finds it with the same reason.
+    await panel.search.fill("agent");
+    await expect(panel.option("AI agent")).toContainText(
+      "An AI agent can't run inside a transaction.",
+    );
+    await expect.poll(() => panel.activeLabel()).toBe("AI agent");
+    await page.keyboard.press("Enter");
+    // Nothing is added: the panel stays open on the entry, and Escape leaves
+    // the workflow as it was.
+    await expect(panel.root).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(panel.root).toHaveCount(0);
+    // The transaction still holds only its own step, and the root is as it was.
+    const source = parse(await sourceText(page)) as {
+      spec: { steps: { id: string; steps?: { id: string }[] }[] };
+    };
+    await canvas.ready();
+    expect(source.spec.steps.map((step) => step.id)).toEqual([
+      "lookup",
+      "move",
+    ]);
+    expect(
+      source.spec.steps
+        .find((step) => step.id === "move")
+        ?.steps?.map((step) => step.id),
+    ).toEqual(["hold"]);
+
+    // Outside the transaction, the same entry adds an agent.
+    await canvas.tileBody("lookup").focus();
+    await page.keyboard.press("n");
+    await expect.poll(() => panel.activeLabel()).toBe("AI");
+    await page.keyboard.press("ArrowRight");
+    const outside = panel.option("AI agent");
+    await expect(outside).not.toHaveAttribute("aria-disabled", "true");
+    await expect(outside).toContainText(
+      "Reasons with a model, tools and memory",
+    );
+    await expect.poll(() => panel.activeLabel()).toBe("AI agent");
+    await page.keyboard.press("Enter");
+    const details = new StepDetailsPage(page);
+    await expect(details.dialogFor("assistant-1")).toBeVisible();
+    await details.close();
+    expect(await canvas.rootSteps()).toEqual(["lookup", "assistant-1", "move"]);
+  });
+});

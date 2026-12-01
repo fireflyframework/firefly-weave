@@ -325,6 +325,44 @@ describe("planning a paste", () => {
     ).toEqual({});
   });
 
+  it("renames a required slot whose name an optional slot of the same connector holds, and reuses a required one for an optional slot", () => {
+    const content = read(
+      copySteps(model().definition, ["check-customer"]).yaml,
+    );
+    const optional = freshWorkflow();
+    optional.spec["connections"] = {
+      crm: { connector: "weave-http@2.0.0", required: false },
+    };
+    const planned = plan(
+      optional,
+      content,
+      { owner: "root", index: 0 },
+      new Set(),
+    );
+    expect(planned.renamedSlots).toEqual({ crm: "crm-2" });
+    expect(planned.addConnections).toEqual({
+      "crm-2": { connector: "weave-http@2.0.0", required: true },
+    });
+    expect(planned.steps[0]["connection"]).toBe("crm-2");
+    const required = freshWorkflow();
+    required.spec["connections"] = {
+      crm: { connector: "weave-http@2.0.0", required: true },
+    };
+    const lenient: ClipboardContent = {
+      ...content,
+      connections: { crm: { connector: "weave-http@2.0.0", required: false } },
+    };
+    const reused = plan(
+      required,
+      lenient,
+      { owner: "root", index: 0 },
+      new Set(),
+    );
+    expect(reused.renamedSlots).toEqual({});
+    expect(reused.addConnections).toEqual({});
+    expect(reused.steps[0]["connection"]).toBe("crm");
+  });
+
   it("re-keys pins to renamed steps, instance keys included, and leaves run data and other steps' pins out", () => {
     const target = model();
     const content: ClipboardContent = {

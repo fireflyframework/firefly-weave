@@ -25,6 +25,8 @@ import { dragSchema, typeIcon, type TreeRow } from "./views";
 import { activeDrag, REF_MIME } from "../params/drag-map";
 export { REF_MIME } from "../params/drag-map";
 
+let treeSequence = 0;
+
 @Component({
   selector: "weave-data-tree",
   standalone: true,
@@ -39,8 +41,8 @@ export { REF_MIME } from "../params/drag-map";
         [attr.tabindex]="row.ref ? 0 : null"
         [attr.data-ref]="row.ref ?? null"
         [attr.title]="row.title ?? null"
-        [attr.aria-description]="
-          row.title && row.title !== row.label ? row.title : null
+        [attr.aria-describedby]="
+          row.title && row.title !== row.label ? hintId + '-' + $index : null
         "
         [attr.aria-label]="
           row.label +
@@ -81,11 +83,16 @@ export { REF_MIME } from "../params/drag-map";
             aria-hidden="true"
           />
         }
+        @if (row.title && row.title !== row.label) {
+          <span hidden [id]="hintId + '-' + $index">{{ row.title }}</span>
+        }
       </li>
     }
   </ul>`,
 })
 export class DataTree {
+  /** The start of each row description's ID. */
+  readonly hintId = `data-tree-${++treeSequence}-hint`;
   rows = input.required<TreeRow[]>();
   label = input.required<string>();
   /** References this step's fields already map (the check mark). */

@@ -44,6 +44,8 @@ export interface RunRecord {
    * frames it clears.
    */
   loops: Readonly<Record<string, number>>;
+  /** The connection revision the run's activation bound to each slot; a slot it doesn't name is absent. */
+  connections: Readonly<Record<string, string>>;
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -109,5 +111,17 @@ export function readRunRecord(value: unknown): RunRecord | null {
     waiting: Object.keys(waits),
     incidents: failures,
     loops,
+    connections: boundRevisions(
+      isRecord(request) ? request["connection_revision_ids"] : undefined,
+    ),
   };
+}
+
+/** The slots whose bound revision the activation names; anything else is left out, never guessed. */
+function boundRevisions(value: unknown): Record<string, string> {
+  const bound: Record<string, string> = {};
+  if (isRecord(value))
+    for (const [slot, revision] of Object.entries(value))
+      if (isUuid(revision)) bound[slot] = revision;
+  return bound;
 }

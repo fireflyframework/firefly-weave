@@ -27,11 +27,18 @@ import {
   Component,
   DestroyRef,
   ElementRef,
-  inject,
   Injector,
+  ViewContainerRef,
+  effect,
+  inject,
   input,
   signal,
+  untracked,
   viewChild,
+  type ComponentRef,
+  type OnInit,
+  type Type,
+  type WritableSignal,
 } from "@angular/core";
 import {
   durationSeconds,
@@ -43,14 +50,20 @@ import { localDateTime, storedDateTime } from "../../../forms/core/form-model";
 import { Select, type SelectOption } from "../../../forms/ui/select";
 import { Icon } from "../../../icon";
 import { RowMenu, type RowMenuItem } from "../../../row-menu";
-import type { Choice, FieldAction, Json, ParamSpec } from "../registry";
+import {
+  ndvRegistry,
+  type Choice,
+  type FieldAction,
+  type Json,
+  type ParamSpec,
+} from "../registry";
 import type { FieldEntry } from "./form-model";
 import { ListField } from "./list-field";
 import { KeyValueField } from "./key-value-field";
 import { FieldsField } from "./fields-field";
 import { ResourceField } from "./resource-field";
 import { ConnectionField } from "./connection-field";
-import { ModelField } from "./model-field";
+import { ModelField, canSetUpAi, setUpAi } from "./model-field";
 import { ConditionsField } from "./conditions-field";
 import { parseCondition } from "../../../designer/conditions";
 import { EditFormulaDialog } from "./edit-formula-dialog";
@@ -128,7 +141,7 @@ export const codeParts = (text: string): string[] => text.split("`");
       "!readOnly() && session().requiredEmpty(spec()) ? '' : null",
   },
 })
-export class ParamField {
+export class ParamField implements OnInit {
   session = input.required<FormSession>();
   spec = input.required<ParamSpec>();
   entry = input.required<FieldEntry>();
@@ -138,6 +151,12 @@ export class ParamField {
    * is for assistive technology only, and its hint opens the card's body.
    */
   card = input(false);
+  /**
+   * The ID of the field's help where its row shows it, outside the field (a
+   * tool's fixed field, whose "?" shows in both of its choices): no "?" of
+   * its own, and the control is described by that text.
+   */
+  helpId = input<string | null>(null);
   /** Edit formula is open for this field. */
   readonly formulaDialog = signal(false);
   /** Add actions of the group around this field, shown on its own add line (a path's options after Add condition). */
@@ -165,19 +184,103 @@ export class ParamField {
     );
   }
   isGroup(): boolean {
-    return ["list", "keyValue", "fields", "conditions", "schema"].includes(
-      this.spec().type,
-    );
+    return [
+      "list",
+      "keyValue",
+      "fields",
+      "conditions",
+      "schema",
+      "custom",
+    ].includes(this.spec().type);
+  }
+  /** A kind's own component for a custom field (an agent's tool list), once its chunk loads. */
+  private customLoad: {
+    key: string;
+    type: WritableSignal<Type<unknown> | null>;
+  } | null = null;
+  custom(): Type<unknown> | null {
+    const spec = this.spec();
+    const session = this.session();
+    const kind =
+      spec.type === "custom" && spec.component
+        ? session.controller.step(session.target)?.kind
+        : undefined;
+    if (!kind) return null;
+    const key = `${kind}/${spec.component}`;
+    if (this.customLoad?.key !== key) {
+      const type = signal<Type<unknown> | null>(null);
+      this.customLoad = { key, type };
+      void ndvRegistry
+        .parameters(kind, spec.component)
+        ?.load()
+        .then(
+          (loaded) => type.set(loaded),
+          () =>
+            session.host.notify(
+              "Studio couldn't load this part of step details. Reload Studio to try again.",
+              undefined,
+              "danger",
+            ),
+        );
+    }
+    return this.customLoad.type();
   }
   readonly String = String;
   private readonly formula = viewChild(FormulaField);
   private readonly resource = viewChild(ResourceField);
   private readonly conditions = viewChild(ConditionsField);
+  private readonly modelField = viewChild(ModelField);
   private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly injector = inject(Injector);
   readonly uid = `p${++sequence}`;
   choices: Choice[] = [];
   private readonly lifetime = inject(DestroyRef);
+  /**
+   * Where a custom field's component goes. It is created here rather than
+   * with NgComponentOutlet, which would bring Angular's common directives
+   * into the first page.
+   */
+  private readonly customHost = viewChild("customHost", {
+    read: ViewContainerRef,
+  });
+  private customRef: ComponentRef<unknown> | null = null;
+  /**
+   * The custom field is drawn once Angular renders this field, so its effect
+   * starts here rather than in the constructor: an effect needs change
+   * detection's scheduler when it is created, and a ParamField built outside
+   * a rendered view (as the unit tests build one) has none.
+   */
+  ngOnInit(): void {
+    effect(
+      () => {
+        const host = this.customHost();
+        const type = host ? this.custom() : null;
+        untracked(() => {
+          if (!host || !type) {
+            this.customRef = null;
+            return;
+          }
+          if (this.customRef?.componentType !== type) {
+            host.clear();
+            this.customRef = host.createComponent(type);
+          }
+          this.customInputs();
+        });
+      },
+      { injector: this.injector },
+    );
+  }
+  /** Its inputs on every check, as NgComponentOutlet does; an unchanged value changes nothing. */
+  ngDoCheck(): void {
+    this.customInputs();
+  }
+  private customInputs(): void {
+    const ref = this.customRef;
+    if (!ref) return;
+    ref.setInput("session", this.session());
+    ref.setInput("spec", this.spec());
+    ref.setInput("readOnly", this.readOnly());
+  }
   private loadedChoices: {
     session: FormSession;
     descriptor: string;
@@ -360,7 +463,10 @@ export class ParamField {
   }
   describedBy(): string {
     const ids = this.ids();
-    return [ids.line, this.spec().description ? ids.help : ""]
+    return [
+      ids.line,
+      this.spec().description ? (this.helpId() ?? ids.help) : "",
+    ]
       .filter(Boolean)
       .join(" ");
   }
@@ -381,9 +487,22 @@ export class ParamField {
     const choices =
       this.spec().type === "resource" ? this.loadChoices() : this.choices;
     const line = this.session().line(this.spec(), this.entry());
+    // With nothing to choose, the Model field's note says why: the field asks
+    // for no choice, while the step's issues still count and list it.
+    if (
+      line.kind === "error" &&
+      this.modelField()?.emptyReason() &&
+      this.session().problems(this.spec(), this.readOnly())[0]?.code ===
+        "required"
+    )
+      return { kind: "none" as const, text: "" };
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
+      return { kind: "none" as const, text: "" };
+    // A note under the Model field (why it is empty, a shared model) takes
+    // the hint's place: one sentence in one style under the field.
+    if (line.kind === "hint" && this.modelField()?.notices().length)
       return { kind: "none" as const, text: "" };
     if (this.choicesError) {
       const load = this.loadedChoices;
@@ -671,6 +790,13 @@ export class ParamField {
       }
       this.focusControl(session, spec, mode === "mapped");
     });
+  }
+  /** Set up AI beside the Model field's label: off while Studio isn't connected. */
+  canSetUpAi(): boolean {
+    return canSetUpAi(this.session().host);
+  }
+  setUpAi(): void {
+    if (!this.readOnly()) setUpAi(this.session().host);
   }
   toolsKey(event: KeyboardEvent) {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -1035,7 +1161,7 @@ export class ParamField {
     return this.loadChoices().map((choice, index) => ({
       value: String(index),
       // Segments show which is chosen; a list marks the language's default.
-      label: `${choice.label}${spec.display !== "segments" && spec.default !== undefined && JSON.stringify(choice.value) === JSON.stringify(spec.default) ? " (default)" : ""}`,
+      label: `${choice.label}${spec.display !== "segments" && spec.display !== "cards" && spec.default !== undefined && JSON.stringify(choice.value) === JSON.stringify(spec.default) ? " (default)" : ""}`,
       description: choice.disabled ?? choice.description,
       group: choice.group,
       disabled: !!choice.disabled,

@@ -22,11 +22,14 @@ SPDX-License-Identifier: Apache-2.0
 @let line = this.line();
 @let heldText = heldProblem();
 @let local = heldText || conditionsProblem();
+<!-- The field's own error marks its own controls only (aria-invalid, and the
+     border that follows it), never the fields nested in it. -->
+@let invalid = line.kind === "error" || !!local;
 @let quiet = row() || card() || spec.labelHidden || spec.type === "conditions";
 <div
   class="param"
   [class.is-option]="entry.option"
-  [class.has-error]="line.kind === 'error' || !!local"
+  [class.has-error]="invalid"
   [class.is-readonly]="!!reason"
   [class.has-actions-beside]="
     !!spec.actionsBeside &&
@@ -63,7 +66,7 @@ SPDX-License-Identifier: Apache-2.0
     @if (spec.typeTag && !quiet) {
       <span class="param-type">{{ spec.typeTag }}</span>
     }
-    @if (spec.description) {
+    @if (spec.description && !helpId()) {
       <weave-toggletip
         [label]="spec.label"
         [text]="spec.description"
@@ -94,6 +97,7 @@ SPDX-License-Identifier: Apache-2.0
         [controlId]="ids.control"
         [describedBy]="describedBy()"
         [readOnly]="reason"
+        [invalid]="invalid"
         (expand)="formulaDialog.set(true)"
       />
       @if (formulaDialog()) {
@@ -106,6 +110,7 @@ SPDX-License-Identifier: Apache-2.0
     } @else if (
       isGroup() &&
       spec.type !== "conditions" &&
+      spec.type !== "custom" &&
       spec.path.length &&
       !session().collectionRows(spec)
     ) {
@@ -146,6 +151,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
+            [invalid]="invalid"
             [choices]="loadChoices()"
           />
           @if (spec.actions?.length) {
@@ -189,6 +195,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
+            [invalid]="invalid"
           />
         }
         @case ("model") {
@@ -198,6 +205,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
+            [invalid]="invalid"
           />
         }
         @case ("conditions") {
@@ -217,7 +225,7 @@ SPDX-License-Identifier: Apache-2.0
             [controlId]="ids.control"
             [describedBy]="describedBy()"
             [readOnly]="reason"
-            [invalid]="line.kind === 'error'"
+            [invalid]="invalid"
           />
         }
         @case ("schema") {
@@ -233,8 +241,8 @@ SPDX-License-Identifier: Apache-2.0
             rows="3"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="line.kind === 'error' || null"
-            [attr.aria-errormessage]="line.kind === 'error' ? ids.line : null"
+            [attr.aria-invalid]="invalid || null"
+            [attr.aria-errormessage]="invalid ? ids.line : null"
             [attr.aria-describedby]="describedBy()"
             [attr.aria-readonly]="!!reason || null"
             [readOnly]="!!reason"
@@ -254,9 +262,7 @@ SPDX-License-Identifier: Apache-2.0
             inputmode="decimal"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="
-              line.kind === 'error' || !!numberProblem() || null
-            "
+            [attr.aria-invalid]="invalid || !!numberProblem() || null"
             [attr.aria-describedby]="
               unit ? ids.control + '-unit ' + describedBy() : describedBy()
             "
@@ -288,9 +294,7 @@ SPDX-License-Identifier: Apache-2.0
               [id]="ids.control"
               [attr.aria-label]="spec.label"
               [attr.aria-required]="spec.required || null"
-              [attr.aria-invalid]="
-                line.kind === 'error' || !!numberProblem() || null
-              "
+              [attr.aria-invalid]="invalid || !!numberProblem() || null"
               [attr.aria-describedby]="
                 only ? ids.control + '-unit ' + describedBy() : describedBy()
               "
@@ -309,6 +313,7 @@ SPDX-License-Identifier: Apache-2.0
               <select
                 class="param-input param-unit"
                 [attr.aria-label]="spec.label + ' unit'"
+                [attr.aria-invalid]="invalid || null"
                 [disabled]="!!reason"
                 (change)="duration(amount.value, unitOf(amount))"
               >
@@ -327,6 +332,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-input"
               [id]="ids.control"
               [attr.aria-describedby]="describedBy()"
+              [attr.aria-invalid]="invalid || null"
               [disabled]="!!reason"
               (change)="chooseThreeWay($any($event.target).value)"
             >
@@ -347,6 +353,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-switch"
               [id]="ids.control"
               [attr.aria-checked]="checked()"
+              [attr.aria-invalid]="invalid || null"
               [attr.aria-describedby]="describedBy()"
               [disabled]="!!reason"
               (click)="toggle()"
@@ -356,11 +363,43 @@ SPDX-License-Identifier: Apache-2.0
           }
         }
         @case ("select") {
-          @if (segmented()) {
+          @if (spec.display === "cards") {
+            <div
+              class="param-cards"
+              role="radiogroup"
+              [attr.aria-labelledby]="ids.control + '-label'"
+              [attr.aria-invalid]="invalid || null"
+              [attr.aria-describedby]="describedBy()"
+            >
+              @for (option of selectOptions(); track option.value) {
+                <label
+                  class="param-card-choice"
+                  [class.selected]="selectedIndex() === option.value"
+                  [class.unavailable]="option.disabled"
+                >
+                  <input
+                    type="radio"
+                    [name]="ids.control"
+                    [id]="$first ? ids.control : null"
+                    [value]="option.value"
+                    [checked]="selectedIndex() === option.value"
+                    [disabled]="!!reason || option.disabled"
+                    (change)="choose(option.value)"
+                  /><span class="param-card-copy"
+                    ><strong>{{ option.label }}</strong>
+                    @if (option.description) {
+                      <small>{{ option.description }}</small>
+                    }
+                  </span>
+                </label>
+              }
+            </div>
+          } @else if (segmented()) {
             <div
               class="param-segments"
               role="radiogroup"
               [attr.aria-labelledby]="ids.control + '-label'"
+              [attr.aria-invalid]="invalid || null"
               [attr.aria-describedby]="describedBy()"
             >
               @for (option of selectOptions(); track option.value) {
@@ -388,7 +427,7 @@ SPDX-License-Identifier: Apache-2.0
               [options]="selectOptions()"
               [value]="selectedIndex()"
               [disabled]="!!reason"
-              [invalid]="line.kind === 'error'"
+              [invalid]="invalid"
               [describedBy]="describedBy()"
               (choose)="choose($event)"
             />
@@ -401,6 +440,7 @@ SPDX-License-Identifier: Apache-2.0
               class="param-input"
               [id]="ids.control"
               [attr.aria-describedby]="describedBy()"
+              [attr.aria-invalid]="invalid || null"
               [readOnly]="!!reason"
               [value]="dateValue()"
               (change)="date($event)"
@@ -415,12 +455,17 @@ SPDX-License-Identifier: Apache-2.0
             spellcheck="false"
             [id]="ids.control"
             [attr.aria-describedby]="describedBy()"
-            [attr.aria-invalid]="!!jsonProblem || null"
+            [attr.aria-invalid]="invalid || !!jsonProblem || null"
             [readOnly]="!!reason"
             [value]="jsonShown()"
             (change)="jsonText($event)"
             (keydown)="heldKey($event)"
           ></textarea>
+        }
+        @case ("custom") {
+          @if (custom()) {
+            <ng-container #customHost />
+          }
         }
         @case ("notice") {
           <p class="banner info param-notice" [id]="ids.control">
@@ -440,8 +485,8 @@ SPDX-License-Identifier: Apache-2.0
             [attr.spellcheck]="spec.identifier ? 'false' : null"
             [id]="ids.control"
             [attr.aria-required]="spec.required || null"
-            [attr.aria-invalid]="line.kind === 'error' || null"
-            [attr.aria-errormessage]="line.kind === 'error' ? ids.line : null"
+            [attr.aria-invalid]="invalid || null"
+            [attr.aria-errormessage]="invalid ? ids.line : null"
             [attr.aria-describedby]="describedBy()"
             [attr.aria-readonly]="!!reason || null"
             [readOnly]="!!reason"
@@ -528,11 +573,27 @@ SPDX-License-Identifier: Apache-2.0
       {{ line.text }}
     }
   </p>
+  @if (spec.status) {
+    <!-- A polite live sentence, empty until the person changed the field. -->
+    <p class="param-live" role="status">{{ session().status(spec) }}</p>
+  }
 </ng-template>
 <!-- A field's tools, in the order they sit: what appears on hover first,
      the value mode last, on the field's right edge. -->
 <ng-template #toolsTemplate>
   <div class="param-tools" (keydown)="toolsKey($event)">
+    <!-- An AI step's Model field adds a connection right of its label; a
+         read-only one asks for nothing. -->
+    @if (spec.type === "model" && !reason) {
+      <button
+        type="button"
+        class="text-link param-open param-set-up-ai"
+        [disabled]="!canSetUpAi()"
+        (click)="setUpAi()"
+      >
+        <weave-icon name="plus" [size]="16" />Set up AI
+      </button>
+    }
     @if (
       spec.type === "connection" &&
       !reason &&
@@ -564,7 +625,7 @@ SPDX-License-Identifier: Apache-2.0
         [items]="menuItems()"
       />
     }
-    @if (mode() !== null && spec.mapping === "both") {
+    @if (mode() !== null && spec.mapping === "both" && !spec.noModeSwitch) {
       <div
         class="param-mode"
         role="radiogroup"

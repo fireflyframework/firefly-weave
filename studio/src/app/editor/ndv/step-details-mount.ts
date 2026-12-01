@@ -180,6 +180,9 @@ export class StepDetailsMount {
             : NONE_HELD;
         if (held.size || this.details.held().size) this.details.held.set(held);
       });
+      if (!this.details.request() && !this.details.workflowSettings())
+        // Step details closed: what their forms kept for them goes too.
+        this.made?.controller.forgetKept();
       if (
         !this.ready() ||
         (!this.details.request() && !this.details.workflowSettings())

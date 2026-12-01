@@ -84,9 +84,57 @@ def test_an_agent_iteration_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)
 
 
+def test_a_conversation_key_entry_lists_only_terminate_because_a_retry_reads_the_same_key():
+    assert INCIDENT_CODES["WV-AGENT-CONVERSATION-KEY"].decisions == ("terminate",)
+
+
+def test_a_conversation_key_entry_names_a_blank_key_among_the_keys_the_agent_refuses():
+    # Weave AI and Studio's simulation explain the incident from this text, in the reference guide's words.
+    assert INCIDENT_CODES["WV-AGENT-CONVERSATION-KEY"].meaning == (
+        "The AI agent's conversation key was empty, blank or drew nothing, longer than 256 characters, or not "
+        "text, so the agent loaded nothing and sent no turn."
+    )
+
+
 @pytest.mark.parametrize("code", ["WV-RUNTIME-LOOP-ITEMS", "WV-RUNTIME-LOOP-LIMIT", "WV-RUNTIME-LOOP-OUTPUT"])
 def test_a_loop_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)
+
+
+@pytest.mark.parametrize(
+    ("code", "decisions", "message"),
+    [
+        (
+            "WV-AGENT-ITERATIONS",
+            ("terminate",),
+            "Only terminate applies to this incident. "
+            "Change the workflow or its limits, then start a linked retry of the run.",
+        ),
+        (
+            "WV-SCHEMA-INVALID_INSTANCE",
+            ("terminate",),
+            "Only terminate applies to this incident. Fix the cause, then start a linked retry of the run.",
+        ),
+        (
+            "WV-TASK-FAILED",
+            ("terminate",),
+            "Only terminate applies to this incident. Fix the cause, then start a linked retry of the run.",
+        ),
+        (
+            "WV-AGENT-BUDGET",
+            ("retry_safe", "terminate"),
+            "Only retry_safe or terminate applies to this incident. "
+            "A retry grants one final turn in which the model must answer without tools.",
+        ),
+    ],
+    ids=["terminate-only-code", "code-not-listed", "code-that-takes-a-retry", "budget-stop"],
+)
+def test_a_refused_decision_names_the_way_out_the_guide_gives_for_its_code(code, decisions, message):
+    from firefly_weave.operations.incidents import only_applies
+
+    # Only a code whose listed decisions are the ones that apply lends its note: another code's note may advise a
+    # decision that is refused here.
+    assert only_applies(code, decisions) == message
 
 
 def test_glossary_text_is_plain_and_bounded():

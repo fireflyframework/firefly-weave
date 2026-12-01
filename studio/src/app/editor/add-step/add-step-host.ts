@@ -26,6 +26,7 @@ import type { EarlyKey } from "./early-keys";
 import type { PanelEntry } from "./entries";
 import type { InsertOutcome, InsertRequest } from "./insert";
 import type { PlaceMark } from "./place";
+import type { ToolPanelRequest } from "../agents/tool-panel";
 
 export interface AddStepRequest {
   /** Where a step goes. */
@@ -40,6 +41,8 @@ export interface AddStepRequest {
   opened: number;
   /** The steps on either side of the place when it opened: a change closes it. */
   mark: PlaceMark | null;
+  /** Add a tool to an agent: the panel lists tools instead of steps, and `insert` names no place. */
+  tools?: ToolPanelRequest;
 }
 export interface AddStepHost {
   readonly addStep: AddStepRequest | null;
@@ -53,6 +56,8 @@ export interface AddStepHost {
   readonly actionVersions: Record<string, unknown>[];
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
+  /** Why the last read of the project's action list failed; null when it didn't. */
+  readonly catalogError: { readonly status: number } | null;
   readonly actionNextCursor: string | null;
   closePicker(): void;
   /** Loads published actions' contracts: they say which app each action uses. */

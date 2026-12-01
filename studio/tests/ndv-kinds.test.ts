@@ -71,13 +71,13 @@ const registryFields = (step: Step) =>
     .map((f) => ({ path: f.path, label: f.label }));
 
 describe("built-in step kinds", () => {
-  it("has a descriptor for each kind Add step lists, for Call a workflow and for Transaction", () => {
+  it("has a descriptor for each kind Add step lists, for Call a workflow, Transaction and AI agent", () => {
     expect(
       ndvRegistry
         .kinds()
         .map((d) => d.kind)
         .sort(),
-    ).toEqual([...kinds, "callWorkflow", "transaction"].sort());
+    ).toEqual([...kinds, "callWorkflow", "transaction", "agent"].sort());
   });
 
   it("creates the classic editor's defaults and ID prefixes", () => {
@@ -130,6 +130,7 @@ describe("built-in step kinds", () => {
         null,
       ],
       transaction: ["group", "flow", "transaction", false, null],
+      agent: ["ai-agent", "ai", "agent", true, "ai-turns"],
     });
   });
 

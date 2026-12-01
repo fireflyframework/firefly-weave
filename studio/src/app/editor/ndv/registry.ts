@@ -24,6 +24,8 @@ import type { Signal, Type } from "@angular/core";
 import type { ReferenceScope, Schema } from "../../forms/core/scope";
 import type { Step, Workflow } from "../../model";
 import type { StepTestRequest } from "../state/execution";
+import type { FormChange, ParamValue } from "./params/value-io";
+import type { ToolRead } from "../agents/agent-tools";
 
 export const NDV_REGISTRY_VERSION = 2 as const;
 export type Json =
@@ -66,6 +68,26 @@ export interface KindContext {
   features: readonly string[];
   /** Published or local Action document. */
   actionContract(uses: string): Json | null;
+  /**
+   * What Studio knows of an agent's tool's action or workflow, starting its
+   * read when none ran; absent, a host reads only what `actionContract` and
+   * `workflowContract` already hold.
+   */
+  toolRead?(kind: "action" | "workflow", uses: string): ToolRead;
+  /**
+   * The compiler's findings in a step, by their pointer relative to it
+   * (`/tools/2/name`), in the words Problems uses; absent where the host
+   * shows none beside the step.
+   */
+  findings?(stepId: string): readonly { at: string; text: string }[];
+  /**
+   * Values a step's form keeps while step details stay open, by step (an
+   * agent's memory options the person switched away from); forgotten when
+   * step details close.
+   */
+  kept?(stepId: string): Map<string, unknown>;
+  /** Try again on a read of a tool's action or workflow that failed. */
+  retryToolRead?(kind: "action" | "workflow", uses: string): void;
   /** DecisionTable document. */
   tableContract(uses: string): Json | null;
   /**
@@ -207,6 +229,13 @@ export interface ParamSpec {
   /** "both": Fixed | Mapped (expression paths only); "fixed": structure; "mapped": references only. */
   mapping?: "both" | "fixed" | "mapped";
   /**
+   * mapping "both" only: no Fixed | Mapped switch beside the label, where a
+   * choice of its own holds the field's place (a tool's fixed field: The
+   * model decides or Fixed). Use data… in the field menu, "=" or "{{" in an
+   * empty box, and a drop still map it.
+   */
+  noModeSwitch?: boolean;
+  /**
    * Read a whole reference as individual input fields without rewriting it.
    * The first changed field writes these mappings as an object. Options stay
    * at their default until that object is written or the option is added.
@@ -282,8 +311,12 @@ export interface ParamSpec {
   expandChildren?: boolean;
   /** "Add recipient", "Add header". */
   addLabel?: string;
-  /** list: chips for short identifier lists such as answers; select: segments whatever the labels' length. */
-  display?: "rows" | "chips" | "segments";
+  /**
+   * list: chips for short identifier lists such as answers; select: segments
+   * whatever the labels' length, or cards, one per choice with its
+   * description under its label (an agent's memory).
+   */
+  display?: "rows" | "chips" | "segments" | "cards";
   /**
    * fields only: shown as one more card after the cards of the list just
    * before it, above that list's add button (a decision's Otherwise, after
@@ -296,6 +329,37 @@ export interface ParamSpec {
   readOnly?(step: Step, ctx: KindContext): string | null;
   /** type "custom" only: the subNode key of this kind's registerParameters() registration. */
   component?: string;
+  /**
+   * type "custom" only: its items show their own problems (an agent's tool
+   * rows, and the fields of the open tool), so a finding inside an item is
+   * never this field's line.
+   */
+  itemProblemsInside?: boolean;
+  /**
+   * What the field says out of range, in its own words ("Choose 1 to 32
+   * turns."), in place of the generic sentence.
+   */
+  rangeText?: string;
+  /**
+   * The kind's own write: the changes one value makes, as one undo step,
+   * where a value has to keep other settings in step with it (an agent's
+   * memory option and its key, a tool's name checked against the others).
+   * `{mode: "absent"}` is Reset or Remove. Throws FormWriteError to refuse.
+   */
+  write?(step: Step, value: ParamValue, ctx: KindContext): FormChange[];
+  /** A sentence of the kind's own under the field, after the field's own rules: an error blocks, a warning informs. */
+  note?(
+    step: Step,
+    ctx: KindContext,
+  ): { kind: "error" | "warning"; text: string } | null;
+  /**
+   * A polite live sentence under the field, said once the person changed
+   * the field in step details (the tools an agent's reviewers change); null
+   * says nothing.
+   */
+  status?(step: Step, ctx: KindContext): string | null;
+  /** type "connection" only: the connector of a slot that isn't the step's own (an agent tool's action's). */
+  connector?(step: Step, ctx: KindContext): string | null;
 }
 
 export interface StepKindDescriptor {
@@ -313,8 +377,8 @@ export interface StepKindDescriptor {
   role: NodeRole;
   category: PanelCategory;
   idPrefix: string;
-  /** A new step with its defaults. */
-  create(id: string): Step;
+  /** A new step with its defaults; `workflow` is the draft it goes into, for defaults that read it. */
+  create(id: string, workflow?: Workflow): Step;
   /** Every expression field, for scope, references and stale marking. */
   fields(step: Step): FieldSpec[];
   containers?(step: Step): ContainerSpec[];
@@ -339,7 +403,12 @@ export interface ParameterRegistration {
   /** An AI agent slot ID, e.g. "model", "tools". */
   subNode?: string;
   wide?: boolean;
-  load(): Promise<Type<ParameterComponent>>;
+  /**
+   * The component: a ParameterComponent shown in place of the form (the
+   * decision table grid), or, for a field of type "custom", a component
+   * with the inputs `session`, `spec` and `readOnly` drawn in the field.
+   */
+  load(): Promise<Type<ParameterComponent> | Type<unknown>>;
 }
 /** Implemented by the registered Angular component. */
 export interface ParameterComponent {
@@ -544,6 +613,8 @@ export interface StepTables {
 export interface SubNodeChip {
   text: string;
   state: "ok" | "missing" | "error";
+  /** The first problem's sentence, which the chip's tooltip says. */
+  problem?: string;
 }
 export interface SubNodeEntry {
   id: string;
@@ -567,13 +638,24 @@ export interface SubNodeSlotSpec {
   items?(step: Step, ctx: KindContext): SubNodeChip[];
   entries(ctx: NdvContext): Promise<SubNodeEntry[]>;
 }
+/**
+ * What a kind's own question says before it runs for real, asked every
+ * time (an AI agent's): what it calls, each tool with the connection it
+ * uses here (null: none), and the limits it runs with.
+ */
+export interface RealQuestion {
+  calls: string;
+  tools: { name: string; connection: string | null }[];
+  limits: string[];
+}
 export interface RealExecutionSupport {
   /**
    * Body for POST {ENV}/step-tests, or why the step can't run in an
    * environment. The body is the whole request except `draft_id` and
    * `draft_revision`: the editor adds the saved draft's when it sends it.
    * `confirm` is a sentence of the kind's own that the confirmation shows
-   * (a cost notice, say). `kind` reads contracts the editor already has.
+   * (a cost notice, say); `question` the kind's own question, asked every
+   * time in its place. `kind` reads contracts the editor already has.
    */
   request(
     ctx: NdvContext,
@@ -582,8 +664,15 @@ export interface RealExecutionSupport {
     | {
         body: Omit<StepTestRequest, "draft_id" | "draft_revision">;
         confirm?: string;
+        question?: RealQuestion;
       }
     | { blocked: string };
+  /**
+   * Why the step can't run in the environment, known without working out
+   * its input, for the menu entry; null when it can try. Absent: what the
+   * step needs is said after trying.
+   */
+  blocked?(ctx: NdvContext, kind: KindContext): string | null;
 }
 
 export class RegistryError extends Error {

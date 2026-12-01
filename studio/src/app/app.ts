@@ -28,6 +28,9 @@ import {
 } from "./editor/state/canvas-sidecar";
 import { triggerChoiceTarget } from "./editor/triggers/trigger-target";
 import type { AddStepRequest } from "./editor/add-step/add-step-host";
+import type { ToolPanelRequest } from "./editor/agents/tool-panel";
+import { isAiStep } from "./editor/agents/ai-steps";
+import { slotRemovalMessage, usesSlot } from "./editor/agents/agent-slots";
 import type { AlertWatch } from "./operate/alerts/alert-watch";
 import { EarlyKeys, type EarlyKey } from "./editor/add-step/early-keys";
 import { placeMark } from "./editor/add-step/place";
@@ -56,6 +59,7 @@ import {
   studioStorage,
 } from "./editor/state/studio-storage";
 import { Autosave } from "./editor/state/autosave";
+import { reloadLoses, sessionEndedWords } from "./editor/state/session-only";
 import {
   readStudioDocument,
   saveStudioDocument,
@@ -100,10 +104,13 @@ import {
   Injector,
   afterEveryRender,
   afterNextRender,
+  effect,
   signal,
+  untracked,
   viewChild,
   inject,
   ChangeDetectorRef,
+  type EffectRef,
   type Type,
 } from "@angular/core";
 import type { FileAccess } from "./forms/core/file-reference";
@@ -396,6 +403,14 @@ const busyLabels: Record<string, string> = {
   validate: "Validating…",
   simulate: "Simulating…",
 };
+/** One account on one platform and project, the way test data is kept for it. */
+const accountOf = (scope: AccountScope): string =>
+  JSON.stringify([
+    scope.profileName,
+    scope.tenantId,
+    scope.projectId,
+    scope.subject,
+  ]);
 /** The runs Home shows from each of its lists. */
 const HOME_RUNS = 5;
 /** The narrowest window that shows the editor's navigation in full. */
@@ -502,8 +517,10 @@ const decisionVerb = (decision: string) =>
 const decisionPast = (decision: string) =>
   ({ approve: "Approved", reject: "Rejected" })[decision] ??
   `Decided "${decision}" for`;
-const sessionLostMessage =
-  "Your Studio session ended. Export your workflow to keep your edits, then quit and reopen Firefly Weave Studio.";
+const sessionLostMessage = sessionEndedWords({
+  canReload: false,
+  testDataAtStake: true,
+});
 const noHiddenFields: string[] = [];
 const actionPickerHiddenFields = ["connection", "uses"];
 const actionFieldsPickerHiddenFields = ["connection", "with", "uses"];
@@ -993,6 +1010,13 @@ export class App implements CanvasHost {
     null;
   /** The last check result already shown, so a stale one never returns. */
   private shownResult: unknown = null;
+  /** The shown result as Problems lists it, and what keeps it current. */
+  private listed: Validation | null = null;
+  private listing: EffectRef | null = null;
+  /** The findings shown come from Validate against the project's catalog, not the check after each edit. */
+  diagnosticsFromCatalog = false;
+  /** Whether step details show an agent's Reviewers option, still empty; step details set it. */
+  agentReviewersAdded: ((stepId: string) => boolean) | undefined = undefined;
   /** The open simulation: the compiled artifact it runs. */
   simulation: { artifact: Record<string, unknown> } | null = null;
   simulationError: PlainError | null = null;
@@ -1541,9 +1565,11 @@ export class App implements CanvasHost {
     action?: ToastAction,
     tone: "neutral" | "danger" = "neutral",
     detail?: string,
+    items?: readonly string[],
+    also?: ToastAction,
   ) {
     this.message = "";
-    this.toasts.show({ text, detail, action, tone });
+    this.toasts.show({ text, detail, action, tone, items, also });
     this.cdr.markForCheck();
   }
   async initialize() {
@@ -1646,12 +1672,14 @@ export class App implements CanvasHost {
     if (!this.paired || this.sessionLost) return;
     this.loginWatcher.stop();
     const desktop = isDesktopShell();
-    if (desktop && !this.dirty && !this.recentRepair()) {
+    // Test data kept only in this window goes with a reload, as edits do.
+    const unkept = this.dirty || !!this.testData?.sessionOnlyWork();
+    if (desktop && !unkept && !this.recentRepair()) {
       location.reload();
       return;
     }
     this.clearPlatformState();
-    if (desktop && this.dirty) {
+    if (desktop && unkept) {
       this.sessionLost = true;
       this.error = sessionLostMessage;
       this.errorCode = "WV-STUDIO-SESSION";
@@ -1665,6 +1693,50 @@ export class App implements CanvasHost {
       ? "Your Studio session ended and the desktop app could not pair again automatically. Quit and reopen Firefly Weave Studio."
       : "Your Studio session ended. Sessions last up to eight hours and end when another browser pairs. Restart weave studio in your terminal for a new pairing code, then enter it here.";
     this.cdr.markForCheck();
+  }
+  /**
+   * The desktop session ended while only test data that lasts this session
+   * kept the window from reloading: reloading pairs again, and loses it.
+   */
+  get canReloadToPair() {
+    return (
+      this.sessionLost && this.desktopShell && !this.dirty && !this.unsavedEdits
+    );
+  }
+  /**
+   * The error banner's words. For the ended session, by what Reload and pair
+   * again would lose: while it shows, test data that lasts this session only
+   * says to export first, and with none, that nothing is lost; otherwise the
+   * plain ended-session sentence (export, then quit and reopen).
+   */
+  get shownError() {
+    if (this.error !== sessionLostMessage) return this.error;
+    return sessionEndedWords({
+      canReload: this.canReloadToPair,
+      testDataAtStake: !!this.testData?.sessionOnlyWork(),
+    });
+  }
+  /** Set once the person chose to reload: the reload guard doesn't ask again. */
+  private reloadChosen = false;
+  async reloadToPair() {
+    const service = this.testData;
+    const lost = reloadLoses({
+      runs: !!service?.sessionOnlyRunData(),
+      changes: !!service?.changedAfterFailedRead(),
+    });
+    // Nothing is lost any more (the run's data was removed since): no question.
+    const reload =
+      lost === null ||
+      (await this.dialogs.confirm({
+        title: "Reload and pair again?",
+        message: lost,
+        confirmLabel: "Reload and pair again",
+        cancelLabel: "Cancel",
+        danger: true,
+      }));
+    if (!reload || !this.canReloadToPair) return;
+    this.reloadChosen = true;
+    location.reload();
   }
   /** Records a desktop re-pairing reload; true when one already happened in the last minute. */
   private recentRepair() {
@@ -1809,7 +1881,9 @@ export class App implements CanvasHost {
     );
   }
   label(kind: string) {
-    return stepKindLabels[kind as Kind] ?? kind;
+    return (
+      stepKindLabels[kind as Kind] ?? (kind === "agent" ? "AI agent" : kind)
+    );
   }
   description(kind: string) {
     return stepKindDescriptions[kind as Kind] ?? "";
@@ -1914,7 +1988,7 @@ export class App implements CanvasHost {
       this.actionContract = null;
       if (
         this.nodes.some(
-          (node) => node.step.kind === "action" || node.step.kind === "llm",
+          (node) => node.step.kind === "action" || isAiStep(node.step),
         )
       )
         void this.loadActionCatalog();
@@ -2016,6 +2090,8 @@ export class App implements CanvasHost {
       this.runRefused = "";
     }
     this.view = view;
+    // An account change made away from the designer: its test data opens now.
+    this.testDataForAccount();
     await this.router.navigateByUrl(
       view === "designer"
         ? `/workflows/${this.draftId}/designer`
@@ -2269,7 +2345,7 @@ export class App implements CanvasHost {
     else if (this.localList[0]) this.openLocalDraft(this.localList[0].id);
   }
   /** Edits not yet kept anywhere: on this computer or on the platform. */
-  get unsavedWork() {
+  get unsavedEdits() {
     if (this.inspectorProblem) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
@@ -2278,6 +2354,14 @@ export class App implements CanvasHost {
     if (this.profile || this.draftRevision !== undefined || this.published)
       return true;
     return !!this.localTimer || this.localDrafts.failed;
+  }
+  /**
+   * What a reload loses: edits not kept anywhere, and test data that lasts
+   * this session only (data from a run kept nowhere else, or changes made
+   * since the platform's copy couldn't be read).
+   */
+  get unsavedWork() {
+    return this.unsavedEdits || !!this.testData?.sessionOnlyWork();
   }
   /** The reload guard: the browser asks before edits that aren't kept go. */
   @HostListener("window:beforeunload", ["$event"])
@@ -2289,7 +2373,8 @@ export class App implements CanvasHost {
     // Not awaited: the recovery copy covers what doesn't land.
     void this.flushAutosave();
     void flushStudioStorage();
-    if (!this.unsavedWork) return;
+    // Reload and pair again already said the test data goes; edits still ask.
+    if (this.reloadChosen ? !this.unsavedEdits : !this.unsavedWork) return;
     event.preventDefault();
     event.returnValue = "";
   }
@@ -3606,53 +3691,91 @@ export class App implements CanvasHost {
     this.diagnostics = result;
     this.diagnosticsDefinition = definition;
     this.diagnosticSteps = new Map();
+    this.listing?.destroy();
+    this.listing = null;
+    this.listed = null;
     if (!result?.diagnostics?.some((d) => typeof d["path"] === "string"))
       return;
-    void import("./designer/diagnostic-location").then(
-      ({ locateDiagnostic }) => {
+    void import("./designer/diagnostics-list").then(
+      ({ diagnosticRows, listedResult, reviewOptionsOf }) => {
         if (this.diagnostics !== result) return;
-        const steps = new Map<
-          string,
-          {
-            errors: number;
-            warnings: number;
-            errorMessages: string[];
-            warningMessages: string[];
-            errorAt?: (string | number)[];
-            warningAt?: (string | number)[];
-          }
-        >();
-        for (const d of result.diagnostics) {
-          const path = d["path"];
-          if (typeof path !== "string") continue;
-          const location = locateDiagnostic(path, definition);
-          const { stepId } = location;
-          if (stepId === "$workflow") continue;
-          // An AI task without a model shows "Choose a model" instead.
-          if (isAiWorkflow(definition) && deferredToSetup(definition, stepId))
-            continue;
-          const at = [...location.field, ...location.dataPath];
-          const entry = steps.get(stepId) ?? {
-            errors: 0,
-            warnings: 0,
-            errorMessages: [],
-            warningMessages: [],
-          };
-          if (d.severity === "warning") {
-            entry.warnings++;
-            entry.warningMessages.push(d.message);
-            entry.warningAt ??= at;
-          } else if (d.severity !== "info") {
-            entry.errors++;
-            entry.errorMessages.push(d.message);
-            entry.errorAt ??= at;
-          }
-          steps.set(stepId, entry);
-        }
-        this.diagnosticSteps = steps;
-        this.cdr.markForCheck();
+        // Problems' own rows, again whenever a read of a tool's action
+        // ends: the tile's badge and the strip's count say what Problems
+        // lists, in its words and places.
+        this.listing = effect(
+          () => {
+            const rows = diagnosticRows(
+              result.diagnostics,
+              definition,
+              this.stepDetailsOn(),
+              reviewOptionsOf(this),
+            );
+            untracked(() => {
+              if (this.diagnostics !== result) return;
+              this.diagnosticSteps = this.stepProblems(
+                rows.problems,
+                definition,
+              );
+              this.listed = listedResult(result, [
+                ...rows.problems,
+                ...rows.notes,
+              ]);
+              // Publish's refusal words its own count.
+              const snapshot = this.validation?.snapshot;
+              if (this.summarize && snapshot?.result === result)
+                this.validationView = this.summarize(
+                  this.listedSnapshot(snapshot),
+                  this.validationContext(),
+                );
+              this.cdr.markForCheck();
+            });
+          },
+          { injector: this.injector },
+        );
       },
     );
+  }
+  /** The check as Problems lists it, once its rows are known. */
+  private listedSnapshot(snapshot: ValidationSnapshot): ValidationSnapshot {
+    return this.listed && snapshot.result === this.diagnostics
+      ? { ...snapshot, result: this.listed }
+      : snapshot;
+  }
+  /** Errors and warnings per step, in Problems' words and places. */
+  private stepProblems(
+    rows: readonly {
+      location: DiagnosticLocation | null;
+      view: { text: string; severity: string };
+    }[],
+    definition: unknown,
+  ) {
+    const steps: typeof this.diagnosticSteps = new Map();
+    for (const { location, view } of rows) {
+      if (!location) continue;
+      const { stepId } = location;
+      if (stepId === "$workflow") continue;
+      // An AI task without a model shows "Choose a model" instead.
+      if (isAiWorkflow(definition) && deferredToSetup(definition, stepId))
+        continue;
+      const at = [...location.field, ...location.dataPath];
+      const entry = steps.get(stepId) ?? {
+        errors: 0,
+        warnings: 0,
+        errorMessages: [],
+        warningMessages: [],
+      };
+      if (view.severity === "warning") {
+        entry.warnings++;
+        entry.warningMessages.push(view.text);
+        entry.warningAt ??= at;
+      } else if (view.severity !== "info") {
+        entry.errors++;
+        entry.errorMessages.push(view.text);
+        entry.errorAt ??= at;
+      }
+      steps.set(stepId, entry);
+    }
+    return steps;
   }
   /** The validation service, created once its module has loaded. */
   private async validator() {
@@ -3751,6 +3874,7 @@ export class App implements CanvasHost {
   private validationChanged(snapshot: ValidationSnapshot) {
     if (snapshot.result && snapshot.result !== this.shownResult) {
       this.shownResult = snapshot.result;
+      this.diagnosticsFromCatalog = snapshot.mode === "project";
       const source = snapshot.source ?? this.model.source;
       let definition: unknown = this.model.definition;
       if (source !== this.model.source)
@@ -3761,7 +3885,10 @@ export class App implements CanvasHost {
         }
       this.showDiagnostics(snapshot.result as Validation, definition);
     }
-    this.validationView = this.summarize!(snapshot, this.validationContext());
+    this.validationView = this.summarize!(
+      this.listedSnapshot(snapshot),
+      this.validationContext(),
+    );
     this.cdr.markForCheck();
   }
   /** Checks `source` after a pause; the Source tab passes the text being typed. */
@@ -4183,6 +4310,16 @@ export class App implements CanvasHost {
       };
     return this.runCache.run;
   }
+  /** A chip under an AI agent: its step details on that slot's section. */
+  openSubNode(step: string, slot: string): void {
+    void import("./editor/agents/tool-panel").then(({ subNodeRequest }) =>
+      this.openStepDetails(step, subNodeRequest(slot)),
+    );
+  }
+  /** This editor reads agents' tool actions for the canvas's chips, as for step details. */
+  get toolReadsEditor() {
+    return this;
+  }
   kindContext(): KindContext {
     return {
       workflow: this.model.definition,
@@ -4260,6 +4397,23 @@ export class App implements CanvasHost {
         target: { ...insert, point: { x: 0, y: 0 }, label },
         anchor,
       };
+    this.cdr.markForCheck();
+  }
+  /** Add a tool to an agent: the Add a step panel lists its tools; Escape returns focus to what opened it. */
+  openToolPanel(request: ToolPanelRequest, anchor: HTMLElement | null) {
+    if (this.editingLocked || this.model.readonly || !this.editorNext) return;
+    this.picker = null;
+    this.earlyKeys.start();
+    this.addStep = {
+      // A tool goes into the agent, not at a place in the workflow.
+      insert: { owner: "", index: -1 },
+      label: `Add a tool to ${request.step}`,
+      anchor: anchor ?? document.body,
+      start: "next",
+      opened: this.model.opened,
+      mark: null,
+      tools: request,
+    };
     this.cdr.markForCheck();
   }
   isPickerOpenAt(insert: { owner: string; index: number }) {
@@ -4477,12 +4631,15 @@ export class App implements CanvasHost {
     const opened = model.opened;
     const moved = () => this.model !== model || model.opened !== opened;
     if (!(await this.ensureApplied()) || moved()) return null;
-    const [{ planPaste }, { withOwnedAction }, { reservedActionNames }] =
-      await Promise.all([
-        import("./editor/state/clipboard"),
-        import("./editor/ndv/owned/owned-store"),
-        import("./editor/ndv/owned/insert-owned"),
-      ]);
+    const [
+      { planPaste, pasteToast },
+      { withOwnedAction },
+      { reservedActionNames },
+    ] = await Promise.all([
+      import("./editor/state/clipboard"),
+      import("./editor/ndv/owned/owned-store"),
+      import("./editor/ndv/owned/insert-owned"),
+    ]);
     if (moved()) return null;
     const planned = planPaste(
       this.model.definition,
@@ -4581,13 +4738,29 @@ export class App implements CanvasHost {
     if (this.error) return null;
     if (Object.keys(planned.pins).length || Object.keys(planned.errors).length)
       void this.pasteTestData(planned);
-    const renamed = Object.keys(planned.renamed).length;
+    // An agent's slot that took a new name has no connection chosen yet:
+    // the toast's action opens the agent on the tool that needs one.
+    const toast = pasteToast(planned);
+    const open = toast.action;
     this.notify(
-      `Pasted ${planned.ids.length === 1 ? planned.ids[0] : `${planned.ids.length} steps`}.${
-        renamed
-          ? ` ${renamed === 1 ? "1 step got a new ID" : `${renamed} steps got new IDs`}, because theirs were taken.`
-          : ""
-      }`,
+      toast.text,
+      open
+        ? {
+            label: open.label,
+            run: async () => {
+              const { openPastedAgent } = await import(
+                "./editor/agents/tool-panel"
+              );
+              // Only in the workflow it was pasted into, as it was opened:
+              // elsewhere a step of the same ID is another step.
+              await openPastedAgent(
+                open,
+                () => !moved(),
+                (step, request) => this.openStepDetails(step, request),
+              );
+            },
+          }
+        : undefined,
     );
     return planned;
   }
@@ -5320,9 +5493,7 @@ export class App implements CanvasHost {
     if (!this.profile || !this.can("catalog.read")) return;
     const uses = new Set(
       this.nodes
-        .filter(
-          (node) => node.step.kind === "action" || node.step.kind === "llm",
-        )
+        .filter((node) => node.step.kind === "action" || isAiStep(node.step))
         .map((node) => String(node.step["uses"] ?? "")),
     );
     await this.readContracts(
@@ -5718,8 +5889,9 @@ export class App implements CanvasHost {
   slotUseCount(name: string) {
     return this.nodes.filter(
       (node) =>
-        ["action", "llm"].includes(node.step.kind) &&
-        node.step["connection"] === name,
+        (["action", "llm"].includes(node.step.kind) &&
+          node.step["connection"] === name) ||
+        usesSlot(node.step, name),
     ).length;
   }
   slotConnectorOptions() {
@@ -5753,7 +5925,14 @@ export class App implements CanvasHost {
     if (
       !(await this.dialogs.confirm({
         title: "Remove connection slot?",
-        message: `${name} is used by ${count} ${count === 1 ? "step" : "steps"}. Removing it clears those assignments. Steps that require a connection will need another slot.`,
+        // The agents whose model or tools run on it are named, not counted twice.
+        message: slotRemovalMessage(
+          name,
+          count,
+          this.nodes
+            .filter((node) => usesSlot(node.step, name))
+            .map((node) => node.step.id),
+        ),
         confirmLabel: "Remove slot",
       }))
     )
@@ -6759,23 +6938,39 @@ export class App implements CanvasHost {
       format = this.model.format;
     this.busy = "validate";
     try {
-      const service = await this.validator();
+      const [service, list] = await Promise.all([
+        this.validator(),
+        import("./designer/diagnostics-list"),
+      ]);
       const outcome = await service.validateNow(source, format);
       if (source !== this.model.source) return false;
       this.shownResult = outcome.result;
       this.showDiagnostics(outcome.result as Validation);
+      // Publish goes by the check's own result, so it still fails closed.
       const passed =
         outcome.mode === "project"
           ? service.canPublish(source, format)
           : outcome.result.validationOk;
-      const problems = (outcome.result.diagnostics ?? []).filter(
+      // The message counts what Problems lists: a finding it drops (an
+      // agent's review of an action that only reads data) is no problem.
+      const rows = list.diagnosticRows(
+        outcome.result.diagnostics ?? [],
+        this.model.definition,
+        this.stepDetailsOn(),
+        list.reviewOptionsOf(this),
+      );
+      const listed = list.listedResult(
+        { ...outcome.result, diagnostics: outcome.result.diagnostics ?? [] },
+        [...rows.problems, ...rows.notes],
+      );
+      const problems = listed.diagnostics.filter(
         (d) => d.severity !== "info",
       ).length;
       const text = passed
         ? problems
           ? `${problems === 1 ? "1 problem" : `${problems} problems`} found.`
           : "No problems found."
-        : outcome.result.validationOk
+        : listed.validationOk
           ? service.publishBlocker(source, format)
           : `${problems === 1 ? "1 problem" : `${problems || "Some"} problems`} found.`;
       if (explicit) {
@@ -7480,6 +7675,11 @@ export class App implements CanvasHost {
           changed: () => {
             if (this.profile) this.autosave.touch();
           },
+          isAgent: (stepId) =>
+            (tools.findStep(
+              this.model.definition.spec.steps ?? [],
+              (item) => item.id === stepId,
+            )?.kind as string) === "agent",
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,
@@ -7602,7 +7802,13 @@ export class App implements CanvasHost {
           : outcome.kind === "conflict"
             ? "A definition on this computer differs from the project's catalog, so the test run didn't start."
             : "The test run didn't start.";
-      this.runAnnouncement.set({ text, urgent: true });
+      // Step details open on an AI agent say its stop in their own words.
+      const agentDetails =
+        !!target.stepId &&
+        this.stepDetails.request()?.target === target.stepId &&
+        (this.model.nodes().find((node) => node.step.id === target.stepId)?.step
+          .kind as string | undefined) === "agent";
+      if (!agentDetails) this.runAnnouncement.set({ text, urgent: true });
       // Execute workflow reports in the run log, as a run that stops does.
       if (target.mode === "workflow") {
         this.executeRefusal.set(text);
@@ -7835,6 +8041,8 @@ export class App implements CanvasHost {
   }
   /** The place and opening the test data was last opened for. */
   private testDataKey = "";
+  /** The account whose test data opened last in this window; null before any. */
+  private testDataAccount: string | null = null;
   /**
    * Opens the test data of the workflow and account shown now: next to a
    * local draft, under the account for a platform draft (then the platform's
@@ -7843,24 +8051,67 @@ export class App implements CanvasHost {
    */
   /** The test data opening now; a file's test data waits for it. */
   private testDataOpening: Promise<unknown> = Promise.resolve();
+  /** The opening of the test data on show while another opens; null when none does. */
+  private readonly testDataBefore = signal<number | null>(null);
+  private testDataTicket = 0;
+  /**
+   * True while the test data of another workflow or account opens: what
+   * shows still belongs to the one before, so step details show none of it.
+   */
+  openingTestData(): boolean {
+    const before = this.testDataBefore();
+    return before !== null && this.testData?.generation() === before;
+  }
   openTestData(): boolean {
     // Null until the service loads; undefined only in a shell made without test data.
     if (this.testData === undefined || !this.model) return false;
     const scope = this.profile ? this.accountScope() : null;
+    // A sign-in that expired or lost its link owns no test data until it
+    // signs in again.
+    const account =
+      scope?.subject &&
+      this.identityFailure !== "expired" &&
+      this.identityFailure !== "not-linked"
+        ? scope
+        : null;
     const place: TestDataPlace = !this.profile
       ? { kind: "local", draftId: this.draftId }
-      : scope?.subject
-        ? { kind: "connected", scope, draftId: this.draftId }
+      : account
+        ? { kind: "connected", scope: account, draftId: this.draftId }
         : { kind: "memory" };
-    const key = JSON.stringify([place, this.model.opened]);
+    // Test data in memory belongs to the account it fell back from (expired,
+    // unlinked or signed out), or to nobody before any account was known.
+    const owner =
+      place.kind !== "memory"
+        ? null
+        : scope?.subject
+          ? accountOf(scope)
+          : this.testDataAccount;
+    // An owner never set counts as none: JSON leaves an undefined owner
+    // out, which would give another key and stop the carry into the first
+    // account.
+    const memoryKey = (of: string | null | undefined) =>
+      JSON.stringify([
+        { kind: "memory", owner: of ?? null },
+        this.model.opened,
+      ]);
+    const key =
+      place.kind === "memory"
+        ? memoryKey(owner)
+        : JSON.stringify([place, this.model.opened]);
     if (key === this.testDataKey) return false;
     // The same workflow, opened in memory until the account was known: what
-    // was set meanwhile is carried into the account's copy.
+    // was set meanwhile is carried into the account's copy, and only into
+    // the copy of the account it was set under, when it was set under one.
     const carry =
       place.kind !== "memory" &&
-      this.testDataKey ===
-        JSON.stringify([{ kind: "memory" }, this.model.opened]);
+      (this.testDataKey === memoryKey(null) ||
+        (!!account && this.testDataKey === memoryKey(accountOf(account))));
     this.testDataKey = key;
+    if (account) this.testDataAccount = accountOf(account);
+    // Until it opens, step details show none of what was open.
+    const ticket = ++this.testDataTicket;
+    this.testDataBefore.set(this.testData?.generation() ?? null);
     // The last results, the run log and the playback belong to what was open:
     // nothing of it shows or is sent until this workflow's own are read.
     this.execution?.forget();
@@ -7882,8 +8133,33 @@ export class App implements CanvasHost {
     )
       .then(() => this.carryTestData())
       .then(() => this.openExecution())
-      .catch(() => undefined);
+      .catch(() => {
+        // An opening that failed hides nothing any more.
+        if (ticket === this.testDataTicket) this.testDataBefore.set(null);
+      });
     return true;
+  }
+  /**
+   * The account's test data leaves memory, and nothing waiting is written
+   * back under its key. The next opening reads it again, also when the same
+   * account signs in again.
+   */
+  private forgetTestData() {
+    this.testData?.forget();
+    this.testDataKey = "";
+  }
+  /**
+   * The account changed while a workflow is open (it signed out, expired or
+   * lost its link, another platform, workspace or working locally): its test
+   * data opens again for the account now, in memory while none is signed in,
+   * so another account's never shows. Away from the designer it opens on the
+   * way back. A Studio session that ended keeps what shows: the desktop app
+   * keeps test data that lasts this session only for export, and the browser
+   * keeps it for pairing again.
+   */
+  private testDataForAccount() {
+    if (this.sessionLost || !this.paired || this.view !== "designer") return;
+    this.openTestData();
   }
   /** Every step's fingerprints now, memoized on the workflow, its canvas and the test input. */
   private printsMemo: {
@@ -8092,14 +8368,32 @@ export class App implements CanvasHost {
   ) {
     await service.open({ kind: "connected", scope, draftId }, { carry });
     if (draftId !== this.draftId) return;
+    await this.readPlatformTestData(service, draftId);
+  }
+  /** Try again, after reading the platform's test data failed. */
+  async retryTestDataRead() {
+    const service = this.testData;
+    const place = service?.place();
+    if (!service?.readFailed() || place?.kind !== "connected") return;
+    await this.readPlatformTestData(service, place.draftId);
+    this.cdr.markForCheck();
+  }
+  /**
+   * Reads the platform's copy of a draft's test data into `service`. A 403
+   * (data from runs this account can't read) and any other failure, an
+   * unanswered request included, are said, and nothing is saved over it.
+   */
+  private async readPlatformTestData(
+    service: TestDataService,
+    draftId: string,
+  ) {
     let document: StudioDocument | null;
     try {
       document = await readStudioDocument(this.api, draftId, "test-data");
     } catch (e) {
-      // Test data with data from runs this account can't read: say so, and
-      // save nothing over it.
-      if (e instanceof ApiError && draftId === this.draftId)
-        service.refuseRead(e.status);
+      if (draftId === this.draftId)
+        service.refuseRead(e instanceof ApiError ? e.status : 0);
+      this.cdr.markForCheck();
       return;
     }
     if (draftId !== this.draftId) return;
@@ -8810,6 +9104,29 @@ export class App implements CanvasHost {
     if (this.view !== "runs") await this.navigate("runs");
     if (this.view !== "runs" || !run["id"]) return;
     await this.open(run);
+  }
+  /**
+   * Opens one connection's page in Connections: the list, then that
+   * connection, as the list opens it. One past the list's first page opens
+   * by its ID and joins the list with the details it read, as viewTask adds
+   * a task, so the list shows it chosen.
+   */
+  async openConnection(id: string) {
+    if (this.view !== "connections") await this.navigate("connections");
+    if (this.view !== "connections") return;
+    const listed = this.records.find((record) => record["id"] === id);
+    const unlisted = { id };
+    await this.open(listed ?? unlisted);
+    // Only details the platform returned join the list, never the bare ID.
+    const opened = this.selectedRecord;
+    if (
+      !listed &&
+      this.view === "connections" &&
+      opened !== unlisted &&
+      opened?.["id"] === id &&
+      !this.records.some((record) => record["id"] === id)
+    )
+      this.records = [opened, ...this.records];
   }
   applyTaskFilter(event: Event) {
     this.taskFilter = this.value(event);
@@ -9569,12 +9886,12 @@ export class App implements CanvasHost {
       this.draftAfterIdentity();
     } catch (error) {
       const plain = describeError(error);
-      if (
-        sampleScope === this.stepDataScope &&
-        (plain.status === 401 || plain.code === "WV-AUTH-NOT-LINKED")
-      )
+      const invalid =
+        plain.status === 401 || plain.code === "WV-AUTH-NOT-LINKED";
+      if (sampleScope === this.stepDataScope && invalid)
         this.stepDataGeneration++;
       this.identity = null;
+      if (invalid) this.testDataForAccount();
     } finally {
       this.refreshRunTaskAfterIdentity();
       this.cdr.markForCheck();
@@ -9745,10 +10062,12 @@ export class App implements CanvasHost {
         if (sampleScope === this.stepDataScope) this.stepDataGeneration++;
         this.identityFailure = "not-linked";
         this.platformNotice = { kind: "not-linked", name };
+        this.testDataForAccount();
       } else if (plain.status === 401) {
         if (sampleScope === this.stepDataScope) this.stepDataGeneration++;
         this.identityFailure = "expired";
         this.platformNotice = { kind: "expired", name };
+        this.testDataForAccount();
       } else {
         // Without a recorded reason the Runs tab would wait for good and the
         // banner would say nothing: an unexpected error reads as offline.
@@ -10005,6 +10324,7 @@ export class App implements CanvasHost {
       this.clearPlatformState();
       this.detachPlatformDraft();
       this.platformNotice = null;
+      this.testDataForAccount();
     }
     this.reportSignOut(result, previous);
     this.cdr.markForCheck();
@@ -10134,6 +10454,7 @@ export class App implements CanvasHost {
     this.detachPlatformDraft();
     this.identity = change.identity;
     this.catalogAfterIdentity();
+    this.testDataForAccount();
     this.platformNotice = null;
     void this.refreshConnectionStatus();
     this.cdr.markForCheck();
@@ -10149,6 +10470,7 @@ export class App implements CanvasHost {
     this.clearPlatformState();
     this.identityFailure = kind;
     this.platformNotice = { kind, name };
+    this.testDataForAccount();
     void this.refreshConnectionStatus();
     this.cdr.markForCheck();
   }
@@ -10245,11 +10567,11 @@ export class App implements CanvasHost {
       // Signing out ends a pending sign-in on the host too.
       this.loginWatcher.stop();
       this.platformGeneration++;
-      // The account's test data leaves memory, and nothing waiting is written back under its key.
-      this.testData?.forget();
+      this.forgetTestData();
       this.execution?.forget();
       this.executionPlace = null;
       this.clearPlatformState();
+      this.testDataForAccount();
       this.platformNotice = null;
       this.reportSignOut(result, name);
       this.notify(`Signed out of ${name}.`);
@@ -10283,7 +10605,7 @@ export class App implements CanvasHost {
     try {
       const result = await this.connection.remove(name, true);
       if (active) {
-        this.testData?.forget();
+        this.forgetTestData();
         this.execution?.forget();
         this.executionPlace = null;
       }
@@ -11224,6 +11546,7 @@ export class App implements CanvasHost {
       // Back to the workflow that is open, or to another kept one.
       if (designer[1] === this.draftId) {
         this.view = "designer";
+        this.testDataForAccount();
         this.loadInspector();
         this.loadWorkflowSettings();
         this.scheduleFit();

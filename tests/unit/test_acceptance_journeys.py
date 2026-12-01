@@ -152,8 +152,10 @@ def test_the_committed_map_is_valid():
         "ai-models-screen",
         # An AI task runs for real from step details, as a step test.
         "ai-task",
-        # The platform runs AI agents and their conversation memory; their Studio editor and acceptance stay off.
+        # The platform runs AI agents and their conversation memory, and Studio edits them; the AI acceptance
+        # work stays off.
         "agents",
+        "agent-editor",
         "agent-memory",
         "run-views",
         "compose-operations",
@@ -208,10 +210,13 @@ def test_the_committed_map_is_valid():
 AGENT_STEPS = tuple(f"J4.{n}" for n in range(7, 16))
 
 
+STUDIO_AGENT_STEPS = ("J4.3", "J4.4", "J4.5")
+
+
 def test_the_agent_journey_runs_from_the_sdk_and_cli_in_the_ai_profiles():
-    # J4.1 to J4.6 are the Studio steps, which wait for the agent editor; the platform's own steps follow them.
+    # J4.3 to J4.5 are the Studio steps; the platform's own steps follow them.
     enablement = journeys.Enablement.load(ROOT / "tests/acceptance/journeys.toml")
-    assert enablement.journey_steps("J4") == (*AGENT_STEPS, AI_TASK_STEP)
+    assert enablement.journey_steps("J4") == (*STUDIO_AGENT_STEPS, *AGENT_STEPS, AI_TASK_STEP)
     for step in AGENT_STEPS:
         assert enablement.missing(step) == (), step
         assert {"real-platform-journeys", "agents"} <= set(enablement.steps[step]), step
@@ -228,6 +233,28 @@ def test_the_agent_journey_runs_from_the_sdk_and_cli_in_the_ai_profiles():
 
 
 AI_TASK_STEP = "J4.16"
+
+
+def test_the_agent_editor_steps_run_in_studio_in_the_ai_profiles():
+    # The builder builds the agent by clicks and runs it from Studio once the platform steps enabled AI.
+    enablement = journeys.Enablement.load(ROOT / "tests/acceptance/journeys.toml")
+    assert enablement.capabilities["agent-editor"] is True
+    for step in STUDIO_AGENT_STEPS:
+        assert {"real-platform-journeys", "agents", "agent-editor"} <= set(enablement.steps[step]), step
+        assert [profile for profile in journeys.PROFILES if enablement.applies(step, profile)] == [
+            "ai",
+            "nightly",
+            "release",
+        ], step
+        assert journeys.step_stage(step) == "run", step
+    assert enablement.missing("J4.3") == ()
+    # The second run answers from the first: conversation memory.
+    assert "agent-memory" in enablement.steps["J4.5"] and enablement.missing("J4.5") == ()
+    # Execute in local for an agent isn't in Studio yet: J4.4 is recorded as skipped, with that reason.
+    assert enablement.missing("J4.4") == ("agent-step-tests",)
+    assert {"step-tests", "logs"} <= set(enablement.steps["J4.4"])
+    # J4.1, J4.2 and J4.6 stay with the AI acceptance work.
+    assert not {"J4.1", "J4.2", "J4.6"} & set(enablement.steps)
 
 
 def test_the_ai_task_runs_for_real_as_a_step_test_in_the_ai_profiles():

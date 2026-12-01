@@ -117,6 +117,13 @@ function stepField(rest: string[]): {
       field: ["branches", second, "output"],
       dataPath: dataKeys(rest.slice(3)),
     };
+  // An agent tool's fixed object: a value is its field's, by the name the
+  // model knows (`/tools/0/fixed/object/record_id`).
+  if (first === "tools" && index(second) >= 0 && third === "fixed")
+    return {
+      field: ["tools", index(second), "fixed"],
+      dataPath: dataKeys(rest.slice(3)),
+    };
   return {
     field: [first],
     dataPath: EXPRESSION_FIELDS.has(first) ? dataKeys(rest.slice(1)) : [],

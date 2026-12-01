@@ -101,6 +101,8 @@ spec:
     literal: {}
 `;
 const binding404 = { code: "WV-NOT-FOUND", message: "Not found" };
+/** The platform's refusal when a grant is missing (src/firefly_weave/api/errors.py). */
+const forbidden = { code: "WV-FORBIDDEN", message: "Access denied" };
 
 export interface Platform {
   releases?: number;
@@ -109,6 +111,12 @@ export interface Platform {
   exportStatus?: number;
   /** The account's capabilities, when not the default ones. */
   capabilities?: string[];
+  /** More compiled steps in the version's export, such as an AI agent. */
+  nodes?: unknown[];
+  /** The published version's own steps in its export, such as an agent whose tool calls a workflow. */
+  steps?: unknown[];
+  /** The environment's name, which the identity then lists; without it the dialog names the workspace. */
+  environmentName?: string;
 }
 /** Each page's activations, as its platform keeps them. */
 const kept = new WeakMap<Page, Activations>();
@@ -132,6 +140,9 @@ export async function platform(page: Page, options: Platform = {}) {
     await connected(page, {
       catalog,
       ...(options.capabilities ? { capabilities: options.capabilities } : {}),
+      ...(options.environmentName
+        ? { environmentName: options.environmentName }
+        : {}),
     })
   ).exports;
   await page.route("**/environments/development/connections?*", (r) =>
@@ -190,7 +201,7 @@ export async function platform(page: Page, options: Platform = {}) {
   );
   await page.route("**/environments/development/worker-releases?*", (r) =>
     options.releases
-      ? r.fulfill({ status: options.releases, json: { code: "WV-DENIED" } })
+      ? r.fulfill({ status: options.releases, json: forbidden })
       : r.fulfill({
           json: {
             items: [
@@ -257,7 +268,7 @@ export async function platform(page: Page, options: Platform = {}) {
   );
   await page.route("**/environments/development/human-assignments", (r) =>
     options.assignments
-      ? r.fulfill({ status: options.assignments, json: { code: "WV-DENIED" } })
+      ? r.fulfill({ status: options.assignments, json: forbidden })
       : r.fulfill({
           json: {
             items: [
@@ -292,7 +303,10 @@ export async function platform(page: Page, options: Platform = {}) {
       json: {
         id: versionId,
         document: {
-          spec: { connections: { pets: { connector: "weave-http@2.0.0" } } },
+          spec: {
+            connections: { pets: { connector: "weave-http@2.0.0" } },
+            ...(options.steps ? { steps: options.steps } : {}),
+          },
         },
         artifact: {
           executable: {
@@ -322,6 +336,7 @@ export async function platform(page: Page, options: Platform = {}) {
             graph: {
               nodes: [
                 { kind: "humanTask", id: "review", assignment: "reviewers" },
+                ...(options.nodes ?? []),
               ],
             },
           },

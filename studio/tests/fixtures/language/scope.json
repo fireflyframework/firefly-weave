@@ -6132,6 +6132,1243 @@
       }
     },
     {
+      "name": "after an AI agent, its result fields, usage, text, turns, why it stopped and its model",
+      "document": {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {
+          "name": "scope-cases",
+          "version": "1.0.0"
+        },
+        "spec": {
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "invoices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "batches": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "required": [
+              "invoices",
+              "batches"
+            ],
+            "additionalProperties": false
+          },
+          "outputSchema": {},
+          "steps": [
+            {
+              "id": "assistant",
+              "kind": "agent",
+              "uses": "weave-agentic-turn@1.0.0",
+              "profile": "assistant",
+              "connection": "ai",
+              "instructions": {
+                "literal": "Answer from the tools."
+              },
+              "prompt": {
+                "ref": "/input/invoices"
+              },
+              "tools": [],
+              "memory": {
+                "scope": "step",
+                "window": 24,
+                "contextTokens": 8192
+              },
+              "limits": {
+                "maxIterations": 6,
+                "maxToolCalls": 12,
+                "parallelToolCalls": 4,
+                "maxTotalTokens": 60000,
+                "timeoutSeconds": 900,
+                "onToolError": "return_to_model"
+              }
+            }
+          ],
+          "output": {
+            "ref": "/steps/assistant/output"
+          },
+          "connections": {
+            "ai": {
+              "connector": "weave-agentic-provider@1.0.0",
+              "required": true
+            }
+          },
+          "llmProfiles": {
+            "assistant": {
+              "provider": "openai-chat",
+              "model": "qwen3:4b",
+              "options": {
+                "max_tokens": 1024
+              },
+              "outputSchema": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "number"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "path": "/spec/output",
+      "result": {
+        "found": true,
+        "evaluated": true,
+        "truncated": false,
+        "entries": [
+          {
+            "ref": "/input",
+            "source": "input",
+            "path": [],
+            "label": "Workflow input",
+            "breadcrumb": "Workflow input",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "invoices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "batches": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "number": {
+                          "type": "string"
+                        },
+                        "customerEmail": {
+                          "type": "string",
+                          "title": "Customer email"
+                        }
+                      },
+                      "required": [
+                        "number"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              "required": [
+                "invoices",
+                "batches"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/input/invoices",
+            "source": "input",
+            "path": [
+              "invoices"
+            ],
+            "label": "invoices",
+            "breadcrumb": "Workflow input › invoices",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string"
+                  },
+                  "customerEmail": {
+                    "type": "string",
+                    "title": "Customer email"
+                  }
+                },
+                "required": [
+                  "number"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of groups",
+            "optional": false
+          },
+          {
+            "ref": "/input/batches",
+            "source": "input",
+            "path": [
+              "batches"
+            ],
+            "label": "batches",
+            "breadcrumb": "Workflow input › batches",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of lists",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [],
+            "label": "assistant",
+            "breadcrumb": "assistant",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "result": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ]
+                },
+                "usage": {
+                  "type": "object",
+                  "properties": {
+                    "requests": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "inputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "outputTokens": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "toolCalls": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "requests",
+                    "inputTokens",
+                    "outputTokens",
+                    "toolCalls"
+                  ],
+                  "additionalProperties": false
+                },
+                "provider": {
+                  "const": "openai-chat"
+                },
+                "model": {
+                  "const": "qwen3:4b"
+                },
+                "text": {
+                  "type": "string",
+                  "maxLength": 20000
+                },
+                "turns": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "stopReason": {
+                  "type": "string",
+                  "enum": [
+                    "final",
+                    "forced_final"
+                  ]
+                }
+              },
+              "required": [
+                "result",
+                "usage",
+                "turns",
+                "stopReason",
+                "provider",
+                "model"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/result",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "result"
+            ],
+            "label": "result",
+            "breadcrumb": "assistant › result",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "number"
+              ]
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/result/number",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "result",
+              "number"
+            ],
+            "label": "number",
+            "breadcrumb": "assistant › result › number",
+            "schema": {
+              "type": "string"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/usage",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "usage"
+            ],
+            "label": "usage",
+            "breadcrumb": "assistant › usage",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "requests": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "inputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "outputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "toolCalls": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "requests",
+                "inputTokens",
+                "outputTokens",
+                "toolCalls"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/usage/requests",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "usage",
+              "requests"
+            ],
+            "label": "requests",
+            "breadcrumb": "assistant › usage › requests",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/usage/inputTokens",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "usage",
+              "inputTokens"
+            ],
+            "label": "inputTokens",
+            "breadcrumb": "assistant › usage › inputTokens",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/usage/outputTokens",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "usage",
+              "outputTokens"
+            ],
+            "label": "outputTokens",
+            "breadcrumb": "assistant › usage › outputTokens",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/usage/toolCalls",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "usage",
+              "toolCalls"
+            ],
+            "label": "toolCalls",
+            "breadcrumb": "assistant › usage › toolCalls",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/provider",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "provider"
+            ],
+            "label": "provider",
+            "breadcrumb": "assistant › provider",
+            "schema": {
+              "const": "openai-chat"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Fixed value",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/model",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "model"
+            ],
+            "label": "model",
+            "breadcrumb": "assistant › model",
+            "schema": {
+              "const": "qwen3:4b"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Fixed value",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/text",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "text"
+            ],
+            "label": "text",
+            "breadcrumb": "assistant › text",
+            "schema": {
+              "type": "string",
+              "maxLength": 20000
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": true
+          },
+          {
+            "ref": "/steps/assistant/output/turns",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "turns"
+            ],
+            "label": "turns",
+            "breadcrumb": "assistant › turns",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output/stopReason",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [
+              "stopReason"
+            ],
+            "label": "stopReason",
+            "breadcrumb": "assistant › stopReason",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "final",
+                "forced_final"
+              ]
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Choice",
+            "optional": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "an AI agent without its model settings returns any value",
+      "document": {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {
+          "name": "scope-cases",
+          "version": "1.0.0"
+        },
+        "spec": {
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "invoices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "batches": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "required": [
+              "invoices",
+              "batches"
+            ],
+            "additionalProperties": false
+          },
+          "outputSchema": {},
+          "steps": [
+            {
+              "id": "assistant",
+              "kind": "agent",
+              "uses": "weave-agentic-turn@1.0.0",
+              "profile": "assistant",
+              "connection": "ai",
+              "instructions": {
+                "literal": "Answer from the tools."
+              },
+              "prompt": {
+                "ref": "/input/invoices"
+              },
+              "tools": [],
+              "memory": {
+                "scope": "step",
+                "window": 24,
+                "contextTokens": 8192
+              },
+              "limits": {
+                "maxIterations": 6,
+                "maxToolCalls": 12,
+                "parallelToolCalls": 4,
+                "maxTotalTokens": 60000,
+                "timeoutSeconds": 900,
+                "onToolError": "return_to_model"
+              }
+            }
+          ],
+          "output": {
+            "ref": "/steps/assistant/output"
+          },
+          "connections": {
+            "ai": {
+              "connector": "weave-agentic-provider@1.0.0",
+              "required": true
+            }
+          }
+        }
+      },
+      "path": "/spec/output",
+      "result": {
+        "found": true,
+        "evaluated": true,
+        "truncated": false,
+        "entries": [
+          {
+            "ref": "/input",
+            "source": "input",
+            "path": [],
+            "label": "Workflow input",
+            "breadcrumb": "Workflow input",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "invoices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "batches": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "number": {
+                          "type": "string"
+                        },
+                        "customerEmail": {
+                          "type": "string",
+                          "title": "Customer email"
+                        }
+                      },
+                      "required": [
+                        "number"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              "required": [
+                "invoices",
+                "batches"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/input/invoices",
+            "source": "input",
+            "path": [
+              "invoices"
+            ],
+            "label": "invoices",
+            "breadcrumb": "Workflow input › invoices",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string"
+                  },
+                  "customerEmail": {
+                    "type": "string",
+                    "title": "Customer email"
+                  }
+                },
+                "required": [
+                  "number"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of groups",
+            "optional": false
+          },
+          {
+            "ref": "/input/batches",
+            "source": "input",
+            "path": [
+              "batches"
+            ],
+            "label": "batches",
+            "breadcrumb": "Workflow input › batches",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of lists",
+            "optional": false
+          },
+          {
+            "ref": "/steps/assistant/output",
+            "source": "step",
+            "stepId": "assistant",
+            "stepKind": "agent",
+            "path": [],
+            "label": "assistant",
+            "breadcrumb": "assistant",
+            "schema": {},
+            "types": [],
+            "typeLabel": "Any value",
+            "optional": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "an AI agent's prompt in a loop sees the current item",
+      "document": {
+        "apiVersion": "weave/v1alpha1",
+        "kind": "Workflow",
+        "metadata": {
+          "name": "scope-cases",
+          "version": "1.0.0"
+        },
+        "spec": {
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "invoices": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "batches": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              }
+            },
+            "required": [
+              "invoices",
+              "batches"
+            ],
+            "additionalProperties": false
+          },
+          "outputSchema": {},
+          "steps": [
+            {
+              "id": "notify",
+              "kind": "forEach",
+              "items": {
+                "ref": "/input/invoices"
+              },
+              "maxItems": 500,
+              "body": {
+                "steps": [
+                  {
+                    "id": "assistant",
+                    "kind": "agent",
+                    "uses": "weave-agentic-turn@1.0.0",
+                    "profile": "assistant",
+                    "connection": "ai",
+                    "instructions": {
+                      "literal": "Answer from the tools."
+                    },
+                    "prompt": {
+                      "ref": "/item/customerEmail"
+                    },
+                    "tools": [],
+                    "memory": {
+                      "scope": "step",
+                      "window": 24,
+                      "contextTokens": 8192
+                    },
+                    "limits": {
+                      "maxIterations": 6,
+                      "maxToolCalls": 12,
+                      "parallelToolCalls": 4,
+                      "maxTotalTokens": 60000,
+                      "timeoutSeconds": 900,
+                      "onToolError": "return_to_model"
+                    }
+                  }
+                ],
+                "output": {
+                  "ref": "/item"
+                }
+              }
+            }
+          ],
+          "output": {
+            "literal": null
+          },
+          "connections": {
+            "ai": {
+              "connector": "weave-agentic-provider@1.0.0",
+              "required": true
+            }
+          },
+          "llmProfiles": {
+            "assistant": {
+              "provider": "openai-chat",
+              "model": "qwen3:4b",
+              "options": {
+                "max_tokens": 1024
+              },
+              "outputSchema": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "path": "/spec/steps/0/body/steps/0/prompt",
+      "result": {
+        "found": true,
+        "evaluated": true,
+        "truncated": false,
+        "entries": [
+          {
+            "ref": "/input",
+            "source": "input",
+            "path": [],
+            "label": "Workflow input",
+            "breadcrumb": "Workflow input",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "invoices": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "number": {
+                        "type": "string"
+                      },
+                      "customerEmail": {
+                        "type": "string",
+                        "title": "Customer email"
+                      }
+                    },
+                    "required": [
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "batches": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "number": {
+                          "type": "string"
+                        },
+                        "customerEmail": {
+                          "type": "string",
+                          "title": "Customer email"
+                        }
+                      },
+                      "required": [
+                        "number"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              "required": [
+                "invoices",
+                "batches"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/input/invoices",
+            "source": "input",
+            "path": [
+              "invoices"
+            ],
+            "label": "invoices",
+            "breadcrumb": "Workflow input › invoices",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "number": {
+                    "type": "string"
+                  },
+                  "customerEmail": {
+                    "type": "string",
+                    "title": "Customer email"
+                  }
+                },
+                "required": [
+                  "number"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of groups",
+            "optional": false
+          },
+          {
+            "ref": "/input/batches",
+            "source": "input",
+            "path": [
+              "batches"
+            ],
+            "label": "batches",
+            "breadcrumb": "Workflow input › batches",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "number": {
+                      "type": "string"
+                    },
+                    "customerEmail": {
+                      "type": "string",
+                      "title": "Customer email"
+                    }
+                  },
+                  "required": [
+                    "number"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "types": [
+              "array"
+            ],
+            "typeLabel": "List of lists",
+            "optional": false
+          },
+          {
+            "ref": "/item",
+            "source": "item",
+            "loop": "notify",
+            "path": [],
+            "label": "Current item",
+            "breadcrumb": "Loop notify › Current item",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "string"
+                },
+                "customerEmail": {
+                  "type": "string",
+                  "title": "Customer email"
+                }
+              },
+              "required": [
+                "number"
+              ],
+              "additionalProperties": false
+            },
+            "types": [
+              "object"
+            ],
+            "typeLabel": "Group",
+            "optional": false
+          },
+          {
+            "ref": "/item/number",
+            "source": "item",
+            "loop": "notify",
+            "path": [
+              "number"
+            ],
+            "label": "number",
+            "breadcrumb": "Loop notify › Current item › number",
+            "schema": {
+              "type": "string"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": false
+          },
+          {
+            "ref": "/item/customerEmail",
+            "source": "item",
+            "loop": "notify",
+            "path": [
+              "customerEmail"
+            ],
+            "label": "Customer email",
+            "breadcrumb": "Loop notify › Current item › Customer email",
+            "schema": {
+              "type": "string",
+              "title": "Customer email"
+            },
+            "types": [
+              "string"
+            ],
+            "typeLabel": "Text",
+            "optional": true
+          },
+          {
+            "ref": "/index",
+            "source": "index",
+            "loop": "notify",
+            "path": [],
+            "label": "Item position (from 0)",
+            "breadcrumb": "Loop notify › Item position",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 499
+            },
+            "types": [
+              "integer"
+            ],
+            "typeLabel": "Whole number",
+            "optional": false
+          }
+        ]
+      }
+    },
+    {
       "name": "a reverse step reads its step's operation key, outcome and transaction, then its step's output, maybe empty",
       "document": {
         "apiVersion": "weave/v1alpha1",

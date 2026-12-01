@@ -33,7 +33,10 @@ import {
   LumiConversation,
   fixRequest,
   problemLabel,
+  passedWords,
+  proposalProblems,
   unchangedDraft,
+  withModelPlaceholders,
   type DraftRevision,
   type LumiProposal,
   type ProposalReview,
@@ -94,6 +97,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             <p class="hint">
               Review this {{ item.kind }} draft before using it.
             </p>
+            @if (item.answer) {
+              <p class="lumi-text">{{ item.answer }}</p>
+            }
             @if (item.kind === "workflow") {
               <details>
                 <summary>Current local source</summary>
@@ -116,8 +122,15 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                 }
               </ul>
             }
+            @if (item.setup?.length && item.validated === item.source) {
+              <ul class="notice lumi-setup" data-tone="warning" role="note">
+                @for (line of item.setup; track $index) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            }
             @if (item.validated === item.source) {
-              <p role="status">The proposal passed local validation.</p>
+              <p role="status">{{ passedWords(item.setup?.length ?? 0) }}</p>
             } @else if (item.diagnostics) {
               <p class="notice" data-tone="warning" role="note">
                 The platform found {{ problemLabel(item) }} in this proposal.
@@ -130,9 +143,10 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
               </p>
             }
             <div class="action-row">
+              <!-- aria-disabled, not disabled: focus stays on it while it validates. -->
               <button
                 type="button"
-                [disabled]="validating"
+                [attr.aria-disabled]="validating ? 'true' : null"
                 (click)="validateProposal()"
               >
                 {{ validating ? "Validating…" : "Validate proposal" }}
@@ -308,6 +322,14 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
       .lumi-conversation h3 {
         margin: 0 0 8px;
       }
+      /* Markers inside the notice's box; one step needs none. */
+      .lumi-setup {
+        padding-inline-start: 32px;
+      }
+      .lumi-setup:has(> li:only-child) {
+        list-style: none;
+        padding-inline-start: var(--space-4);
+      }
       .lumi-text,
       pre {
         white-space: pre-wrap;
@@ -357,6 +379,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class LumiPanel implements DoCheck {
   @Input({ required: true }) host!: App;
   readonly problemLabel = problemLabel;
+  readonly passedWords = passedWords;
   private cdr = inject(ChangeDetectorRef);
   private element = inject<ElementRef<HTMLElement>>(ElementRef);
   private keepFocus() {
@@ -553,6 +576,7 @@ export class LumiPanel implements DoCheck {
             base,
             validated: null,
             problems: [],
+            answer: reply.answer,
           }),
         ),
         followUps: reply.followUps,
@@ -572,13 +596,13 @@ export class LumiPanel implements DoCheck {
     this.review.source = this.text(event);
     this.review.validated = null;
     this.review.problems = [];
+    this.review.setup = [];
   }
   async validateProposal() {
     const item = this.review;
-    if (!item) return;
+    if (!item || this.validating) return;
     const generation = this.conversation.generation;
     const source = item.source;
-    this.keepFocus();
     this.validating = true;
     try {
       const expected = {
@@ -589,14 +613,32 @@ export class LumiPanel implements DoCheck {
       }[item.kind];
       if (object(parse(source))["kind"] !== expected)
         throw Error(`This proposal must contain a ${expected} document.`);
-      const result = await this.host.api.validate(source, item.format);
+      // An AI step without a model is applied as the editor adds one, which
+      // asks for the model there: a copy with a placeholder model is checked
+      // instead, so every error the model doesn't explain still blocks Apply.
+      const placed =
+        item.kind === "workflow"
+          ? withModelPlaceholders(source, item.format)
+          : null;
+      const result = await this.host.api.validate(
+        placed?.source ?? source,
+        placed?.format ?? item.format,
+      );
       if (generation !== this.conversation.generation || item.source !== source)
         return;
-      item.problems = result.diagnostics
-        .filter((problem) => problem.severity === "error")
-        .map((problem) => problem.message);
-      item.validated =
-        result.validationOk && !result.errorCount ? source : null;
+      if (placed) {
+        const checked = proposalProblems(result, placed);
+        item.problems = checked.errors;
+        item.setup = checked.setup;
+        item.validated = checked.applicable ? source : null;
+      } else {
+        item.problems = result.diagnostics
+          .filter((problem) => problem.severity === "error")
+          .map((problem) => problem.message);
+        item.setup = [];
+        item.validated =
+          result.validationOk && !result.errorCount ? source : null;
+      }
       if (!item.validated && !item.problems.length)
         item.problems = ["The proposal did not pass validation."];
     } catch (error) {

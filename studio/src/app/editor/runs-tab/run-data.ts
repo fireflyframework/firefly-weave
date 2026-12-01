@@ -23,6 +23,7 @@ import { signal } from "@angular/core";
 import { shortId } from "../../format";
 import type { Workflow } from "../../model";
 import { stepOutput, type StepFact } from "../../operate/run-contracts";
+import { callOf } from "../agents/agent-calls";
 import { evaluate } from "../formula/evaluate";
 import { enclosingLoops } from "../formula/loops";
 import { referencesOf } from "../formula/preview";
@@ -362,6 +363,15 @@ export class RunData implements RunDataPort {
     return null;
   }
 
+  heldCall(agentKey: string): string | null {
+    return (
+      this.record.incidents.find(
+        ({ key, code }) =>
+          code === "WV-TASK-AMBIGUOUS" && callOf(key)?.agent === agentKey,
+      )?.key ?? null
+    );
+  }
+
   handled(key: string): HandledRecord | null {
     // Read once per change of the run's data: views ask on every redraw.
     const version = this.version();
@@ -392,6 +402,12 @@ export class RunData implements RunDataPort {
 
   childRun(key: string): string | null {
     return this.facts.get(key)?.child_run_id ?? null;
+  }
+
+  connectionRevision(slot: string): string | null {
+    return Object.hasOwn(this.record.connections, slot)
+      ? this.record.connections[slot]
+      : null;
   }
 
   label(): string {

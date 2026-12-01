@@ -28,6 +28,7 @@ import {
   DestroyRef,
   ElementRef,
   afterEveryRender,
+  computed,
   inject,
   input,
   effect,
@@ -35,6 +36,7 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
 import { Router } from "@angular/router";
 import { Icon } from "../../../icon";
 import { viewPath } from "../../../operate/operate-routes";
@@ -47,6 +49,7 @@ import { ScriptEditor } from "./script-editor";
 import { pathRows, type PathRow } from "../../state/run-summary";
 import { branchVariables } from "../../state/last-results";
 import { tableCount } from "./table-view";
+import { contentWidth, fitsOneRow } from "./layout";
 import { PinnedBanner } from "./pinned-banner";
 import { FailureBanner } from "./failure-banner";
 import { ErrorBanner } from "./error-banner";
@@ -69,11 +72,17 @@ import {
 } from "../../transactions/phase-keys";
 import { phaseOperation, PHASES } from "../../transactions/phases";
 import { sampleFromSchema } from "./sample";
+import { resultSchemaOf } from "../kinds/ai-task-model";
+import {
+  agentStopOf,
+  type AnswerPlace,
+  type ShownStop,
+} from "../../agents/agent-answers";
 import { failsPill, PHASE_NOUNS } from "../../transactions/simulate-undo";
 import { failureOf } from "../../state/test-data-ops";
 import { errorResultSource } from "../../step-blocks";
 import { untakenPath } from "../../state/execute-gate";
-import type { ErrorEntry } from "../../state/test-data";
+import type { AiTurnsEntry, ErrorEntry } from "../../state/test-data";
 import { OutputEditor } from "./output-editor";
 import {
   countLabel,
@@ -94,6 +103,7 @@ import { isPlatformEventInput } from "../../triggers/platform-event";
 import { referenceScope, WORKFLOW } from "../../../forms/core/scope";
 import type { FormSession } from "../params/form-session";
 import { usageLine } from "../kinds/ai-task-model";
+import { agentUsageLine } from "../../agents/agent-real";
 import {
   CANT_SAMPLE,
   pinSubject,
@@ -107,6 +117,16 @@ import {
   type RunSummary,
 } from "../../../operate/run-contracts";
 import { durationText, shortId } from "../../../format";
+import { platformConnections } from "../../connections/connections-api";
+import {
+  agentFailure,
+  readFailureFacts,
+  type AgentFailureView,
+  type FailureAction,
+  type FailureReads,
+} from "../../runs-tab/failure-codes";
+import { findStep } from "../step-walk";
+import type { FocusTarget } from "../step-details-service";
 
 /** Numbers each pane's answer, for its Show all button's aria-controls. */
 let answerSequence = 0;
@@ -136,6 +156,8 @@ async function childSummary(
   }
   return null;
 }
+/** An agent without saved turns: its log says it has none. */
+const NO_TURNS: AiTurnsEntry = { turns: [] };
 /** "notify-customer 1.0.0 · failed at send: SMTP_REJECTED · took 2 s". */
 function childLine(run: RunSummary): string {
   const failed = run.failed_step;
@@ -158,6 +180,8 @@ function childLine(run: RunSummary): string {
 import { instanceStep } from "../../state/instance-keys";
 import { isRecordedRun } from "../../canvas/run-state";
 import { RunStepLogs } from "./run-step-logs";
+import { AgentLogPanel } from "../../agents/agent-log";
+import type { AgentLogFeed } from "../../agents/agent-log";
 import { connectionsPort } from "../../connections/connections-port";
 import type { RunningStepTest } from "../../state/step-test-service";
 import type { RealResult } from "../../state/last-results";
@@ -169,12 +193,16 @@ import {
 import { downloadFile } from "../../../forms/core/file-transfer";
 import { fileValue } from "./file-value";
 import { describeError } from "../../../errors";
+import { formatPointer } from "../../../forms/core/json";
+import { noReadOffer, sessionOnlyNotice } from "../../state/session-only";
+import { SessionOnlyNotice } from "./session-only-notice";
 
 @Component({
   selector: "weave-output-pane",
   standalone: true,
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
+    NgTemplateOutlet,
     Icon,
     DataTree,
     DataTable,
@@ -188,6 +216,8 @@ import { describeError } from "../../../errors";
     ScriptEditor,
     RunStepLogs,
     IterationPicker,
+    SessionOnlyNotice,
+    AgentLogPanel,
   ],
   template: `@let none = noOutput();
     @let pin = pinned();
@@ -199,26 +229,41 @@ import { describeError } from "../../../errors";
     @let keepsAnswer = !pin && aiTask();
     @let rows = this.rows();
     @let shown = filter(rows);
+    @let actions = moreActions();
+    <!-- Where the views and the search don't share a row (a touch tablet),
+         Pin, Edit and More join the search on the row under the views. -->
+    @let actionsUp = (canPin || !!actions) && searchWraps();
     <header class="sd-pane-head">
       <h3 class="sd-pane-title">Output</h3>
+      @let agent = isAgent();
+      @let chosen = shownView();
       <div
         class="pane-views"
+        [class.compact]="agent"
         role="radiogroup"
         aria-label="Output view"
         (keydown)="radioKey($event)"
       >
-        @for (choice of views; track choice.id) {
+        @for (choice of agent ? agentViews : views; track choice.id) {
+          <!-- An agent's four views are icons with a tooltip; the chosen one says its word. -->
           <button
             type="button"
             role="radio"
-            [attr.aria-checked]="view() === choice.id"
-            [attr.tabindex]="view() === choice.id ? 0 : -1"
-            (click)="setView(choice.id)"
+            [attr.aria-checked]="chosen === choice.id"
+            [attr.tabindex]="chosen === choice.id ? 0 : -1"
+            [attr.aria-label]="agent ? choice.label : null"
+            [attr.title]="agent && chosen !== choice.id ? choice.label : null"
+            (click)="choose(choice.id)"
           >
-            <weave-icon [name]="choice.icon" [size]="16" />{{ choice.label }}
+            <weave-icon [name]="choice.icon" [size]="16" />{{
+              !agent || chosen === choice.id ? choice.label : ""
+            }}
           </button>
         }
       </div>
+      @if (actionsUp) {
+        <ng-container [ngTemplateOutlet]="outputActions" />
+      }
       <button
         type="button"
         class="icon-button pane-search-toggle"
@@ -245,10 +290,16 @@ import { describeError } from "../../../errors";
     @let recorded = runView();
     @let real = recorded ? null : realOf();
     @let stop = recorded ? null : stoppedHere();
+    @let agentLog = logFeed();
     <!-- What the data is (pills and the count) wraps; Pin, Edit and More
-         output actions stay together at the end of the first row. -->
-    <div class="pane-sub pane-output-sub">
-      <div class="pane-sub-info">
+         output actions stay together at the end of the first row, unless
+         they joined the search above. With the agent log, whose totals say
+         what it shows, only the actions stay. -->
+    <div
+      class="pane-sub pane-output-sub"
+      [class.pane-hidden]="!!agentLog && (actionsUp || (!canPin && !actions))"
+    >
+      <div class="pane-sub-info" [class.pane-hidden]="!!agentLog">
         @if (stop) {
           <span class="pill" data-tone="warning"
             ><weave-icon name="schedule" [size]="16" />Stopped here</span
@@ -294,25 +345,30 @@ import { describeError } from "../../../errors";
           >
         } @else if (pin) {
           <span class="pill" data-tone="info">{{ pinWords(pin.key) }}</span>
+        } @else if (real && !canOpenReal()) {
+          <!-- Without permission to read runs, the run can't be opened. -->
+          <span class="pill pane-source-tag pane-real-tag" data-tone="info"
+            ><span class="pane-real-text"
+              >From {{ real.environmentName }} · run
+              <span class="pane-real-run">{{ short(real.runId) }}</span></span
+            ></span
+          >
         } @else if (real) {
+          <!-- Named by its visible text (WCAG 2.5.3); where it goes is its description. -->
           <button
             type="button"
             class="pill pane-source-tag pane-real-tag"
             data-tone="info"
-            [attr.aria-label]="
-              'From ' +
-              real.environmentName +
-              ', run ' +
-              real.runId +
-              '. Open it in Operate'
-            "
+            [attr.aria-describedby]="realHintId"
             (click)="openRun(real.runId)"
           >
+            <!-- Short of room, the words shorten, never the run's ID. -->
             <span class="pane-real-text"
-              >From {{ real.environmentName }} · run
-              <span class="pane-real-run">{{ short(real.runId) }}</span></span
+              >From {{ real.environmentName }} · run</span
+            >&ngsp;<span class="pane-real-run">{{ short(real.runId) }}</span
             ><weave-icon name="external" [size]="16" />
           </button>
+          <span hidden [id]="realHintId">Opens this run in Operate.</span>
         } @else if (ran) {
           <span class="pill pane-source-tag">{{ simulatedWords() }}</span>
         } @else if (draftEvent()) {
@@ -343,51 +399,51 @@ import { describeError } from "../../../errors";
                       )
         }}</span>
       </div>
-      @let actions = moreActions();
-      @if (canPin || actions) {
-        <div class="pane-actions" role="group" aria-label="Output actions">
-          @if (canPin) {
-            <button
-              type="button"
-              class="icon-button pane-pin"
-              [attr.aria-pressed]="!!pin || kept"
-              [attr.aria-label]="
-                keepsAnswer
-                  ? 'Keep as test data'
-                  : pin
-                    ? 'Unpin output'
-                    : 'Pin output'
-              "
-              [attr.aria-disabled]="
-                pin || kept || realPinnable() ? null : 'true'
-              "
-              [title]="pinTitle(!!pin)"
-              (click)="togglePin()"
-            >
-              <weave-icon [name]="pin || kept ? 'unpin' : 'pin'" [size]="16" />
-            </button>
-            <button
-              type="button"
-              class="icon-button pane-edit"
-              aria-label="Edit output"
-              title="Edit output"
-              [attr.aria-pressed]="editing()"
-              (click)="setOutput()"
-            >
-              <weave-icon name="edit" [size]="16" />
-            </button>
-          }
-          @if (actions) {
-            <weave-row-menu
-              class="pane-more"
-              label="More output actions"
-              [items]="actions"
-              [iconSize]="16"
-            />
-          }
-        </div>
+      @if ((canPin || actions) && !actionsUp) {
+        <ng-container [ngTemplateOutlet]="outputActions" />
       }
     </div>
+    <ng-template #outputActions>
+      <div class="pane-actions" role="group" aria-label="Output actions">
+        @if (canPin) {
+          <button
+            type="button"
+            class="icon-button pane-pin"
+            [attr.aria-pressed]="!!pin || kept"
+            [attr.aria-label]="
+              keepsAnswer
+                ? 'Keep as test data'
+                : pin
+                  ? 'Unpin output'
+                  : 'Pin output'
+            "
+            [attr.aria-disabled]="pin || kept || realPinnable() ? null : 'true'"
+            [title]="pinTitle(!!pin)"
+            (click)="togglePin()"
+          >
+            <weave-icon [name]="pin || kept ? 'unpin' : 'pin'" [size]="16" />
+          </button>
+          <button
+            type="button"
+            class="icon-button pane-edit"
+            [attr.aria-label]="agent ? 'Edit test answer' : 'Edit output'"
+            [title]="agent ? 'Edit test answer' : 'Edit output'"
+            [attr.aria-pressed]="editing()"
+            (click)="setOutput()"
+          >
+            <weave-icon name="edit" [size]="16" />
+          </button>
+        }
+        @if (actions) {
+          <weave-row-menu
+            class="pane-more"
+            label="More output actions"
+            [items]="actions"
+            [iconSize]="16"
+          />
+        }
+      </div>
+    </ng-template>
     @if (simulating(); as open) {
       <weave-simulate-failure-dialog
         [opening]="open"
@@ -395,12 +451,26 @@ import { describeError } from "../../../errors";
         (closed)="closeSimulate()"
       />
     }
-    @if (usage(); as line) {
+    @if (!agentLog && noReadTurns(); as turns) {
+      <!-- Keeping a real run's turns reads its agent log, under run.read. -->
+      <div class="notice pane-run-notice pane-no-read" data-tone="info">
+        <weave-icon name="lock" [size]="16" />
+        <div>
+          <p>{{ noReadWords(turns) }}</p>
+          <div class="pane-empty-actions">
+            <button type="button" class="sm" (click)="keepAnswerOnly()">
+              Keep the answer only
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+    @if (!agentLog && usage(); as line) {
       <!-- An AI task's model use, on a row of its own: the source and the
            controls above keep their room. -->
       <p class="pane-usage">{{ line }}</p>
     }
-    @if (answerText(); as text) {
+    @if (!agentLog && answerText(); as text) {
       <!-- A text answer, to read before keeping it: eight lines, then Show all. -->
       @let open = answerOpen() === text;
       <div class="pane-answer">
@@ -428,6 +498,9 @@ import { describeError } from "../../../errors";
     @if (around.length) {
       <weave-iteration-picker [loops]="around" (picked)="pick($event)" />
     }
+    @if (sessionOnlyLines(); as lines) {
+      <weave-session-only-notice [lines]="lines" />
+    }
     <!-- A platform event's fields run past the pane and none takes focus: the
          keyboard scrolls the pane itself. -->
     <div
@@ -436,7 +509,92 @@ import { describeError } from "../../../errors";
       [attr.aria-label]="draftEvent() ? eventLabel : null"
       [attr.tabindex]="draftEvent() ? 0 : null"
     >
-      <div class="pane-content" [class.is-editing]="editing()">
+      @if (!editing()) {
+        <!-- What the last action said, and an AI agent's stop, above every
+             view: Schema, Table, JSON and the agent log show them alike. -->
+        @if (problem()) {
+          <p class="pane-problem" role="alert">{{ problem() }}</p>
+        }
+        @if (isAgent() && realRun(); as running) {
+          <!-- No live region: step details announce the start and the end,
+               never each second. -->
+          <div class="pane-notice pane-agent-stop pane-agent-running">
+            <span class="loading-spinner small" aria-hidden="true"></span>
+            <div class="pane-agent-text">
+              <p class="pane-notice-text pane-agent-title">
+                {{
+                  running.checking
+                    ? "Checking whether " + running.stepId + " started…"
+                    : "Running the agent · " + elapsed(running.since)
+                }}
+              </p>
+              <p class="pane-notice-text">
+                Its turns show in the agent log when it ends.
+              </p>
+              <div class="pane-empty-actions">
+                <button type="button" class="sm" (click)="stopReal()">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        }
+        @if (agentStop(); as stop) {
+          <!-- An AI agent's stop: its sentence, and the one action that
+             opens Test answer on the row that fixes it. No live region:
+             step details announce it once. -->
+          <div
+            class="pane-notice pane-agent-stop"
+            [attr.data-tone]="stop.icon === 'failCircle' ? 'danger' : null"
+          >
+            <weave-icon [name]="stop.icon" [size]="16" aria-hidden="true" />
+            <div class="pane-agent-text">
+              <p class="pane-notice-text pane-agent-title">
+                {{ stop.title }}
+              </p>
+              @if (stop.detail) {
+                <p class="pane-notice-text">{{ stop.detail }}</p>
+              }
+              @if (stop.note) {
+                <p class="pane-notice-text pane-agent-note">
+                  {{ stop.note }}
+                </p>
+              }
+              <div class="pane-empty-actions">
+                <button type="button" class="sm" (click)="fixStop(stop)">
+                  {{ stop.action }}
+                </button>
+                @if (stop.sample) {
+                  <button
+                    type="button"
+                    class="sm"
+                    (click)="openAnswer(null, true)"
+                  >
+                    Generate a sample
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        }
+      }
+      @if (agentLog) {
+        @defer (on immediate) {
+          <weave-agent-log
+            [feed]="agentLog"
+            [openTurn]="session().controller.agentLogTurn(session().target)"
+            (turnOpened)="session().controller.agentTurnOpened()"
+            (openRun)="openRun($event)"
+            (openTasks)="openTasks()"
+            (refused)="session().controller.run()?.refused()"
+          />
+        }
+      }
+      <div
+        class="pane-content"
+        [class.is-editing]="editing()"
+        [class.pane-hidden]="!!agentLog"
+      >
         @if (editing()) {
           @defer (on immediate) {
             <weave-output-editor
@@ -504,10 +662,7 @@ import { describeError } from "../../../errors";
               (edit)="openSimulate(undo.phase)"
             />
           }
-          @if (problem()) {
-            <p class="pane-problem" role="alert">{{ problem() }}</p>
-          }
-          @if (realRun(); as running) {
+          @if (!isAgent() && realRun(); as running) {
             <div class="pane-empty pane-real-running" role="status">
               <span class="loading-spinner small" aria-hidden="true"></span>
               <h4>
@@ -538,6 +693,17 @@ import { describeError } from "../../../errors";
                 <p>{{ said.text }}</p>
                 @if (said.failed) {
                   <p>A failed step returns no output.</p>
+                }
+                @if (said.log) {
+                  <div class="pane-empty-actions">
+                    <button
+                      type="button"
+                      class="sm"
+                      (click)="choose('agentLog')"
+                    >
+                      Open agent log
+                    </button>
+                  </div>
                 }
               </div>
             </div>
@@ -597,7 +763,7 @@ import { describeError } from "../../../errors";
               }
             }
           }
-          @if (notice(); as said) {
+          @if (!agentStop() && notice(); as said) {
             <div
               class="pane-notice"
               role="status"
@@ -698,7 +864,39 @@ import { describeError } from "../../../errors";
                 <p>{{ line }}</p>
               </div>
             }
-            @if (recorded.failed) {
+            @if (agentFailure(); as banner) {
+              <!-- An AI agent that failed, or holds a call in doubt: what
+                   happened, why, the code, and the one action that opens
+                   where it is fixed. -->
+              <div
+                class="notice pane-run-notice pane-agent-failure"
+                data-tone="danger"
+              >
+                <weave-icon name="critical" [size]="16" />
+                <div>
+                  <p class="pane-agent-failure-lines pane-agent-title">
+                    {{ banner.title }}
+                  </p>
+                  @if (banner.detail) {
+                    <p class="pane-agent-failure-lines">{{ banner.detail }}</p>
+                  }
+                  <p class="pane-agent-failure-lines pane-agent-failure-code">
+                    {{ banner.code }}
+                  </p>
+                  @if (banner.action; as action) {
+                    <div class="pane-empty-actions">
+                      <button
+                        type="button"
+                        class="sm"
+                        (click)="openFailure(action.does)"
+                      >
+                        {{ action.label }}
+                      </button>
+                    </div>
+                  }
+                </div>
+              </div>
+            } @else if (recorded.failed) {
               @let callFailed = callFailure(recorded.runId);
               <div class="notice pane-run-notice" data-tone="danger">
                 <weave-icon name="critical" [size]="16" />
@@ -943,6 +1141,50 @@ export class OutputPane {
     );
   }
   readonly searching = signal(false);
+  /**
+   * The views and the search don't share the header's row (an AI agent's
+   * four views in a touch tablet's narrow Output): Pin, Edit and More then
+   * join the search on the row under the views. Measured without them, so
+   * where they go never changes the answer.
+   */
+  readonly searchWraps = signal(false);
+  private readonly measureHead = afterEveryRender({
+    read: () => this.measureHeadRow(),
+  });
+  /**
+   * A web font that swaps in after the first render (Manrope) changes the
+   * views' width without a render: their new size measures the row again.
+   */
+  private readonly viewsResized = new ResizeObserver(() =>
+    this.measureHeadRow(),
+  );
+  private watchedViews: Element | null = null;
+  private measureHeadRow() {
+    const head = this.element.nativeElement.querySelector<HTMLElement>(
+      ":scope > .sd-pane-head",
+    );
+    const views = head?.querySelector(":scope > .pane-views") ?? null;
+    if (views !== this.watchedViews) {
+      this.viewsResized.disconnect();
+      if (views) this.viewsResized.observe(views);
+      this.watchedViews = views;
+    }
+    if (!head?.getClientRects().length) return;
+    const style = getComputedStyle(head);
+    const widths = [...head.children]
+      .filter(
+        (item) =>
+          !item.matches(".pane-actions") &&
+          getComputedStyle(item).position !== "absolute",
+      )
+      .map((item) => item.getBoundingClientRect().width);
+    const wraps = !fitsOneRow(
+      contentWidth(head.getBoundingClientRect().width, style),
+      widths,
+      parseFloat(style.columnGap) || 0,
+    );
+    if (wraps !== untracked(this.searchWraps)) this.searchWraps.set(wraps);
+  }
   readonly query = signal("");
   readonly countLabel = countLabel;
   readonly sampleCount = sampleCount;
@@ -952,10 +1194,22 @@ export class OutputPane {
     { id: "table", label: "Table", icon: "tableView" },
     { id: "json", label: "JSON", icon: "jsonView" },
   ];
+  /** An AI agent's views: the three, then its agent log. */
+  readonly agentViews: {
+    id: DataView | "agentLog";
+    label: string;
+    icon: string;
+  }[] = [
+    ...this.views,
+    { id: "agentLog", label: "Agent log", icon: "runHistory" },
+  ];
+  /** The agent log is the chosen view (an AI agent's Output only). */
+  readonly logChosen = computed(() => this.session().controller.agentLogView());
   readonly radioKey = radioKey;
   private readonly lifetime = inject(DestroyRef);
   private readonly router = inject(Router);
   constructor() {
+    this.lifetime.onDestroy(() => this.viewsResized.disconnect());
     // Another step opened in step details: an open edit belonged to the previous one.
     effect(() => {
       this.session();
@@ -1006,6 +1260,8 @@ export class OutputPane {
     icon: string;
     /** Failed or timed out: no output comes back, as the Runs tab says. */
     failed?: boolean;
+    /** An AI agent canceled or out of time: its agent log shows how far it got. */
+    log?: boolean;
   } | null {
     const real = this.realOf();
     if (!real) return null;
@@ -1017,14 +1273,70 @@ export class OutputPane {
       { status: real.status, error: real.error ?? null },
       real.timeoutSeconds ?? 0,
     );
+    const stopped =
+      this.isAgent() &&
+      (real.status === "cancelled" || real.status === "timed_out");
     return text
       ? {
           text,
           tone: real.status === "cancelled" ? "info" : "danger",
           icon: real.status === "cancelled" ? "info" : "critical",
-          failed: real.status === "failed" || real.status === "timed_out",
+          failed:
+            !stopped &&
+            (real.status === "failed" || real.status === "timed_out"),
+          ...(stopped ? { log: true } : {}),
         }
       : null;
+  }
+  /** Whether the real result's run can be opened: an agent's needs permission to read runs. */
+  canOpenReal(): boolean {
+    return !this.isAgent() || this.session().host.can("run.read");
+  }
+  /** The platform refused to read the agent log to keep this result's turns. */
+  private readonly logRefused = signal<string | null>(null);
+  /**
+   * "2 turns" when an AI agent's real answer can be kept but its turns
+   * can't: the person can't read runs there. Null otherwise, and once the
+   * answer is kept.
+   */
+  noReadTurns(): string | null {
+    const real = this.realOf();
+    if (!real || !this.isAgent() || !this.realPinnable() || this.answerKept())
+      return null;
+    if (this.session().host.can("run.read") && this.logRefused() !== real.runId)
+      return null;
+    const turns = (this.event() as { turns?: unknown } | undefined)?.turns;
+    const count = typeof turns === "number" && turns > 0 ? turns : 1;
+    return `${count.toLocaleString("en-US")} ${count === 1 ? "turn" : "turns"}`;
+  }
+  /**
+   * Whether the notice says what Keep the answer only keeps: on a platform
+   * draft, where the platform saves data from a run only for people who may
+   * read it.
+   */
+  private readonly offersAnswerOnly = computed(() => {
+    const { controller } = this.session();
+    // Opening another draft bumps the version: where it is kept is read again.
+    controller.testData.version();
+    return controller.testData.place().kind === "connected";
+  });
+  /** The notice that this test's turns (`turns`: "2 turns") can't be kept, and what can. */
+  noReadWords(turns: string): string {
+    return noReadOffer(
+      this.realOf()?.environmentName ?? "",
+      turns,
+      this.offersAnswerOnly(),
+    );
+  }
+  /**
+   * Keep the answer only: the agent's answer as its one saved turn, without
+   * the turns, for this session only, since the person can't read the run.
+   */
+  async keepAnswerOnly() {
+    const { controller, target } = this.session();
+    const refused = await controller.pinReal(target, { cantReadRuns: true });
+    this.problem.set(refused ?? "");
+    if (!refused) this.focusPin();
   }
   /** A real result that can become test data: it succeeded and holds an output. */
   realPinnable(): boolean {
@@ -1039,7 +1351,16 @@ export class OutputPane {
     );
   }
   async pinReal() {
-    const { controller, target } = this.session();
+    const { controller, target, host } = this.session();
+    // An agent keeps its turns from the agent log, when the person can read it.
+    if (this.isAgent() && host.can("run.read")) {
+      const runId = this.realOf()?.runId ?? null;
+      const kept = await controller.keepAgentRun(target);
+      if (kept === "no-read") return void this.logRefused.set(runId);
+      this.problem.set(kept.ok ? "" : kept.message);
+      if (kept.ok) this.focusPin();
+      return;
+    }
     const refused = await controller.pinReal(target);
     this.problem.set(refused ?? "");
     if (!refused) this.focusPin();
@@ -1339,6 +1660,121 @@ export class OutputPane {
           : "",
     };
   }
+  /** What each failed agent's banner read of its run, by account, environment, run and key; read once each. */
+  private readonly failureReads = signal<ReadonlyMap<string, FailureReads>>(
+    new Map(),
+  );
+  private readonly askedFailures = new Set<string>();
+  /**
+   * The banner of an AI agent the run stopped at here, or of one whose call
+   * in doubt holds an incident; null for another step, and for a code the
+   * agent banner doesn't cover. It reads the
+   * activation's agent log and the bound AI connection once, and says more
+   * when they arrive.
+   */
+  agentFailure(): AgentFailureView | null {
+    const { controller, target, host } = this.session();
+    const run = controller.run();
+    if (!run || !this.isAgent()) return null;
+    const key = controller.runKey(target);
+    // A call in doubt holds its own incident while the agent keeps running.
+    const held = run.heldCall(key);
+    const code = held
+      ? "WV-TASK-AMBIGUOUS"
+      : run.state(key) === "failed"
+        ? run.failure(target)
+        : null;
+    if (!code) return null;
+    const definition = run.workflow();
+    const step = definition
+      ? (findStep(definition.spec.steps, (s) => s.id === target) ?? null)
+      : null;
+    const id = `${host.stepDataScope ?? ""}|${host.profile?.environmentId ?? ""}|${run.runId}|${key}`;
+    const read = this.failureReads().get(id);
+    if (!read && !this.askedFailures.has(id)) {
+      this.askedFailures.add(id);
+      const slot = step?.["connection"];
+      void readFailureFacts(
+        asRunViewsApi(host.api),
+        platformConnections(host.api),
+        run.runId,
+        key,
+        typeof slot === "string" ? run.connectionRevision(slot) : null,
+      ).then((facts) =>
+        this.failureReads.update((kept) => new Map(kept).set(id, facts)),
+      );
+    }
+    return agentFailure({
+      code,
+      step,
+      log: read?.log ?? null,
+      model: read?.log?.model ?? null,
+      input: run.input(),
+      environment: host.environmentName ?? "",
+      connection: read?.connection ?? null,
+      manageConnections: host.can("connection.manage"),
+      held,
+    });
+  }
+  /** A failure banner's action: the place in step details, the agent log, Operate or Connections. */
+  openFailure(does: FailureAction) {
+    const session = this.session();
+    const { host, target, controller } = session;
+    const fields = (path: string[]) =>
+      void host.openStepDetails(target, {
+        tab: "parameters",
+        focus: { kind: "path", path },
+      });
+    switch (does.kind) {
+      case "limits":
+        // With the default limits the Limits option isn't shown: it shows,
+        // as Add option › Limits shows it, read-only in the version that ran.
+        controller.addOption(target, "limits");
+        return fields(["limits", does.field]);
+      case "memory":
+        return this.reveal("memory.scope", {
+          kind: "path",
+          path: ["memory", "scope"],
+        });
+      case "model":
+        return this.reveal("model", {
+          kind: "field",
+          id: "model",
+          tab: "parameters",
+        });
+      case "log":
+        return this.choose("agentLog");
+      case "turn":
+        controller.openAgentTurn(target, does.turn);
+        return this.choose("agentLog");
+      case "operate": {
+        const run = controller.run();
+        if (run) this.openRun(run.runId);
+        return;
+      }
+      case "connection":
+        void host.openConnection?.(does.connection);
+        return;
+    }
+  }
+  /**
+   * Step details' Parameters on one field (`param`), brought into view.
+   * Where Parameters shows beside Output, focus stays on the action and the
+   * field shows in the middle. Where it doesn't (a phone, whose sheet hides
+   * Output and the action with it), step details shows Parameters and moves
+   * focus to the field: the version a run used is read-only, so to its label.
+   */
+  private reveal(param: string, focus: FocusTarget) {
+    const { host, target } = this.session();
+    const dialog =
+      this.element.nativeElement.closest<HTMLElement>('[role="dialog"]');
+    const field = dialog?.querySelector<HTMLElement>(
+      `.sd-tabpanel:not([hidden]) [data-param="${CSS.escape(param)}"]`,
+    );
+    if (field?.getClientRects().length)
+      return field.scrollIntoView({ block: "center", inline: "nearest" });
+    void host.openStepDetails(target, { tab: "parameters", focus });
+  }
   /** A call step that failed in the run: its call failed, and If it fails stopped the workflow. */
   callFailure(runId: string) {
     if (!this.callStep()) return null;
@@ -1424,13 +1860,40 @@ export class OutputPane {
   }
   /** An AI task's model requests and tokens for the output shown ("1 request · 812 in · 64 out tokens"). */
   usage(): string | null {
-    return this.aiTask() ? usageLine(this.event()) : null;
+    if (!this.aiTask()) return null;
+    const { controller, target } = this.session();
+    const real = this.isAgent() ? this.realOf() : null;
+    return (
+      (real && controller.pickedStepData(target)?.source === "test-call"
+        ? agentUsageLine(this.event(), real.durationMs ?? null)
+        : null) ?? usageLine(this.event())
+    );
   }
   // ------------------------------------------------- an AI task's answer
   /** The step is an AI task (its test data is the answer Execute step replays). */
   aiTask(): boolean {
     const { controller, target } = this.session();
     return controller.descriptor(target)?.script === "ai-turns";
+  }
+  /**
+   * The notice for what this pane shows when it lasts this session only:
+   * the pinned output, or an AI step's kept answer; null when it is kept.
+   */
+  sessionOnlyLines(): readonly [string, string] | null {
+    const { controller, target } = this.session();
+    const data = controller.testData;
+    const pin = this.pinned();
+    if (pin) {
+      const reason = data.sessionOnly(formatPointer(["pins", pin.key]));
+      return reason
+        ? sessionOnlyNotice(
+            "output",
+            reason,
+            controller.entryEnvironmentName(target, pin.entry),
+          )
+        : null;
+    }
+    return controller.viewingRuns() ? null : controller.answerNotice(target);
   }
   /** The answer shown is the one kept as test data: Execute step replays it. */
   answerKept(): boolean {
@@ -1449,6 +1912,8 @@ export class OutputPane {
       : null;
   }
   readonly answerId = `pane-answer-${++answerSequence}`;
+  /** The result pill's description: where it goes. */
+  readonly realHintId = `pane-real-hint-${answerSequence}`;
   /** The answer shown in full (Show all), until another answer shows. */
   readonly answerOpen = signal<string | null>(null);
   /** The clamped answer has more lines than it shows. */
@@ -1503,6 +1968,42 @@ export class OutputPane {
     if (controller.viewingRuns()) return null;
     const notice = controller.executeNotice();
     return notice?.target === target ? notice : null;
+  }
+  /** What the last Execute's stop in this AI agent asks for, and the row of Test answer that gives it; null otherwise. */
+  agentStop(): ShownStop | null {
+    const said = this.notice();
+    const { controller, target } = this.session();
+    const step = controller.step(target);
+    if (!said || !step || !this.isAgent()) return null;
+    controller.testData.version();
+    return agentStopOf(
+      said,
+      step,
+      controller.testData.data(),
+      controller.pinKey(target),
+      controller.kindContext(),
+      resultSchemaOf(this.session().host.model.definition, step),
+    );
+  }
+  /** Opens Test answer on a row; `sample` first fills it with Generate a sample. */
+  openAnswer(at: AnswerPlace | null, sample = false) {
+    const { controller, target } = this.session();
+    controller.openAnswer(target, sample ? { turn: 0, field: "sample" } : at);
+  }
+  /** A stop's one action: Test answer on its row, or the agent's Limits on Turns. */
+  fixStop(stop: ShownStop) {
+    // Turns changed since that Execute: run it again with the new limit.
+    if (stop.execute) return this.session().controller.requestExecute("step");
+    if (!stop.limits) return this.openAnswer(stop.at);
+    const session = this.session();
+    const { host, target } = session;
+    // With the default limits the Limits option isn't shown: it opens with
+    // its defaults, as Add option › Limits does, before Turns takes focus.
+    session.addOption("limits");
+    void host.openStepDetails?.(target, {
+      tab: "parameters",
+      focus: { kind: "path", path: ["limits", "maxIterations"] },
+    });
   }
   readonly noPinYet = "Set test output or generate a sample to pin it.";
   readonly problem = signal("");
@@ -1867,6 +2368,8 @@ export class OutputPane {
    */
   setOutput(phase: Phase | null = null) {
     const { controller, target } = this.session();
+    // An AI agent's output is what its turns answer: Test answer edits them.
+    if (!phase && this.isAgent()) return this.openAnswer(null);
     const pin = phase && controller.phasePin(target, phase);
     const key =
       phase &&
@@ -2000,6 +2503,89 @@ export class OutputPane {
   setView(view: DataView) {
     this.chosenView.set(view);
     writeView("output", view);
+  }
+  choose(view: DataView | "agentLog") {
+    this.session().controller.agentLogView.set(view === "agentLog");
+    if (view !== "agentLog") this.setView(view);
+  }
+  /** The step is an AI agent: its Output offers the agent log. */
+  isAgent(): boolean {
+    const { controller, target } = this.session();
+    return (
+      !target.startsWith("$") &&
+      (controller.step(target)?.kind as string | undefined) === "agent"
+    );
+  }
+  shownView(): DataView | "agentLog" {
+    return this.logChosen() && this.isAgent() ? "agentLog" : this.view();
+  }
+  openTasks() {
+    void this.router.navigateByUrl("/tasks");
+  }
+  private lastFeed: { signature: unknown[]; feed: AgentLogFeed } | null = null;
+  /**
+   * What the agent log shows while it is the chosen view: in run mode the
+   * run's activation, after Execute in an environment its test run, else the
+   * saved turns of the picked activation or the step. The same feed object
+   * comes back while nothing it is made of changed.
+   */
+  logFeed(): AgentLogFeed | null {
+    if (this.shownView() !== "agentLog") return null;
+    const { controller, target, host } = this.session();
+    const step = controller.step(target);
+    if (!step) return null;
+    const memory = step["memory"] as Record<string, unknown> | undefined;
+    const memoryName =
+      memory?.["scope"] === "run" && typeof memory["name"] === "string"
+        ? memory["name"]
+        : null;
+    const scope = `${host.stepDataScope ?? ""}|${host.profile?.environmentId ?? ""}`;
+    const run = controller.run();
+    const real = run ? null : this.realOf();
+    let feed: AgentLogFeed;
+    let signature: unknown[];
+    if (run || real) {
+      const runId = run ? run.runId : real!.runId;
+      const key = run ? controller.runKey(target) : target;
+      const environment = real?.environmentName ?? host.environmentName ?? "";
+      signature = [runId, key, scope, environment, memoryName, !!run];
+      feed = {
+        kind: "platform",
+        api: host.api,
+        runId,
+        key,
+        scope,
+        source: run ? { kind: "run", runId } : { kind: "test", environment },
+        environment,
+        memoryName,
+      };
+    } else {
+      const data = controller.testData;
+      data.version();
+      const key = controller.pinKey(target);
+      const turns = data.data().aiTurns ?? {};
+      const entry = turns[key] ?? turns[target] ?? NO_TURNS;
+      const pins = data.data().pins ?? {};
+      signature = [key, entry, pins, step];
+      feed = {
+        kind: "simulated",
+        key,
+        entry,
+        pins,
+        step,
+        ctx: controller.kindContext(),
+      };
+    }
+    const last = this.lastFeed;
+    if (
+      last &&
+      last.feed.kind === feed.kind &&
+      last.signature.length === signature.length &&
+      last.signature.every((part, index) => part === signature[index])
+    )
+      return last.feed;
+    this.lastFeed = { signature, feed };
+    return feed;
   }
   toggleSearch() {
     if (this.searching()) return this.closeSearch();

@@ -47,8 +47,9 @@ export const LTR = {
    * drawn larger below 92%) and a gap, at every zoom that shows labels.
    */
   lane: 224,
-  agentLane: 288,
-  subNodeRow: 64,
+  agentLane: 304,
+  /** An agent's chips under its tile: 24 down, 40 tall, and room for what hangs under them. */
+  subNodeRow: 80,
   /** A step's label block: 168 wide from 100% up… */
   label: 168,
   /** …and below 100%, where its text draws larger: its column less a 16-unit gap. */
@@ -75,8 +76,14 @@ export const LTR = {
   plus: 40,
   end: 40,
   slot: 64,
-  chipWidth: 76,
-  chipHeight: 28,
+  chipWidth: 80,
+  chipHeight: 40,
+  /** From one chip's center to the next. */
+  chipPitch: 84,
+  /** From the tile's bottom edge to the chips. */
+  chipTop: 24,
+  /** From the agent tile's corners to the outer diamonds' centers. */
+  diamondInset: 16,
 } as const;
 const MID = LTR.tile / 2;
 
@@ -359,20 +366,25 @@ function laneLabel(step: Step, name: string, workflow: Workflow): string {
 
 /** An AI agent's slots: diamonds on the card's bottom edge, chips under them. */
 function subNodeRow(tile: LtrTile, slots: readonly SlotInput[]): LtrSubNodeRow {
-  const spacing = Math.max(LTR.agentWidth / slots.length, LTR.chipWidth + 8);
   const center = tile.x + tile.width / 2;
+  // The diamonds spread over the tile's bottom edge; one sits in the middle.
+  const span = tile.width - 2 * LTR.diamondInset;
+  const step = slots.length > 1 ? span / (slots.length - 1) : 0;
   return {
     step: tile.id,
     chips: slots.map((slot, i) => {
-      const x = center + (i - (slots.length - 1) / 2) * spacing;
+      const x = center + (i - (slots.length - 1) / 2) * LTR.chipPitch;
       return {
         id: slot.id,
         label: slot.required ? `${slot.label}*` : slot.label,
         required: slot.required,
         x: x - LTR.chipWidth / 2,
-        y: tile.y + LTR.tile + 32,
+        y: tile.y + LTR.tile + LTR.chipTop,
         handle: {
-          x: Math.min(Math.max(x, tile.x + 12), tile.x + tile.width - 12),
+          x:
+            slots.length > 1
+              ? Math.round(tile.x + LTR.diamondInset + i * step)
+              : center,
           y: tile.y + LTR.tile,
         },
       };
@@ -426,12 +438,19 @@ export function layoutLtr(workflow: Workflow, options: LtrOptions): LtrLayout {
       : LTR.slot + LTR.edge;
   const laneHeight = (steps: readonly Step[]): number =>
     Math.max(LTR.lane, ...steps.map(height));
-  /** A frame's width: its steps 64 in from each side, never under its header's minimum. */
+  /** How far a frame's steps sit in from each side: farther when an agent's chips are next to it. */
+  const sideOf = (step: Step): number => {
+    const body = bodyOf(step);
+    return body.length && (agent(body[0]) || agent(body[body.length - 1]))
+      ? FRAME.agentSide
+      : FRAME.side;
+  };
+  /** A frame's width: its steps in from each side, never under its header's minimum. */
   const frameWidth = (step: Step): number => {
     const body = bodyOf(step);
     return Math.max(
       isTransaction(step) ? FRAME.transactionWidth : FRAME.minWidth,
-      2 * FRAME.side + (body.length ? laneWidth(body) - LTR.edge : LTR.slot),
+      2 * sideOf(step) + (body.length ? laneWidth(body) - LTR.edge : LTR.slot),
     );
   };
   function advance(step: Step): number {
@@ -620,6 +639,9 @@ export function layoutLtr(workflow: Workflow, options: LtrOptions): LtrLayout {
           labelY:
             top + LTR.tile + (slots.length ? LTR.subNodeRow : 0) + LTR.labelGap,
         };
+        // An agent's label block keeps its column's width at every zoom: its
+        // fact line after a run needs it.
+        if (agent(step)) tile.wideLabel = true;
         layout.tiles.push(tile);
         if (slots.length) layout.subNodes.push(subNodeRow(tile, slots));
         const fail = step.kind === "fail";
@@ -1058,7 +1080,7 @@ export function layoutLtr(workflow: Workflow, options: LtrOptions): LtrLayout {
       order: order++,
       labelY: bottom + LTR.labelGap,
     });
-    const left = x + FRAME.side;
+    const left = x + sideOf(step);
     const right = x + width;
     const entry = { x, y };
     /** Its steps' way out: its right side, or the Success output on it. */
@@ -1412,6 +1434,14 @@ export type LevelOfDetail = "full" | "compact" | "minimal";
  * The canvas never chooses less than 50% itself (opening and Fit view both
  * use openView), so names go only when the person zooms out below 40%.
  */
+/**
+ * How much an AI agent's chips show: both lines from 85%, the icon alone from
+ * 60%, and below that none (the diamonds stay down to 30%).
+ */
+export function chipDetail(zoom: number): "full" | "icon" | "none" {
+  return zoom >= 0.85 ? "full" : zoom >= 0.6 ? "icon" : "none";
+}
+
 export function levelOfDetail(zoom: number): LevelOfDetail {
   return zoom < 0.3 ? "minimal" : zoom < 0.4 ? "compact" : "full";
 }

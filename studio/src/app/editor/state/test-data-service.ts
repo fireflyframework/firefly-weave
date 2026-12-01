@@ -28,6 +28,12 @@ SPDX-License-Identifier: Apache-2.0
 // on this computer only, listed beside the copy, and sent once publishing
 // makes them classifiable. A value the platform refuses as secret leaves
 // every copy at once.
+//
+// Data from a run or a test call never reaches this computer's copy of a
+// platform draft: it lives in memory until the platform has it, and comes
+// back from the platform (under its own check of who may read the run) when
+// the draft opens. A draft on this computer has no platform copy: its
+// agents' entries from a run last the session, its other entries stay.
 import { signal } from "@angular/core";
 import type { StudioApi } from "../../api";
 import {
@@ -49,11 +55,13 @@ import {
   ownerOf,
   pruneEntries,
   renameEntries,
+  runDerived,
+  withoutRunData,
 } from "./test-data-ops";
 import { canonicalJson } from "../../forms/core/json";
 import type { CheckCode } from "./execution";
 import { readTestData } from "./test-data-read";
-import type { StudioDocument, StudioTestData } from "./test-data";
+import type { Provenance, StudioDocument, StudioTestData } from "./test-data";
 
 const unescapePointer = (segment: string) =>
   segment.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -134,6 +142,29 @@ export interface TestDataHost {
   inputs(): CheckInputs | Promise<CheckInputs>;
   /** Called after each change is kept (a platform draft then saves it with the draft). */
   changed?(): void;
+  /** Whether a step of the open workflow is an AI agent (its run data stays off a local draft's copy). */
+  isAgent?(stepId: string): boolean;
+}
+/**
+ * Why an entry lasts this session only: the platform couldn't check it yet
+ * ("unchecked"), it is an agent's data from a run on a draft kept on this
+ * computer ("local"), or it comes from a run this account can't read, so the
+ * platform won't save it ("no-read", `cantReadRuns`). None is written to
+ * this computer's copy.
+ */
+export type SessionOnlyReason = "unchecked" | "local" | "no-read";
+/** One line of what a copy from a run left out of an agent. */
+export interface CopyNote {
+  agent: string;
+  /** Its turn in the run; null for the whole run. */
+  turn: number | null;
+  /**
+   * A turn left out for its arguments: its place among the copied turns,
+   * where Add turn N (N one more) puts a turn back. A turn the run had
+   * before it and that wasn't copied makes it differ from `turn`.
+   */
+  place?: number;
+  text: string;
 }
 export type ChangeOutcome =
   | { ok: true; previous: StudioTestData }
@@ -153,7 +184,12 @@ function withoutEntry(data: StudioTestData, pointer: string): StudioTestData {
     return next;
   }
   const key = rest.join("/").replace(/~1/g, "/").replace(/~0/g, "~");
-  if (section !== "pins" && section !== "humans" && section !== "signals")
+  if (
+    section !== "pins" &&
+    section !== "humans" &&
+    section !== "signals" &&
+    section !== "aiTurns"
+  )
     return data;
   const entries = { ...(data[section] ?? {}) } as Record<string, unknown>;
   delete entries[key];
@@ -195,8 +231,23 @@ export class TestDataService {
   private platformRevision: number | undefined;
   /** The platform refused to read this draft's test data: nothing is saved over it. */
   private saveRefused = false;
+  /**
+   * The platform's copy was read since this opening. Until then nothing is
+   * saved there: this computer's copy holds no run data, so a save would
+   * remove the platform's.
+   */
+  private platformRead = false;
   /** The platform can't save simulated failures: they stay in this session only. */
   private failuresKept = false;
+  /** Reading the platform's copy failed for another reason than a 403: nothing is saved there. */
+  private readFailure = false;
+  /** A change was kept since the read failed: it lasts this session only. */
+  private changedSinceFailure = false;
+  /**
+   * Environments whose runs this account can't read, so the platform saves
+   * no data from their runs for it: entries from one last this session only.
+   */
+  private unreadable = new Set<string>();
 
   constructor(private readonly host: TestDataHost) {
     this.current = emptyTestData(host.now().toISOString());
@@ -239,6 +290,7 @@ export class TestDataService {
         ? this.current
         : null;
     this.carried = null;
+    this.copyNotes.set(null);
     await this.flush();
     const opening = ++this.opened;
     const key = await this.keyOf(place);
@@ -252,12 +304,16 @@ export class TestDataService {
     this.key = key;
     this.problem = null;
     this.saveRefused = false;
+    this.platformRead = false;
     this.failuresKept = false;
+    this.readFailure = false;
+    this.changedSinceFailure = false;
     this.platformRevision = undefined;
     this.waitingKey =
       key && place.kind === "connected" ? storeKeyFor(key, "local") : null;
     if (this.waitingKey) this.forgotten.delete(this.waitingKey);
     this.waiting = new Set();
+    this.unreadable = new Set();
     if (this.waitingKey) {
       try {
         const list: unknown = JSON.parse(
@@ -284,9 +340,12 @@ export class TestDataService {
       if (reading.ok) data = reading.data;
       else this.problem = UNREADABLE;
     }
+    // A copy an earlier Studio wrote may hold run data: it leaves at once.
+    const copy = this.copyOf(data);
     this.loaded++;
-    this.set(data);
+    this.set(copy);
     this.carried = carried;
+    if (copy !== data) this.write();
   }
   /**
    * Carries what was set in memory into this copy: entries it lacks are
@@ -331,14 +390,19 @@ export class TestDataService {
     for (const key of [this.key, this.waitingKey])
       if (key && this.where.kind === "connected") this.forgotten.add(key);
     this.opened++;
+    this.copyNotes.set(null);
     this.deleted.clear();
     this.sampleIds.clear();
     this.where = { kind: "memory" };
     this.key = null;
     this.waitingKey = null;
     this.waiting = new Set();
+    this.unreadable = new Set();
     this.problem = null;
     this.failuresKept = false;
+    this.platformRead = false;
+    this.readFailure = false;
+    this.changedSinceFailure = false;
     this.platformRevision = undefined;
     this.loaded++;
     this.set(emptyTestData(this.stamp()));
@@ -381,12 +445,22 @@ export class TestDataService {
     next: StudioTestData,
     pointers: readonly string[],
     holds: () => boolean = () => true,
+    /**
+     * An AI agent's saved turns the check refused: the data without them, or
+     * without the turns it named (from 0), and their calls' pins. Without
+     * it the entry goes alone.
+     */
+    dropTurns?: (
+      data: StudioTestData,
+      agent: string,
+      turns: readonly number[] | null,
+    ) => StudioTestData,
   ): Promise<
     | {
         ok: true;
         previous: StudioTestData;
         version: number;
-        refused: { pointer: string; code: CheckCode }[];
+        refused: { pointer: string; code: CheckCode; turns?: number[] }[];
       }
     | { ok: false; message: string }
     | { ok: false; stale: true }
@@ -408,13 +482,29 @@ export class TestDataService {
         ok: false,
         message: "The test data changed meanwhile. Try again.",
       };
-    const refused: { pointer: string; code: CheckCode }[] = [];
+    const refused: { pointer: string; code: CheckCode; turns?: number[] }[] =
+      [];
     let kept = next;
-    for (const [pointer, verdict] of verdicts)
-      if (!verdict.ok) {
-        refused.push({ pointer, code: verdict.code });
-        kept = withoutEntry(kept, pointer);
-      }
+    // Whole entries first: dropping an agent's turns renumbers its calls' pins.
+    const agents: [string, number[] | null][] = [];
+    for (const [pointer, verdict] of verdicts) {
+      if (verdict.ok) continue;
+      refused.push({
+        pointer,
+        code: verdict.code,
+        ...(verdict.turns ? { turns: verdict.turns } : {}),
+      });
+      if (dropTurns && pointer.startsWith("/aiTurns/"))
+        agents.push([
+          pointer
+            .slice("/aiTurns/".length)
+            .replace(/~1/g, "/")
+            .replace(/~0/g, "~"),
+          verdict.turns ?? null,
+        ]);
+      else kept = withoutEntry(kept, pointer);
+    }
+    for (const [agent, turns] of agents) kept = dropTurns!(kept, agent, turns);
     this.set(kept);
     this.keep();
     return { ok: true, previous, version: this.version(), refused };
@@ -422,18 +512,132 @@ export class TestDataService {
   /**
    * The platform refused to read this draft's test data. A 403 means it
    * holds data from runs this account can't read: it shows as empty, says
-   * so, and nothing is saved over it until the draft opens again.
+   * so, and nothing is saved over it until the draft opens again. Any other
+   * failure (0 for no answer) keeps what is here, saves nothing to the
+   * platform, and says so until a read succeeds (`readFailed`).
    */
   refuseRead(status: number): void {
-    if (status !== 403) return;
+    if (status !== 403) {
+      // Changes made since an earlier failure still last this session only.
+      this.readFailure = true;
+      this.version.update((value) => value + 1);
+      return;
+    }
     this.problem = REFUSED_RUN_DATA;
     this.saveRefused = true;
     this.loaded++;
     this.set(emptyTestData(this.stamp()));
   }
-  /** Whether the platform's copy may be saved over (false after a refused read of run data). */
+  /** Reading the platform's copy failed (not a 403), and no read succeeded since. */
+  readFailed(): boolean {
+    this.version();
+    return this.readFailure;
+  }
+  /** Test data changed since the read failed: a read that succeeds replaces those changes. */
+  changedAfterFailedRead(): boolean {
+    this.version();
+    return this.readFailure && this.changedSinceFailure;
+  }
+  /**
+   * Why the entry at `pointer` lasts this session only, or null when it is
+   * kept on this computer or on the platform.
+   */
+  sessionOnly(pointer: string): SessionOnlyReason | null {
+    this.version();
+    const entry = entryAt(this.current, pointer);
+    if (!runDerived(entry)) return null;
+    if (this.where.kind === "connected") {
+      if (this.unreadableRun(entry)) return "no-read";
+      return this.waiting.has(pointer) ? "unchecked" : null;
+    }
+    return this.where.kind === "local" && this.agentRunEntry(pointer, entry)
+      ? "local"
+      : null;
+  }
+  /**
+   * This account can't read runs in `environmentId` (Keep the answer only),
+   * and the platform saves data from a run only for people who may read it:
+   * on a platform draft, entries from those runs are never sent and last
+   * this session only, until another draft or account opens.
+   */
+  cantReadRuns(environmentId: string): void {
+    if (this.unreadable.has(environmentId)) return;
+    this.unreadable.add(environmentId);
+    this.version.update((value) => value + 1);
+  }
+  /** Whether `entry` comes from a run in an environment whose runs this account can't read. */
+  private unreadableRun(entry: unknown): boolean {
+    if (!runDerived(entry)) return false;
+    const environment = (entry as Provenance).runEnvironmentId;
+    return environment !== undefined && this.unreadable.has(environment);
+  }
+  /**
+   * Whether closing or reloading Studio would lose test data: an entry that
+   * lasts this session only, or a change kept since the platform's copy
+   * couldn't be read.
+   */
+  sessionOnlyWork(): boolean {
+    return this.changedAfterFailedRead() || this.sessionOnlyRunData();
+  }
+  /** Whether an entry from a run lasts this session only. */
+  sessionOnlyRunData(): boolean {
+    this.version();
+    return entriesOf(this.current).some(
+      ({ path }) => this.sessionOnly(path) !== null,
+    );
+  }
+  /**
+   * Whether the platform's copy may be saved over: not after a refused read
+   * of run data, and for a platform draft not before its copy was read.
+   */
   platformSaveAllowed(): boolean {
-    return !this.saveRefused;
+    return (
+      !this.saveRefused &&
+      (this.where.kind !== "connected" || this.platformRead)
+    );
+  }
+  /**
+   * What the latest copy from a run (Debug in editor, Copy to editor, or
+   * Keep as test data, `kept`) left out, line by line, after its toast has
+   * gone: names, turns and places only, never a value. Memory only; it goes
+   * when another draft opens, on sign-out, when dismissed, and on the
+   * copy's own Undo (Debug in editor and Keep clear it then).
+   */
+  readonly copyNotes = signal<{
+    runId: string;
+    kept?: true;
+    notes: readonly CopyNote[];
+  } | null>(null);
+  keepCopyNotes(
+    runId: string,
+    notes: readonly CopyNote[],
+    options: { kept?: boolean } = {},
+  ): void {
+    this.copyNotes.set(
+      notes.length
+        ? { runId, ...(options.kept ? { kept: true as const } : {}), notes }
+        : null,
+    );
+  }
+  /**
+   * An agent's turns were saved again: the places its lines name may have
+   * moved, so its turns are no longer offered back; the lines stay.
+   */
+  turnsSavedAgain(agent: string): void {
+    this.copyNotes.update(
+      (kept) =>
+        kept && {
+          ...kept,
+          notes: kept.notes.map((note) =>
+            note.agent === agent && note.place !== undefined
+              ? { agent: note.agent, turn: note.turn, text: note.text }
+              : note,
+          ),
+        },
+    );
+  }
+  dismissCopyNotes(): void {
+    this.copyNotes.set(null);
   }
   restore(previous: StudioTestData, ifVersion: number): boolean {
     if (this.version() !== ifVersion) return false;
@@ -522,24 +726,44 @@ export class TestDataService {
   // --- the platform side (platform drafts) ---------------------------------
   /** The platform's document: it replaces this copy, except entries waiting for publishing. */
   syncFrom(document: StudioDocument | null): void {
-    if (!document) return;
+    // The platform answered: a failed read's notice goes. A copy Studio
+    // can't read says so with its own notice.
+    if (this.readFailure) {
+      this.readFailure = false;
+      this.changedSinceFailure = false;
+      this.version.update((value) => value + 1);
+    }
+    // Read, even when the platform holds none yet: saving may start.
+    if (!document) {
+      this.platformRead = true;
+      return;
+    }
     // Their copy replaces this one: what deleted steps held here is gone with it.
     this.deleted.clear();
     const reading = readTestData(document.document);
+    // One Studio can't read is never saved over: its run entries would go.
     if (!reading.ok) {
       this.problem = UNREADABLE;
       return;
     }
+    this.platformRead = true;
     let next = reading.data;
     for (const pointer of this.waiting) {
       const entry = entryAt(this.current, pointer);
       if (entry !== undefined) next = withEntry(next, pointer, entry);
     }
+    // What the platform won't save for this account stays for the session.
+    for (const { path, entry } of entriesOf(this.current))
+      if (this.unreadableRun(entry)) next = withEntry(next, path, entry);
     this.platformRevision = document.revision;
     this.set(next);
     this.keep();
   }
-  /** What the platform receives: the document without the entries kept on this computer. */
+  /**
+   * What the platform receives: the document without the entries kept on
+   * this computer, and without data from runs this account can't read,
+   * which the platform would refuse the whole save for.
+   */
   toPlatform(): { document: StudioTestData; localOnly: string[] } {
     let document = this.withoutKeptFailures(this.current);
     const localOnly = [...this.waiting].filter(
@@ -547,6 +771,9 @@ export class TestDataService {
     );
     for (const pointer of localOnly)
       document = withEntry(document, pointer, undefined);
+    for (const { path, entry } of entriesOf(document))
+      if (this.unreadableRun(entry))
+        document = withEntry(document, path, undefined);
     return { document, localOnly };
   }
   /**
@@ -608,7 +835,10 @@ export class TestDataService {
   private keepWaiting(): void {
     const key = this.waitingKey;
     if (!key) return;
-    const list = [...this.waiting].sort();
+    // One from a run lasts this session only: the copy doesn't hold it.
+    const list = [...this.waiting]
+      .filter((pointer) => !runDerived(entryAt(this.current, pointer)))
+      .sort();
     this.writing = this.writing.then(async () => {
       if (this.forgotten.has(key)) return;
       if (list.length) await this.host.backend.set(key, JSON.stringify(list));
@@ -633,6 +863,7 @@ export class TestDataService {
     this.version.update((value) => value + 1);
   }
   private keep(): void {
+    if (this.readFailure) this.changedSinceFailure = true;
     this.host.changed?.();
     if (!this.key) return;
     if (this.timer) clearTimeout(this.timer);
@@ -641,9 +872,32 @@ export class TestDataService {
       this.write();
     }, KEEP_MS);
   }
+  /**
+   * What this computer's copy holds: no failure kept for the session, no
+   * entry from a run of a platform draft, and no agent's entry from a run of
+   * a local draft. The same document when nothing is left out.
+   */
+  private copyOf(data: StudioTestData): StudioTestData {
+    const kept = this.withoutKeptFailures(data);
+    if (this.where.kind === "connected")
+      return withoutRunData(kept, kept.updatedAt);
+    if (this.where.kind !== "local") return kept;
+    let next = kept;
+    for (const { path, entry } of entriesOf(kept))
+      if (runDerived(entry) && this.agentRunEntry(path, entry))
+        next = withEntry(next, path, undefined);
+    return next;
+  }
+  /** Whether the entry at `pointer` is an agent step's own (not a called workflow's mock). */
+  private agentRunEntry(pointer: string, entry: unknown): boolean {
+    const isAgent = this.host.isAgent;
+    const at = locate(pointer);
+    if (!isAgent || !at || !("key" in at) || "reference" in at) return false;
+    return isAgent(ownerOf(at.key, entry));
+  }
   private write(): void {
     const key = this.key;
-    const data = this.withoutKeptFailures(this.current);
+    const data = this.copyOf(this.current);
     if (!key) return;
     this.writing = this.writing.then(async () => {
       if (this.forgotten.has(key)) return;

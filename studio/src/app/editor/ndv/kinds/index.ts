@@ -31,6 +31,7 @@ export const kindRegistrations: readonly KindRegistrationLoader[] = [
   () => import("./decision-grid"),
   () => import("./call"),
   () => import("./transaction"),
+  () => import("./agent"),
 ];
 
 /**

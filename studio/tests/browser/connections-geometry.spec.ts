@@ -185,8 +185,33 @@ for (const size of [
       const output = await showOutput(details);
       const tag = output.locator(".pane-real-tag");
       await expect(tag).toBeVisible();
-      await expect(tag).toHaveAccessibleName(new RegExp(RUN_ID));
+      // Named by its visible text, described by where it goes.
+      await expect(tag).toHaveAccessibleName(
+        `From Production · run ${RUN_ID.slice(0, 8)}`,
+      );
+      await expect(tag).toHaveAccessibleDescription(
+        "Opens this run in Operate.",
+      );
+      // Only as the pill's description: browse mode doesn't read it again.
+      expect(await output.ariaSnapshot()).not.toContain(
+        "Opens this run in Operate.",
+      );
       await expect(tag.locator("weave-icon")).toHaveCount(1);
+      // The run's 8-character ID shows whole at every width: where the pill
+      // is short of room, its words shorten, never the ID.
+      const id = tag.locator(".pane-real-run");
+      await expect(id).toHaveText(RUN_ID.slice(0, 8));
+      const whole = await id.evaluate((element) => {
+        // Nothing around it clips it: not its parent, not the pill.
+        const own = element.getBoundingClientRect();
+        const around = element.parentElement!.getBoundingClientRect();
+        const pill = element.closest("button")!.getBoundingClientRect();
+        return (
+          own.left >= Math.max(around.left, pill.left) - 1 &&
+          own.right <= Math.min(around.right, pill.right) + 1
+        );
+      });
+      expect(whole).toBe(true);
       expect(
         await tag
           .locator(".pane-real-run")

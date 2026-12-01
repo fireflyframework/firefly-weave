@@ -21,9 +21,14 @@ SPDX-License-Identifier: Apache-2.0
 // compiler's errors about the settings and the slot that don't exist yet.
 // Nothing here talks to the platform; the model field loads the lists.
 import type {
+  AiEndpoint,
   BindableConnection,
   AiModel,
 } from "../../../integrations/ai-setup-api";
+import {
+  cardInfo,
+  cardOfBindable,
+} from "../../../integrations/ai-models-model";
 import { canonicalJson, type Json } from "../../../forms/core/json";
 import type { SelectOption } from "../../../forms/ui/select";
 import type { Step, Workflow } from "../../../model";
@@ -61,13 +66,19 @@ const TOO_MANY =
 /** Separates a connection revision and a model name in one select value. */
 const SEPARATOR = "\u0000";
 
-/** The AI tasks that use one set of settings, in workflow order. */
-export function stepsSharing(workflow: Workflow, name: string): string[] {
+/** The kinds of step that read AI settings: AI tasks and AI agents. */
+export type AiKind = "llm" | "agent";
+/** The steps of one AI kind that use one set of settings, in workflow order. */
+export function stepsSharing(
+  workflow: Workflow,
+  name: string,
+  kind: AiKind = "llm",
+): string[] {
   const found: string[] = [];
   const visit = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(visit);
     else if (isRecord(value)) {
-      if (value["kind"] === "llm" && value["profile"] === name)
+      if (value["kind"] === kind && value["profile"] === name)
         found.push(String(value["id"]));
       Object.values(value).forEach(visit);
     }
@@ -75,6 +86,26 @@ export function stepsSharing(workflow: Workflow, name: string): string[] {
   visit(workflow.spec.steps);
   return found;
 }
+
+/**
+ * What one kind of AI step needs of its settings: the action a model choice
+ * writes, and whether settings it points at may be kept (an agent's may hold
+ * no reasoning pattern and at most 8 requests). Settings are shared only
+ * between steps of one kind: an AI task never changes an agent's model.
+ */
+export interface AiKindRules {
+  kind: AiKind;
+  action: string;
+  fits(profile: Record_): boolean;
+}
+export const AI_TASK_RULES: AiKindRules = {
+  kind: "llm",
+  action: AI_ACTION,
+  fits: () => true,
+};
+const otherKind = (kind: AiKind): AiKind => (kind === "llm" ? "agent" : "llm");
+const ruleOf = (step: Step): AiKind =>
+  (step.kind as string) === "agent" ? "agent" : "llm";
 
 const TEXT_KEYWORDS = new Set([
   "type",
@@ -148,9 +179,11 @@ export const DEFAULT_PROFILE = "default";
 
 /** Whether the step's settings exist and no other AI step points at them. */
 export function ownsSettings(workflow: Workflow, step: Step): boolean {
+  const name = profileNameOf(step);
   return (
     !!profileOf(workflow, step) &&
-    stepsSharing(workflow, profileNameOf(step)).every((id) => id === step.id)
+    stepsSharing(workflow, name, ruleOf(step)).every((id) => id === step.id) &&
+    !stepsSharing(workflow, name, otherKind(ruleOf(step))).length
   );
 }
 /**
@@ -167,14 +200,36 @@ export function ownSettingsName(workflow: Workflow, step: Step): string {
 /** What the Model field says when other AI steps use the same settings, or "". */
 export function sharingNote(workflow: Workflow, step: Step): string {
   if (!profileOf(workflow, step)) return "";
-  const others = stepsSharing(workflow, profileNameOf(step)).filter(
-    (id) => id !== step.id,
-  ).length;
+  const others = stepsSharing(
+    workflow,
+    profileNameOf(step),
+    ruleOf(step),
+  ).filter((id) => id !== step.id).length;
   if (!others) return "";
-  const steps = others === 1 ? "1 other AI step" : `${others} other AI steps`;
+  const agent = (step.kind as string) === "agent";
+  const noun = agent ? "AI agent" : "AI step";
+  const nouns = agent ? "AI agents" : "AI steps";
+  const steps = others === 1 ? `1 other ${noun}` : `${others} other ${nouns}`;
   return profileNameOf(step) === DEFAULT_PROFILE
     ? `Uses the default settings, like ${steps}. Choosing a model gives this step its own.`
     : `Shared with ${steps}. A new model changes theirs too.`;
+}
+
+/**
+ * Whether a step may keep the settings it points at when a model is chosen:
+ * they fit its kind and no step of the other kind uses them.
+ */
+function keepsSettings(
+  workflow: Workflow,
+  step: Step,
+  rules: AiKindRules,
+): boolean {
+  const profile = profileOf(workflow, step);
+  return (
+    !!profile &&
+    rules.fits(profile) &&
+    !stepsSharing(workflow, profileNameOf(step), otherKind(rules.kind)).length
+  );
 }
 
 /** The changes one model choice makes, as one undo step. */
@@ -183,13 +238,17 @@ export function chooseModel(
   step: Step,
   choice: ModelChoice,
   boundTo: BoundTo = () => null,
+  rules: AiKindRules = AI_TASK_RULES,
 ): FormChange[] {
   const profiles = profilesOf(workflow);
   // Settings named default that other AI steps also use are where a new AI
   // task starts, not a choice to share them: the step gets its own instead.
   const startedShared =
     profileNameOf(step) === DEFAULT_PROFILE && !ownsSettings(workflow, step);
-  const current = startedShared ? null : profileOf(workflow, step);
+  const current =
+    startedShared || !keepsSettings(workflow, step, rules)
+      ? null
+      : profileOf(workflow, step);
   // A step without settings gets its own, named after it (another name when taken).
   const name = current ? profileNameOf(step) : freeName(profiles, step.id);
   if (!current && Object.keys(profiles).length >= MAX_PROFILES)
@@ -223,7 +282,7 @@ export function chooseModel(
         ]),
     { scope: "step", path: ["profile"], value: name },
     { scope: "step", path: ["connection"], value: slot },
-    { scope: "step", path: ["uses"], value: AI_ACTION },
+    { scope: "step", path: ["uses"], value: rules.action },
   ];
 }
 
@@ -232,6 +291,57 @@ export interface ConnectionModels {
   connection: BindableConnection;
   models: AiModel[] | null;
   error?: string;
+  /** Who serves its models ("Ollama"), when Studio could tell. */
+  providerName?: string;
+}
+/**
+ * OpenAI's own API, a hosted provider; another address that speaks its API
+ * is "OpenAI compatible", a server someone runs.
+ */
+export const OPENAI_ORIGIN = "https://api.openai.com";
+/**
+ * Who serves a connection's models, as Settings › AI models names it: Ollama
+ * for an approved Ollama endpoint, OpenAI only at OpenAI's own address.
+ */
+export function providerName(
+  connection: BindableConnection,
+  endpoints: readonly AiEndpoint[],
+): string {
+  const card = cardOfBindable(connection, endpoints);
+  return card === "openai" && connection.endpoint_origin !== OPENAI_ORIGIN
+    ? "OpenAI compatible"
+    : cardInfo(card).title;
+}
+/**
+ * Where a connection's models run, as the field and the heads of its list
+ * name it: the connection, then its provider ("ollama-local · Ollama"); the
+ * connection alone when Studio couldn't tell the provider.
+ */
+function servedBy({ connection, providerName }: ConnectionModels): string {
+  return providerName
+    ? `${connection.name} · ${providerName}`
+    : connection.name;
+}
+/**
+ * The chosen model as the field shows it beside its name: the connection and
+ * provider the data goes to, and "Calls tools" when the model does.
+ */
+export function modelSummary(
+  groups: readonly ConnectionModels[],
+  value: string,
+): { detail: string; tag: string | null } | null {
+  const parsed = parseModelValue(value);
+  const group = parsed
+    ? groups.find(
+        ({ connection }) => connection.revision_id === parsed.revisionId,
+      )
+    : undefined;
+  const model = group?.models?.find(({ name }) => name === parsed?.model);
+  if (!group || !model) return null;
+  return {
+    detail: `on ${servedBy(group)}`,
+    tag: model.tools === "yes" ? "Calls tools" : null,
+  };
 }
 export const modelValue = (revisionId: string, model: string): string =>
   `${revisionId}${SEPARATOR}${model}`;
@@ -261,12 +371,26 @@ export function modelFacts(
     ...(local(connection) ? ["Local"] : []),
   ];
 }
-/** The model field's choices: approved models grouped by AI connection. */
+/** Which step the model field lists models for: an agent lists only those that can call tools. */
+export interface ModelFor {
+  kind: AiKind;
+  /** The environment Execute in an environment runs in, for the sentence of a model nobody can vouch for. */
+  environment?: string | null;
+}
+/**
+ * The model field's choices: approved models grouped by AI connection. For
+ * an agent, a model that can't call tools is disabled, one Weave can't tell
+ * about carries a note, and no model says Local (whether a connection needs
+ * no key isn't known yet).
+ */
 export function modelOptions(
   groups: readonly ConnectionModels[],
+  usedBy: ModelFor = { kind: "llm" },
 ): SelectOption[] {
-  return groups.flatMap(({ connection, models, error }) => {
-    const group = connection.label;
+  const agent = usedBy.kind === "agent";
+  return groups.flatMap((served) => {
+    const { connection, models, error } = served;
+    const group = servedBy(served);
     const unusable = !connection.provider
       ? "This AI connection doesn't name its provider. Edit it in Settings › AI models."
       : !models
@@ -286,21 +410,38 @@ export function modelOptions(
     return models
       .filter((model) => model.available)
       .map((model) =>
-        model.approved
+        model.approved && agent && model.tools === "no"
           ? {
               value: modelValue(connection.revision_id, model.name),
               label: model.name,
-              description: modelFacts(model, connection).join(" · "),
-              group,
-            }
-          : {
-              value: modelValue(connection.revision_id, model.name),
-              label: model.name,
-              description:
-                "Not approved for this connection. Approve it in Settings › AI models.",
+              description: "Cannot call tools",
               group,
               disabled: true,
-            },
+            }
+          : model.approved
+            ? {
+                value: modelValue(connection.revision_id, model.name),
+                label: model.name,
+                description: modelFacts(model, connection)
+                  .filter((fact) => !agent || fact !== "Local")
+                  .join(" · "),
+                ...(agent && model.tools === "unknown"
+                  ? {
+                      note: usedBy.environment
+                        ? `Weave can't tell whether this model calls tools. Try it with Execute in ${usedBy.environment}.`
+                        : "Weave can't tell whether this model calls tools. To try it, choose an environment in Settings.",
+                    }
+                  : {}),
+                group,
+              }
+            : {
+                value: modelValue(connection.revision_id, model.name),
+                label: model.name,
+                description:
+                  "Not approved for this connection. Approve it in Settings › AI models.",
+                group,
+                disabled: true,
+              },
       );
   });
 }
@@ -651,6 +792,10 @@ export async function bindChosen(
   }
 }
 
+/** "OpenAI (openai-prod)" for a connection listed in this session, else its name. */
+export function connectionLabel(revisionId: string, name: string): string {
+  return listed.get(revisionId)?.label ?? name;
+}
 /** The cost sentence before a step test on a connection that may bill; null for a local one. */
 export function costNotice(
   model: string,
@@ -722,10 +867,16 @@ export function withoutAsking(
     ? AI_EFFECT
     : null;
 }
-/** The effect a confirmed step test acknowledges: the action's, or the AI action's own when not loaded yet. */
+/**
+ * The effect a confirmed step test acknowledges: the action's, or the AI
+ * action's own when not loaded yet. An AI agent's is always the AI effect:
+ * its turn action is published as idempotent, which the platform doesn't
+ * take for a test whose model chooses what it sends.
+ */
 export function effectToAcknowledge(
   body: StepTestBody,
   effect: SideEffect | null,
 ): SideEffect | null {
+  if (body.kind === "agent") return AI_EFFECT;
   return effect ?? (isAiAction(body) ? AI_EFFECT : null);
 }

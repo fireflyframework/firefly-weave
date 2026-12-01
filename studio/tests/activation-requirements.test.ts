@@ -18,15 +18,32 @@ SPDX-License-Identifier: Apache-2.0
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { python, pythonAvailable } from "./python-path";
-import { describe, expect, it } from "vitest";
 import {
+  ChangeDetectorRef,
+  ElementRef,
+  Injector,
+  runInInjectionContext,
+  signal,
+} from "@angular/core";
+import { describe, expect, it } from "vitest";
+import { ApiError } from "../src/app/api";
+import {
+  ActivationPinsPicker,
   activationPins,
+  agentToolsUnread,
+  aiStepsFromExport,
+  draftAgentNames,
   assignmentCandidates,
   assignmentLabel,
+  assignmentPreselect,
+  cantAssign,
   connectorKey,
   connectorReleaseCandidates,
   connectorVersionFor,
   onlyChoice,
+  onlyReviewer,
+  peopleDetail,
+  peopleMissing,
   readAssignmentBindings,
   readConnectorVersions,
   readDescriptor,
@@ -204,6 +221,533 @@ describe("activation requirements from a published export", () => {
     expect(requirementsFromExport({ items: [], next_cursor: null })).toBeNull();
     expect(requirementsFromExport(null)).toBeNull();
     expect(requirementsFromExport("x")).toBeNull();
+  });
+});
+
+/** An export whose graph holds these nodes, beside the human task above. */
+const withNodes = (...nodes: unknown[]) => ({
+  ...exported,
+  artifact: {
+    executable: {
+      ...exported.artifact.executable,
+      graph: { nodes: [...exported.artifact.executable.graph.nodes, ...nodes] },
+    },
+  },
+});
+const tool = (name: string, extra: Record<string, unknown> = {}) => ({
+  name,
+  description: `${name} tool`,
+  parametersRef: "6".repeat(64),
+  target: "action",
+  approval: "auto",
+  ...extra,
+});
+
+describe("an AI agent's people, read from the compiled agent", () => {
+  it("adds no row for a step-level review that no tool uses", () => {
+    // The definition's review stays on the step; the compiler copies it only
+    // to the tools whose calls need one, so a read-only agent has no slot.
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        review: { assignment: "leads" },
+        tools: [tool("look_up_record")],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual(["auditors", "reviewers"]);
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+  it("adds the reviewers a tool inherits and the people a tool asks", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("look_up_record"),
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", expirySeconds: 86400 },
+          }),
+          tool("notify_team", {
+            target: "workflow",
+            approval: "required",
+            review: { assignment: "leads" },
+          }),
+          tool("ask_lead", {
+            target: "human",
+            human: { assignment: "leads", questionSchema: {}, formSchema: {} },
+          }),
+          tool("ask_helper", {
+            target: "human",
+            human: {
+              assignment: "helpers",
+              questionSchema: {},
+              formSchema: {},
+            },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.assignments).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+      "reviewers",
+    ]);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "helpers", reviews: [], answers: ["ask_helper"] },
+      {
+        name: "leads",
+        reviews: ["update_record", "notify_team"],
+        answers: ["ask_lead"],
+      },
+    ]);
+  });
+  it("marks a name whose reviews need someone other than the person who started the run", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads", distinctReviewer: true },
+          }),
+          tool("delete_record", {
+            approval: "required",
+            review: { assignment: "owners", distinctReviewer: false },
+          }),
+          // A question has no reviewer to keep apart from the run's starter.
+          tool("ask_lead", {
+            target: "human",
+            human: { assignment: "leads", questionSchema: {}, formSchema: {} },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.agentAssignments).toEqual([
+      {
+        name: "leads",
+        reviews: ["update_record"],
+        answers: ["ask_lead"],
+        distinct: true,
+      },
+      { name: "owners", reviews: ["delete_record"], answers: [] },
+    ]);
+  });
+  it("ignores a name that isn't an assignment name", () => {
+    const requirements = requirementsFromExport(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "../leads" },
+          }),
+        ],
+      }),
+    )!;
+    expect(requirements.agentAssignments).toEqual([]);
+  });
+});
+
+describe("the AI steps of the published version", () => {
+  it("reads each AI step's slot, provider and model from the compiled graph", () => {
+    expect(
+      aiStepsFromExport(
+        withNodes(
+          {
+            kind: "agent",
+            id: "assistant",
+            connection: "ai",
+            llmProfile: { provider: "openai-chat", model: "qwen3:4b" },
+            tools: [],
+          },
+          {
+            kind: "action",
+            id: "summarize",
+            connection: "ai-cloud",
+            llmProfile: { provider: "openai-responses", model: "gpt-5-mini" },
+          },
+        ),
+      ),
+    ).toEqual([
+      {
+        slot: "ai",
+        step: "assistant",
+        provider: "openai-chat",
+        model: "qwen3:4b",
+      },
+      {
+        slot: "ai-cloud",
+        step: "summarize",
+        provider: "openai-responses",
+        model: "gpt-5-mini",
+      },
+    ]);
+  });
+  it("reads nothing from what isn't a compiled export", () => {
+    expect(aiStepsFromExport({ items: [] })).toBeNull();
+  });
+});
+
+describe("an AI agent's people rows", () => {
+  const leads = {
+    name: "leads",
+    reviews: ["update_record", "notify_team"],
+    answers: ["ask_lead"],
+  };
+  const helpers = { name: "helpers", reviews: [], answers: ["ask_lead"] };
+  it("says which tools' calls a name reviews and which questions it answers", () => {
+    expect(peopleDetail(leads)).toBe(
+      "Reviews update_record and notify_team; answers ask_lead",
+    );
+    expect(peopleDetail(helpers)).toBe("Answers ask_lead");
+    expect(
+      peopleDetail({
+        name: "leads",
+        reviews: ["a", "b", "c"],
+        answers: [],
+      }),
+    ).toBe("Reviews a, b and c");
+  });
+  it("asks who receives a name's reviews, or who answers when it only answers", () => {
+    expect(peopleMissing(leads)).toBe("Choose who receives the leads reviews.");
+    expect(peopleMissing(helpers)).toBe("Choose who answers ask_lead.");
+  });
+  it("names every row Activate waits for, not only the first", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const asks = { name: "helpers", reviews: [], answers: ["ask_helper"] };
+    const reviewers = {
+      name: "reviewers",
+      reviews: ["delete_record"],
+      answers: [],
+    };
+    const waiting = (...uses: (typeof leads)[]) => {
+      picker.rows = signal([
+        // A chosen row and a release row never wait.
+        { kind: "assignment", people: reviewers, value: binding },
+        { kind: "connector", value: "" },
+        ...uses.map((use) => ({ kind: "assignment", people: use, value: "" })),
+      ] as never);
+      return picker.missing();
+    };
+    expect(waiting()).toBeNull();
+    expect(waiting(asks)).toBe("Choose who answers ask_helper.");
+    expect(waiting(asks, leads)).toBe(
+      "Choose who answers ask_helper and who receives the leads reviews.",
+    );
+    expect(waiting(asks, leads, { ...reviewers, name: "auditors" })).toBe(
+      "Choose people for helpers, leads and auditors.",
+    );
+  });
+  it("puts a comma between two rows when the first already lists tools with and", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const waiting = (...uses: (typeof leads)[]) => {
+      picker.rows = signal(
+        uses.map((use) => ({ kind: "assignment", people: use, value: "" })),
+      ) as never;
+      return picker.missing();
+    };
+    const two = { name: "helpers", reviews: [], answers: ["ask_a", "ask_b"] };
+    expect(waiting(two, leads)).toBe(
+      "Choose who answers ask_a and ask_b, and who receives the leads reviews.",
+    );
+    // Listed last, the tools read clearly without the comma.
+    expect(waiting(leads, two)).toBe(
+      "Choose who receives the leads reviews and who answers ask_a and ask_b.",
+    );
+  });
+  it("names three rows at most, then how many more", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const named = (name: string) => ({ name, reviews: ["r"], answers: [] });
+    picker.rows = signal(
+      ["helpers", "leads", "auditors", "owners", "agents"].map((name) => ({
+        kind: "assignment",
+        people: named(name),
+        value: "",
+      })),
+    ) as never;
+    expect(picker.missing()).toBe(
+      "Choose people for helpers, leads, auditors and 2 more.",
+    );
+  });
+  const one = readAssignmentBindings([
+    {
+      binding_id: binding,
+      name: "leads",
+      enabled: true,
+      revision: 1,
+      principal_ids: ["p"],
+    },
+  ]);
+  it("never preselects a reviewer or a person, even the only binding", () => {
+    expect(assignmentPreselect("leads", one, [leads])).toBe("");
+  });
+  it("never counts the people the person chose as chosen for them, so their row stays open", () => {
+    const picker = Object.create(
+      ActivationPinsPicker.prototype,
+    ) as ActivationPinsPicker;
+    const only = (people?: typeof leads) => ({
+      kind: "assignment",
+      key: "leads",
+      options: [{ id: binding, label: "leads · revision 1 · 1 person" }],
+      value: binding,
+      custom: false,
+      typeVersion: false,
+      ...(people ? { people } : {}),
+    });
+    picker.rows = signal([only(leads), only()] as never);
+    // A human task's only binding is Studio's choice; an agent's reviewers never are.
+    expect(picker.automaticRows()).toEqual([only()]);
+  });
+  it("still chooses the only binding of a human task's name", () => {
+    expect(assignmentPreselect("leads", one, [])).toBe(binding);
+  });
+});
+
+describe("the only reviewer of reviews that need someone else", () => {
+  const you = "8c1f1c55-0000-4000-8000-000000000001";
+  const someone = "8c1f1c55-0000-4000-8000-000000000002";
+  const group = "9d2e0a11-0000-4000-8000-000000000001";
+  const leads = {
+    name: "leads",
+    reviews: ["update_record"],
+    answers: [],
+    distinct: true,
+  };
+  const bound = (principal_ids: string[], group_ids: string[] = []) =>
+    readAssignmentBindings([
+      {
+        binding_id: binding,
+        name: "leads",
+        enabled: true,
+        revision: 1,
+        principal_ids,
+        group_ids,
+      },
+    ])[0];
+  const warning =
+    "You are the only reviewer, so nobody can review the runs you start. Add another person.";
+  it("keeps who each binding assigns", () => {
+    expect(bound([you, someone], [group])).toMatchObject({
+      principal_ids: [you, someone],
+      group_ids: [group],
+    });
+  });
+  it("warns when the person activating is the only one who could review", () => {
+    expect(onlyReviewer(leads, bound([you]), you)).toBe(warning);
+    expect(onlyReviewer(leads, bound([you, you]), you)).toBe(warning);
+  });
+  it("says nothing when someone else or a group could review too", () => {
+    expect(onlyReviewer(leads, bound([you, someone]), you)).toBeNull();
+    // Studio can't see who is in a group, so it never says nobody is.
+    expect(onlyReviewer(leads, bound([you], [group]), you)).toBeNull();
+    expect(onlyReviewer(leads, bound([someone]), you)).toBeNull();
+  });
+  it("says nothing without Require a different reviewer", () => {
+    expect(
+      onlyReviewer(
+        { name: "leads", reviews: ["update_record"], answers: [] },
+        bound([you]),
+        you,
+      ),
+    ).toBeNull();
+  });
+  it("says nothing before a binding is chosen, or without knowing who is signed in", () => {
+    expect(onlyReviewer(leads, undefined, you)).toBeNull();
+    expect(onlyReviewer(leads, bound([you]), null)).toBeNull();
+  });
+});
+
+describe("a person who can't list assignment bindings", () => {
+  const typed =
+    "Your account can't list assignment bindings. Enter the binding ID a task manager gives you.";
+  /** The picker as the dialog opens it, on a platform that refuses the bindings list. */
+  const opened = async (published: unknown) => {
+    const picker = runInInjectionContext(
+      Injector.create({
+        providers: [
+          {
+            provide: ElementRef,
+            useValue: { nativeElement: { querySelector: () => null } },
+          },
+          { provide: ChangeDetectorRef, useValue: { markForCheck() {} } },
+        ],
+      }),
+      () => new ActivationPinsPicker(),
+    );
+    picker.api = (() => ({
+      project: "/projects/project",
+      environment: "/environments/development",
+      expectedPrincipal: null,
+      page: async () => ({ items: [], next_cursor: null }),
+      request: async (path: string) => {
+        if (path.endsWith("/export")) return published;
+        if (path.endsWith("/human-assignments"))
+          throw new ApiError(403, {
+            code: "WV-FORBIDDEN",
+            message: "Access denied",
+          });
+        throw new ApiError(404, { code: "WV-NOT-FOUND", message: "Not found" });
+      },
+    })) as never;
+    picker.versionId = signal(version) as never;
+    picker.environment = signal("development") as never;
+    await picker.load();
+    return picker;
+  };
+  const assignmentRows = (picker: ActivationPinsPicker) =>
+    picker
+      .rows()
+      .filter((row) => row.kind === "assignment")
+      .map((row) => [row.key, !!row.locked, row.note]);
+  it("still takes a typed binding ID for a human task, and Activate doesn't wait", async () => {
+    // A deployer: release.activate, but no assignment.read.
+    const picker = await opened(exported);
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", false, typed],
+      ["reviewers", false, typed],
+    ]);
+    expect(picker.missing()).toBeNull();
+  });
+  it("locks only an agent's People rows, and Activate waits saying why", async () => {
+    const picker = await opened(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "leads" },
+          }),
+        ],
+      }),
+    );
+    // The notice above the rows says why nobody can be chosen for leads,
+    // naming it, since the other rows still take a binding ID.
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", false, typed],
+      ["leads", true, ""],
+      ["reviewers", false, typed],
+    ]);
+    const named =
+      "You can't assign people to leads in development. Ask an administrator.";
+    expect(picker.missing()).toBe(named);
+    expect(picker.cantAssignNotice()).toBe(named);
+  });
+  it("names no row when every People row is locked", async () => {
+    // The agent's tools use every name the version needs, human tasks' too.
+    const picker = await opened(
+      withNodes({
+        kind: "agent",
+        id: "assistant",
+        tools: [
+          tool("update_record", {
+            approval: "required",
+            review: { assignment: "auditors" },
+          }),
+          tool("ask_reviewer", {
+            target: "human",
+            human: {
+              assignment: "reviewers",
+              questionSchema: {},
+              formSchema: {},
+            },
+          }),
+        ],
+      }),
+    );
+    expect(assignmentRows(picker)).toEqual([
+      ["auditors", true, ""],
+      ["reviewers", true, ""],
+    ]);
+    const every =
+      "You can't assign people in development. Ask an administrator.";
+    expect(picker.missing()).toBe(every);
+    expect(picker.cantAssignNotice()).toBe(every);
+  });
+});
+
+describe("why nobody can be chosen for some People rows", () => {
+  it("names the locked rows, three at most, then how many more", () => {
+    expect(cantAssign("development", ["leads", "auditors"])).toBe(
+      "You can't assign people to leads and auditors in development. Ask an administrator.",
+    );
+    expect(cantAssign("development", ["helpers", "leads", "auditors"])).toBe(
+      "You can't assign people to helpers, leads and auditors in development. Ask an administrator.",
+    );
+    expect(
+      cantAssign("development", [
+        "helpers",
+        "leads",
+        "auditors",
+        "owners",
+        "managers",
+      ]),
+    ).toBe(
+      "You can't assign people to helpers, leads, auditors and 2 more in development. Ask an administrator.",
+    );
+  });
+  it("names no row when none is given", () => {
+    expect(cantAssign("development")).toBe(
+      "You can't assign people in development. Ask an administrator.",
+    );
+  });
+});
+
+describe("activating without the version's export", () => {
+  const draft = (steps: unknown[]) => ({
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "answer-requests", version: "1.0.0" },
+    spec: { steps },
+  });
+  it("says the agents' reviewers aren't listed when an agent has a tool", () => {
+    // Inside a loop too: the draft's steps at any depth.
+    const loop = {
+      id: "each",
+      kind: "forEach",
+      items: { ref: "/input/items" },
+      body: {
+        steps: [{ id: "assistant", kind: "agent", tools: [{ name: "x" }] }],
+      },
+    };
+    expect(agentToolsUnread(draft([loop]))).toBe(true);
+  });
+  it("lists the names the draft's agents use, so no human task's binding is chosen for them", () => {
+    const agent = {
+      id: "assistant",
+      kind: "agent",
+      review: { assignment: "leads" },
+      tools: [
+        { name: "a", review: { assignment: "auditors" } },
+        { name: "b", human: { assignment: "helpers" } },
+      ],
+    };
+    expect(draftAgentNames(draft([agent]))).toEqual([
+      "auditors",
+      "helpers",
+      "leads",
+    ]);
+    expect(draftAgentNames(null)).toEqual([]);
+  });
+  it("says nothing for an agent without tools or a workflow without agents", () => {
+    expect(
+      agentToolsUnread(draft([{ id: "assistant", kind: "agent", tools: [] }])),
+    ).toBe(false);
+    expect(agentToolsUnread(draft([{ id: "fetch", kind: "action" }]))).toBe(
+      false,
+    );
+    expect(agentToolsUnread(null)).toBe(false);
   });
 });
 
@@ -482,6 +1026,101 @@ print(json.dumps({"export": {"document": workflow, "artifact": json.loads(result
         releasesFromPython,
       ),
     ).toHaveLength(1);
+  });
+});
+
+// The server pins the human tasks' assignments and `assignment_slots` of the
+// compiled IR; Studio's rows must be exactly that set, or `pin_assignments`
+// refuses the activation.
+describe.skipIf(!available)("parity with the server's assignment slots", () => {
+  it("lists exactly the names the server pins for agents and human tasks", () => {
+    const output = execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, "tests/unit/compiler")
+from test_agent_workflows import CANCEL, LOOKUP, agent, catalog, workflow
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.ir import HumanTaskNode, WorkflowIR
+from firefly_weave.runtime.agent_tools import assignment_slots
+
+ask = {"name": "ask_desk", "description": "Ask the order desk.",
+  "human": {"questionSchema": {"type": "object", "properties": {"question": {"type": "string"}}, "required": ["question"]},
+    "formSchema": {"type": "object", "properties": {"answer": {"type": "string"}}}, "assignment": "order-desk"}}
+# Cancel changes data and takes its step's reviewers; the triage agent's review is used by no tool.
+support = agent(tools=[LOOKUP, CANCEL, ask])
+triage = agent(id="triage", tools=[LOOKUP], review={"assignment": "unused-leads"})
+approve = {"id": "approve", "kind": "humanTask", "assignment": "approvers", "title": {"literal": "Approve"},
+  "context": {"literal": {}}, "formSchema": {"type": "object"}, "decisions": ["approve", "reject"]}
+document = workflow(support, triage, approve)
+result = compile_source(document, format="object", catalog=catalog())
+assert result.artifact is not None, [d.message for d in result.diagnostics]
+ir = WorkflowIR.model_validate(result.artifact.executable)
+server = {n.assignment for n in ir.graph.nodes if isinstance(n, HumanTaskNode)} | assignment_slots(ir)
+print(json.dumps({"export": {"document": document, "artifact": json.loads(result.artifact.to_bytes())},
+  "server": sorted(server)}))
+`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: { ...process.env, PYTHONPATH: resolve(root, "src") },
+      },
+    );
+    const fixture = JSON.parse(output);
+    const requirements = requirementsFromExport(fixture.export)!;
+    expect(fixture.server).toEqual([
+      "approvers",
+      "order-desk",
+      "support-leads",
+    ]);
+    expect(requirements.assignments).toEqual(fixture.server);
+    expect(requirements.agentAssignments).toEqual([
+      { name: "order-desk", reviews: [], answers: ["ask_desk"] },
+      { name: "support-leads", reviews: ["cancel_order"], answers: [] },
+    ]);
+  });
+  it("marks the names whose reviews the run's starter can't answer, as the runtime reads them", () => {
+    const output = execFileSync(
+      python,
+      [
+        "-c",
+        `
+import json, sys
+sys.path.insert(0, "tests/unit/compiler")
+from test_agent_workflows import agent, catalog, workflow
+from firefly_weave.compiler.api import compile_source
+from firefly_weave.compiler.ir import AgentNode, WorkflowIR
+
+# Require a different reviewer on the step's review, which cancel_order takes.
+document = workflow(agent(review={"assignment": "support-leads", "distinctReviewer": True}))
+result = compile_source(document, format="object", catalog=catalog())
+assert result.artifact is not None, [d.message for d in result.diagnostics]
+ir = WorkflowIR.model_validate(result.artifact.executable)
+# The runtime keeps the run's starter out of the review when the tool's review says so.
+distinct = sorted({tool.review.assignment for node in ir.graph.nodes if isinstance(node, AgentNode)
+  for tool in node.tools if tool.review is not None and tool.review.distinct_reviewer})
+print(json.dumps({"export": {"document": document, "artifact": json.loads(result.artifact.to_bytes())},
+  "distinct": distinct}))
+`,
+      ],
+      {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 180_000,
+        env: { ...process.env, PYTHONPATH: resolve(root, "src") },
+      },
+    );
+    const fixture = JSON.parse(output);
+    expect(fixture.distinct).toEqual(["support-leads"]);
+    expect(
+      requirementsFromExport(fixture.export)!
+        .agentAssignments.filter((use) => use.distinct)
+        .map((use) => use.name),
+    ).toEqual(fixture.distinct);
   });
 });
 

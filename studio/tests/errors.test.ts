@@ -41,6 +41,16 @@ describe("plain-language API errors", () => {
     expect(plain.message).toContain("Sign in again");
     expect(plain.code).toBe("WV-AUTH-REQUIRED");
   });
+  it("explains the platform's refusal of access instead of its terse sentence", () => {
+    const plain = describeResponse(403, {
+      code: "WV-FORBIDDEN",
+      message: "Access denied",
+    });
+    expect(plain.message).toBe(
+      "Your account does not have permission for this action in the current workspace. Ask an administrator for access.",
+    );
+    expect(plain.code).toBe("WV-FORBIDDEN");
+  });
   it("uses a readable server sentence and never raw JSON", () => {
     expect(
       describeResponse(422, { code: "WV-X", message: "Name is too long" })

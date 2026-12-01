@@ -594,6 +594,8 @@ function details(
   results: LastResults | null = null,
   secret = false,
   loop = false,
+  /** The step is an AI agent's: its data from a run stays off a local draft's copy. */
+  agent = false,
 ) {
   const model = new StructuredCanvasAdapter();
   const { workflow, step } = prompted();
@@ -645,6 +647,7 @@ function details(
       definitions: [],
       schemaOf: () => ({}) as never,
     }),
+    isAgent: () => agent,
   });
   const notices: string[] = [];
   /** Each toast's action (Undo), by the toast's text. */
@@ -670,7 +673,6 @@ function details(
     cacheDecisionContract: () => undefined,
     can: () => true,
     testData,
-    openTestData: () => false,
     execution: {
       results: () => results,
       running: () => null,
@@ -864,6 +866,119 @@ describe("an AI task's kept answer inside a loop", () => {
     expect(testData.data().aiTurns).toBeUndefined();
     // Today's words name the step, whose answer it was.
     expect(notices).toContain("Removed the kept answer for summarize.");
+  });
+});
+
+describe("an answer kept for this session only", () => {
+  it("says it lasts until Studio closes or reloads, with Undo", async () => {
+    const { controller, testData, notices, actions } = details(
+      realAnswer(),
+      false,
+      false,
+      true,
+    );
+    await testData.open({ kind: "local", draftId: "d-1" });
+    expect(await controller.pinReal("summarize")).toBeNull();
+    const kept = "Kept the answer until you close or reload Studio.";
+    expect(notices).toEqual([kept]);
+    expect(actions.get(kept)?.label).toBe("Undo");
+    actions.get(kept)!.run();
+    expect(testData.data().aiTurns).toBeUndefined();
+  });
+  it("without permission to read runs, keeps the answer in this session and never sends it", async () => {
+    const { controller, testData, notices, actions } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    expect(
+      await controller.pinReal("summarize", { cantReadRuns: true }),
+    ).toBeNull();
+    const kept = "Kept the answer until you close or reload Studio.";
+    expect(notices).toEqual([kept]);
+    expect(testData.toPlatform().document.aiTurns).toBeUndefined();
+    expect(controller.answerNotice("summarize")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "Without permission to read runs in development, Studio can't save it as test data.",
+    ]);
+    // Its way out: Undo takes the answer back.
+    actions.get(kept)!.run();
+    expect(testData.data().aiTurns).toBeUndefined();
+    expect(controller.answerNotice("summarize")).toBeNull();
+  });
+});
+
+describe("a plain AI task's answer the platform couldn't check", () => {
+  it("says the answer, not turns, lasts until Studio closes or reloads", async () => {
+    const { controller, testData } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    expect(await controller.pinReal("summarize")).toBeNull();
+    expect(controller.answerNotice("summarize")).toBeNull();
+    testData.markLocalOnly(["/aiTurns/summarize"]);
+    expect(controller.answerNotice("summarize")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
+  });
+
+  it("says the kept answer when the output shown isn't that answer", async () => {
+    // The pane shows another run's answer than the one kept.
+    const { controller, testData } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    await testData.change(
+      {
+        ...testData.data(),
+        aiTurns: {
+          summarize: {
+            turns: [{ final: "An earlier answer." }],
+            source: "test-call",
+            runId: "1b2c3d4e-1111-4222-8333-444455556666",
+            runEnvironmentId: ENVIRONMENT,
+          },
+        },
+      },
+      [],
+    );
+    testData.markLocalOnly(["/aiTurns/summarize"]);
+    expect(controller.keptAnswer("summarize")).toBe(false);
+    expect(controller.answerNotice("summarize")).toEqual([
+      "The kept answer stays only until you close or reload Studio.",
+      "The platform couldn't check it, and data from a run isn't kept on this computer.",
+    ]);
+  });
+
+  it("shows no notice on a draft on this computer, which keeps the answer", async () => {
+    const { controller, testData } = details(realAnswer());
+    await testData.open({ kind: "local", draftId: "d-1" });
+    expect(await controller.pinReal("summarize")).toBeNull();
+    expect(controller.answerNotice("summarize")).toBeNull();
   });
 });
 

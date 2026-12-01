@@ -98,10 +98,18 @@ export interface RunDataPort {
   iterations(stepId: string): readonly string[];
   /** The error code the run stopped at this step with; null when it didn't stop there. */
   failure(stepId: string): string | null;
+  /**
+   * The call of the agent at `agentKey` whose WV-TASK-AMBIGUOUS incident is
+   * open, by its instance key (`assistant#2.1`); null when none. The agent
+   * itself keeps running while it is open.
+   */
+  heldCall(agentKey: string): string | null;
   /** The failure this step instance's On error handled in the run; null when none. */
   handled(key: string): HandledRecord | null;
   /** The run a call step started; null when none. */
   childRun(key: string): string | null;
+  /** The connection revision the run's activation bound to `slot`; null when it names none. */
+  connectionRevision(slot: string): string | null;
   /** "run 3f2a…" */
   label(): string;
   /** The version the run used ("1.2.0"); null when Studio couldn't read it. */

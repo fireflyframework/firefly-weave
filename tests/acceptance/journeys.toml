@@ -58,7 +58,8 @@
 "ai-task" = true
 "weave-ai-ollama" = false
 "agents" = true
-"agent-editor" = false
+"agent-editor" = true
+"agent-step-tests" = false
 "ai-acceptance" = false
 "agent-memory" = true
 "run-view-contracts" = false
@@ -175,8 +176,15 @@ J15 = ["SC1", "SC7"]
 "J3.10" = ["real-platform-journeys", "loop-compiler", "loop-runtime", "workflow-call-compiler", "workflow-call-runtime", "activation-dialog", "run-views", "step-error-handling"]
 "J3.11" = ["real-platform-journeys", "loop-compiler", "loop-runtime", "workflow-call-compiler", "workflow-call-runtime", "activation-dialog", "run-views", "step-error-handling"]
 "J3.12" = ["real-platform-journeys", "loop-compiler", "loop-runtime", "workflow-call-compiler", "workflow-call-runtime", "activation-dialog", "run-views", "step-error-handling"]
-# J4 AI agent on Ollama. J4.1 to J4.6 are the Studio steps, which wait for the agent editor; these
-# run from the SDK and CLI against a local Ollama: AI enabled with the gated model, run
+# J4 AI agent on Ollama. J4.3 to J4.5 are the Studio steps, which run in the Studio journeys after
+# the platform steps below enabled AI and published the orders actions: the builder builds an agent
+# by clicks (J4.3), runs it once for real from step details and reads its tokens in Operate's Logs
+# (J4.4, which waits for Execute in local for agents), and publishes, activates and runs it twice for
+# one customer, the second run answering from memory (J4.5). J4.1, J4.2 and J4.6 are not here yet.
+"J4.3" = ["real-platform-journeys", "agents", "agent-editor"]
+"J4.4" = ["real-platform-journeys", "agents", "agent-editor", "step-tests", "agent-step-tests", "logs"]
+"J4.5" = ["real-platform-journeys", "agents", "agent-editor", "agent-memory"]
+# These run from the SDK and CLI against a local Ollama: AI enabled with the gated model, run
 # memory, reviews (a rejection, an instruction injected by a tool result, an approval by a different
 # reviewer), a workflow as a tool, and the model failures (no tool calling, context, endpoint down).
 "J4.7" = ["real-platform-journeys", "agents"]

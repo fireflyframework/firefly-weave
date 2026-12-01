@@ -93,6 +93,7 @@ export class ResourceViewerLayer implements AfterViewInit {
             [searchText]="spec().searchText ?? null"
             [value]="value()"
             [disabled]="!!readOnly()"
+            [invalid]="invalid()"
             [describedBy]="description()"
             placeholder="Choose from the list"
             (choose)="write($event)"
@@ -105,7 +106,7 @@ export class ResourceViewerLayer implements AfterViewInit {
             [id]="controlId()"
             [attr.aria-label]="spec().label"
             [attr.aria-describedby]="description()"
-            [attr.aria-invalid]="!!problem() || null"
+            [attr.aria-invalid]="invalid() || !!problem() || null"
             [readOnly]="!!readOnly()"
             [placeholder]="placeholder()"
             [value]="readOnly() ? shownName(text()) : text()"
@@ -161,6 +162,8 @@ export class ResourceField {
   controlId = input.required<string>();
   describedBy = input("");
   readOnly = input<string | null>(null);
+  /** The field's own error: its list or typed box sets aria-invalid. */
+  invalid = input(false);
   choices = input<readonly Choice[]>([]);
   readonly labels = MODE_LABELS;
   private readonly lifetime = inject(DestroyRef);

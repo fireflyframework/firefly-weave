@@ -35,6 +35,7 @@ import { eventSampleInput } from "../triggers/event-trigger";
 import type { Json } from "../ndv/registry";
 import type { StoreBackend } from "./browser-store";
 import {
+  executeBody,
   executeRequest,
   splitCalls,
   tooManyCallees,
@@ -198,6 +199,8 @@ export class ExecutionService {
     if (view.omitted) real.omitted = view.omitted;
     if (view.error) real.error = view.error;
     if (timeoutSeconds) real.timeoutSeconds = timeoutSeconds;
+    if (typeof view.duration_ms === "number" && view.duration_ms >= 0)
+      real.durationMs = view.duration_ms;
     const result: LastResult = {
       status: succeeded ? "completed" : "failed",
       execution,
@@ -292,7 +295,7 @@ export class ExecutionService {
     }
     if (generation !== this.generation || ticket !== this.ticket)
       return { kind: "stale" };
-    const body: ExecuteRequest = executeRequest({
+    const { request: body, runData } = executeBody({
       source: draft.source,
       format: draft.format,
       workflow: draft.workflow,
@@ -337,6 +340,7 @@ export class ExecutionService {
       answer,
       prints ?? new Map(),
       this.host.now().toISOString(),
+      runData,
     );
     if (prints) results = pruneResults(results, (id) => prints.has(id));
     this.results.set(results);

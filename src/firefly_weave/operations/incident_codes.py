@@ -80,6 +80,13 @@ INCIDENT_CODES: Final = MappingProxyType(
         "WV-AGENT-TOOL-FAILED": IncidentCode(
             "A tool of the AI agent failed, and the step stops on tool failures.", ("terminate",), _AGENT_STOPPED
         ),
+        "WV-AGENT-CONVERSATION-KEY": IncidentCode(
+            "The AI agent's conversation key was empty, blank or drew nothing, longer than 256 characters, or not "
+            "text, so the agent loaded nothing and sent no turn.",
+            ("terminate",),
+            "A retry reads the same key. Fix the key's value in the run's input, or the step's key, then start a "
+            "linked retry of the run.",
+        ),
         "WV-RUNTIME-LOOP-ITEMS": IncidentCode(
             "A loop's list was not a list.", ("terminate",), "Fix the workflow and start a new run."
         ),

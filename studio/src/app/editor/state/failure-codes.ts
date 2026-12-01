@@ -264,6 +264,11 @@ export const PLATFORM_FAILURES: readonly PlatformFailure[] = [
     message: "The model provider returned an unexpected error.",
     kinds: ["llm", "agent"],
   },
+  {
+    code: "WV-AGENT-CONVERSATION-KEY",
+    message: "The conversation's key can't be used.",
+    kinds: ["agent"],
+  },
 ];
 
 /** The platform's codes a step of `kind` may return, in the platform's order. */

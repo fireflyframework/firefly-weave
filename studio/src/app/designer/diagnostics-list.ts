@@ -25,6 +25,18 @@ import {
   transactionFix,
   type TransactionFix,
 } from "../editor/transactions/fixes";
+import {
+  reviewBasis,
+  toolReader,
+  toolTarget,
+  unansweredPointer,
+  type ToolRead,
+} from "../editor/agents/agent-tools";
+import {
+  editorToolRead,
+  type ToolReadsEditor,
+} from "../editor/agents/tool-reads";
+import type { CallSourcesHost } from "../editor/calls/call-sources";
 import { eventPlace, eventProblem } from "../editor/triggers/event-diagnostics";
 import { Icon } from "../icon";
 import type { Workflow } from "../model";
@@ -52,7 +64,9 @@ export interface SuggestedChange {
   value: unknown;
 }
 
-interface Row {
+export interface Row {
+  /** The finding as the check reported it. */
+  finding: DiagnosticInput;
   view: DiagnosticView;
   location: DiagnosticLocation | null;
   where: string;
@@ -224,6 +238,94 @@ export function suggestedChange(
   return value ? { stepId: where.stepId, value } : null;
 }
 
+/** What Problems reads from the editor for an agent's review findings. */
+export type ProblemsEditor = ToolReadsEditor &
+  CallSourcesHost & {
+    /** The findings shown come from Validate against the project's catalog. */
+    readonly diagnosticsFromCatalog: boolean;
+    /** Whether step details show an agent's Reviewers option, empty. */
+    agentReviewersAdded?: (stepId: string) => boolean;
+  };
+/** What Problems knows of an agent's tools, for the compiler's review findings. */
+export interface ReviewOptions {
+  /** What Studio knows of a tool's action or workflow; absent, only what the definition says. */
+  toolRead?: (kind: "action" | "workflow", uses: string) => ToolRead;
+  /** The findings come from Validate against the project's catalog, where the platform read each action. */
+  catalogChecked?: boolean;
+  /** Whether step details show an agent's Reviewers option, empty. */
+  reviewersAdded?: (stepId: string) => boolean;
+}
+const DROP = "drop";
+const REVIEW_CODES = new Set([
+  "WV-COMP-AGENT_REVIEW",
+  "WV-COMP-AGENT_UNREVIEWED_EFFECT",
+]);
+/** The index of the agent's tool a finding is at (`/tools/2/approval`), or undefined. */
+const toolIndex = (location: DiagnosticLocation): number | undefined => {
+  const match = /^\/tools\/(\d+)(?:\/|$)/.exec(location.fieldPath);
+  return match ? Number(match[1]) : undefined;
+};
+/** The `name@version` of the tool's action or workflow a finding is at. */
+function missingUses(
+  step: unknown,
+  location: DiagnosticLocation | null,
+): string {
+  const tools = isRecord(step) ? step["tools"] : undefined;
+  const tool =
+    location && Array.isArray(tools) ? tools[toolIndex(location) ?? -1] : null;
+  const target = isRecord(tool) ? toolTarget(tool) : null;
+  return target === "action" || target === "workflow"
+    ? String(tool![target])
+    : "This tool's version";
+}
+/**
+ * Which cause of a review finding the tool shows, or DROP. The check after
+ * each edit has no catalog, so it fails closed for every action tool: for an
+ * action, a finding waits while Studio reads it and goes when it reads data,
+ * as the platform's compile never raises it then. A workflow's findings and
+ * Validate's against the catalog always show, Validate's worded by the same
+ * causes as the after-edit check's.
+ */
+function reviewCause(
+  diagnostic: DiagnosticInput,
+  step: unknown,
+  location: DiagnosticLocation | null,
+  options: ReviewOptions,
+): string | null {
+  if (!REVIEW_CODES.has(String(diagnostic.code)) || !location) return null;
+  const index = toolIndex(location);
+  const tools = isRecord(step) ? step["tools"] : undefined;
+  const tool =
+    typeof index === "number" && Array.isArray(tools) ? tools[index] : null;
+  if (!isRecord(tool)) return null;
+  const read = toolReader({
+    actionContract: () => null,
+    workflowContract: () => null,
+    ...(options.toolRead ? { toolRead: options.toolRead } : {}),
+  })(tool);
+  const basis = reviewBasis(tool, read);
+  const catalog = !!options.catalogChecked;
+  if (
+    toolTarget(tool) === "action" &&
+    (basis === "reads" || basis === "reading")
+  )
+    return catalog ? null : DROP;
+  if (basis === "missing") return "missing";
+  if (read.state === "unfound") return "unfound";
+  if (basis === "unreadable")
+    return read.state === "failed" &&
+      (read.cause === "unavailable" || read.cause === "no-definition")
+      ? "unreadable"
+      : "unreadable-final";
+  if (
+    !catalog &&
+    diagnostic.code === "WV-COMP-AGENT_REVIEW" &&
+    options.reviewersAdded?.(location.stepId)
+  )
+    return "added";
+  return basis === "workflow" || basis === "unknown" ? basis : null;
+}
+
 /**
  * Diagnostic rows: errors and warnings as rows, notes summarized after them.
  * With step details, a problem of the Platform event trigger reads as the
@@ -233,13 +335,28 @@ export function diagnosticRows(
   diagnostics: readonly DiagnosticInput[],
   definition: unknown,
   stepDetails = false,
+  options: ReviewOptions = {},
 ): { problems: Row[]; notes: Row[] } {
   const problems: Row[] = [],
     notes: Row[] = [];
-  for (const diagnostic of diagnostics) {
-    const path = diagnostic.path;
-    const location =
-      typeof path === "string" ? locateDiagnostic(path, definition) : null;
+  for (const found of diagnostics) {
+    let diagnostic = found;
+    let location =
+      typeof found.path === "string"
+        ? locateDiagnostic(found.path, definition)
+        : null;
+    // The schema's finding on an agent step without Who answers moves there.
+    const moved = location
+      ? unansweredPointer(
+          found,
+          nodeAt(definition, location.stepPointer),
+          location.stepPointer,
+        )
+      : null;
+    if (moved) {
+      diagnostic = { ...found, path: moved };
+      location = locateDiagnostic(moved, definition);
+    }
     // A field's name can depend on its step's kind ("Table version").
     const step =
       location && location.stepId !== WORKFLOW
@@ -249,9 +366,28 @@ export function diagnosticRows(
       isRecord(step) && typeof step["kind"] === "string"
         ? step["kind"]
         : undefined;
-    const view = describeDiagnostic(diagnostic, (key) =>
-      fieldName([key], kind),
+    // An agent's review finding follows what Studio read of the tool's action.
+    const cause = reviewCause(diagnostic, step, location, options);
+    if (cause === DROP) continue;
+    const described = describeDiagnostic(
+      diagnostic,
+      (key) => fieldName([key], kind),
+      cause,
     );
+    // A version the project doesn't have, or one Studio couldn't find, is
+    // named, as the tool's row names it.
+    const view =
+      cause === "missing"
+        ? {
+            ...described,
+            text: `${missingUses(step, location)} isn't in this project.`,
+          }
+        : cause === "unfound"
+          ? {
+              ...described,
+              text: `Studio couldn't find ${missingUses(step, location)} in this project.`,
+            }
+          : described;
     const change = suggestedChange(diagnostic.suggestedEdit, definition);
     const fix = transactionFix(
       view.code,
@@ -264,6 +400,7 @@ export function diagnosticRows(
     );
     const event = stepDetails ? eventProblem(diagnostic, definition) : null;
     const row: Row = {
+      finding: found,
       view: event?.text
         ? { ...view, text: event.text, hint: event.hint }
         : view,
@@ -280,6 +417,50 @@ export function diagnosticRows(
     (view.severity === "info" ? notes : problems).push(row);
   }
   return { problems, notes };
+}
+
+/** What Problems reads of the editor for an agent's review findings. */
+export function reviewOptionsOf(editor: ProblemsEditor): ReviewOptions {
+  return {
+    toolRead: editorToolRead(editor),
+    catalogChecked: editor.diagnosticsFromCatalog,
+    reviewersAdded: (step) => editor.agentReviewersAdded?.(step) ?? false,
+  };
+}
+
+/** A check result: its findings and what the compiler counted. */
+interface CheckResult {
+  diagnostics: readonly DiagnosticInput[];
+  errorCount: number;
+  validationOk: boolean;
+}
+/**
+ * `result` as Problems lists it in `rows`: a finding Problems drops (an
+ * agent's review of an action that only reads data) is neither listed nor
+ * counted, so the strip's count says what Problems lists.
+ */
+export function listedResult<R extends CheckResult>(
+  result: R,
+  rows: readonly Row[],
+): R {
+  const listed = new Set(rows.map((row) => row.finding));
+  const kept = result.diagnostics.filter((d) => listed.has(d));
+  if (kept.length === result.diagnostics.length) return result;
+  const isError = (d: DiagnosticInput) =>
+    d.severity !== "warning" && d.severity !== "info";
+  const dropped = result.diagnostics.filter(
+    (d) => !listed.has(d) && isError(d),
+  ).length;
+  const errorCount = Math.max(0, result.errorCount - dropped);
+  return {
+    ...result,
+    diagnostics: kept,
+    errorCount,
+    // Only the dropped findings made the check fail.
+    validationOk:
+      result.validationOk ||
+      (dropped > 0 && errorCount === 0 && !kept.some(isError)),
+  };
 }
 
 const severityLabels = { error: "Error", warning: "Warning", info: "Note" };
@@ -434,6 +615,8 @@ export class DiagnosticsList {
   readonly = input(false);
   /** Whether step details can open what a problem is of. */
   stepDetails = input(false);
+  /** The editor, whose reads of agents' tool actions word their review findings. */
+  editor = input<ProblemsEditor | null>(null);
   locate = output<DiagnosticLocation>();
   apply = output<SuggestedChange>();
   /** A transaction finding's fix was chosen. */
@@ -443,8 +626,17 @@ export class DiagnosticsList {
     return ["suggestion", "move", "clearUndo", "waitForCall"].includes(kind);
   }
   rows = computed(() =>
-    diagnosticRows(this.diagnostics(), this.definition(), this.stepDetails()),
+    diagnosticRows(
+      this.diagnostics(),
+      this.definition(),
+      this.stepDetails(),
+      this.reviewOptions(),
+    ),
   );
+  private reviewOptions(): ReviewOptions {
+    const editor = this.editor();
+    return editor ? reviewOptionsOf(editor) : {};
+  }
   severity(value: keyof typeof severityLabels) {
     return severityLabels[value];
   }

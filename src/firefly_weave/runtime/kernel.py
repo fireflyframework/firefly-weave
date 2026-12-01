@@ -55,7 +55,7 @@ from firefly_weave.compiler.ir import (
 )
 from firefly_weave.compiler.schemas import validate_payload
 from firefly_weave.compiler.work import stop_if_abandoned
-from firefly_weave.contracts.agent_conversations import CONVERSATION_KEY_LENGTH, conversation_key_hash
+from firefly_weave.contracts.agent_conversations import conversation_key_hash, usable_conversation_key
 from firefly_weave.contracts.agent_turns import TurnOutput
 from firefly_weave.contracts.ai import AI_ERRORS
 from firefly_weave.contracts.definitions import ActionDefinition, ContractModel, WorkerImplementation, load_definition
@@ -1888,6 +1888,19 @@ def _advance_owned(
         unchanged = state.model_copy(deep=True)
         return checkpoint(Transition(state=unchanged.model_copy(update={"accepted_sequence": event.sequence})))
 
+    def retriable(prior: IncidentState) -> bool:
+        """Whether a retry of an incident's step has something to run again: the task or child run the step still
+        waits for, which the platform dispatches again, or the forced final turn of an agent its budget stopped. A
+        retry of a step the run no longer waits for runs nothing and only closes the incident. A step whose evaluation
+        failed never started, and an agent's own key runs no task, so a retry of either would leave the run waiting
+        on nothing."""
+        if rules_2() and txns is not None and leftover(txns, current_state, prior):
+            return True
+        # A refused event may open its incident at the run itself or at a key that is no step: nothing to run there.
+        if isinstance(nodes.get(node_of(prior.node_id)), AgentNode) and parse_agent_key(prior.node_id) is None:
+            return prior.code == "WV-AGENT-BUDGET"
+        return prior.node_id in current_state.active
+
     def lift() -> None:
         """A barrier lifted: run the steps it stopped, then the results it deferred."""
         nonlocal current_state
@@ -1943,8 +1956,10 @@ def _advance_owned(
             key_value = mapping(
                 node, key, cast(JsonObject, cast(ContractModel, node.memory.key).model_dump(by_alias=True))
             )
-            validate(ir, {"type": "string", "minLength": 1, "maxLength": CONVERSATION_KEY_LENGTH}, key_value)
-            conversation = conversation_key_hash(ir.metadata.name, cast(str, key_value))
+            if not isinstance(key_value, str) or not usable_conversation_key(key_value):
+                # The code alone says why: the error and the incident never carry the key's value.
+                raise KernelError("WV-AGENT-CONVERSATION-KEY")
+            conversation = conversation_key_hash(ir.metadata.name, key_value)
         values = ActivationValues(
             instructions=text(node.instructions),
             prompt=text(node.prompt),
@@ -2604,6 +2619,12 @@ def _advance_owned(
                 ):
                     # Only a step with an On error setting can go on after its effect was confirmed not to happen.
                     raise KernelError("WV-RUNTIME-EVENT")
+                if kind == "retry_safe" and not retriable(prior):
+                    # Nothing would run again: only terminate ends this incident.
+                    return refused_resolution()
+                if kind == "accept_reconciled_result" and node_of(prior.node_id) not in nodes:
+                    # An incident at the run itself or at a key that is no step: no step waits for a result there.
+                    return refused_resolution()
                 current_state.incidents.pop(str(key))
                 current_state = current_state.model_copy(
                     update={

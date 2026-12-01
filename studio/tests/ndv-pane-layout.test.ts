@@ -25,9 +25,12 @@ import {
   TABLE_LAYOUT_KEY,
   TABLE_PANES,
   clampWidths,
+  contentWidth,
   defaultWidths,
   fitted,
+  fitsOneRow,
   largest,
+  widened,
   readFolds,
   readWidths,
   resized,
@@ -243,5 +246,99 @@ describe("the table layout", () => {
     expect(
       fitted({ input: 600, output: 300 }, "input", 1392, TABLE_PANES),
     ).toEqual({ input: 512, output: 240 });
+  });
+});
+
+describe("a view that needs a wider Output", () => {
+  // 1,052 px of panes: Parameters keeps 368, so the sides share 684.
+  const total = 1052;
+
+  it("opens Output to the width it needs, Input giving way, never past Parameters' minimum", () => {
+    expect(widened({ input: 294, output: 294 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    // Input at its widest gives way too.
+    expect(widened({ input: 444, output: 240 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+  });
+
+  it("opens only as far as the window allows, and leaves a wide enough Output as it is", () => {
+    expect(widened({ input: 300, output: 300 }, 440, 900)).toEqual({
+      input: 240,
+      output: 292,
+    });
+    // 240 + 444 + Parameters' 368 fill the 1,052 px exactly.
+    expect(widened({ input: 240, output: 444 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
+    });
+    // An Output wider than the window allows comes back to its limit.
+    expect(widened({ input: 240, output: 480 }, 440, total)).toEqual({
+      input: 240,
+      output: 444,
+    });
+  });
+
+  it("fits widths that already hold a wide Output, as a resize can leave them", () => {
+    expect(widened({ input: 295, output: 440 }, 440, total)).toEqual({
+      input: 244,
+      output: 440,
+    });
+    expect(
+      widened({ input: RAIL, output: 900 }, 440, total, undefined, true),
+    ).toEqual({ input: RAIL, output: 636 });
+  });
+
+  it("keeps a folded Input at its rail", () => {
+    expect(
+      widened({ input: RAIL, output: 300 }, 440, total, undefined, true),
+    ).toEqual({
+      input: RAIL,
+      output: 440,
+    });
+  });
+});
+
+// Whether a pane header's items share one row, the gap between each two.
+describe("fitsOneRow", () => {
+  it("fits items whose widths and gaps add up to the row exactly", () => {
+    expect(fitsOneRow(280, [190, 44], 46)).toBe(true);
+  });
+
+  it("wraps items one pixel wider than the row", () => {
+    expect(fitsOneRow(279, [190, 44], 46)).toBe(false);
+  });
+
+  it("wraps an agent's four touch views and the search in a 768 px tablet's Output", () => {
+    // A 293 px pane with 16 px padding: 261 px for 236 px of views, a 4 px
+    // gap and the 44 px search.
+    expect(fitsOneRow(261, [236, 44], 4)).toBe(false);
+  });
+
+  it("keeps them on one row in a 360 px phone's Output", () => {
+    expect(fitsOneRow(328, [236, 44], 4)).toBe(true);
+  });
+
+  it("fits nothing in any row", () => {
+    expect(fitsOneRow(0, [], 8)).toBe(true);
+  });
+});
+
+// The room inside a pane header, with the fractions its items have too:
+// whole pixels (clientWidth) can lose up to half a pixel at browser zoom.
+describe("contentWidth", () => {
+  it("keeps the fractions of a box's width, less its padding and border", () => {
+    const style = {
+      paddingInlineStart: "16px",
+      paddingInlineEnd: "16px",
+      borderInlineStartWidth: "0px",
+      borderInlineEndWidth: "1px",
+    };
+    expect(contentWidth(281.25, style)).toBe(248.25);
+    // Views of 200.25, a 4 px gap and a 44 px search fit there exactly.
+    expect(fitsOneRow(contentWidth(281.25, style), [200.25, 44], 4)).toBe(true);
   });
 });

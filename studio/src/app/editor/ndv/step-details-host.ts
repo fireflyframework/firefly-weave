@@ -30,6 +30,7 @@ import type { InferSchema } from "../../forms/ui/schema-designer";
 import type { AiSheetRequest } from "../../integrations/ai-connection-sheet";
 import type { ToastAction } from "../../toast";
 import type { StepDetailsRequest } from "./step-details-service";
+import type { ToolPanelRequest } from "../agents/tool-panel";
 import { editorNextEnabled } from "../state/editor-flag";
 import type { AccountScope } from "../state/browser-store";
 import type { StepFingerprints } from "../state/fingerprints";
@@ -76,6 +77,10 @@ export interface StepDetailsHost {
   readonly catalogContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly decisionContracts: ReadonlyMap<string, Record<string, unknown>>;
   readonly actionVersions: Record<string, unknown>[];
+  /** Whether step details show an agent's Reviewers option, still empty; step details set it for Problems. */
+  agentReviewersAdded?: (stepId: string) => boolean;
+  /** The next page of the project's action list; null after its last page. */
+  readonly actionNextCursor?: string | null;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
   readonly diagnostics: Validation | null;
   readonly diagnosticsDefinition: unknown;
@@ -97,6 +102,10 @@ export interface StepDetailsHost {
     action?: ToastAction,
     tone?: "neutral" | "danger",
     detail?: string,
+    /** Lines under the detail, one item each. */
+    items?: readonly string[],
+    /** A second action, shown before `action`: what to do next beside Undo. */
+    also?: ToastAction,
   ): void;
   /** Runs a model edit: marks the workflow changed, or shows the failure. */
   perform(edit: () => void): void;
@@ -121,8 +130,8 @@ export interface StepDetailsHost {
   /** Every step's fingerprints now (memoized on the workflow, the canvas and the test input). */
   /** Null while the shell's copy isn't ready: step details compute their own. */
   testDataPrints?(): ReadonlyMap<string, StepFingerprints> | null;
-  /** Opens the test data of the workflow and account shown now; false when it was open already. */
-  openTestData?(): boolean;
+  /** True while the test data of another workflow or account opens: what shows belongs to the one before. */
+  openingTestData?(): boolean;
   /** Executes on the Studio host and keeps the last results; null until it loads. */
   readonly execution?: ExecutionService | null;
   /** Runs one execution (Execute step, Execute previous steps, Execute workflow). */
@@ -173,6 +182,8 @@ export interface StepDetailsHost {
   canvasRun?(): CanvasRun | null;
   /** Opens a run in Operate › Runs. */
   viewRun?(run: Record<string, unknown>): Promise<void>;
+  /** Opens one connection's page in Connections, by its connection ID. */
+  openConnection?(id: string): Promise<void>;
   /** Shows another view of the workflow: Back to editing selects Designer. */
   selectTab?(tab: string): Promise<boolean>;
   /** Saves a platform draft's pending edits now (closing step details); true when nothing is left. */
@@ -196,6 +207,8 @@ export interface StepDetailsHost {
   loadActionCatalog(append?: boolean, force?: boolean): Promise<void>;
   openConnectionDialog(slot?: string): void;
   refreshView(): void;
+  /** Add a tool to an agent: the Add a step panel lists tools; Escape returns focus to `anchor`. */
+  openToolPanel?(request: ToolPanelRequest, anchor: HTMLElement | null): void;
 }
 
 /** Step details follow "Use the new editor": the shell's own value once it keeps one. */

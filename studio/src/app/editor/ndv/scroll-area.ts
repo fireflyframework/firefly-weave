@@ -46,12 +46,73 @@ export function visibleBox(scroller: HTMLElement) {
   };
 }
 
-/** Scrolls as little as needed for the element's top to be in view. */
+/**
+ * How far a pane scrolls so a field starts `gap` px below a sticky line
+ * over it (`line` is the line's bottom edge, `bottom` the view's, in
+ * viewport pixels): null when the field already starts there or lower, or
+ * when it is taller than the room from there to the view's bottom.
+ */
+export function clearOfLine(
+  field: { top: number; bottom: number },
+  line: number,
+  bottom: number,
+  gap = 8,
+): number | null {
+  const top = line + gap;
+  if (field.top >= top - 0.5) return null;
+  if (field.bottom - field.top > bottom - top) return null;
+  return field.top - top;
+}
+
+/**
+ * Scrolls as little as needed for the element's top to be in view, with
+ * its scroll margin above it (a group's heading over its first field).
+ */
 export function revealTop(element: HTMLElement) {
   const scroller = scrollingParent(element);
   if (!scroller) return;
   const view = visibleBox(scroller);
-  const top = element.getBoundingClientRect().top;
+  const margin =
+    parseFloat(getComputedStyle(element).scrollMarginBlockStart) || 0;
+  const top = element.getBoundingClientRect().top - margin;
   if (top < view.top || top >= view.bottom)
     scroller.scrollTop += top - view.top;
+}
+
+/**
+ * Where each pane of a scroller that shows one pane at a time (the phone
+ * sheet) was scrolled when it was left: a pane shown again goes back there,
+ * and a pane shown for the first time to its top, never to the offset of
+ * the pane before it.
+ */
+export class PaneOffsets<Pane> {
+  private readonly offsets = new Map<Pane, number>();
+  private shown: Pane | null = null;
+  /** The pane on screen belongs to a step that is no longer open. */
+  private stale = false;
+  /** The scroller scrolled to `offset` while it showed its pane. */
+  scrolled(offset: number) {
+    if (this.shown !== null) this.offsets.set(this.shown, offset);
+  }
+  /**
+   * The scroller now shows `pane` (null: no single pane): the offset to
+   * scroll it to, or null to leave its scroll alone (its first pane, the
+   * same pane of the same step).
+   */
+  show(pane: Pane | null): number | null {
+    if (pane === this.shown && !this.stale) return null;
+    const switched = this.shown !== null;
+    this.shown = pane;
+    this.stale = false;
+    if (pane === null) this.offsets.clear();
+    return pane !== null && switched ? (this.offsets.get(pane) ?? 0) : null;
+  }
+  /**
+   * Another step opened: each pane opens at its top, the one on screen
+   * too.
+   */
+  forget() {
+    this.offsets.clear();
+    this.stale = this.shown !== null;
+  }
 }

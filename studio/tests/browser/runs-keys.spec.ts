@@ -76,6 +76,45 @@ test("the list, the canvas and step details work by keyboard", async ({
   await expect(sheet).toContainText("Show the run on the canvas");
 });
 
+// Enter and Space open a tile's step details as on the editor canvas, on a
+// phone as on a desktop. Below 768 px the chosen run replaces the list, so
+// its tiles take focus only once the run shows.
+for (const viewport of [
+  { width: 360, height: 640 },
+  { width: 1440, height: 900 },
+])
+  test.describe(`${viewport.width} px wide`, () => {
+    test.use({ viewport });
+
+    test("Enter and Space on a Runs tile open step details, and Escape returns to the tile", async ({
+      page,
+    }) => {
+      const { runs } = await openRunsTab(page);
+      await runs.row(RUN_IDS.failed).click();
+      await expect(runs.canvas.locator(".run-header h2")).toHaveText(
+        "Run 1c0d7f8a",
+      );
+      const details = new StepDetailsPage(page);
+      for (const key of ["Enter", "Space"]) {
+        await details.node("send").focus();
+        await expect(details.node("send")).toBeFocused();
+        await page.keyboard.press(key);
+        await expect(details.dialogFor("send")).toBeVisible();
+        // Focus moves into step details.
+        await expect
+          .poll(() =>
+            details.dialog.evaluate((dialog) =>
+              dialog.contains(document.activeElement),
+            ),
+          )
+          .toBe(true);
+        await page.keyboard.press("Escape");
+        await expect(details.dialog).toHaveCount(0);
+        await expect(details.node("send")).toBeFocused();
+      }
+    });
+  });
+
 test("keys and a box on the Runs canvas select nothing Escape or Enter would act on", async ({
   page,
 }) => {

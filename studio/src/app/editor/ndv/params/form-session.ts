@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // the workflow's): what each field reads, writes, shows under itself and
 // offers in its menu. Components read through it; every write goes through
 // the controller as an undo step.
+import { signal } from "@angular/core";
 import { isTriggerChoice } from "../../triggers/trigger-target";
 import {
   canonicalJson,
@@ -230,6 +231,11 @@ const WHOLE_PATH =
   "The path values are mapped as a whole. Edit them with Edit as YAML in the More menu.";
 
 export class FormSession {
+  /**
+   * A place in the form step details was asked to show that a field of its
+   * own may hide until it is opened (one tool of an agent's tool list).
+   */
+  readonly revealed = signal<Path | null>(null);
   /** Fields switched to Mapped that hold no mapping yet (the data picker is open). */
   private drafts = new Map<string, Path>();
   /** Fields with `emptyMapped` switched to Fixed while they hold their default. */
@@ -394,7 +400,7 @@ export class FormSession {
   write(spec: ParamSpec, next: ParamValue, field = spec.id): boolean {
     if (!this.editable(spec)) return false;
     try {
-      const ok = this.commit(writeParam(this.subject(), spec, next), field);
+      const ok = this.commit(this.writes(spec, next), field);
       if (ok) {
         // A mapping replaces what the Fixed box held that didn't apply.
         if (next.mode === "mapped") this.release(spec);
@@ -419,8 +425,24 @@ export class FormSession {
       throw error;
     }
   }
+  /** The changes a value makes: the kind's own write, else the value at its path. */
+  private writes(spec: ParamSpec, next: ParamValue): FormChange[] {
+    if (!spec.write) return writeParam(this.subject(), spec, next);
+    const env = this.controller.env(this.target);
+    return spec.write(env.step, next, env.kind);
+  }
   clear(spec: ParamSpec): void {
     if (!this.editable(spec)) return;
+    if (spec.write) {
+      this.release(spec);
+      try {
+        this.commit(this.writes(spec, ABSENT), spec.id);
+      } catch (error) {
+        if (!(error instanceof FormWriteError)) throw error;
+        this.host.notify(error.message);
+      }
+      return;
+    }
     // Reset replaces what the field held that didn't apply.
     this.release(spec);
     if (spec.type === "urlTemplate")
@@ -1443,6 +1465,23 @@ export class FormSession {
   }
 
   // ------------------------------------------------------- what shows
+  /**
+   * The field's live sentence, once the person changed it in step details;
+   * "" until then, and again while it holds the value it had when step
+   * details opened (left unchanged, changed back, or undone).
+   */
+  status(spec: ParamSpec): string {
+    if (!spec.status) return "";
+    const env = this.controller.env(this.target);
+    const now = JSON.stringify(this.read(spec));
+    // Kept until step details close: the value the field opened with.
+    const kept = env.kind.kept?.(this.target);
+    const key = `opening:${spec.id}`;
+    if (kept && !kept.has(key)) kept.set(key, now);
+    if (!this.controller.touched(this.target).has(spec.id)) return "";
+    if (kept?.get(key) === now) return "";
+    return spec.status(env.step, env.kind) ?? "";
+  }
   touch(spec: ParamSpec): void {
     this.controller.touch(this.target, spec.id);
   }
@@ -1481,13 +1520,24 @@ export class FormSession {
     // The field's own rule speaks first; it needs no Fix: the field is here.
     const problem = this.problems(spec, reason)[0];
     if (problem) return { kind: problem.severity, text: problem.message };
-    // A compiler message, a builder problem or a missing input placed here.
+    // The kind's own sentence for this field (an agent's conversation key).
+    if (spec.note) {
+      const env = this.controller.env(this.target);
+      const note = spec.note(env.step, env.kind);
+      if (note) return note;
+    }
+    // A compiler message, a builder problem or a missing input placed here;
+    // a field whose items show their own problems keeps only its own.
     const issue = this.issues().find(
       (item) =>
         !item.key.startsWith("rule:") &&
         !item.status &&
         item.field?.spec.id === spec.id &&
-        samePath(item.field.spec.path, spec.path),
+        samePath(item.field.spec.path, spec.path) &&
+        !(
+          spec.itemProblemsInside &&
+          item.pointer?.startsWith(`${pointer(spec.path)}/`)
+        ),
     );
     if (issue)
       return this.withFix({ kind: issue.severity, text: issue.message }, issue);
@@ -1608,6 +1658,7 @@ export class FormSession {
   /** The fields a field shows inside it, as the form draws them. */
   private shownChildren(field: ParamSpec): FieldEntry[] {
     if (this.wholeMapping(field) || this.mode(field) === "mapped") return [];
+    if (field.type === "custom") return this.children(field).shown;
     if (field.type === "fields") {
       if (field.id === "retry" && field.scope === "action") {
         const step = this.controller.step(this.target);
@@ -1752,6 +1803,7 @@ export class FormSession {
         severity: diagnostic.severity === "warning" ? "warning" : "error",
         message,
         field,
+        pointer: diagnostic.path,
         fix: fixFor(
           diagnostic.code,
           suggestedChange(diagnostic.suggestedEdit, definition),
@@ -1978,6 +2030,11 @@ export class FormSession {
     if (changed && text && !this.host.error) this.sayDone(text);
   }
   /** A field of this step, or of another one in its own step details. */
+  /** Moves focus to the field that holds `path` in this form, when it shows. */
+  focusPath(path: Path): void {
+    const field = fieldFor(path, this.placedSpecs());
+    if (field) this.hooks.focusField?.(field, false);
+  }
   private goTo(stepId: string, path: Path): void {
     if (stepId !== this.target)
       return void this.host.openStepDetails(stepId, {
@@ -2190,6 +2247,10 @@ export class FormSession {
 
   /** The action owns its connector; an imported slot is the local fallback. */
   connector(spec: ParamSpec): string | null {
+    if (spec.connector) {
+      const env = this.controller.env(this.target);
+      return spec.connector(env.step, env.kind);
+    }
     const step = this.controller.step(this.target);
     const known = step
       ? connectorOf(step, this.controller.kindContext())
@@ -3085,7 +3146,10 @@ export class FormSession {
         return entry;
       if (this.readOnly(entry)) return null;
       const children: FieldEntry[] = [];
-      if (field.type === "fields" && !this.wholeMapping(field)) {
+      if (
+        (field.type === "fields" && !this.wholeMapping(field)) ||
+        field.type === "custom"
+      ) {
         const parts = this.children(field);
         children.push(...parts.shown);
         if (includeCollapsed)

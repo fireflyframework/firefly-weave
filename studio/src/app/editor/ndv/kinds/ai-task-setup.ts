@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // the canvas asks for a model until the step's AI settings exist, and lists
 // the compiler's messages about the step as that setup instead of as errors.
 import type { Step, Workflow } from "../../../model";
+import { isAiStep } from "../../agents/ai-steps";
 
 export const SETUP = "Choose a model";
 
@@ -42,9 +43,9 @@ export function profileOf(workflow: Workflow, step: Step): Record_ | null {
   const profile = profilesOf(workflow)[profileNameOf(step)];
   return isRecord(profile) ? profile : null;
 }
-/** What an AI task still needs on the canvas: a model, until its settings exist. */
+/** What an AI task or agent still needs on the canvas: a model, until its settings exist. */
 export function aiTaskSetup(workflow: Workflow, step: Step): string {
-  return step.kind === "llm" && !profileOf(workflow, step) ? SETUP : "";
+  return isAiStep(step) && !profileOf(workflow, step) ? SETUP : "";
 }
 /**
  * True while an AI task has no model: the canvas lists the compiler's

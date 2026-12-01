@@ -21,9 +21,13 @@ SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest";
 import type { BindableItem } from "../src/app/editor/connections/connections-api";
 import {
+  aiConnectionProblem,
+  aiSlotNeeds,
   chosenSummary,
   connectionRows,
   missingFeatures,
+  providerWord,
+  slotWords,
   type ConnectionNeeds,
 } from "../src/app/editor/activation/activation-rows";
 
@@ -308,5 +312,205 @@ describe("connection rows", () => {
     expect(
       chosenSummary(connectionRows({ ...NEEDS, bindable: [] })),
     ).toBeNull();
+  });
+});
+
+describe("the connections of AI steps and agent tools", () => {
+  const slots = [
+    { name: "ai", connector: "weave-agentic-provider@1.0.0", required: true },
+    { name: "pets", connector: "weave-http@2.0.0", required: true },
+    { name: "records", connector: "records@1.0.0", required: true },
+  ];
+  const tool = (name: string) => ({
+    name,
+    description: name,
+    action: "records-get@1.0.0",
+    connection: "records",
+  });
+  const definition = {
+    apiVersion: "weave/v1alpha1",
+    kind: "Workflow",
+    metadata: { name: "answer-requests", version: "1.0.0" },
+    spec: {
+      connections: {},
+      llmProfiles: {
+        assistant: { provider: "openai-chat", model: "qwen3:4b" },
+      },
+      steps: [
+        {
+          id: "fetch",
+          kind: "action",
+          uses: "get-pet@1.0.0",
+          connection: "pets",
+        },
+        {
+          id: "assistant",
+          kind: "agent",
+          profile: "assistant",
+          connection: "ai",
+          tools: [tool("look_up_record"), tool("update_record")],
+        },
+      ],
+    },
+  };
+  // Read in each test, so the rest of this file runs without it.
+  const split = () => aiSlotNeeds(definition, slots);
+  it("takes each AI step's model slot and each agent tool's slot out of the workflow's", () => {
+    const needs = split();
+    expect(needs.slots.map((slot) => slot.name)).toEqual(["pets"]);
+    expect(needs.aiSteps).toEqual([
+      {
+        name: "ai",
+        connector: "weave-agentic-provider@1.0.0",
+        required: true,
+        step: "assistant",
+        provider: "openai-chat",
+        model: "qwen3:4b",
+      },
+    ]);
+    expect(needs.agentToolSlots.map((slot) => [slot.name, slot.tool])).toEqual([
+      ["records", "look_up_record"],
+      ["records", "update_record"],
+    ]);
+  });
+  it("keeps a slot an action uses with the workflow's", () => {
+    const shared = aiSlotNeeds(
+      {
+        ...definition,
+        spec: {
+          ...definition.spec,
+          steps: [
+            ...definition.spec.steps,
+            { id: "save", kind: "action", connection: "records" },
+          ],
+        },
+      },
+      slots,
+    );
+    expect(shared.slots.map((slot) => slot.name)).toEqual(["pets", "records"]);
+  });
+  it("names the agent and the tools each row is for", () => {
+    const needs = split();
+    const rows = connectionRows({
+      environment: "development",
+      ...needs,
+      bindable: [],
+      devBindings: [],
+    });
+    expect(rows.map((row) => slotWords(row, needs))).toEqual([
+      null,
+      { title: "AI model of assistant", detail: "qwen3:4b · slot ai" },
+      {
+        title: "Tools look_up_record and update_record",
+        detail: "Used by assistant · slot records",
+      },
+    ]);
+  });
+});
+
+describe("an AI step's connection, checked before activating", () => {
+  const step = {
+    step: "assistant",
+    provider: "openai-chat",
+    model: "qwen3:4b",
+  };
+  const ollama = {
+    name: "ollama-local",
+    provider: "openai-chat",
+    word: "Ollama",
+  };
+  const openai = {
+    name: "openai-dev",
+    provider: "openai-responses",
+    word: "OpenAI",
+  };
+  const models = (approved: boolean, approval = "served") => ({
+    approval,
+    models: [{ name: "qwen3:4b", approved, available: true, tools: "yes" }],
+  });
+  it("says the step needs another provider's connection", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", openai, null, "development"),
+    ).toBe(
+      "assistant needs an Ollama connection. openai-dev is an OpenAI connection.",
+    );
+  });
+  it("says the model isn't approved for the chosen connection", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", ollama, models(false), "development"),
+    ).toBe(
+      "qwen3:4b isn't approved for ollama-local in development. Ask an administrator to approve it.",
+    );
+  });
+  it("writes OpenAI-compatible with a hyphen inside the sentence", () => {
+    expect(
+      aiConnectionProblem(
+        { ...step, provider: "openai-chat" },
+        "OpenAI compatible",
+        { ...ollama, provider: "openai-responses", word: "OpenAI compatible" },
+        null,
+        "development",
+      ),
+    ).toBe(
+      "assistant needs an OpenAI-compatible connection. ollama-local is an OpenAI-compatible connection.",
+    );
+  });
+  it("says nothing when the connection doesn't name its provider", () => {
+    expect(
+      aiConnectionProblem(
+        step,
+        "Ollama",
+        { ...openai, provider: "" },
+        null,
+        "development",
+      ),
+    ).toBeNull();
+  });
+  it("finds nothing when the connection serves the approved model", () => {
+    expect(
+      aiConnectionProblem(step, "Ollama", ollama, models(true), "development"),
+    ).toBeNull();
+  });
+  it("never guesses when the platform can't tell or doesn't list the model", () => {
+    expect(
+      aiConnectionProblem(
+        step,
+        "Ollama",
+        ollama,
+        models(false, "unknown"),
+        "development",
+      ),
+    ).toBeNull();
+    expect(
+      aiConnectionProblem(
+        { ...step, model: "llama3:8b" },
+        "Ollama",
+        ollama,
+        models(false),
+        "development",
+      ),
+    ).toBeNull();
+  });
+  it("shows names other people wrote as text, direction marks escaped", () => {
+    expect(
+      aiConnectionProblem(
+        { ...step, model: "qwen\u202e3" },
+        "Ollama",
+        { ...ollama, name: "local\u202ecod.exe" },
+        {
+          approval: "served",
+          models: [{ name: "qwen\u202e3", approved: false }],
+        },
+        "development",
+      ),
+    ).toBe(
+      "qwen\\u202e3 isn't approved for local\\u202ecod.exe in development. Ask an administrator to approve it.",
+    );
+  });
+  it("names a step's provider by the connections that serve it here", () => {
+    expect(providerWord("openai-chat", [ollama, openai])).toBe("Ollama");
+    expect(providerWord("anthropic", [])).toBe("Anthropic");
+    expect(providerWord("azure-chat", [])).toBe("Azure OpenAI");
+    expect(providerWord("openai-responses", [])).toBe("OpenAI");
   });
 });

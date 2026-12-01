@@ -19,12 +19,18 @@ SPDX-License-Identifier: Apache-2.0
 // the schema it belongs to (`POST /studio/local/testdata/check`). When the
 // host can't answer, Studio applies its own conservative rule: a value whose
 // schema mentions a secret anywhere, or whose schema it doesn't know, isn't
-// kept. Only pointers and codes come back; values never leave this request.
+// kept, and nothing recorded from a run is kept, since only the host knows
+// the patterns of keys and tokens it looks for in it. Only pointers and codes
+// come back; values never leave this request.
 import type { StudioApi } from "../../api";
 import { mentionsSecret } from "../../run/run-memory";
 import type { Json } from "../ndv/registry";
+import { entriesOf, runDerived } from "./test-data-ops";
 import type { CheckCode, CheckTestDataResult } from "./execution";
 import type { StudioTestData } from "./test-data";
+
+/** The host's check found text shaped like a key or a token. */
+export const PATTERN_CODE: CheckCode = "WV-STUDIO-TESTDATA-PATTERN";
 
 export const CHECK_WORDS: Record<CheckCode, string> = {
   "WV-SCHEMA-SECRET_VALUE":
@@ -35,6 +41,8 @@ export const CHECK_WORDS: Record<CheckCode, string> = {
     "This value doesn't fit the step's output fields.",
   "WV-STUDIO-TESTDATA-UNRESOLVED":
     "Studio doesn't know this step's output fields yet, so it can't check the value. Add a response sample or connect to the platform.",
+  "WV-STUDIO-TESTDATA-PATTERN":
+    "This value holds text that looks like a key or a token, so test data can't keep it.",
 };
 export interface CheckInputs {
   source: string;
@@ -43,12 +51,19 @@ export interface CheckInputs {
 }
 export type EntryVerdict =
   | { ok: true }
-  | { ok: false; code: CheckCode; message: string };
+  | {
+      ok: false;
+      code: CheckCode;
+      message: string;
+      /** An agent's turns the host named, from 0, when only they hold text shaped like a key or a token. */
+      turns?: number[];
+    };
 
-const refused = (code: CheckCode): EntryVerdict => ({
+const refused = (code: CheckCode, turns?: number[]): EntryVerdict => ({
   ok: false,
   code,
   message: CHECK_WORDS[code],
+  ...(turns?.length ? { turns } : {}),
 });
 
 export async function checkEntries(
@@ -87,17 +102,22 @@ export async function checkEntries(
           ? refused("WV-STUDIO-TESTDATA-UNRESOLVED")
           : entry.ok || !entry.code
             ? { ok: true }
-            : refused(entry.code),
+            : refused(entry.code, entry.turns),
       );
     }
   } catch (error) {
     // A refused request (the body itself) is not "the host can't answer".
     if ((error as { status?: number }).status === 422) throw error;
+    const fromRun = new Set(
+      entriesOf(data)
+        .filter(({ entry }) => runDerived(entry))
+        .map(({ path }) => path),
+    );
     for (const pointer of pointers) {
       const schema = inputs.schemaOf(pointer);
       verdicts.set(
         pointer,
-        schema === undefined
+        schema === undefined || fromRun.has(pointer)
           ? refused("WV-STUDIO-TESTDATA-UNRESOLVED")
           : mentionsSecret(schema)
             ? refused("WV-SCHEMA-SECRET_VALUE")

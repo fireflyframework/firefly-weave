@@ -1083,26 +1083,111 @@ weave-canvas-view,
   background: var(--raised);
   transform: rotate(45deg);
 }
+.canvas-v2 .sub-node-handle.needs-setup {
+  border-color: var(--warning);
+}
+/* A chip is a field of the step: its slot and its value on two lines. It
+   takes no selection frame, badge or edge. */
 .canvas-v2 .sub-node-chip {
   position: absolute;
   z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  width: 76px;
-  height: 28px;
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  width: 80px;
+  height: 40px;
   box-sizing: border-box;
+  margin: 0;
   padding: 0 6px;
-  overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--field-border);
   border-radius: var(--radius-sm);
   background: var(--raised);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  /* The canvas layers it sits in let presses through; a chip takes its own,
+     as a tile's body does. */
+  pointer-events: auto;
+}
+.canvas-v2 .sub-node-chip:hover {
+  border-color: var(--accent);
+}
+.canvas-v2 .sub-node-chip .chip-label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
   color: var(--muted);
-  font: var(--type-caption);
+  font: 500 12px/16px var(--font-sans);
   white-space: nowrap;
+}
+.canvas-v2 .sub-node-chip .chip-value {
+  overflow: hidden;
+  color: var(--text);
+  font: 600 12px/16px var(--font-sans);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.canvas-v2 .sub-node-chip :is(.chip-icon, .chip-alert) {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.canvas-v2 .sub-node-chip :is(.chip-icon, .chip-alert) svg {
+  width: 14px;
+  height: 14px;
+}
+.canvas-v2 .sub-node-chip .chip-alert {
+  display: none;
 }
 .canvas-v2 .sub-node-chip.needs-setup {
   border-color: var(--warning-bd);
+}
+.canvas-v2 .sub-node-chip.needs-setup .chip-value {
+  color: var(--warning-ink);
+}
+.canvas-v2 .sub-node-chip[data-state="error"] {
+  border-color: var(--danger);
+}
+.canvas-v2 .sub-node-chip[data-state="error"] .chip-value {
+  color: var(--danger-ink);
+}
+/* From 60% to 84%: the icon alone, never under 14 px on screen; a slot that
+   needs something shows the warning or the problem in its place. */
+.canvas-v2.chips-icon .sub-node-chip {
+  justify-items: center;
+  padding: 0;
+}
+.canvas-v2.chips-icon .sub-node-chip :is(.chip-value) {
+  display: none;
+}
+/* The label's text is still a flex item at size 0: without the gap it adds
+   nothing, so the icon sits on the chip's center. */
+.canvas-v2.chips-icon .sub-node-chip .chip-label {
+  gap: 0;
+  font-size: 0;
+}
+.canvas-v2.chips-icon .sub-node-chip :is(.chip-icon, .chip-alert) {
+  transform: scale(max(1, calc(1 / var(--zoom, 1))));
+}
+.canvas-v2.chips-icon .sub-node-chip:not([data-state="ok"]) .chip-icon {
+  display: none;
+}
+.canvas-v2.chips-icon .sub-node-chip:not([data-state="ok"]) .chip-alert {
+  display: inline-flex;
+}
+/* Below 60%: the diamonds only. */
+.canvas-v2.chips-none :is(.sub-node-chip, .sub-node-links) {
+  display: none;
+}
+/* With touch, a chip's target is 44 px tall; the gap between chips isn't one. */
+@media (pointer: coarse) {
+  .canvas-v2 .sub-node-chip::after {
+    position: absolute;
+    inset: -2px 0;
+    content: "";
+  }
 }
 
 /* Empty state */

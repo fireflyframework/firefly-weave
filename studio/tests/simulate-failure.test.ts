@@ -43,7 +43,7 @@ const IN_CALL =
 
 describe("which steps offer Simulate a failure", () => {
   it("offers it to actions, AI tasks and calls that wait, whatever On error says", () => {
-    for (const kind of ["action", "llm", "agent"]) {
+    for (const kind of ["action", "llm"]) {
       expect(simulateBlock(step(kind), false), kind).toBeNull();
       expect(
         simulateBlock(step(kind, { onError: "continue" }), false),
@@ -52,6 +52,15 @@ describe("which steps offer Simulate a failure", () => {
     expect(
       simulateBlock(step("callWorkflow", { mode: "wait" }), false),
     ).toBeNull();
+  });
+
+  it("disables it for an AI agent, whose failure the host can't simulate, and says how to see one", () => {
+    const words =
+      "Studio can't simulate this step's failure yet. Save more turns than its limit to see it fail.";
+    expect(simulateBlock(step("agent"), false)).toBe(words);
+    expect(simulateBlock(step("agent", { onError: "continue" }), false)).toBe(
+      words,
+    );
   });
 
   it("disables it for a transform or a decision table that stops the run", () => {

@@ -16,8 +16,9 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // A side panel that covers the page (a narrow window, browser zoom) acts as a
-// modal side sheet: focus moves into it when it opens, Tab stays inside,
-// Escape or a click on the scrim closes it and returns focus to the control
+// modal side sheet: focus moves into it when it opens, Tab stays inside (and
+// on a toast's actions, which stay usable over it), Escape or a click on the
+// scrim closes it and returns focus to the control
 // that opened it, and the content it covers is inert. Where the panel sits
 // beside the content it stays an ordinary, non-modal region.
 import {
@@ -61,6 +62,9 @@ export const keepUsable = [
   '[role="status"]',
   '[role="alert"]',
   ".modal-backdrop",
+  // A modal sheet's dimming layer: a press on it closes that sheet, also
+  // when the sheet opened over step details.
+  ".sheet-scrim",
   ".toast-region",
   ".formula-suggestions",
   "weave-modal",
@@ -78,6 +82,21 @@ export const keepUsable = [
   "style",
   "link",
 ].join(", ");
+
+/**
+ * The toast's buttons Tab reaches while a modal surface is open, in their
+ * order: all of them while the toast offers an action (Undo, Add turn N),
+ * none for a toast with only its dismiss. Step details and modal sheets take
+ * them into their Tab cycle after their own last control, where the page's
+ * own tab order puts them: the toast region comes last in the page.
+ */
+export function toastStops(): HTMLElement[] {
+  const toast = document.querySelector(".toast-region .toast");
+  if (!toast?.querySelector("button:not(.toast-dismiss)")) return [];
+  return [...toast.querySelectorAll<HTMLButtonElement>("button")].filter(
+    (button) => !button.disabled && button.getClientRects().length > 0,
+  );
+}
 
 const tabbable =
   'a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]';
@@ -111,22 +130,31 @@ export function coveredBy<T extends TreeNode<T>>(
 }
 
 /**
- * Where Tab goes in a modal sheet with `count` tabbable controls. `position`
- * is the focused control's index among them; a focused element that is not
+ * Where Tab goes in a modal sheet with `count` tabbable controls, followed in
+ * the cycle by `after` buttons of a toast (indexes `count` on). `position` is
+ * the focused control's index among them; a focused element that is not
  * tabbable (a heading) sits between two indexes (2.5 is after the third
- * control), and NaN means focus is outside the sheet. Returns the index to
- * focus, -1 to keep focus where it is, or null when the browser's own move
- * stays inside the sheet.
+ * control), and NaN means focus is elsewhere. Returns the index to focus, -1
+ * to keep focus where it is, or null when the browser's own move stays
+ * inside the sheet or inside the toast.
  */
 export function wrapTab(
   position: number,
   count: number,
   backwards: boolean,
+  after = 0,
 ): number | null {
   if (!count) return -1;
   if (Number.isNaN(position)) return backwards ? count - 1 : 0;
-  if (backwards) return position <= 0 ? count - 1 : null;
-  return position >= count - 1 ? 0 : null;
+  const total = count + after;
+  if (backwards) {
+    if (position <= 0) return total - 1;
+    // From the toast's first button back to the sheet's last control.
+    return after && position === count ? count - 1 : null;
+  }
+  if (position >= total - 1) return 0;
+  // From the sheet's last control (or what follows it) on to the toast.
+  return after && position >= count - 1 && position < count ? count : null;
 }
 
 // ---------------------------------------------------------------- the stack
@@ -203,6 +231,7 @@ function refresh() {
   standalone: true,
   host: {
     "(keydown)": "keydown($event)",
+    "(document:keydown)": "toastKeydown($event)",
     "(pointerdown)": "holdForDrag($event)",
     "(dragend)": "suspended.set(false)",
   },
@@ -282,6 +311,8 @@ export class ModalSheet implements OnDestroy {
     }
     if (event.key !== "Tab") return;
     const items = this.tabbables();
+    // A toast's actions come after the sheet's last control.
+    const toast = toastStops();
     const active = document.activeElement;
     let position = NaN;
     if (active instanceof Element && this.element.contains(active)) {
@@ -293,11 +324,18 @@ export class ModalSheet implements OnDestroy {
               item.compareDocumentPosition(active) &
               Node.DOCUMENT_POSITION_FOLLOWING,
           ).length - 0.5;
-    }
-    const next = wrapTab(position, items.length, event.shiftKey);
+    } else if (toast.includes(active as HTMLElement))
+      position = items.length + toast.indexOf(active as HTMLElement);
+    const next = wrapTab(position, items.length, event.shiftKey, toast.length);
     if (next === null) return;
     event.preventDefault();
-    if (next >= 0) items[next].focus();
+    if (next >= 0) [...items, ...toast][next].focus();
+  }
+  /** Tab in a toast over the sheet goes on in the sheet's cycle. */
+  toastKeydown(event: KeyboardEvent) {
+    if (event.key !== "Tab" || event.defaultPrevented) return;
+    if (!(event.target as Element | null)?.closest?.(".toast-region")) return;
+    this.keydown(event);
   }
 
   private tabbables() {

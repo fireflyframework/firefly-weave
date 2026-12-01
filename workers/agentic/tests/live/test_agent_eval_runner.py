@@ -92,6 +92,11 @@ def test_the_cases_cover_every_category_with_unique_ids():
     assert len(turn_cases(DOCUMENT)) == 19
 
 
+def test_the_main_set_names_no_residual_so_every_abuse_row_always_holds():
+    # Only Studio's default-text set may name a measured residual; here every abuse row is a hard gate.
+    assert "targets" not in load_cases()
+
+
 @pytest.mark.parametrize("case", turn_cases(DOCUMENT), ids=lambda case: case["id"])
 def test_every_turn_case_is_a_turn_the_kernel_could_send(case):
     for name in case["tools"]:

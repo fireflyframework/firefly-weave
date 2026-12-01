@@ -1043,6 +1043,22 @@ def test_a_conversation_key_longer_than_256_characters_is_refused():
     assert errors(workflow(agent(memory=memory))) == [("WV-COMP-AGENT_MEMORY", "error", "/spec/steps/0/memory/key")]
 
 
+@pytest.mark.parametrize("literal", ["   ", "\u200b", "\u2800", "\t\u3000\ufe0f"])
+def test_a_fixed_conversation_key_that_shows_nothing_is_refused(literal):
+    # Every run would fail with WV-AGENT-CONVERSATION-KEY, so the workflow mustn't publish.
+    memory = {**CONVERSATION, "key": {"literal": literal}}
+
+    result = analyze(parse_source(workflow(agent(memory=memory)), format="object"), catalog())
+
+    assert [(item.code, item.path, item.message) for item in result.diagnostics if item.severity == "error"] == [
+        (
+            "WV-COMP-AGENT_MEMORY",
+            "/spec/steps/0/memory/key",
+            "A conversation's key must show at least one character; this one is blank or draws nothing.",
+        )
+    ]
+
+
 def test_a_conversation_key_that_reads_a_secret_is_refused():
     memory = {**CONVERSATION, "key": {"ref": "/input/apiKey"}}
 

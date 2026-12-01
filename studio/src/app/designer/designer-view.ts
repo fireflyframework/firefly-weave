@@ -58,6 +58,7 @@ import type { App } from "../app";
 import { DialogService } from "../dialog";
 import { workflowTestItem } from "../editor/activation/execute-in-environment";
 import { connectionsPort } from "../editor/connections/connections-port";
+import { readFailedNotice } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
@@ -97,6 +98,11 @@ const SPLIT_MIN_WIDTH = 1024;
       :host {
         display: contents;
       }
+      /* Apart from Advanced JSON under it, so neither is pressed for the other. */
+      .agent-open-details {
+        display: block;
+        margin-bottom: 12px;
+      }
       /* Execute workflow and its menu read as one control, as in step details;
          both stay children of the toolbar group, whose rules size them. */
       .execute-workflow.has-ways {
@@ -132,6 +138,39 @@ const SPLIT_MIN_WIDTH = 1024;
       .test-data-notice weave-icon {
         flex: none;
         color: var(--warning-ink);
+      }
+      /* Two lines and Try again: the icon on the first line, the button at
+         the end; in a narrow editor column, the button on a row of its own
+         under the text. The column's width changes with the inspector, so
+         the notice measures itself. */
+      .test-data-unread {
+        container: unread / inline-size;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        column-gap: var(--space-3);
+        row-gap: var(--space-2);
+      }
+      .test-data-unread weave-icon {
+        margin-top: 2px;
+      }
+      .test-data-unread p {
+        flex: 1 1 0;
+        min-width: 0;
+        max-inline-size: 60ch;
+        margin: 0;
+      }
+      .test-data-unread button {
+        flex: none;
+      }
+      @container unread (max-width: 767px) {
+        /* The text takes the row; the button starts under it, at its width. */
+        .test-data-unread p {
+          flex-basis: calc(100% - 16px - var(--space-3));
+        }
+        .test-data-unread button {
+          width: auto;
+          margin-left: calc(16px + var(--space-3));
+        }
       }
       /* The Runs tab: the list and the run edge to edge, nothing to edit
          beside them. */
@@ -484,6 +523,28 @@ const SPLIT_MIN_WIDTH = 1024;
         <weave-icon name="lock" [size]="16" /><span>{{ said }}</span>
       </div>
     }
+    <!-- Reading the platform's test data failed: changes last this session only. -->
+    @if (h.testData?.readFailed()) {
+      <div class="notice test-data-notice test-data-unread" data-tone="warning">
+        <weave-icon name="warning" [size]="16" />
+        <!-- Once the session ended, Try again isn't offered: the line
+             doesn't name it. -->
+        @let unread =
+          readFailedNotice(
+            !!h.testData.changedAfterFailedRead() && !h.sessionLost
+          );
+        <p role="status">
+          <strong>{{ unread[0] }}</strong
+          ><br />{{ unread[1] }}
+        </p>
+        <!-- After the session ended, a read can only fail again. -->
+        @if (!h.sessionLost) {
+          <button type="button" class="sm" (click)="h.retryTestDataRead()">
+            Try again
+          </button>
+        }
+      </div>
+    }
     @if (h.recoveryOffer) {
       <div class="recovery-note" role="status">
         <weave-icon name="info" [size]="16" />
@@ -589,7 +650,7 @@ const SPLIT_MIN_WIDTH = 1024;
                   class="palette-step"
                   [draggable]="!h.model.readonly"
                   [attr.title]="h.description(kind)"
-                  [attr.aria-description]="h.description(kind)"
+                  [attr.aria-describedby]="'palette-hint-' + kind"
                   (dragstart)="h.dragPalette($event, kind)"
                   (dragend)="h.dragPreview = null"
                   (click)="h.insert(kind)"
@@ -601,6 +662,9 @@ const SPLIT_MIN_WIDTH = 1024;
                     ><weave-icon name="menu" [size]="16"
                   /></span>
                 </button>
+                <span hidden [id]="'palette-hint-' + kind">{{
+                  h.description(kind)
+                }}</span>
               }
               @if (group.label === "Actions") {
                 @defer (on immediate) {
@@ -1249,6 +1313,20 @@ const SPLIT_MIN_WIDTH = 1024;
                 </p>
               }
             </form>
+            @if (agentInDetails(h.selected.step)) {
+              <!-- An agent's form lives in step details only; on a phone
+                   they open full screen from here. -->
+              <p class="hint">
+                Its model, tools, memory and reviewers are set in step details.
+              </p>
+              <button
+                type="button"
+                class="primary agent-open-details"
+                (click)="h.openStepDetails(h.selected.step.id)"
+              >
+                Open step details
+              </button>
+            }
             @if (h.selected.step.kind === "action") {
               @defer (on immediate) {
                 <weave-action-inspector [host]="h" />
@@ -1257,9 +1335,10 @@ const SPLIT_MIN_WIDTH = 1024;
               }
             }
             @if (
-              h.selected.step.kind !== "action" ||
-              h.advancedProperties ||
-              !h.inspectorHiddenFields.includes("with")
+              !agentInDetails(h.selected.step) &&
+              (h.selected.step.kind !== "action" ||
+                h.advancedProperties ||
+                !h.inspectorHiddenFields.includes("with"))
             ) {
               <details
                 class="inspector-section"
@@ -1418,7 +1497,9 @@ const SPLIT_MIN_WIDTH = 1024;
           />
         }
       }
-      @if (h.editorNext && h.addStep && h.tab !== "Source") {
+      @if (
+        h.editorNext && h.addStep && !h.addStep.tools && h.tab !== "Source"
+      ) {
         @defer (on immediate) {
           <weave-add-step-panel [host]="h" />
         } @error {
@@ -1493,6 +1574,7 @@ const SPLIT_MIN_WIDTH = 1024;
               [definition]="h.diagnosticsDefinition"
               [readonly]="h.model.readonly"
               [stepDetails]="h.stepDetailsOn()"
+              [editor]="h"
               (locate)="h.openDiagnostic($event)"
               (apply)="h.applySuggestion($event)"
               (fixed)="fix($event)"
@@ -1503,6 +1585,15 @@ const SPLIT_MIN_WIDTH = 1024;
     </section>
     @if (h.stepDetailsOn()) {
       <weave-step-details-mount [host]="h" [canvas]="canvas()" />
+    }
+    <!-- Add a tool opens over step details: beside them, not in the editor
+         grid they make inert while open. -->
+    @if (h.editorNext && h.addStep?.tools && h.tab !== "Source") {
+      @defer (on immediate) {
+        <weave-add-step-panel [host]="h" />
+      } @error {
+        <weave-add-step-failed [host]="h" />
+      }
     }
     <!-- Publish… stopped at a transaction: its problems, each with its fix. -->
     @if (unsafe()(); as summary) {
@@ -1521,6 +1612,11 @@ export class DesignerView implements DoCheck, OnDestroy {
   }
   /** The editor shell. */
   host = input.required<App>();
+  protected readonly readFailedNotice = readFailedNotice;
+  /** An AI agent whose form only step details show: the inspector opens them instead. */
+  agentInDetails(step: { kind: string }): boolean {
+    return step.kind === "agent" && this.host().stepDetailsOn();
+  }
   /** What stopped Publish… on the workflow's transactions, or null. */
   readonly unsafe = computed(() => publishSummary(this.host()));
   /** Runs the fix of a transaction's problem, from its row or before publishing. */

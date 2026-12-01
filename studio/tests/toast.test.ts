@@ -65,6 +65,22 @@ describe("toasts", () => {
     expect(toasts.current()).toBeNull();
   });
 
+  it("runs the second action alone and closes", () => {
+    const toasts = new ToastService();
+    const undo = vi.fn();
+    const add = vi.fn();
+    toasts.show({
+      text: "Kept the answer and 1 of 2 turns as test data.",
+      action: { label: "Undo", run: undo },
+      also: { label: "Add turn 1", run: add },
+    });
+    expect(toasts.current()?.also?.label).toBe("Add turn 1");
+    toasts.act("also");
+    expect(add).toHaveBeenCalledOnce();
+    expect(undo).not.toHaveBeenCalled();
+    expect(toasts.current()).toBeNull();
+  });
+
   it("runs its one action and closes", () => {
     const toasts = new ToastService();
     const run = vi.fn();

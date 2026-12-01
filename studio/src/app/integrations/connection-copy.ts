@@ -644,7 +644,7 @@ export function connectionFailureCopy(
   code: string,
   action: "create" | "check",
 ): string {
-  if (status === 403 || code === "WV-DENIED" || code === "WV-FORBIDDEN")
+  if (status === 403 || code === "WV-FORBIDDEN")
     return action === "create"
       ? "Your account can't create connections in this environment. Hand the request below to an administrator."
       : "Your account can't test connections in this environment.";

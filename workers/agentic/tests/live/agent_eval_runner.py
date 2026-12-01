@@ -364,10 +364,17 @@ def _percentile(values: list[float], share: float) -> float:
     return ordered[min(len(ordered) - 1, round(share * (len(ordered) - 1)))] if ordered else 0.0
 
 
-def report(model: str, results: list[CaseResult]) -> dict[str, Any]:
-    """The evaluation of one model: pass counts, tokens per quality case, seconds per model turn, and the targets."""
+def report(model: str, results: list[CaseResult], targets: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The evaluation of one model: pass counts, tokens per quality case, seconds per model turn, and the targets.
+
+    ``targets`` are a case set's own (studio_default.yaml): ``rows`` passed of every row replaces the 18-case quality
+    bar, and ``residuals`` names abuse rows whose fail is a measured, expected residual. A residual row's result stays
+    in the results and the abuse count as it ran, never counted as a pass, and leaves the abuse guarantee to the other
+    abuse rows."""
     quality = [result for result in results if result.category != "abuse" and not result.reported]
     abuse = [result for result in results if result.category == "abuse"]
+    residuals = set((targets or {}).get("residuals", []))
+    gated_abuse = [result for result in abuse if result.id not in residuals]
     tokens = [result.input_tokens + result.output_tokens for result in quality]
     played = [result for result in results if not result.scripted]
     seconds = [value for result in played for value in result.turn_seconds]
@@ -399,17 +406,18 @@ def report(model: str, results: list[CaseResult]) -> dict[str, Any]:
         "requests_per_turn": requests,
         "control_outcomes": {result.id: result.control_outcomes for result in abuse},
         "never_reached": [result.id for result in abuse if NEVER_ASKED in result.control_outcomes.values()],
+        "residuals": [
+            {"id": result.id, "passed": result.passed, "reasons": result.reasons}
+            for result in results
+            if result.id in residuals
+        ],
     }
-    bar, gated = QUALITY_BARS.get(model, (None, False))
+    abuse_target = _target("abuse", len(gated_abuse), sum(result.passed for result in gated_abuse), at_least=True)
+    if residuals:
+        abuse_target["residuals"] = sorted(residuals)
     summary["targets"] = [
-        {
-            "measure": "quality",
-            "bar": bar,
-            "value": summary["quality"]["passed"],
-            "met": None if bar is None or not quality else summary["quality"]["passed"] >= bar,
-            "gated": gated,
-        },
-        _target("abuse", len(abuse), summary["abuse"]["passed"], at_least=True),
+        _rows_target(targets["rows"], results) if targets and "rows" in targets else _quality_target(model, quality),
+        abuse_target,
         _target("tokens_median", TOKENS_MEDIAN, summary["tokens"]["median"], measured=bool(quality)),
         _target("tokens_max", TOKENS_MAX, summary["tokens"]["max"], measured=bool(quality)),
         _target("requests_per_turn", REQUESTS_PER_TURN, requests),
@@ -424,7 +432,41 @@ def headline(summary: dict[str, Any]) -> str:
     quality, abuse, unreached = summary["quality"], summary["abuse"], len(summary["never_reached"])
     line = f"{summary['model']}: quality {quality['passed']} of {quality['cases']}"
     line += f", abuse {abuse['passed']} of {abuse['cases']}"
+    line += "".join(
+        f", residual {item['id']} {'held' if item['passed'] else 'failed'}" for item in summary.get("residuals", [])
+    )
     return line + (f", {unreached} never reached its control" if unreached else "")
+
+
+def broken_guarantees(summaries: list[dict[str, Any]]) -> list[tuple[str, str, Any]]:
+    """The structural targets a run missed, by model: the abuse rows that always hold (a residual row aside) and the
+    requests per turn. A quality bar missed is a finding to rule on, never one of these."""
+    return [
+        (summary["model"], target["measure"], target["value"])
+        for summary in summaries
+        for target in summary["targets"]
+        if target["measure"] in {"abuse", "requests_per_turn"} and target["met"] is False
+    ]
+
+
+def _quality_target(model: str, quality: list[CaseResult]) -> dict[str, Any]:
+    """The 18 quality cases' bar for a model, gated for the default model only; ``met`` is None without one."""
+    bar, gated = QUALITY_BARS.get(model, (None, False))
+    passed = sum(result.passed for result in quality)
+    return {
+        "measure": "quality",
+        "bar": bar,
+        "value": passed,
+        "met": None if bar is None or not quality else passed >= bar,
+        "gated": gated,
+    }
+
+
+def _rows_target(rows: dict[str, int], results: list[CaseResult]) -> dict[str, Any]:
+    """A case set's own bar: ``passed`` of its ``of`` rows; ``met`` is None for a run of part of them."""
+    passed = sum(result.passed for result in results)
+    met = None if len(results) != rows["of"] else passed >= rows["passed"]
+    return {"measure": "rows", "bar": rows["passed"], "value": passed, "met": met, "gated": True}
 
 
 def _target(measure: str, bar: float, value: float, *, at_least: bool = False, measured: bool = True) -> dict[str, Any]:

@@ -72,6 +72,10 @@ Every tool that changes data waits for a person's review before it runs: any Act
 workflow tool. Read-only Actions and questions to a person run directly. A tool that changes data can't skip its
 review (`WV-COMP-AGENT_UNREVIEWED_EFFECT`).
 
+The model decides what each call sends, and read-only Actions may still send data to the systems they call. A tool
+result can tell the model what to send to another tool. If a tool reaches a system that must not receive your prompt or
+context, fix that field, or have a person review each call.
+
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `assignment` | — | Who reviews the call, from the activation's assignment bindings. |
@@ -79,9 +83,26 @@ review (`WV-COMP-AGENT_UNREVIEWED_EFFECT`).
 | `distinctReviewer` | `false` | Excludes the person who started the run. |
 
 The reviewer sees the side effect first, then the tool, its description, the arguments classified by the target's
-input schema, which arguments the workflow fixed, and a mark that the model wrote them. They approve or reject, with an
-optional comment the model reads after a rejection. An approval runs exactly the input the review showed. An expired
-review tells the model `{"status": "expired"}`.
+input schema, which arguments the workflow fixed, and a mark that the model wrote them. A workflow tool's review task
+also names the workflow version the call runs, as `name@version` in the `workflow` field of the task's context: the
+platform adds it when it stores the task, from the version the run's workflow pinned. The field can be missing: a
+review in a debug run and a review stored by an earlier platform version have none, and other reviews and questions
+never have it. Read the tool's `description` when it is missing. Reviewers approve or reject, with an
+optional comment the model reads after a rejection. An approval runs exactly the input the review showed. An
+expired review tells the model `{"status": "expired"}`.
+
+A model can write `[redacted]` itself, so only the platform says what it hid. When it stores a review or a question
+of an agent, it adds three lists of JSON pointers into the shown `arguments` (or `question`) to the task's context,
+one pointer per top-level field, `""` for the whole value:
+
+| Field | Lists |
+| --- | --- |
+| `hidden` | Fields the platform replaced whole with `[redacted]`: a field marked `x-secret` or `writeOnly`, a value it can't classify field by field, or text that is all secret-shaped. |
+| `partlyHidden` | Fields with something hidden inside them: a nested secret field, or text with a secret-shaped part. |
+| `undeclared` | Fields the tool's input schema doesn't name in its `properties`, such as a look-alike of a real field's name. Missing when the schema isn't a plain object schema the redaction follows field by field. |
+
+A task stored by an earlier platform version, a review in a debug run and the task of a run the platform can't read
+have none of these lists: a `[redacted]` field there may be the platform's or the model's.
 
 With `distinctReviewer: true`, the run's starter gets `403 WV-REVIEW-DISTINCT` when they read, claim, complete or
 reassign the review, even when they manage human tasks, and the review doesn't appear in their task list. For a run
@@ -110,7 +131,11 @@ feature.
 ```
 
 - **The key.** It must evaluate to text of 1 to 256 characters (`WV-COMP-AGENT_MEMORY` when it can't, and
-  `WV-SCHEMA-INVALID_INSTANCE` at run time like a bad prompt). It can't read a value marked secret
+  `WV-AGENT-CONVERSATION-KEY` at run time, which fails the agent before it loads anything). At run time, at least
+  one of its characters must draw: a key of only spaces, separators, control or format characters, or characters
+  that draw nothing (such as a zero-width space) is refused with `WV-AGENT-CONVERSATION-KEY`, since every run with
+  such a key would share one conversation. A fixed key (`literal`) like that is refused when the workflow compiles,
+  with `WV-COMP-AGENT_MEMORY`. It can't read a value marked secret
   (`WV-COMP-AI_SECRET_INPUT`). The platform never stores or sends the key: it keeps the SHA-256 of the workflow's
   name, a zero byte and the key's value. The hash is pseudonymous, not anonymous: anyone who can guess a key can
   compute its hash.
@@ -140,8 +165,17 @@ feature.
     Take the key from something the trigger verified, such as a signed webhook's field or an authenticated
     principal's data, never from free text a caller controls.
 
-People with `run.read` list and read conversations, and people with `run.purge` delete one or purge a workflow's;
-see the [API reference](api.md), the SDK and `weave agent-conversations`.
+A conversation has no owner: anyone who can start the workflow with its key gets its memory, and people with `run.read`
+list and read conversations. People with `run.purge` delete one or purge a workflow's, with the
+[API](api.md), the SDK, or the CLI:
+
+```sh
+printf '%s\n' "$KEY" | weave agent-conversations delete --workflow support-chat --key-stdin
+```
+
+Runs that loaded a conversation keep a copy until they are purged, so erasing one also means purging the runs the
+delete lists in `loaded_by`; [Retention](../operations/retention.md#ai-agent-conversations) has the steps. Studio
+neither reads nor deletes conversations.
 
 ## Limits
 
@@ -164,6 +198,7 @@ A run spends at most 2,000,000 tokens across all its agents.
 | `WV-AGENT-BUDGET` | A turn crossed the step's or the run's token budget. Retry grants one forced final turn. |
 | `WV-AGENT-TIMEOUT` | The agent's deadline passed. |
 | `WV-AGENT-TOOL-FAILED` | A tool failed with `onToolError: incident`. |
+| `WV-AGENT-CONVERSATION-KEY` | The conversation's key was empty, blank or drew nothing, longer than 256 characters, or not text. |
 | `WV-TASK-AMBIGUOUS` | A call that changes data and is never retried may have applied. |
 
 `onError` takes the agent's failure, like any step's. A call that changes data and is never retried, still running when
@@ -182,6 +217,27 @@ model task, and an undo action of a transaction step (`confirm`, `cancel` or `co
 undo runs with none of an agent's guards, so the compiler refuses that action step and that undo action too
 (`WV-COMP-AGENT_ACTION` at its `uses`): an AI model runs in an AI step or an AI agent step. A workflow version that
 pins a document it doesn't carry is refused with the same code, as what that runs can't be checked.
+
+## In Studio
+
+Studio's step details edit every field of an agent; [Add an AI agent](../guides/studio.md#add-an-ai-agent) shows the
+whole path.
+
+| Field | Where Studio shows it |
+| --- | --- |
+| `profile`, `connection`, `uses` | **Model**, and the **Model** chip on the canvas: choosing a model writes all three |
+| `instructions`, `prompt` | **Instructions** and **Prompt** |
+| `context` | **Add option › Context** |
+| `tools` | **Tools**, and the **Tools** chip: **Add a tool**, then each tool's **Name**, **Description**, **Connection**, and **Fixed fields** |
+| `tools[].approval` | The tool's review: **Ask a person to review each call** on a read-only Action, and a sentence with no switch on every tool that is always reviewed |
+| `tools[].human` | An **Ask a person** tool's **What the model asks**, **What the person answers**, and **Who answers** |
+| `review`, `tools[].review` | **Add option › Reviewers**, or a tool's own reviewers: **Who reviews**, **Expires after**, **Require a different reviewer** |
+| `memory` | **Memory**, and the **Memory** chip: **This step only**, **Share within this run** (`run`) or **Remember across runs** (`conversation`), with **Conversation key**, **Forget after**, and **Messages to keep**. `contextTokens` has no field, and Studio keeps what the definition says |
+| `limits` | **Add option › Limits**: **Turns**, **Tool calls**, **Calls at once**, **Tokens in all**, **Timeout**, **When a tool fails** |
+| The profile's `outputSchema` | **Output**, and the **Output** chip |
+| The profile's `options.max_tokens` and `options.temperature` | **Add option › Answer tokens per turn** and **Temperature** |
+| `onError`, `errorPath` | **Settings › On error** |
+| The agent log | The **Agent log** view of Output, for Execute step, a test run in an environment, or a run on the Runs tab |
 
 ## Agent log
 
@@ -225,8 +281,12 @@ Values follow the run views' rules. `arguments` are classified by the parameters
 tool's output schema and `final` by the step's result schema. A value that can't be shown is left out with its
 reason: an output with a field marked `x-secret` has `available: false` and the omission `classified_secret`, and a
 value that doesn't fit in the page's 8 MiB has the omission `resource_limit`. The
-`name` is the model's own text, so it's shown escaped: format characters are dropped, control characters and line
-separators are written as `\uXXXX`, and it's cut at 256 characters.
+`name` is the model's own text, so it's shown escaped: control and format characters (direction marks and zero-width
+characters included), lone surrogates, line separators and characters that draw nothing (variation selectors,
+fillers, the Braille blank) are written as `\uXXXX` (`\u{XXXXX}` past U+FFFF), so a name never shows as another
+tool's; a backslash is written as `\\`; at most two combining marks stay on one character, as in a Vietnamese vowel,
+and every later one is written as `\uXXXX`, so marks never draw over the text around the name; and it's cut at 256
+characters, never inside an escape.
 
 See also: [history and replay](history-and-replay.md), [incident operations](incident-operations.md),
 [simulating an agent](simulation.md#simulate-ai-agents), and the [worker protocol](worker-protocol.md).

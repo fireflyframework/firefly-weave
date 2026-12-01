@@ -239,10 +239,10 @@ def test_the_platform_runs_ai_agents_behind_their_feature():
         "label": "AI agent",
         "blocks": [],
         "scope_roots": [],
-        "studio": "pending",
+        "studio": "ready",
     }
     assert KIND_FEATURES["agent"] == "ai.agent"
-    # The platform runs agents; Studio's own agent editor is still pending.
+    # The platform runs agents, and Studio adds and edits them.
     assert "ai.agent" in ADVERTISED_FEATURES
     assert MAX_RUN_AGENT_TOKENS == 2_000_000
 

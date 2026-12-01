@@ -39,14 +39,20 @@ export interface ToastOptions {
   text: string;
   /** A second, quieter line under the text, which then reads as a title. */
   detail?: string;
+  /** Lines under the detail, one list item each. */
+  items?: readonly string[];
   action?: ToastAction;
+  /** A second action, shown before `action`: what to do next beside Undo. */
+  also?: ToastAction;
   tone?: "neutral" | "danger";
 }
 export interface Toast
-  extends Required<Omit<ToastOptions, "action" | "detail">> {
+  extends Required<Omit<ToastOptions, "action" | "also" | "detail" | "items">> {
   id: number;
   detail?: string;
+  items?: readonly string[];
   action?: ToastAction;
+  also?: ToastAction;
 }
 
 /** The bars at the top of a phone sheet of step details (see ToastHost.measure). */
@@ -79,7 +85,9 @@ export class ToastService {
       id: ++this.sequence,
       text: options.text,
       detail: options.detail,
+      ...(options.items?.length ? { items: options.items } : {}),
       action: options.action,
+      ...(options.also ? { also: options.also } : {}),
       tone: options.tone ?? "neutral",
     });
     this.holds.clear();
@@ -91,12 +99,13 @@ export class ToastService {
     this.holds.clear();
     this.current.set(null);
   }
-  /** Runs the toast's action, then closes it. */
-  act() {
+  /** Runs the toast's action, or its second one, then closes it. */
+  act(which: "action" | "also" = "action") {
     const toast = this.current();
-    if (!toast?.action) return;
+    const action = toast?.[which];
+    if (!toast || !action) return;
     this.dismiss(toast.id);
-    toast.action.run();
+    action.run();
   }
   hold(reason: "hover" | "focus") {
     this.holds.add(reason);
@@ -115,7 +124,9 @@ export class ToastService {
     const toast = this.current();
     this.timer = setTimeout(
       () => this.dismiss(toast?.id),
-      toastTime(`${toast?.text ?? ""} ${toast?.detail ?? ""}`),
+      toastTime(
+        [toast?.text, toast?.detail, ...(toast?.items ?? [])].join(" "),
+      ),
     );
   }
   private stop() {
@@ -158,13 +169,28 @@ export class ToastService {
     <ng-template #body let-toast>
       <div
         class="toast"
+        [class.toast-two-actions]="!!toast.also"
         [attr.data-tone]="toast.tone === 'danger' ? 'danger' : null"
         (mouseenter)="toasts.hold('hover')"
         (mouseleave)="toasts.release('hover')"
-        (focusin)="toasts.hold('focus')"
-        (focusout)="toasts.release('focus')"
+        (focusin)="focusIn($event, toast.id)"
+        (focusout)="focusOut($event)"
+        (keydown.escape)="escape($event, toast.id)"
       >
-        @if (toast.detail) {
+        @if (toast.items; as items) {
+          <!-- Lines a list reads best as: one item each, under the title. -->
+          <div class="toast-text">
+            <strong>{{ toast.text }}</strong>
+            @if (toast.detail) {
+              <span class="toast-detail">{{ toast.detail }}</span>
+            }
+            <ul class="toast-items">
+              @for (item of items; track $index) {
+                <li>{{ item }}</li>
+              }
+            </ul>
+          </div>
+        } @else if (toast.detail) {
           <span class="toast-text"
             ><strong>{{ toast.text }}</strong
             ><span class="toast-detail">{{ toast.detail }}</span></span
@@ -172,25 +198,72 @@ export class ToastService {
         } @else {
           <span class="toast-text">{{ toast.text }}</span>
         }
-        @if (toast.action; as action) {
-          <button
-            type="button"
-            [class.toast-action-box]="!!toast.detail"
-            (click)="toasts.act()"
-          >
-            {{ action.label }}
-          </button>
+        @if (toast.also; as also) {
+          <!-- Two actions take a row under the text, which keeps its width;
+               the dismiss stays beside the title, first in reading order. -->
+          <ng-container
+            *ngTemplateOutlet="dismiss; context: { $implicit: toast }"
+          />
+          <div class="toast-actions">
+            <button
+              type="button"
+              class="toast-action-box"
+              (click)="toasts.act('also')"
+            >
+              {{ also.label }}
+            </button>
+            @if (toast.action; as action) {
+              <button
+                type="button"
+                class="toast-action-box"
+                (click)="toasts.act()"
+              >
+                {{ action.label }}
+              </button>
+            }
+          </div>
+        } @else {
+          @if (toast.action; as action) {
+            <button
+              type="button"
+              [class.toast-action-box]="!!toast.detail || !!toast.items"
+              (click)="toasts.act()"
+            >
+              {{ action.label }}
+            </button>
+          }
+          <ng-container
+            *ngTemplateOutlet="dismiss; context: { $implicit: toast }"
+          />
         }
-        <button
-          type="button"
-          class="toast-dismiss"
-          aria-label="Dismiss notification"
-          (click)="toasts.dismiss(toast.id)"
-        >
-          ×
-        </button>
       </div>
+    </ng-template>
+    <ng-template #dismiss let-toast>
+      <button
+        type="button"
+        class="toast-dismiss"
+        aria-label="Dismiss notification"
+        (click)="toasts.dismiss(toast.id)"
+      >
+        ×
+      </button>
     </ng-template>`,
+  styles: `
+    /* A toast with two actions: the text and the dismiss on the first row,
+       both actions on a row of their own under the text. */
+    .toast.toast-two-actions {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: start;
+      gap: var(--space-3) var(--space-4);
+    }
+    .toast-actions {
+      grid-column: 1 / -1;
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--space-2);
+    }
+  `,
 })
 export class ToastHost implements OnDestroy {
   toasts = inject(ToastService);
@@ -206,6 +279,10 @@ export class ToastHost implements OnDestroy {
           this.avoidFocus();
         });
   private observed: Element | null = null;
+  /** The toast that has focus, while it has it or until it closes. */
+  private focusedToast: number | null = null;
+  /** Where focus was before it moved into that toast. */
+  private cameFrom: HTMLElement | null = null;
   /** The current toast when it belongs in the region of this tone. */
   shown(tone: "neutral" | "danger"): Toast[] {
     const toast = this.toasts.current();
@@ -224,8 +301,81 @@ export class ToastHost implements OnDestroy {
     // problems, moves a canvas's view tools. The toast's place follows after
     // every render, before the frame is painted.
     afterEveryRender(() => {
+      this.returnFocus();
       if (this.toasts.current() && this.measure()) this.avoidFocus();
     });
+  }
+  /** Focus in the toast holds it, and remembers where it came from. */
+  focusIn(event: FocusEvent, id: number) {
+    this.toasts.hold("focus");
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !this.host.nativeElement.contains(from))
+      this.cameFrom = from;
+    this.focusedToast = id;
+  }
+  focusOut(event: FocusEvent) {
+    this.toasts.release("focus");
+    // Moved on to another control: nothing to give back when the toast closes.
+    const to = event.relatedTarget;
+    if (to instanceof Node) {
+      if (!this.host.nativeElement.contains(to)) this.forgetFocus();
+      return;
+    }
+    // Left for nothing (a press on an empty part of the page): nothing to
+    // give back either. The window losing focus leaves the button focused,
+    // and a toast that closes gives focus back itself (returnFocus), so
+    // neither forgets where focus came from.
+    const id = this.focusedToast;
+    queueMicrotask(() => {
+      if (
+        id !== null &&
+        this.focusedToast === id &&
+        this.toasts.current()?.id === id &&
+        document.activeElement === document.body
+      )
+        this.forgetFocus();
+    });
+  }
+  private forgetFocus() {
+    this.focusedToast = null;
+    this.cameFrom = null;
+  }
+  /**
+   * Escape in the toast closes the toast alone: never the step details or
+   * sheet under it, and nothing behind them.
+   */
+  escape(event: Event, id: number) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.toasts.dismiss(id);
+  }
+  /**
+   * Once the toast that had focus is gone (its action, its dismiss, Escape,
+   * or a newer toast), focus goes back to the control it came from, unless
+   * the action took it somewhere else; else to the open modal surface.
+   */
+  private returnFocus() {
+    if (
+      this.focusedToast === null ||
+      this.toasts.current()?.id === this.focusedToast
+    )
+      return;
+    const back = this.cameFrom;
+    this.focusedToast = null;
+    this.cameFrom = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    const usable = (element: HTMLElement | null | undefined) =>
+      !!element &&
+      element.isConnected &&
+      !element.closest("[inert]") &&
+      element.getClientRects().length > 0;
+    const surface = [
+      ...document.querySelectorAll<HTMLElement>('[aria-modal="true"]'),
+    ]
+      .filter(usable)
+      .at(-1);
+    (usable(back) ? back : surface)?.focus({ preventScroll: true });
   }
   /** Checks again once the browser has scrolled the control into view. */
   focusMoved() {

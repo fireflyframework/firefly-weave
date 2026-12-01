@@ -211,7 +211,9 @@ export type CheckCode =
   | "WV-SCHEMA-SECRET_VALUE"
   | "WV-SCHEMA-CLASSIFICATION"
   | "WV-STUDIO-TESTDATA-SCHEMA"
-  | "WV-STUDIO-TESTDATA-UNRESOLVED";
+  | "WV-STUDIO-TESTDATA-UNRESOLVED"
+  /** Data from a run that holds text shaped like a key or a token. */
+  | "WV-STUDIO-TESTDATA-PATTERN";
 /** `POST /studio/local/testdata/check`. */
 export interface CheckTestDataRequest {
   source: string;
@@ -225,6 +227,8 @@ export interface CheckTestDataEntry {
   path: string;
   ok: boolean;
   code?: CheckCode;
+  /** An agent's saved turns refused for a pattern: the turns that hold one, from 0; absent when the whole entry goes. */
+  turns?: number[];
 }
 export interface CheckTestDataResult {
   entries: CheckTestDataEntry[];

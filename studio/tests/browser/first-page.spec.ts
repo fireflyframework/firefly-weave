@@ -307,3 +307,58 @@ test("the activation steps, trigger setup and test listening stay out of the fir
     ).toEqual([]);
   }
 });
+
+test("an AI agent's tool list and forms stay out of the first page", () => {
+  const index = readFileSync(join(BUILD, "index.html"), "utf8");
+  const first = [...index.matchAll(/(?:src|href)="([^"]+\.js)"/g)].map(
+    (match) => match[1],
+  );
+  // Strings only that code holds: the tool list's full-list title and a
+  // tool's details' name hint in the agent's forms.
+  const markers = [
+    "This agent has 32 tools.",
+    "The model calls the tool by this name.",
+  ];
+  const chunks = readdirSync(BUILD).filter((file) => file.endsWith(".js"));
+  for (const marker of markers) {
+    const holding = chunks.filter((file) =>
+      readFileSync(join(BUILD, file), "utf8").includes(marker),
+    );
+    expect(holding.length, marker).toBeGreaterThan(0);
+    expect(
+      holding.filter((file) => first.includes(file)),
+      marker,
+    ).toEqual([]);
+  }
+  // The first page never draws a component through NgComponentOutlet.
+  for (const file of first)
+    expect(
+      readFileSync(join(BUILD, file), "utf8").includes("ngComponentOutlet"),
+      file,
+    ).toBe(false);
+});
+
+test("an AI agent's tool panel, Test answer editor and agent log stay out of the first page", () => {
+  const index = readFileSync(join(BUILD, "index.html"), "utf8");
+  const first = [...index.matchAll(/(?:src|href)="([^"]+\.js)"/g)].map(
+    (match) => match[1],
+  );
+  // Strings only that code holds: the tool panel's Try again line, the Test
+  // answer editor's empty state and the agent log's loading line.
+  const markers = [
+    "Read actions and workflows again",
+    "No test answer yet",
+    "Loading the agent log",
+  ];
+  const chunks = readdirSync(BUILD).filter((file) => file.endsWith(".js"));
+  for (const marker of markers) {
+    const holding = chunks.filter((file) =>
+      readFileSync(join(BUILD, file), "utf8").includes(marker),
+    );
+    expect(holding.length, marker).toBeGreaterThan(0);
+    expect(
+      holding.filter((file) => first.includes(file)),
+      marker,
+    ).toEqual([]);
+  }
+});

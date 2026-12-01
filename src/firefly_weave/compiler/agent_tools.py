@@ -25,6 +25,7 @@ adding one resolver here and one target in ``runtime/agent_tools.py``; no other 
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -36,6 +37,7 @@ from firefly_weave.compiler.ir import AgentToolIR, ToolTargetKind
 from firefly_weave.contracts.agent_turns import TURN_TASK_TYPE
 from firefly_weave.contracts.agentic import TASK_TYPE as GENERATE_TASK_TYPE
 from firefly_weave.contracts.definitions import TOOL_TARGET_FIELDS, ConnectionRequirement, SideEffect
+from firefly_weave.contracts.instance_keys import InvalidInstanceKey, split_instance
 from firefly_weave.contracts.limits import Limits
 from firefly_weave.contracts.values import JsonObject
 
@@ -280,6 +282,69 @@ def _offline_schema(tool: JsonObject, catalog: CatalogSnapshot, field: str, form
     elif target == "human" and isinstance(tool.get("human"), dict):
         source = cast(JsonObject, tool["human"]).get(form)
     return cast(JsonObject, source) if isinstance(source, dict) else None
+
+
+def agent_tools(step: JsonObject | None) -> dict[str, JsonObject]:
+    """An AI agent step's tools by name; none for any other step."""
+    tools = step.get("tools") if step is not None and step.get("kind") == "agent" else None
+    listed = tools if isinstance(tools, list) else []
+    return {cast(str, tool["name"]): tool for tool in listed if isinstance(tool, dict) and "name" in tool}
+
+
+def action_outputs(catalog: CatalogSnapshot, reference: str) -> list[JsonObject]:
+    """What a live run checks an Action's result with: the Action's output, and its connector action's or its worker
+    task's output (``action_schemas``)."""
+    resource = catalog.resources.get(("Action", reference))
+    spec = resource.definition.value.get("spec") if resource is not None else None
+    if not isinstance(spec, dict):
+        return []
+    schemas = [spec.get("outputSchema")]
+    implementation = spec.get("implementation")
+    if isinstance(implementation, dict) and implementation.get("kind") == "worker":
+        task = f"{implementation.get('taskType')}@{implementation.get('taskVersion')}"
+        capability = catalog.resources.get(("TaskCapability", task))
+        schemas.append(capability.definition.value.get("outputSchema") if capability is not None else None)
+    elif isinstance(implementation, dict) and isinstance(implementation.get("uses"), str):
+        connector = catalog.resources.get(("Connector", cast(str, implementation["uses"])))
+        connector_spec = connector.definition.value.get("spec") if connector is not None else None
+        actions = connector_spec.get("actions") if isinstance(connector_spec, dict) else None
+        name = implementation.get("action")
+        action = actions.get(name) if isinstance(actions, dict) and isinstance(name, str) else None
+        schemas.append(action.get("outputSchema") if isinstance(action, dict) else None)
+    return [schema for schema in schemas if isinstance(schema, dict)]
+
+
+def tool_outputs(tool: JsonObject, catalog: CatalogSnapshot) -> list[JsonObject]:
+    """Every schema a live run checks an AI agent tool's result with: what the tool returns and, for a tool that runs
+    an Action, the schemas of that Action's result. Empty when none of them can be read."""
+    schemas = [schema] if (schema := offline_output_schema(tool, catalog)) is not None else []
+    action = tool.get("action")
+    return schemas + (action_outputs(catalog, action) if isinstance(action, str) else [])
+
+
+_TURN = re.compile(r"[1-9][0-9]{0,3}")
+
+
+def is_call_key(key: str) -> bool:
+    """Whether an instance key names one tool call of an agent's turn (``support#1.1``, ``support[2]#3.1``)."""
+    try:
+        parsed = split_instance(key)
+    except InvalidInstanceKey:
+        return False
+    return (
+        parsed.count is None
+        and len(parsed.segments) == 2
+        and all(_TURN.fullmatch(segment) is not None for segment in parsed.segments)
+    )
+
+
+def call_tools(step: JsonObject | None, key: str, catalog: CatalogSnapshot) -> list[list[JsonObject]] | None:
+    """For one call of an AI agent (``support#1.1``), the schemas of each of the agent's tools, the way
+    ``tool_outputs`` reads them; None when ``key`` isn't a call of the agent ``step``. An agent without tools has
+    none, and a tool whose result can't be read has an empty list."""
+    if step is None or step.get("kind") != "agent" or not is_call_key(key):
+        return None
+    return [tool_outputs(tool, catalog) for tool in agent_tools(step).values()]
 
 
 def check_pinned(

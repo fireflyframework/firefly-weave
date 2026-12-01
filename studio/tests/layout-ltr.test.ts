@@ -635,11 +635,15 @@ describe("the left-to-right layout", () => {
       workflowOf([agent]),
       options({ slots: (kind) => (kind === "agent" ? slots : []) }),
     );
+    // Chips 80 by 40, 84 apart, 24 under the tile; the diamonds on its
+    // bottom edge, the outer ones 16 from its corners; the label block 232
+    // wide at every zoom, under the row.
     expect(tile(layout, "helper")).toMatchObject({
       x: 344,
       y: 96,
       width: 208,
-      labelY: 264,
+      labelY: 280,
+      wideLabel: true,
     });
     expect(layout.subNodes).toEqual([
       {
@@ -649,44 +653,45 @@ describe("the left-to-right layout", () => {
             id: "model",
             label: "Model*",
             required: true,
-            x: 284,
-            y: 224,
-            handle: { x: 356, y: 192 },
+            x: 282,
+            y: 216,
+            handle: { x: 360, y: 192 },
           },
           {
             id: "memory",
             label: "Memory",
             required: false,
-            x: 368,
-            y: 224,
-            handle: { x: 406, y: 192 },
+            x: 366,
+            y: 216,
+            handle: { x: 419, y: 192 },
           },
           {
             id: "tools",
             label: "Tools",
             required: false,
-            x: 452,
-            y: 224,
-            handle: { x: 490, y: 192 },
+            x: 450,
+            y: 216,
+            handle: { x: 477, y: 192 },
           },
           {
             id: "output",
             label: "Output",
             required: false,
-            x: 536,
-            y: 224,
-            handle: { x: 540, y: 192 },
+            x: 534,
+            y: 216,
+            handle: { x: 536, y: 192 },
           },
         ],
       },
     ]);
+    expect(LTR.chipWidth * 4 + (84 - LTR.chipWidth) * 3).toBe(332);
     const decision = createStep("switch", "route");
     (decision["cases"] as { steps: Step[] }[])[0].steps.push(agent);
     const nested = layoutLtr(
       workflowOf([decision]),
       options({ slots: () => slots }),
     );
-    expect(handle(nested, "route:path:default").y).toBe(96 + 288 + 48);
+    expect(handle(nested, "route:path:default").y).toBe(96 + 304 + 48);
   });
 
   it("gives a new decision a Case 1 and an Otherwise output, each with an empty lane", () => {
@@ -1008,7 +1013,7 @@ describe("the left-to-right layout", () => {
     }
     expect(
       tilePaintMargin(agent.tiles.find((tile) => tile.kind === "agent")!),
-    ).toBe(183);
+    ).toBe(199);
   });
 
   it("draws path labels and All branches done larger as the zoom drops, never below 10 px", () => {

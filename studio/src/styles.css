@@ -1048,8 +1048,13 @@ button.diagnostic-target:hover {
   font: var(--type-small);
   min-width: 0;
 }
+/* A button beside the words wraps under them before the words get narrow. */
+.error-banner {
+  flex-wrap: wrap;
+}
 .error-banner > span {
-  flex: 1;
+  flex: 1 1 16rem;
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 .settings-card {
@@ -2656,6 +2661,12 @@ input[type="file"][hidden] {
   display: block;
   color: var(--muted);
 }
+/* What a copy left out: one line each, in the detail's quieter ink. */
+.toast-items {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-4);
+  color: var(--muted);
+}
 .toast button.toast-action-box {
   align-self: center;
   border: 1px solid var(--border);
@@ -2827,6 +2838,14 @@ details.disclosure[open] > summary::before {
 }
 .sheet-modal {
   z-index: 17 !important;
+}
+/* Add a tool opens over step details, which sit at 17: the sheet and its
+   scrim rise above them, so step details dim behind the panel. */
+body:has(.sheet-modal.over-step-details) > .sheet-scrim {
+  z-index: 18;
+}
+.sheet-modal.over-step-details {
+  z-index: 19 !important;
 }
 @keyframes scrim-in {
   from {

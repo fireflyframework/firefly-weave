@@ -57,6 +57,8 @@ import {
   holdsTransaction,
 } from "../transactions/group";
 import { emptyCanvas, type CanvasSidecar } from "./canvas-sidecar";
+import { isAiStep } from "../agents/ai-steps";
+import { usesSlot } from "../agents/agent-slots";
 import { instanceStep } from "./instance-keys";
 // Run data as test data reads it: from a run or a test call, or naming a run.
 import { runDerived } from "./test-data-ops";
@@ -232,6 +234,21 @@ const STEP_FIELDS: Record<string, ReadonlySet<string>> = {
     ...ON_ERROR,
   ]),
   fail: new Set(["id", "kind", "code", "message"]),
+  agent: new Set([
+    "id",
+    "kind",
+    "uses",
+    "profile",
+    "connection",
+    "instructions",
+    "prompt",
+    "context",
+    "tools",
+    "memory",
+    "limits",
+    "review",
+    ...ON_ERROR,
+  ]),
   forEach: new Set([
     "id",
     "kind",
@@ -361,10 +378,13 @@ export function stepTree(step: Step): Step[] {
 /** The step an instance key belongs to: `send[2]` and `support#2.1` belong to send and support. */
 export { instanceStep } from "./instance-keys";
 
-/** A step and the steps of its undo: everything that may name a connection slot. */
+/** A step, the steps of its undo and an agent's tools: everything that may name a connection slot. */
 const slotHolders = (step: Step): Record<string, unknown>[] => [
   step,
   ...UNDO_STEPS.map((name) => step[name]).filter(isRecord),
+  ...((step.kind as string) === "agent" && Array.isArray(step["tools"])
+    ? step["tools"].filter(isRecord)
+    : []),
 ];
 
 export function copySteps(
@@ -398,7 +418,7 @@ export function copySteps(
         connections.push([slot, structuredClone(slots[slot])]);
     const profile = step["profile"];
     if (
-      step.kind === "llm" &&
+      isAiStep(step) &&
       typeof profile === "string" &&
       Object.hasOwn(profiles, profile)
     )
@@ -492,6 +512,7 @@ const HELD_KINDS: ReadonlySet<string> = new Set([
   ...kinds,
   "forEach",
   "transaction",
+  "agent",
 ]);
 
 /** Text from the clipboard as steps, or why it isn't. */
@@ -664,6 +685,8 @@ function refSites(
 function brought(
   theirs: Record<string, unknown>,
   ours: Record<string, unknown>,
+  same: (ours: unknown, theirs: unknown) => boolean = (a, b) =>
+    canonicalJson(a) === canonicalJson(b),
 ): { add: Record<string, unknown>; rename: Record<string, string> } {
   const add: [string, unknown][] = [];
   const rename: [string, string][] = [];
@@ -674,7 +697,7 @@ function brought(
       add.push([name, value]);
       continue;
     }
-    if (canonicalJson(ours[name]) === canonicalJson(value)) continue;
+    if (same(ours[name], value)) continue;
     let i = 2;
     while (names.has(`${name}-${i}`) || Object.hasOwn(theirs, `${name}-${i}`))
       i++;
@@ -869,7 +892,19 @@ export function planPaste(
   const profiles = isRecord(workflow.spec["llmProfiles"])
     ? workflow.spec["llmProfiles"]
     : {};
-  const connections = brought(content.connections, slots);
+  // A slot of the same connector is the same connection here, unless the
+  // pasted steps need it required and ours is optional: the compiler refuses
+  // that pairing (CONNECTION), so such a slot takes a new name.
+  const connections = brought(
+    content.connections,
+    slots,
+    (ours, theirs) =>
+      isRecord(ours) &&
+      isRecord(theirs) &&
+      typeof ours["connector"] === "string" &&
+      ours["connector"] === theirs["connector"] &&
+      (ours["required"] !== false || theirs["required"] === false),
+  );
   const llmProfiles = brought(content.llmProfiles, profiles);
   for (const step of steps.flatMap(stepTree)) {
     for (const holder of slotHolders(step)) {
@@ -879,7 +914,7 @@ export function planPaste(
     }
     const profile = step["profile"];
     if (
-      step.kind === "llm" &&
+      isAiStep(step) &&
       typeof profile === "string" &&
       Object.hasOwn(llmProfiles.rename, profile)
     )
@@ -966,4 +1001,75 @@ export function unreadableMessage(list: readonly Unreadable[]): string {
       ? `${shown(first.target)} isn't in this workflow`
       : `${shown(first.target)} runs later or on another path`;
   return `${list.length === 1 ? "1 reference" : `${list.length} references`} can't be read here (${why}).`;
+}
+
+/** What a paste says when an agent's slot took a new name, and the agent the toast opens. */
+export interface PastedAgentNotice {
+  /** One sentence pair per renamed slot that a pasted agent uses. */
+  notes: string[];
+  /** The first agent named, at its first tool on a renamed slot; `tool` is null when only its model is. */
+  open: { step: string; tool: number | null } | null;
+}
+
+/** "a", "a and b", "a, b and c". */
+const listed = (names: readonly string[]): string =>
+  names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
+/**
+ * The paste's notice for agents whose slot took a new name: the slot is
+ * another kind of connection here, so its connection is chosen again.
+ * Agents nested in the pasted steps count too.
+ */
+export function pastedAgentNotice(plan: PastePlan): PastedAgentNotice {
+  const agents = plan.steps.flatMap(stepTree);
+  const notes: string[] = [];
+  let open: PastedAgentNotice["open"] = null;
+  for (const [previous, next] of Object.entries(plan.renamedSlots)) {
+    const onSlot = agents.filter((step) => usesSlot(step, next));
+    if (!onSlot.length) continue;
+    notes.push(
+      `The pasted ${listed(onSlot.map((step) => step.id))} ${onSlot.length === 1 ? "uses" : "use"} a new slot, ${next}, because ${previous} here is another kind of connection. Choose its connection.`,
+    );
+    open ??= { step: onSlot[0].id, tool: null };
+  }
+  if (open) {
+    const renamed = new Set(Object.values(plan.renamedSlots));
+    const first = agents.find((step) => step.id === open!.step)!;
+    const tools = Array.isArray(first["tools"]) ? first["tools"] : [];
+    const index = tools.findIndex(
+      (tool) => isRecord(tool) && renamed.has(String(tool["connection"])),
+    );
+    if (index >= 0) open = { ...open, tool: index };
+  }
+  return { notes, open };
+}
+
+/**
+ * The paste's toast: what was pasted, the steps that got new IDs and the
+ * agents' new slots. Its one action opens the first agent named; undo stays
+ * with ⌘Z / Ctrl+Z and the toolbar, as for every paste.
+ */
+export function pasteToast(plan: PastePlan): {
+  text: string;
+  action: { label: string; step: string; tool: number | null } | null;
+} {
+  const renamed = Object.keys(plan.renamed).length;
+  const notice = pastedAgentNotice(plan);
+  const text = [
+    `Pasted ${plan.ids.length === 1 ? plan.ids[0] : `${plan.ids.length} steps`}.`,
+    ...(renamed
+      ? [
+          `${renamed === 1 ? "1 step got a new ID" : `${renamed} steps got new IDs`}, because theirs were taken.`,
+        ]
+      : []),
+    ...notice.notes,
+  ].join(" ");
+  return {
+    text,
+    action: notice.open
+      ? { label: `Open ${notice.open.step}`, ...notice.open }
+      : null,
+  };
 }

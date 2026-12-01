@@ -144,6 +144,11 @@ class ToolTarget(Protocol):
         """The digest of the workflow a call of this tool starts, for call delivery; None for any other target."""
         ...
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        """The ``name@version`` of the workflow a call of this tool starts, as its review names it; None for any other
+        target."""
+        ...
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         """What a call may change, as its review shows it first: an action's own side effect, ``workflow`` for a
         child run (whatever it changes), ``read_only`` for a question to a person."""
@@ -185,6 +190,9 @@ class _ActionTarget:
         return tool.approval == "required" or _document(ir, "Action", tool).get("sideEffect") != "read_only"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -249,6 +257,10 @@ class _WorkflowTarget:
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return tool.dependency
 
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        # The pinned dependency's reference is its metadata's name@version: the IR refuses one that differs.
+        return _dependency(ir, "Workflow", tool).reference
+
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
         return "workflow"
 
@@ -308,6 +320,9 @@ class _HumanTarget:
         return tool.approval == "required"
 
     def callee(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
+        return None
+
+    def callee_reference(self, ir: WorkflowIR, tool: AgentToolIR) -> str | None:
         return None
 
     def side_effect(self, ir: WorkflowIR, tool: AgentToolIR) -> str:
@@ -387,7 +402,8 @@ def review_intent(
 ) -> HumanTaskIntent:
     """The review of one changing call at ``key``: the side effect first, then the tool and the stored input, shown
     classified by the target's input schema and marked as written by AI. The assignee and the distinct-reviewer rule
-    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match."""
+    come from the pinned IR only, never from the call; ``digest`` is the stored input's, which approval must match.
+    Replay checks this command as recorded, so what the task row adds to it comes from ``stored_review_context``."""
     if tool.review is None:
         # A changing tool the IR left without a reviewer: nothing may run it (activation refuses such an IR).
         from firefly_weave.runtime.kernel import KernelError
@@ -414,6 +430,126 @@ def review_intent(
         expires_at=expires_at,
         exclude_run_starter=tool.review.distinct_reviewer,
     )
+
+
+def stored_review_context(
+    ir: WorkflowIR, key: str, context: JsonObject, agents: Mapping[str, AgentState] | None = None
+) -> JsonObject:
+    """The context a task row stores for an agent's review or person's question at ``key``: the kernel's, plus what
+    only the platform may say about it. These fields stay out of the kernel's command because replay checks that
+    command as runs recorded it before the fields existed.
+
+    - ``workflow``: for the review of a workflow tool's call, the ``name@version`` the call starts, read from the IR
+      the run pinned. A reviewer may not be allowed to read the run or its version.
+    - ``hidden``, ``partlyHidden``, ``undeclared``: the shown value's marks (``shown_marks``), from the call the run's
+      ``agents`` store at ``key``. A model can write ``[redacted]`` itself, so only these lists say what the platform
+      hid. Without the stored call, or when it doesn't give the value the kernel showed, no marks are added.
+    """
+    reference = agent_key(ir, key)
+    if reference is None or reference.key.call is None:
+        return context
+    # The kernel wrote the tool's name from the same IR; the model's call never names it.
+    tool = next((item for item in reference.node.tools if item.name == context.get("tool")), None)
+    if tool is None:
+        return context
+    stored = dict(context)
+    callee = TOOL_TARGETS[tool.target].callee_reference(ir, tool) if reference.key.review else None
+    if callee is not None:
+        stored["workflow"] = callee
+    field = "arguments" if reference.key.review else "question"
+    state = agents.get(reference.key.agent) if agents is not None else None
+    call = next(
+        (
+            item
+            for item in (state.calls if state is not None else [])
+            if (item.turn, item.index, item.name) == (reference.key.turn, reference.key.call, tool.name)
+        ),
+        None,
+    )
+    if call is None or field not in context or (reference.key.review and context.get("inputDigest") != call.digest):
+        return stored
+    schema = TOOL_TARGETS[tool.target].input_schema(ir, tool)
+    shown, marks = shown_marks(schema, call.input, _bundle(ir), RULE_PATTERNS[reference.node.rules])
+    return stored | marks if shown == context[field] else stored
+
+
+def shown_marks(
+    schema: JsonObject, value: JsonValue, bundle: dict[str, JsonObject], patterns: int
+) -> tuple[JsonValue, dict[str, JsonValue]]:
+    """``redact``'s value, and where in it the platform hid something, as JSON pointers into the shown value: ``""``
+    for the whole value, else one per top-level field, in the shown order.
+
+    - ``hidden``: values the platform replaced whole: a secret or unclassifiable field, or text that was all secret.
+    - ``partlyHidden``: values with something hidden inside them.
+    - ``undeclared``: fields the schema's ``properties`` don't name; absent when the schema isn't one the redaction
+      follows field by field (references, combinators), or the platform hid the whole value.
+
+    Every list is at most one pointer per top-level field, so the marks never outgrow the value."""
+    marked = _redacted(schema, value, bundle, _HIDDEN)
+    # ``redact``'s value without classifying twice: scrubbing leaves the mark, which then becomes ``[redacted]``.
+    shown = _unmarked(scrub(marked, patterns)[0])
+    hidden: list[JsonValue] = []
+    partly: list[JsonValue] = []
+    undeclared: list[JsonValue] = []
+    properties = schema.get("properties")
+    # A schema the redaction follows field by field lists every field it declares in ``properties``.
+    listed = isinstance(value, dict) and isinstance(properties, dict) and set(schema) <= _FOLLOWED
+    if isinstance(marked, dict) and isinstance(shown, dict) and isinstance(value, dict):
+        # Redaction keeps every field in order, so the three line up; scrubbing may have renamed a key.
+        for name, (field, item) in zip(shown, zip(value, marked.values(), strict=True), strict=True):
+            pointer = "/" + name.replace("~", "~0").replace("/", "~1")
+            if name != field and item is not _HIDDEN:
+                partly.append(pointer)
+            else:
+                _mark(item, pointer, hidden, partly, patterns)
+            if listed and field not in cast(JsonObject, properties):
+                undeclared.append(pointer)
+    else:
+        _mark(marked, "", hidden, partly, patterns)
+    marks: dict[str, JsonValue] = {"hidden": hidden, "partlyHidden": partly}
+    if listed and isinstance(marked, dict):
+        marks["undeclared"] = undeclared
+    return shown, marks
+
+
+def _mark(item: object, pointer: str, hidden: list[JsonValue], partly: list[JsonValue], patterns: int) -> None:
+    """Add ``pointer`` to ``hidden`` when the platform replaced ``item`` whole, or to ``partly`` when it replaced
+    something inside it. ``item`` is the value as ``_redacted`` marked it, before its text is scrubbed."""
+    if item is _HIDDEN:
+        hidden.append(pointer)
+    elif isinstance(item, str):
+        scrubbed = scrub(item, patterns)[0]
+        if scrubbed == REDACTED and item != REDACTED:
+            hidden.append(pointer)
+        elif scrubbed != item:
+            partly.append(pointer)
+    elif _holds_hidden(item) or scrub(cast(JsonValue, item), patterns)[1]:
+        partly.append(pointer)
+
+
+def _unmarked(value: JsonValue) -> JsonValue:
+    """``value`` with ``_redacted``'s mark written as ``[redacted]``, as ``redact`` writes it."""
+    if value is _HIDDEN:
+        return REDACTED
+    if isinstance(value, dict):
+        return {key: _unmarked(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_unmarked(item) for item in value]
+    return value
+
+
+def _holds_hidden(item: object) -> bool:
+    """Whether ``_redacted``'s mark is anywhere in ``item``, walked with a stack: a value's depth is the client's."""
+    pending = [item]
+    while pending:
+        current = pending.pop()
+        if current is _HIDDEN:
+            return True
+        if isinstance(current, dict):
+            pending.extend(current.values())
+        elif isinstance(current, list):
+            pending.extend(current)
+    return False
 
 
 def fixed_names(tool: AgentToolIR) -> list[JsonValue]:
@@ -597,20 +733,26 @@ _FOLLOWED: Final = frozenset(
 )
 
 
-def _redacted(schema: JsonValue, value: JsonValue, bundle: dict[str, JsonObject]) -> JsonValue:
+# What ``shown_marks`` puts where ``_redacted`` hides a value: no JSON value, so no text a model writes can equal it.
+_HIDDEN: Final = cast(JsonValue, object())
+
+
+def _redacted(
+    schema: JsonValue, value: JsonValue, bundle: dict[str, JsonObject], hidden: JsonValue = REDACTED
+) -> JsonValue:
     if not isinstance(schema, dict):
-        return value if schema is not False else REDACTED
+        return value if schema is not False else hidden
     try:
         classify(schema, value, bundle)
         return value
     except (_Failure, RecursionError, ArithmeticError):
         pass
     if schema.get("x-secret") is True or schema.get("writeOnly") is True or not set(schema) <= _FOLLOWED:
-        return REDACTED
+        return hidden
     if isinstance(value, dict):
         properties = cast(JsonObject, schema.get("properties", {}))
         rest = schema.get("additionalProperties", True)
-        return {key: _redacted(properties.get(key, rest), item, bundle) for key, item in value.items()}
+        return {key: _redacted(properties.get(key, rest), item, bundle, hidden) for key, item in value.items()}
     if isinstance(value, list) and isinstance(schema.get("items"), dict):
-        return [_redacted(schema["items"], item, bundle) for item in value]
-    return REDACTED
+        return [_redacted(schema["items"], item, bundle, hidden) for item in value]
+    return hidden

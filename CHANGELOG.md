@@ -20,8 +20,18 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Unreleased
 
+### Workflow language
+
+- The language manifest marks the `agent` step ready for Studio. Studio adds
+  AI agents only on a platform that marks it so: on 0.1.0a18 to 0.1.0a20,
+  **Add a step** says "Studio can't add AI agents yet."
+
 ### AI and connections
 
+- A refused decision on an AI agent stopped by its token budget names
+  `retry_safe`, which grants one final turn, and a call step whose input failed
+  before it started a child run is refused with what to do instead, not as an
+  unclassified incident.
 - When Weave is too busy to check a native connector's input, the attempt now
   fails with `TRANSIENT` and the outcome `not_started`: nothing was sent, so it
   can be tried again. Before, the HTTP connector reported `HANDLER_FAILED` with
@@ -37,6 +47,128 @@ SPDX-License-Identifier: Apache-2.0
   `not_started`, instead of `unknown`. A refusal after the request was written,
   or after an earlier redirect was answered, stays `unknown`: the request may
   have reached the destination.
+- A retry of an incident whose step has nothing left to run (an AI agent that
+  never sent a turn or stopped for good, or a step whose input couldn't be
+  evaluated) is refused and the incident stays open, instead of leaving the run
+  waiting with nothing to run. At an AI agent's own key, the refusal says what
+  to do instead.
+- An AI agent whose conversation key is empty, blank or made only of
+  characters that draw nothing, too long, or not text fails with
+  `WV-AGENT-CONVERSATION-KEY` instead of `WV-SCHEMA-INVALID_INSTANCE` or
+  loading a conversation. Replay of a 0.1.0a20 run whose agent hit such a key
+  now reports `WV-REPLAY-TRANSITION` at that event; runs with a usable key
+  replay unchanged. A fixed key like that is refused when the workflow
+  compiles, with `WV-COMP-AGENT_MEMORY`, and Studio's Memory blocks it. When
+  the key reads an input field whose value shows nothing, the run's banner
+  names the field as blank.
+- An AI agent's review of a workflow tool names the workflow version its call
+  runs (`workflow` in the review task's context, added when the platform
+  stores the task), and Studio's review card leads with it, for example "Runs
+  the workflow notify-team 1.2.0."; without the field the card shows the
+  tool's description.
+- A tool's name in the agent log writes format characters (direction marks
+  and zero-width characters included) as `\uXXXX` instead of dropping them,
+  and does the same for lone surrogates and characters that draw nothing
+  (variation selectors, fillers, the Braille blank), so a name the model wrote
+  can't hide text or read as another tool's name. At most two combining marks
+  stay on one character; every later one is written as `\uXXXX`, so stacked
+  marks can't draw over the text around the name.
+- When the platform stores an AI agent's review or question task, its context
+  lists the fields the platform hid whole (`hidden`), hid in part
+  (`partlyHidden`), and that the tool's input schema doesn't name
+  (`undeclared`). Studio's review card marks a field hidden only from these
+  lists, so a `[redacted]` the model wrote shows as written.
+- Saved test data checks an AI agent's call result, a pin under a call key such
+  as `support#1.1`, against the result schemas of the agent's tools: a value
+  any of them marks secret is refused, and so is a call result of an agent
+  without tools. Saved turns whose calls, arguments, or remembered messages no
+  schema reads are refused with `WV-SCHEMA-CLASSIFICATION`.
+
+### Studio, desktop app, and CLI
+
+- **Add a step** says when the account can't read the published actions,
+  without **Try again**, instead of reporting a failed read. Inside a
+  transaction, the **AI agent** entry says why it can't be added there.
+- Studio builds AI agents. **Add a step › AI › AI agent** draws a wide tile
+  whose **Model**, **Memory**, **Tools**, and **Output** chips show what it
+  holds and open that part of step details. Step details set the model (a
+  model that can't call tools can't be chosen), the instructions, the prompt
+  and context, the tools, the memory, the output, the limits, and the
+  reviewers. See "Add an AI agent" in the Studio guide.
+- **Add a tool** lists the project's published actions and workflows, each
+  with what it does to data, and **Ask a person**; an entry that can't be a
+  tool says why. A tool's details set its name, description, connection, and
+  fixed fields. Three kinds of tool always wait for a person's review: one
+  that changes data, a workflow, and an action that doesn't say what it does
+  to data. A read-only action waits for one only when **Ask a person to review
+  each call** is on. **Reviewers** sets who reviews every tool of the agent,
+  and a tool can have its own.
+- An agent remembers for this step only, within the run, or across runs under
+  a **Conversation key**. A key that reads a field of the run's input, or a
+  model's output, gets a warning, and a note says who can read the
+  conversation and that it has no owner. Studio neither reads nor deletes
+  stored conversations; `weave agent-conversations` does.
+- **Execute step** replays an AI agent's **Test answer**: its turns, each
+  call's result, the remembered messages a conversation starts from, and
+  **Approve reviews in simulated runs**. **Generate a sample** writes one turn
+  per tool and a final answer. When the test answer doesn't cover a turn, a
+  call, a review or a question, Execute stops there, with one action that
+  opens the row to fill in.
+- **Execute in *environment*** runs an AI agent once for real, as a test run,
+  when every tool is a read-only action that nobody reviews; until then the
+  menu entry says which tool keeps it from running. Studio asks every time,
+  naming the model, each tool with its connection, who can read the test run,
+  the limits the test runs with, and that it starts with an empty
+  conversation. The result names its run and counts turns, tool calls, tokens,
+  and time. An empty **Test answer** offers the same test.
+- **Keep as test data** on an agent's real result keeps the answer, the turns,
+  and each call's result as its test answer, and offers **Add turn N** for a
+  turn it left out. Test answer then lists what it left out under "Left out
+  when kept from run …", with **Add turn N** and **Dismiss**, as it does after
+  **Debug in editor**. Without permission to read runs, **Keep the answer only**
+  keeps the answer until you close or reload Studio.
+- An agent's Output pane has an **Agent log** view: what the agent did, turn
+  by turn, after Execute step, after a test run, and for a recorded run on the
+  Runs tab, which needs permission to read runs.
+- When an AI agent failed in a run, its Output on the Runs tab says what
+  happened, why, and the code, with one action that opens the place to fix
+  it, such as **Open Limits**, **Open turn 2**, **Open Memory**, **Open
+  Model**, or **Open connection**.
+- **Debug in editor** and **Copy to editor** copy an agent's turns and tool
+  results from its agent log into its test answer, never the messages a run
+  loaded from a conversation, and list what they left out. A value that looks
+  like a key or a token is left out: the local host refuses such an entry from
+  a run or a test call with `WV-STUDIO-TESTDATA-PATTERN`.
+- The activation dialog names each agent's AI model, the connection its tools
+  use, and the people its reviews and questions go to, and never chooses those
+  people for you. It names the workflow version an agent's tool calls and
+  waits until that version is active, warns when you would be the only
+  reviewer of reviews that need a different person, and says "You can't
+  assign people in development. Ask an administrator." when your account
+  can't list assignment bindings.
+- My tasks shows an agent's call for review: what it does to data first, then
+  the tool, the arguments the model wrote, and the ones the workflow fixed.
+  A line under the arguments counts the ones the platform hid and the ones that
+  aren't fields of the tool, and a value longer than six lines offers **Show
+  all N characters**. The line under **Approve** says "exactly these
+  arguments" only when every value shows in full. Otherwise it says
+  "including the parts you can't see" or, for a task without the platform's
+  record of what it hid, "including any parts the platform hid" instead.
+  **Reject** tells the agent, with your comment. When Studio doesn't know
+  whether an answer arrived, it says so and reads the task again; it never
+  sends the answer twice by itself.
+- Copying an agent carries its AI settings and its tools' connection slots; a
+  pasted slot whose name binds another kind of connection here gets a new
+  name. Removing a connection slot names the agents that use it.
+- The **Model** field of AI tasks and agents shows the model, its connection
+  and its provider on one row.
+- A Weave AI proposal whose only errors are AI steps without a model can be
+  applied: "Choose its model after you apply it."
+- This computer's copy of a platform draft's test data never holds data from a
+  run or a test call, and Studio keeps no last result made from such data.
+  Notices say which test data lasts only until you close or reload Studio, a
+  reload asks first while there is some, and the desktop app's session-ended
+  message says how to keep it.
 
 ## 0.1.0a20
 

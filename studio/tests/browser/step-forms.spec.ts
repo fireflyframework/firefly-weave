@@ -1176,19 +1176,43 @@ for (const size of formSizes)
       const details = await openStepFixture(page);
       await details.open("summarize");
       await showParameters(page, details.dialog);
-      const model = details.field("model");
-      await expect(
-        model
-          .getByRole("button", { name: "Show choices for Model" })
-          .locator("weave-icon"),
-      ).toHaveAttribute("data-icon", "chevronDown");
-      const control = await box(model.locator(".choice-field"));
       const edges = await contentEdges(
         details.dialog.locator(".sd-tabpanel:not([hidden])"),
       );
+      const chevron = (label: string) =>
+        details.dialog
+          .getByRole("button", { name: `Show choices for ${label}` })
+          .locator("weave-icon");
+      // A choice made in place opens downward, and is as wide as its content.
+      await details.dialog.getByRole("button", { name: "Add option" }).click();
+      await details.dialog
+        .getByRole("menuitem", { name: /^Reasoning pattern/ })
+        .click();
+      await expect(chevron("Reasoning pattern")).toHaveAttribute(
+        "data-icon",
+        "chevronDown",
+      );
+      const pattern = await box(
+        details.dialog
+          .getByRole("combobox", { name: "Reasoning pattern" })
+          .locator("xpath=ancestor::div[contains(@class,'choice-field')][1]"),
+      );
       if (size.width >= 600)
-        expect(control.width).toBeLessThan((edges.right - edges.left) * 0.75);
+        expect(pattern.width).toBeLessThan((edges.right - edges.left) * 0.75);
+      // The Model field opens downward too, but fills the form's width: its
+      // row shows the model and where its data goes.
+      const model = details.field("model");
+      await expect(chevron("Model")).toHaveAttribute(
+        "data-icon",
+        "chevronDown",
+      );
+      const control = await box(model.locator(".choice-field"));
       const prompt = await box(details.field("prompt").locator(".param-input"));
+      expectAligned([control.x, prompt.x], "Model and Prompt left edges");
+      expectAligned(
+        [control.right, prompt.right],
+        "Model and Prompt right edges",
+      );
       // One control height for the form: 36 px on desktop, 44 px for touch.
       const sizes = await density(page);
       expectAligned([control.height, sizes.control], "control height");

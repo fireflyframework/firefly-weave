@@ -22,6 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 import { formatDuration } from "../../designer/canvas-summary";
 import { conditionSummary, shortLabel } from "../../designer/conditions";
 import type { Step } from "../../model";
+import { agentRunLine } from "../agents/agent-run-line";
 import type { Json } from "../ndv/registry";
 import { TRANSACTION_CODE_TEXT } from "../transactions/transaction-words";
 import type { ExecuteResponse } from "./execution";
@@ -145,6 +146,8 @@ export function summaryLine(
       return isObject(output) && typeof output["decision"] === "string"
         ? output["decision"]
         : null;
+    case "agent":
+      return agentRunLine(output);
     case "switch": {
       const taken = pathRows(step, variables, definition)?.find(
         (row) => row.outcome === "taken",

@@ -311,7 +311,7 @@ for (const viewport of [
       await page.route(`**/deployment-runners/${online}/revoke`, (r) =>
         r.fulfill({
           status: 403,
-          json: { code: "WV-DENIED", message: "Denied" },
+          json: { code: "WV-FORBIDDEN", message: "Access denied" },
         }),
       );
       await page.getByRole("tab", { name: "Runners" }).click();
@@ -326,7 +326,7 @@ for (const viewport of [
         "Your account does not have permission for this action",
       );
       await expect(page.getByRole("alert")).toContainText(
-        "Support code: WV-DENIED",
+        "Support code: WV-FORBIDDEN",
       );
       await expect(
         page
@@ -606,13 +606,13 @@ test.describe("polling and failures", () => {
     await polling(page, ["deployment.read"], {
       runnersFail: {
         status: 500,
-        json: { code: "WV-OUTAGE", message: "The runner service is down" },
+        json: { code: "WV-INTERNAL", message: "Request failed" },
       },
     });
     const cards = page.locator(".resource-cards li");
     await expect(cards.filter({ hasText: "local-docker" })).toBeVisible();
     await expect(page.getByRole("alert")).toContainText(
-      "Runner presence could not be loaded. The runner service is down",
+      "Runner presence could not be loaded. Request failed",
     );
     await expect(page.getByText("No runner has registered")).toHaveCount(0);
     await expect(page.getByText(/Runner (online|offline)/)).toHaveCount(0);
@@ -622,7 +622,7 @@ test.describe("polling and failures", () => {
     await polling(page, ["deployment.read"], {
       runnersFail: {
         status: 403,
-        json: { code: "WV-DENIED", message: "Denied" },
+        json: { code: "WV-FORBIDDEN", message: "Access denied" },
       },
     });
     await page.getByRole("tab", { name: "Runners" }).click();
@@ -645,14 +645,12 @@ test.describe("polling and failures", () => {
     await polling(page, ["deployment.read"], {
       runnersFail: {
         status: 500,
-        json: { code: "WV-OUTAGE", message: "The runner service is down" },
+        json: { code: "WV-INTERNAL", message: "Request failed" },
       },
     });
     await page.getByRole("tab", { name: "Runners" }).click();
-    await expect(page.getByRole("alert")).toContainText(
-      "The runner service is down",
-    );
-    await expect(page.getByText("Support code: WV-OUTAGE")).toBeVisible();
+    await expect(page.getByRole("alert")).toContainText("Request failed");
+    await expect(page.getByText("Support code: WV-INTERNAL")).toBeVisible();
     await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
@@ -660,7 +658,10 @@ test.describe("polling and failures", () => {
     page,
   }) => {
     await polling(page, ["deployment.read"], {
-      runnersFail: { status: 500, json: { code: "WV-OUTAGE" } },
+      runnersFail: {
+        status: 500,
+        json: { code: "WV-INTERNAL", message: "Request failed" },
+      },
     });
     await expect(page.getByRole("alert")).toBeVisible();
     await expect(page.getByText(/^Updated /)).toHaveCount(0);
@@ -689,7 +690,7 @@ test.describe("polling and failures", () => {
     await page.route("**/deployment-jobs?*", (r) =>
       r.fulfill({
         status: 500,
-        json: { code: "WV-OUTAGE", message: "The job service is down" },
+        json: { code: "WV-INTERNAL", message: "Request failed" },
       }),
     );
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -705,8 +706,8 @@ test.describe("polling and failures", () => {
     ).toBeVisible();
     await page.getByRole("tab", { name: "Jobs" }).click();
     const jobs = page.locator("weave-cluster-jobs-tab").getByRole("alert");
-    await expect(jobs).toContainText("The job service is down");
-    await expect(jobs).toContainText("Support code: WV-OUTAGE");
+    await expect(jobs).toContainText("Request failed");
+    await expect(jobs).toContainText("Support code: WV-INTERNAL");
     await expect(jobs.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
@@ -715,7 +716,7 @@ test.describe("polling and failures", () => {
     await page.route("**/deployment-targets?*", (r) =>
       r.fulfill({
         status: 403,
-        json: { code: "WV-DENIED", message: "Denied" },
+        json: { code: "WV-FORBIDDEN", message: "Access denied" },
       }),
     );
     await page.goto("/operate/clusters");
@@ -735,7 +736,7 @@ test.describe("polling and failures", () => {
     await page.route(`**/deployment-targets/${targetId}`, (r) =>
       r.fulfill({
         status: 403,
-        json: { code: "WV-DENIED", message: "Denied" },
+        json: { code: "WV-FORBIDDEN", message: "Access denied" },
       }),
     );
     await page.goto(`/operate/clusters/targets/${targetId}`);

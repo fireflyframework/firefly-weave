@@ -27,6 +27,7 @@ SPDX-License-Identifier: Apache-2.0
   [attr.data-run-mode]="controller().viewingRuns() ? '' : null"
   [attr.data-table]="table() ? '' : null"
   [attr.data-data-folded]="folded('data') ? '' : null"
+  [attr.data-answering]="answering() ? '' : null"
   (keydown)="key($event)"
 >
   <div class="sd-top">
@@ -207,8 +208,8 @@ SPDX-License-Identifier: Apache-2.0
         aria-orientation="vertical"
         aria-label="Resize Input"
         tabindex="0"
-        [attr.aria-valuenow]="widths().input"
-        [attr.aria-valuemin]="240"
+        [attr.aria-valuenow]="drawnWidth('input')"
+        [attr.aria-valuemin]="leastWidth('input')"
         [attr.aria-valuemax]="maxOf('input')"
         (pointerdown)="dragStart($event, 'input')"
         (pointermove)="dragMove($event)"
@@ -470,8 +471,8 @@ SPDX-License-Identifier: Apache-2.0
         aria-orientation="vertical"
         aria-label="Resize Output"
         tabindex="0"
-        [attr.aria-valuenow]="widths().output"
-        [attr.aria-valuemin]="240"
+        [attr.aria-valuenow]="drawnWidth('output')"
+        [attr.aria-valuemin]="leastWidth('output')"
         [attr.aria-valuemax]="maxOf('output')"
         (pointerdown)="dragStart($event, 'output')"
         (pointermove)="dragMove($event)"
@@ -492,6 +493,21 @@ SPDX-License-Identifier: Apache-2.0
     >
       @if (tablePanes()) {
         <ng-container #tableOutputHost />
+      } @else if (answering(); as opened) {
+        <!-- An AI agent's Test answer takes the Output pane's place until
+             Save test answer or Cancel. -->
+        @defer (on immediate) {
+          <weave-agent-answer-editor
+            #answerEditor
+            [session]="session()"
+            [opening]="opened"
+            [realLabel]="answerRealLabel()"
+            (closed)="answerClosed($event)"
+            (executeReal)="executeFromAnswer()"
+          />
+        } @placeholder {
+          <p class="pane-empty-text">Opening the editor…</p>
+        }
       } @else {
         <weave-output-pane [session]="session()" />
       }

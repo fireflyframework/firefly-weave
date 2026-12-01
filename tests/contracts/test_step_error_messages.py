@@ -68,6 +68,7 @@ RELEASED = (
     ("LLM_OPTIONS", "The provider does not accept these model options."),
     ("LLM_REASONING", "The reasoning pattern did not reach a final answer."),
     ("LLM_PROVIDER", "The model provider returned an unexpected error."),
+    ("WV-AGENT-CONVERSATION-KEY", "The conversation's key can't be used."),
 )
 
 

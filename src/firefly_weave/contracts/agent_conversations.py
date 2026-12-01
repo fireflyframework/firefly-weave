@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import Annotated, Final, Literal
 from uuid import UUID
 
+import regex
 import rfc8785
 from pydantic import Field
 
@@ -51,6 +52,17 @@ type ConversationKeyHash = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 type ConversationWorkflow = Annotated[str, Field(min_length=1, max_length=200, pattern=rf"^{NAME_PATTERN}$")]
 # A type alias, so the bounds reach the documented query parameter.
 type ConversationPageLimit = Annotated[int, Field(ge=1, le=100)]
+
+
+# Whitespace, separators, control and format characters, and every character that draws nothing (variation selectors,
+# fillers, the Braille blank): a key made only of these reads as blank.
+_BLANK: Final = regex.compile(r"[\p{White_Space}\p{Z}\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]*")
+
+
+def usable_conversation_key(key: str) -> bool:
+    """Whether a step may remember under ``key``: 1 to ``CONVERSATION_KEY_LENGTH`` characters, at least one of which
+    draws. A blank key would put every run whose input carries one into one shared conversation."""
+    return 1 <= len(key) <= CONVERSATION_KEY_LENGTH and _BLANK.fullmatch(key) is None
 
 
 def conversation_key_hash(workflow: str, key: str) -> str:

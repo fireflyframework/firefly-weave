@@ -731,6 +731,18 @@ export class PlatformHost {
             status: 401,
             json: { status: 401, code: "WV-AUTH-REQUIRED" },
           });
+    // A draft holds no Studio document (test data, canvas) until one is
+    // saved, and the platform answers its read 404. Studio reads any other
+    // answer as a failed read and then saves no test data over it.
+    if (method === "GET" && /\/drafts\/[^/]+\/studio\/[^/]+$/.test(path))
+      return reply(route, {
+        status: 404,
+        json: {
+          status: 404,
+          code: "WV-NOT-FOUND",
+          message: "Studio document not found",
+        },
+      });
     if (path.startsWith("/studio/api/"))
       return reply(route, { json: { items: [], next_cursor: null } });
     if (path === "/studio/local/validate")

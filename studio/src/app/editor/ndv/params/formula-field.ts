@@ -194,7 +194,7 @@ export class RefPill {
               [describedBy]="describedBy()"
               [required]="!!spec().required"
               [readOnly]="!!readOnly()"
-              [invalid]="!!heldText()"
+              [invalid]="invalid() || !!heldText()"
               [text]="shownText()"
               [revision]="edits()"
               [error]="editorError()"
@@ -221,7 +221,7 @@ export class RefPill {
               [describedBy]="describedBy()"
               [required]="!!spec().required"
               [readOnly]="!!readOnly()"
-              [invalid]="!!heldText()"
+              [invalid]="invalid() || !!heldText()"
               [text]="shownText()"
               [revision]="edits()"
               [error]="editorError()"
@@ -279,6 +279,8 @@ export class FormulaField implements OnInit {
   controlId = input.required<string>();
   describedBy = input("");
   readOnly = input<string | null>(null);
+  /** The field's own error: the editor marks its box and sets aria-invalid. */
+  invalid = input(false);
   /** Escape reverts an unapplied formula here; the Edit formula dialog closes first instead. */
   escapeRestores = input(true);
   /** Inside Edit formula: multiline, takes drops itself, Result always shown, no ⤢. */

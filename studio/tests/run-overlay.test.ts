@@ -172,6 +172,7 @@ describe("a run's typed record", () => {
       waiting: ["wait-for-reply"],
       incidents: [{ key: "send", code: "SMTP_REJECTED" }],
       loops: {},
+      connections: {},
     });
   });
 

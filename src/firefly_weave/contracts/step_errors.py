@@ -109,6 +109,7 @@ HANDLED_KERNEL_CODES: Final[frozenset[str]] = frozenset(
         "WV-SCHEMA-INVALID_FORMAT",
         "WV-SCHEMA-SECRET_VALUE",
         "WV-SCHEMA-RESOURCE_LIMIT",
+        "WV-AGENT-CONVERSATION-KEY",
     }
 )
 
@@ -175,6 +176,7 @@ STEP_ERROR_MESSAGES: Final[Mapping[str, str]] = MappingProxyType(
         "LLM_OPTIONS": "The provider does not accept these model options.",
         "LLM_REASONING": "The reasoning pattern did not reach a final answer.",
         "LLM_PROVIDER": "The model provider returned an unexpected error.",
+        "WV-AGENT-CONVERSATION-KEY": "The conversation's key can't be used.",
     }
 )
 

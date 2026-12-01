@@ -179,6 +179,46 @@ test.describe("apps in Add a step", () => {
     await canvas.closeInspector();
     expect(await sourceText(page)).toMatch(/uses: sql\.lookup@1\.0\.0/);
   });
+
+  test("a platform that refuses the action list gets no access, without Try again, and opening the panel once allowed lists the actions", async ({
+    page,
+  }) => {
+    await useNewEditor(page);
+    await connected(page, { catalog: [{ id: "a1", document: lookupAction }] });
+    // The platform refuses this account the project's action list, as its
+    // API answers a request it doesn't authorize.
+    let refused = true;
+    await page.route("**/projects/*/actions?*", (route) =>
+      refused
+        ? route.fulfill({
+            status: 403,
+            json: { code: "WV-FORBIDDEN", message: "Access denied" },
+          })
+        : route.fallback(),
+    );
+    await newWorkflow(page);
+    const canvas = new CanvasPage(page);
+    await canvas.ready();
+    const panel = await panelAfterFirstStep(page, canvas);
+    await panel.option("Action in an app").click();
+    await panel.option("HTTP APIs").click();
+    await expect(panel.root.locator(".add-step-note")).toHaveText(
+      "Your account can't read the published actions in this workspace.",
+    );
+    // Reading again can't succeed until someone gives the account access.
+    await expect(panel.option("Try again")).toHaveCount(0);
+    await expect(panel.root).not.toContainText("couldn't be loaded");
+    await page.keyboard.press("Escape");
+    await expect(panel.root).toHaveCount(0);
+    // Once the account may read them, opening the panel reads them again.
+    refused = false;
+    await canvas.insertTarget("Add a step after transform-1").click();
+    await panel.option("Action in an app").click();
+    await expect(panel.option("PostgreSQL")).toContainText("1 action");
+    await panel.option("PostgreSQL").click();
+    await expect.poll(() => panel.labels()).toEqual(["sql.lookup"]);
+    await expect(panel.root).not.toContainText("Your account can't read");
+  });
 });
 
 test.describe("what the platform runs", () => {

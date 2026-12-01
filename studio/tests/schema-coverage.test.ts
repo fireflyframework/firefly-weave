@@ -147,6 +147,7 @@ describe.skipIf(!available)(
           ready(manifest.step_kinds).some((entry) => entry.kind === d.kind),
         );
       expect(own.map((d) => d.kind).sort()).toEqual([
+        "agent",
         "callWorkflow",
         "transaction",
       ]);
@@ -173,11 +174,23 @@ describe.skipIf(!available)(
           tableContract: () => null,
           workflowContract: () => null,
         };
+        const params = [
+          ...allParams(descriptor.form?.(step, ctx), step, ctx),
+          ...allParams(descriptor.settings?.(step, ctx), step, ctx),
+        ].map(({ spec }) => spec);
         const fields = new Set([
-          ...[
-            ...allParams(descriptor.form?.(step, ctx), step, ctx),
-            ...allParams(descriptor.settings?.(step, ctx), step, ctx),
-          ].map(({ spec }) => String(spec.path[0])),
+          // A step's own fields; the workflow's (an AI step's model
+          // settings) are covered with the workflow's.
+          ...params
+            .filter(
+              (spec) => (spec.scope ?? "step") === "step" && spec.path.length,
+            )
+            .map((spec) => String(spec.path[0])),
+          // The Model field writes the step's settings name, its connection
+          // slot and the model's action.
+          ...(params.some((spec) => spec.type === "model")
+            ? ["uses", "profile", "connection"]
+            : []),
           ...onErrorPaths(step, ctx),
           ...undoPaths(step, ctx),
           // The canvas edits a kind's own steps (a transaction's).

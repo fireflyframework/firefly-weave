@@ -41,6 +41,7 @@ from firefly_weave.contracts.agent_turns import TURN_CAPABILITY, TURN_TASK_TYPE,
 from firefly_weave.contracts.agentic import AGENTIC_DESCRIPTOR, CONNECTOR_REFERENCE, AgenticConnectionAdapter
 from firefly_weave.contracts.catalog import ActivationRequest
 from firefly_weave.contracts.connectors import ConnectionRequest
+from firefly_weave.contracts.operations import IncidentResolution
 from firefly_weave.contracts.run_views import RunSummaryCaller
 from firefly_weave.contracts.runtime import StartRunRequest
 from firefly_weave.contracts.workers import InstanceRequest, ReleaseRequest
@@ -50,6 +51,7 @@ from firefly_weave.operations import agent_conversations
 from firefly_weave.operations.agent_conversations import AgentConversationService
 from firefly_weave.operations.agent_log import AgentLogRepository, AgentLogService
 from firefly_weave.operations.facts import RunStartFacts
+from firefly_weave.operations.incidents import IncidentService
 from firefly_weave.persistence.uow import UnitOfWork
 from firefly_weave.runtime.conversations import _loaded, record_memory
 from firefly_weave.runtime.deadlines import DeadlineService
@@ -350,6 +352,85 @@ async def test_a_waiting_conversation_agent_gets_its_memory_on_the_next_scan(pla
     assert [row["node_id"] for row in turns] == ["support#1"]
     # Reported, not asserted: how long one delivering scan took on this database.
     print(f"conversation delivery scan: {took * 1000:.1f} ms")
+
+
+async def decide(platform, run_id, kind: str) -> None:
+    """A person's decision on the run's one active incident."""
+    [incident] = await owner_rows(
+        platform, "SELECT id,revision FROM incidents WHERE run_id=:run AND status='active'", run=run_id
+    )
+    async with platform.definitions.transaction(platform.scope, None) as tx:
+        await platform.graph.resolve(IncidentService).resolve(
+            tx,
+            incident["id"],
+            IncidentResolution(kind=kind, receipt_id=uuid4(), reason="Operator decision"),
+            incident["revision"],
+            actor=platform.author,
+            scope=platform.scope,
+            context=platform.context,
+        )
+
+
+async def test_a_retry_of_an_unusable_key_is_refused_with_the_way_out_and_terminate_ends_the_run(platform):
+    run = await start(platform, "", "Where is order A-17?")
+    opened = await owner_rows(platform, "SELECT node_id,code FROM incidents WHERE run_id=:run", run=run.id)
+    assert opened == [{"node_id": "support", "code": "WV-AGENT-CONVERSATION-KEY"}]
+
+    with pytest.raises(CatalogError) as refused:
+        await decide(platform, run.id, "retry_safe")
+
+    # A retry would read the same key: the refusal says what to do instead, and the run keeps waiting for a person.
+    assert (refused.value.status, refused.value.code) == (409, "WV-RUNTIME-RECONCILIATION_REQUIRED")
+    assert refused.value.message == (
+        "Only terminate applies to this incident. A retry reads the same key. Fix the key's value in the run's input, "
+        "or the step's key, then start a linked retry of the run."
+    )
+    [incident] = await owner_rows(platform, "SELECT status FROM incidents WHERE run_id=:run", run=run.id)
+    [held] = await owner_rows(platform, "SELECT state->>'status' AS status FROM runs WHERE id=:run", run=run.id)
+    assert (incident["status"], held["status"]) == ("active", "suspended")
+
+    await decide(platform, run.id, "terminate")
+
+    [ended] = await owner_rows(platform, "SELECT state->>'status' AS status FROM runs WHERE id=:run", run=run.id)
+    assert ended["status"] == "cancelled"
+
+
+def over_budget() -> dict:
+    """A turn that asks for a tool after it used more than the step's default budget of 60,000 tokens."""
+    return {
+        "kind": "tool_calls",
+        "text": "",
+        "toolCalls": [{"id": "t1c1", "name": "lookup_order", "arguments": {"id": "A-17"}}],
+        "usage": {"requests": 1, "inputTokens": 60000, "outputTokens": 1},
+        "provider": "openai-chat",
+        "model": "fixture",
+        "finishReason": "tool_calls",
+    }
+
+
+async def test_a_reconciled_decision_on_a_budget_stop_is_refused_with_the_retry_that_grants_a_final_turn(platform):
+    run = await start(platform, "C-4", "Where is order A-17?")
+    await scan(platform)
+    await answer(platform, over_budget())
+    opened = await owner_rows(platform, "SELECT node_id,code FROM incidents WHERE run_id=:run", run=run.id)
+    assert opened == [{"node_id": "support", "code": "WV-AGENT-BUDGET"}]
+
+    for kind in ("accept_reconciled_failure", "accept_reconciled_result"):
+        with pytest.raises(CatalogError) as refused:
+            await decide(platform, run.id, kind)
+        # The agent has no turn a result could fit, and a retry is the way on: the refusal names it.
+        assert (refused.value.status, refused.value.code) == (409, "WV-RUNTIME-RECONCILIATION_REQUIRED"), kind
+        assert refused.value.message == (
+            "Only retry_safe or terminate applies to this incident. "
+            "A retry grants one final turn in which the model must answer without tools."
+        ), kind
+
+    await decide(platform, run.id, "retry_safe")
+
+    forced = await answer(platform, final("A-17 has shipped."))
+    assert forced["toolsEnabled"] is False
+    [ended] = await owner_rows(platform, "SELECT state->>'status' AS status FROM runs WHERE id=:run", run=run.id)
+    assert ended["status"] == "succeeded"
 
 
 async def test_an_append_lands_in_the_completions_transaction(platform):
