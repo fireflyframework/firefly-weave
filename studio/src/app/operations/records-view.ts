@@ -1120,17 +1120,22 @@ export class RecordsView {
   }
   readonly approvalLine = approvalLine;
   private cdr = inject(ChangeDetectorRef);
-  /** Where the last answer to an agent's task stands, and the task it is for. */
-  private readonly answer = signal<{ task: string; state: AnswerState } | null>(
-    null,
-  );
-  /** The button last pressed: the platform's recorded decision may differ. */
-  private pressed = "";
+  /**
+   * Where each answer to an agent's task stands, by task ID, with the button
+   * last pressed (the platform's recorded decision may differ). A reply for
+   * one task never changes another's.
+   */
+  private readonly answers = signal<
+    ReadonlyMap<string, { state: AnswerState; pressed: string }>
+  >(new Map());
+  private selectedId(): string {
+    return this.text(this.host().selectedRecord?.["id"]);
+  }
   answerState(): AnswerState | null {
-    const shown = this.answer();
-    return shown && shown.task === this.text(this.host().selectedRecord?.["id"])
-      ? shown.state
-      : null;
+    return this.answers().get(this.selectedId())?.state ?? null;
+  }
+  private pressedFor(id: string): string {
+    return this.answers().get(id)?.pressed ?? "";
   }
   /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
   answering(): boolean {
@@ -1157,8 +1162,13 @@ export class RecordsView {
         return "neutral";
     }
   }
-  private setAnswer(task: string, state: AnswerState) {
-    this.answer.set({ task, state });
+  private setAnswer(task: string, state: AnswerState, pressed?: string) {
+    this.answers.update((answers) =>
+      new Map(answers).set(task, {
+        state,
+        pressed: pressed ?? answers.get(task)?.pressed ?? "",
+      }),
+    );
     this.cdr.markForCheck();
   }
   /**
@@ -1168,16 +1178,16 @@ export class RecordsView {
    */
   private keep(task: Record<string, unknown>) {
     const h = this.host();
-    const shown = h.selectedRecord;
-    if (!shown || shown["id"] !== task["id"]) return;
-    if (shown["status"] === task["status"]) {
-      shown["revision"] = task["revision"];
+    const id = task["id"];
+    const shown = h.selectedRecord?.["id"] === id ? h.selectedRecord : null;
+    const listed = h.records.find((item) => item["id"] === id);
+    if ((shown ?? listed)?.["status"] === task["status"]) {
+      for (const item of [shown, listed])
+        if (item) item["revision"] = task["revision"];
       return;
     }
-    h.selectedRecord = task;
-    h.records = h.records.map((item) =>
-      item["id"] === task["id"] ? task : item,
-    );
+    if (shown) h.selectedRecord = task;
+    h.records = h.records.map((item) => (item["id"] === id ? task : item));
   }
   /**
    * Sends an answer to an agent's review or question. When no answer comes
@@ -1193,8 +1203,7 @@ export class RecordsView {
       ".human-decision-form",
     );
     if (form && !form.reportValidity()) return;
-    this.pressed = decision;
-    this.setAnswer(id, { kind: "sending" });
+    this.setAnswer(id, { kind: "sending" }, decision);
     try {
       const result = await h.api.mutate<Record<string, unknown>>(
         `${h.api.environment}/human-tasks/${encodeURIComponent(id)}/complete`,
@@ -1217,7 +1226,7 @@ export class RecordsView {
           kind: "refused",
           reason: describeError(e).message,
         });
-      else await this.readAgain();
+      else await this.readAgain(id);
     }
   }
   /** Reads the task after a 409, taking its new revision; the refusal shows only while it still waits. */
@@ -1233,7 +1242,7 @@ export class RecordsView {
         answerAfterRefusal(
           task,
           h.identity?.principal_id,
-          this.pressed,
+          this.pressedFor(id),
           reason,
         ),
       );
@@ -1242,9 +1251,8 @@ export class RecordsView {
     }
   }
   /** Reads the task again; never sends the answer again. */
-  async readAgain() {
+  async readAgain(id = this.selectedId()) {
     const h = this.host();
-    const id = this.text(h.selectedRecord?.["id"]);
     if (!id) return;
     this.setAnswer(id, { kind: "unknown" });
     try {
@@ -1254,7 +1262,7 @@ export class RecordsView {
       this.keep(task);
       this.setAnswer(
         id,
-        readAnswer(task, h.identity?.principal_id, this.pressed),
+        readAnswer(task, h.identity?.principal_id, this.pressedFor(id)),
       );
     } catch {
       this.setAnswer(id, { kind: "unread" });

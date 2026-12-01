@@ -389,3 +389,60 @@ test("an approval that arrives says the call runs with exactly these arguments",
   );
   await expect(status).not.toContainText("Your first answer was used.");
 });
+
+test("an answer that arrives for one task never changes another task's state", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await connected(page, {
+    capabilities: [...allCapabilities, "human_task.complete"],
+  });
+  const second = {
+    ...task,
+    id: "task-2",
+    title: "Review notify_team for assistant",
+    instance_key: "assistant#1.3.review",
+  };
+  await page.route("**/human-tasks?*", (route) =>
+    route.fulfill({ json: { items: [task, second], next_cursor: null } }),
+  );
+  await page.route("**/human-tasks/task-1", (route) =>
+    route.fulfill({ json: task }),
+  );
+  // The second task can't be read again after its answer got no reply.
+  let secondReads = 0;
+  await page.route("**/human-tasks/task-2", (route) =>
+    secondReads++ === 0
+      ? route.fulfill({ json: second })
+      : route.fulfill({ status: 503, json: { code: "WV-UNAVAILABLE" } }),
+  );
+  let releaseFirst: () => Promise<void> = async () => {};
+  await page.route("**/human-tasks/task-1/complete", (route) => {
+    releaseFirst = () => route.fulfill({ json: decided("approve") });
+  });
+  await page.route("**/human-tasks/task-2/complete", (route) =>
+    route.abort("timedout"),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "My tasks", exact: true }).click();
+  const rows = page.locator(".resource-row");
+  await rows.nth(0).click();
+  const detail = page.locator(".record-detail");
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  // While the first answer is on its way, the second task is answered.
+  await rows.nth(1).click();
+  await expect(detail.getByRole("heading", { level: 2 })).toHaveText(
+    "Review notify_team for assistant",
+  );
+  const approve = detail.getByRole("button", { name: "Approve", exact: true });
+  await approve.click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("It couldn't read the task again either.");
+  await releaseFirst();
+  // The first task's answer arrived: its row says so; the open task is unchanged.
+  await expect(page.locator(".resource-row").nth(0)).not.toContainText(
+    "Claimed by you",
+  );
+  await expect(status).toContainText("It couldn't read the task again either.");
+  await expect(approve).toHaveAttribute("aria-disabled", "true");
+});
