@@ -461,6 +461,17 @@ describe("the limits a test of an AI agent runs with", () => {
       "The published agent keeps its own limits.",
     ]);
   });
+  it("takes a draft that allows no tool calls at its word", () => {
+    expect(
+      agentLimits(
+        agent({
+          limits: { maxIterations: 2, maxToolCalls: 0, maxTotalTokens: 8000 },
+        }).step,
+      ),
+    ).toEqual([
+      "The agent gets 2 turns and a final answer, at most 0 tool calls, and stops at about 8,000 tokens.",
+    ]);
+  });
   it("uses the defaults for limits the draft doesn't set", () => {
     expect(agentLimits(agent({ limits: undefined }).step)).toEqual([
       "The agent gets 6 turns and a final answer, at most 12 tool calls, and stops at about 60,000 tokens.",

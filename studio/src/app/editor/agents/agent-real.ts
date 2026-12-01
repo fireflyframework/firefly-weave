@@ -144,8 +144,16 @@ export function agentRealBlocked(
 function limitOf(step: Step, field: keyof typeof CAPS): number {
   const limits = isRecord(step["limits"]) ? step["limits"] : {};
   const value = limits[field];
-  return typeof value === "number" && value > 0 ? value : CAPS[field];
+  return typeof value === "number" && value >= LOWEST[field]
+    ? value
+    : CAPS[field];
 }
+/** The lowest value the contract allows for each limit: an agent may be allowed no tool calls. */
+const LOWEST = {
+  maxIterations: 1,
+  maxToolCalls: 0,
+  maxTotalTokens: 1,
+} as const;
 /** What a step test may spend at most, whatever the draft allows: the defaults of an agent's limits. */
 const CAPS = {
   maxIterations: AGENT_LIMITS.maxIterations,
