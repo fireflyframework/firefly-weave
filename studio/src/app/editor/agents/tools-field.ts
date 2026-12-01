@@ -345,9 +345,7 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                       >
                         Try again
                       </button>
-                      <span class="sr-only" [id]="retryHintId">{{
-                        read.again
-                      }}</span>
+                      <span hidden [id]="retryHintId">{{ read.again }}</span>
                       @if (read.retrying) {
                         <span class="agent-tool-read-note">{{
                           read.reading

@@ -662,7 +662,7 @@ const SPLIT_MIN_WIDTH = 1024;
                     ><weave-icon name="menu" [size]="16"
                   /></span>
                 </button>
-                <span class="sr-only" [id]="'palette-hint-' + kind">{{
+                <span hidden [id]="'palette-hint-' + kind">{{
                   h.description(kind)
                 }}</span>
               }

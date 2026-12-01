@@ -850,6 +850,14 @@ test.describe("approvals from change requests", () => {
       "title",
       "You requested or planned this change. Another approver must review it.",
     );
+    await expect(approve).toHaveAccessibleDescription(
+      "You requested or planned this change. Another approver must review it.",
+    );
+    // The words reach a screen reader as Approve plan's description only,
+    // never once more as text under the Approvals heading.
+    expect(
+      await page.locator("weave-cluster-approvals-tab").ariaSnapshot(),
+    ).not.toContain("Another approver must review it.");
     await expect(
       page.getByRole("tab", { name: "Approvals", exact: true }),
     ).toBeVisible();

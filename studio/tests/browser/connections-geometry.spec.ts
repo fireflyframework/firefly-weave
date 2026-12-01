@@ -192,6 +192,10 @@ for (const size of [
       await expect(tag).toHaveAccessibleDescription(
         "Opens this run in Operate.",
       );
+      // Only as the pill's description: browse mode doesn't read it again.
+      expect(await output.ariaSnapshot()).not.toContain(
+        "Opens this run in Operate.",
+      );
       await expect(tag.locator("weave-icon")).toHaveCount(1);
       // The run's 8-character ID shows whole at every width: where the pill
       // is short of room, its words shorten, never the ID.
