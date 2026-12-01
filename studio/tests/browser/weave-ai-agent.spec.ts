@@ -174,6 +174,7 @@ const OTHER_ERRORS: [string, (document: any) => void][] = [
       }),
   ],
   ["negative limits", (d) => (d.spec.steps[0].limits = { maxToolCalls: -5 })],
+  ["connections that are a list", (d) => (d.spec.connections = [])],
 ];
 for (const [what, change] of OTHER_ERRORS)
   test(`a proposed agent without a model and with ${what} isn't applied, and says the error`, async ({

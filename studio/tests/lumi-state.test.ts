@@ -186,4 +186,21 @@ describe("a Weave AI proposal with an AI step that has no model", () => {
     expect(withModelPlaceholders("{not json", "json")).toBeNull();
     expect(withModelPlaceholders("spec: [1", "yaml")).toBeNull();
   });
+
+  it.each([
+    ["llmProfiles", []],
+    ["llmProfiles", "oops"],
+    ["connections", []],
+    ["connections", null],
+  ])(
+    "leaves a proposal whose %s isn't a mapping (%j) to the original's check",
+    (section, value) => {
+      expect(
+        withModelPlaceholders(
+          workflow([agent()], { [section]: value }),
+          "json",
+        ),
+      ).toBeNull();
+    },
+  );
 });

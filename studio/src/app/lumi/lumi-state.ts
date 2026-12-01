@@ -145,6 +145,10 @@ export function withModelPlaceholders(
   if (!isAiWorkflow(document)) return null;
   const copy = structuredClone(document);
   const spec = copy.spec as Record<string, unknown>;
+  // A section that is there but isn't a mapping is the proposal's own error:
+  // the copy would replace it, so the original is checked as it is.
+  for (const section of ["llmProfiles", "connections"])
+    if (section in spec && !isRecord(spec[section])) return null;
   const profiles = isRecord(spec["llmProfiles"]) ? spec["llmProfiles"] : {};
   const slots = isRecord(spec["connections"]) ? spec["connections"] : {};
   let name = PLACEHOLDER;
