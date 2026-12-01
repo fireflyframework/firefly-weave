@@ -127,7 +127,9 @@ def revision(connector: str, adapter: str, config: dict[str, Any], secrets: dict
     )
 
 
-def action(connection: ConnectionRevision, config: dict[str, Any], name: str, output: dict[str, Any]) -> ActionContext:
+def action(
+    connection: ConnectionRevision, config: dict[str, Any], name: str, output: dict[str, Any], seconds: float = 10
+) -> ActionContext:
     async def credentials(slot: str) -> ResolvedSecret:
         return ResolvedSecret(value=TELEGRAM_TOKEN if slot == "botToken" else "token-value")
 
@@ -135,14 +137,15 @@ def action(connection: ConnectionRevision, config: dict[str, Any], name: str, ou
         return None
 
     invocation = ConnectorInvocation(connection, config, name, {"type": "object"}, output, 1048576, 65536)
-    return ActionContext("operation", datetime.now(UTC) + timedelta(seconds=10), credentials, invocation, authorize)
+    deadline = datetime.now(UTC) + timedelta(seconds=seconds)
+    return ActionContext("operation", deadline, credentials, invocation, authorize)
 
 
-def http_v1(busy: Callable[[], None] | None) -> Call:
+def http_v1(busy: Callable[[], None] | None, seconds: float = 10) -> Call:
     destination = Destination(httpx.Response(200, json={"orderId": "O-1"}), busy)
     connection = revision("weave-http@1.0.0", "weave-http", {"baseUrl": ORIGIN, "auth": "none"}, {}, ORIGIN)
     config = {"method": "GET", "path": "/items", "statuses": [200], "maxRedirects": 0}
-    context = action(connection, config, "read", {"type": "object"})
+    context = action(connection, config, "read", {"type": "object"}, seconds)
     connector = HttpConnector(destination, HttpPolicy())
     return Call(lambda: connector.execute({}, context), destination, {"status": 200, "body": {"orderId": "O-1"}})
 
@@ -317,3 +320,18 @@ async def test_a_refused_output_check_runs_again_without_sending_the_request_aga
     async with free.execution():
         assert await control.run() == call.ends
     assert (control.destination.requests, free.refused) == (1, 0)
+
+
+async def test_an_answer_whose_check_never_gets_a_slot_ends_the_attempt_at_its_deadline_without_sending_again():
+    reservation = ReservedSlots(1)
+
+    def take() -> None:
+        assert reservation.slots.acquire(blocking=False)  # held by another call until the test ends
+
+    call = http_v1(take, seconds=0.5)
+    try:
+        async with reservation.execution():
+            assert await ending(call) == ("TIMEOUT", "unknown")
+    finally:
+        reservation.slots.release()
+    assert call.destination.requests == 1
