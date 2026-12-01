@@ -623,3 +623,32 @@ test("a review reassigned to someone else says so, and no answer is left to send
   await expect(detail).toContainText("Claimed by someone else.");
   expect(sent).toEqual([3]);
 });
+
+test("a review whose time ran out says it expired, even before the platform closes it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The platform refuses at once and closes the task later: a read still shows it claimed.
+  const detail = await answering(
+    page,
+    (route) =>
+      route.fulfill({
+        status: 409,
+        json: {
+          code: "WV-HUMAN-TASK-EXPIRED",
+          message: "Task expiry has elapsed",
+        },
+      }),
+    [() => task],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("This review expired.");
+  await expect(status).toContainText(
+    "The agent was told that nobody reviewed the call.",
+  );
+  await expect(status).not.toContainText("Couldn't send your answer.");
+  await expect(
+    detail.getByRole("button", { name: "Approve", exact: true }),
+  ).toHaveCount(0);
+});

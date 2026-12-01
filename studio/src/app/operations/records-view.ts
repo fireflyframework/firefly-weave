@@ -730,7 +730,7 @@ const icons: Record<ShownView, string> = {
           </button>
         </div>
       }
-      @if (record["status"] === "claimed" && h.taskOwned()) {
+      @if (record["status"] === "claimed" && h.taskOwned() && !answerOver()) {
         <form class="human-decision-form" (submit)="$event.preventDefault()">
           <h3>Your decision</h3>
           <fieldset [disabled]="h.taskConflict">
@@ -1176,6 +1176,17 @@ export class RecordsView {
   private sentFor(id: string): unknown {
     return this.answers().get(id)?.sent;
   }
+  /** The answer reached an end the platform won't change: no decision is left to send. */
+  answerOver(): boolean {
+    const kind = this.answerState()?.kind;
+    return (
+      kind === "sent" ||
+      kind === "other" ||
+      kind === "taken" ||
+      kind === "expired" ||
+      kind === "ended"
+    );
+  }
   /** Approve, Reject and Send answer wait while Studio doesn't know whether an answer arrived. */
   answering(): boolean {
     const kind = this.answerState()?.kind;
@@ -1304,7 +1315,10 @@ export class RecordsView {
     } catch (e) {
       // A 409 changed nothing: the task is over or moved on, so read it and
       // say what it holds (the first answer may have landed meanwhile).
-      if (e instanceof ApiError && e.status === 409)
+      // The platform refuses an expired task at once and closes it later.
+      if (e instanceof ApiError && e.code === "WV-HUMAN-TASK-EXPIRED")
+        this.setAnswer(id, { kind: "expired" });
+      else if (e instanceof ApiError && e.status === 409)
         await this.readAfterRefusal(id, describeError(e).message);
       // Only an answer from the platform is a refusal; anything else may have arrived.
       else if (e instanceof ApiError && e.status < 500 && e.status !== 408)
