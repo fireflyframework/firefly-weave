@@ -2622,6 +2622,9 @@ def _advance_owned(
                 if kind == "retry_safe" and not retriable(prior):
                     # Nothing would run again: only terminate ends this incident.
                     return refused_resolution()
+                if kind == "accept_reconciled_result" and node_of(prior.node_id) not in nodes:
+                    # An incident at the run itself or at a key that is no step: no step waits for a result there.
+                    return refused_resolution()
                 current_state.incidents.pop(str(key))
                 current_state = current_state.model_copy(
                     update={
