@@ -38,10 +38,9 @@ import {
   page,
   turn,
 } from "./agent-log-fixture";
-import { pythonAvailable as pythonFound } from "./python-path";
+import { python, pythonAvailable as pythonFound } from "./python-path";
 
 const root = resolve(import.meta.dirname, "../..");
-const python = resolve(root, ".venv/bin/python");
 const pythonAvailable = pythonFound({ path: python });
 const script = `
 import json, sys
