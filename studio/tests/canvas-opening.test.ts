@@ -201,7 +201,6 @@ function renamedInspector() {
   Object.assign(app, {
     model,
     stepDetails: new StepDetailsService(),
-    editorNext: true,
     view: "designer",
     cdr: { markForCheck() {} },
     changed() {},
