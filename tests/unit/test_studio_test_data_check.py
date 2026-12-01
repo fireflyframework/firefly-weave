@@ -32,6 +32,7 @@ from firefly_weave.studio.host import make_studio_app
 from firefly_weave.studio.service import StudioOptions
 
 ORIGIN = "http://127.0.0.1:8766"
+RUN_ENVIRONMENT = "1d6b1a52-5d2e-4a43-9a0e-6f0c2b8f4a11"
 CODE = "terminal-only-pairing-code"
 
 
@@ -234,6 +235,29 @@ def test_the_host_route_needs_a_paired_session_and_answers_every_entry(tmp_path)
             "/studio/local/testdata/check", json={**body(document), "testData": {"kind": "x"}}, headers=headers
         )
         assert malformed.status_code == 422
+
+
+def test_the_host_refuses_run_data_that_looks_like_a_token_and_never_echoes_it(tmp_path):
+    run = {"source": "run", "runId": "7f3e2a10-9c4b-4d8e-a1f6-2b5c8d9e0a13", "runEnvironmentId": RUN_ENVIRONMENT}
+    document = data(
+        input={"value": {"customerId": "Bearer q8Zt1mW4xP0aLk7r"}, **run},
+        pins={
+            "check": {**PIN, **run, "output": {"eligible": True}},
+            "check[2]": {**PIN, "output": {"eligible": "yes"}},
+        },
+    )
+    with client(tmp_path) as browser:
+        answer = browser.post("/studio/local/testdata/check", json=body(document, ACTION), headers=pair(browser))
+
+    assert answer.json() == {
+        "entries": [
+            {"path": "/input", "ok": False, "code": "WV-STUDIO-TESTDATA-PATTERN"},
+            {"path": "/pins/check", "ok": True},
+            # A schema's own refusal comes first.
+            {"path": "/pins/check[2]", "ok": False, "code": "WV-STUDIO-TESTDATA-SCHEMA"},
+        ]
+    }
+    assert "q8Zt1mW4xP0aLk7r" not in answer.text
 
 
 @pytest.mark.parametrize("source", ["{not json", json.dumps([1, 2])])

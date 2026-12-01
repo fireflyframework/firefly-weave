@@ -33,7 +33,9 @@ import {
   LumiConversation,
   fixRequest,
   problemLabel,
+  proposalProblems,
   unchangedDraft,
+  withModelPlaceholders,
   type DraftRevision,
   type LumiProposal,
   type ProposalReview,
@@ -94,6 +96,9 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
             <p class="hint">
               Review this {{ item.kind }} draft before using it.
             </p>
+            @if (item.answer) {
+              <p class="lumi-text">{{ item.answer }}</p>
+            }
             @if (item.kind === "workflow") {
               <details>
                 <summary>Current local source</summary>
@@ -116,7 +121,19 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
                 }
               </ul>
             }
-            @if (item.validated === item.source) {
+            @if (item.setup?.length && item.validated === item.source) {
+              <ul class="notice" data-tone="warning" role="note">
+                @for (line of item.setup; track $index) {
+                  <li>{{ line }}</li>
+                }
+              </ul>
+            }
+            @if (item.validated === item.source && item.setup?.length) {
+              <p role="status">
+                Apart from the model to choose, the proposal passed local
+                validation.
+              </p>
+            } @else if (item.validated === item.source) {
               <p role="status">The proposal passed local validation.</p>
             } @else if (item.diagnostics) {
               <p class="notice" data-tone="warning" role="note">
@@ -553,6 +570,7 @@ export class LumiPanel implements DoCheck {
             base,
             validated: null,
             problems: [],
+            answer: reply.answer,
           }),
         ),
         followUps: reply.followUps,
@@ -572,6 +590,7 @@ export class LumiPanel implements DoCheck {
     this.review.source = this.text(event);
     this.review.validated = null;
     this.review.problems = [];
+    this.review.setup = [];
   }
   async validateProposal() {
     const item = this.review;
@@ -589,14 +608,32 @@ export class LumiPanel implements DoCheck {
       }[item.kind];
       if (object(parse(source))["kind"] !== expected)
         throw Error(`This proposal must contain a ${expected} document.`);
-      const result = await this.host.api.validate(source, item.format);
+      // An AI step without a model is applied as the editor adds one, which
+      // asks for the model there: a copy with a placeholder model is checked
+      // instead, so every error the model doesn't explain still blocks Apply.
+      const placed =
+        item.kind === "workflow"
+          ? withModelPlaceholders(source, item.format)
+          : null;
+      const result = await this.host.api.validate(
+        placed?.source ?? source,
+        placed?.format ?? item.format,
+      );
       if (generation !== this.conversation.generation || item.source !== source)
         return;
-      item.problems = result.diagnostics
-        .filter((problem) => problem.severity === "error")
-        .map((problem) => problem.message);
-      item.validated =
-        result.validationOk && !result.errorCount ? source : null;
+      if (placed) {
+        const checked = proposalProblems(result, placed);
+        item.problems = checked.errors;
+        item.setup = checked.setup;
+        item.validated = checked.applicable ? source : null;
+      } else {
+        item.problems = result.diagnostics
+          .filter((problem) => problem.severity === "error")
+          .map((problem) => problem.message);
+        item.setup = [];
+        item.validated =
+          result.validationOk && !result.errorCount ? source : null;
+      }
       if (!item.validated && !item.problems.length)
         item.problems = ["The proposal did not pass validation."];
     } catch (error) {

@@ -141,6 +141,7 @@ import { checkInputsOf } from "../state/test-data-inputs";
 import {
   failureOf,
   pinOf,
+  runProvenance,
   withFailure,
   withInput,
   withPin,
@@ -596,12 +597,27 @@ export class StepDetailsController {
         : { value: safeInput(schema, value) };
     if ("problem" in kept) return kept.problem;
     const data = service.data();
+    // An edit of a run's input stays that run's data, so reading it still
+    // needs run.read in its environment.
+    const origin = source === "manual" ? runProvenance(data.input) : null;
     const outcome =
       kept.value === undefined
         ? await service.change(withoutInput(data, now), [])
-        : await service.change(withInput(data, kept.value, source, now), [
-            "/input",
-          ]);
+        : await service.change(
+            withInput(
+              data,
+              kept.value,
+              origin?.source ?? source,
+              now,
+              origin
+                ? {
+                    runId: origin.runId,
+                    runEnvironmentId: origin.runEnvironmentId,
+                  }
+                : {},
+            ),
+            ["/input"],
+          );
     return outcome.ok ? null : outcome.message;
   }
   /** The IDs in the test event Studio put in place of real ones, as it was entered or received. */
@@ -1161,6 +1177,10 @@ export class StepDetailsController {
     const previous = service.data();
     // A time-out or an expiry is no value: it has no source. An AI turn
     // keeps where it came from (a sample, a real run), else it's typed in.
+    // An edit of a run's answer (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read there.
+    const answers = (previous[section] ?? {}) as Record<string, unknown>;
+    const origin = runProvenance(answers[key] ?? answers[instanceStep(key)]);
     const entry =
       value === null
         ? null
@@ -1168,10 +1188,10 @@ export class StepDetailsController {
             ? value
             : section === "aiTurns"
               ? { source: "manual", ...(value as object) }
-              : { ...(value as object), source: "manual" }) as unknown as
-            | SignalEntry
-            | HumanEntry
-            | AiTurnsEntry);
+              : {
+                  ...(value as object),
+                  ...(origin ?? { source: "manual" }),
+                }) as unknown as SignalEntry | HumanEntry | AiTurnsEntry);
     const pointer = `/${section}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`;
     const outcome = await service.change(
       withScript(previous, section, key, entry, new Date().toISOString()),
@@ -1206,9 +1226,23 @@ export class StepDetailsController {
     replacing: string | null = null,
   ): Promise<{ ok: true } | { ok: false; message: string }> {
     const service = this.testData;
+    // An edit of a failure copied from a run (the item's, the step's it
+    // shows, or the one it moves from) stays that run's data.
+    const errors = service.data().errors ?? {};
+    const origin = runProvenance(
+      errors[key] ??
+        (replacing !== null ? errors[replacing] : undefined) ??
+        errors[instanceStep(key)],
+    );
     const entry: ErrorEntry | null = failure && {
       ...failure,
-      source: "manual",
+      ...(origin?.source === "run"
+        ? {
+            source: "run",
+            runId: origin.runId,
+            runEnvironmentId: origin.runEnvironmentId,
+          }
+        : { source: "manual" }),
     };
     const now = new Date().toISOString();
     const written = withFailure(service.data(), key, entry, now);
@@ -1307,11 +1341,21 @@ export class StepDetailsController {
     const service = this.testData;
     const at = new Date().toISOString();
     const replacing = !!service.data().pins?.[target];
+    // An edit of a run's output (the item's, else the step's it shows) stays
+    // that run's data, so reading it still needs run.read in its environment.
+    const pins = service.data().pins ?? {};
+    const kept =
+      source === "manual" ? runProvenance(pins[target] ?? pins[stepId]) : null;
     const outcome = await service.change(
       withPin(
         service.data(),
         target,
-        stampedPin(value, source, now, at, provenance),
+        kept
+          ? stampedPin(value, kept.source, now, at, {
+              runId: kept.runId,
+              runEnvironmentId: kept.runEnvironmentId,
+            })
+          : stampedPin(value, source, now, at, provenance),
         at,
       ),
       [this.pinPointer(target)],

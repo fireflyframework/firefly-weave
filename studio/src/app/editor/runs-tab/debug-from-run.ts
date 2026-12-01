@@ -24,6 +24,8 @@ SPDX-License-Identifier: Apache-2.0
 // copied (never people's or workers' IDs, never a failure's message), and
 // the step that failed gets no output, so the simulation stops there. Pure.
 import type { Step, Workflow } from "../../model";
+import type { AgentCopy } from "../agents/agent-from-run";
+import { callOf } from "../agents/agent-calls";
 import {
   OMISSION_WORDS,
   type RunStatus,
@@ -35,6 +37,7 @@ import type { CheckCode } from "../state/execution";
 import type { StepFingerprints } from "../state/fingerprints";
 import { instanceStep } from "../state/instance-keys";
 import type {
+  AiTurnsEntry,
   ErrorEntry,
   HumanEntry,
   PinEntry,
@@ -63,6 +66,8 @@ export interface RunSource {
   failedStep: { key: string; code: string | null } | null;
   /** Its transactions (runs.transactions), when read: what undid them is copied too. */
   transactions?: readonly RunTransactionView[];
+  /** What its agents' logs showed of the activations that finished, when read. */
+  agents?: AgentCopy;
 }
 export type LeftOutReason =
   | "not-in-draft"
@@ -91,6 +96,8 @@ export interface RunTestData {
   recomputed: string[];
   /** Every instance key and step ID of the draft that the run reached, the failed one included. */
   reached: string[];
+  /** What was copied of the run's agents, for what Debug in editor says it left out. */
+  agents?: AgentCopy;
 }
 
 /** Steps whose output a simulation can't work out: the run's output stands for them. */
@@ -265,6 +272,12 @@ export function testDataFromRun(
       };
     }
   }
+  // An agent's turns and its calls' results, for the agents whose output was copied.
+  const aiTurns: Record<string, AiTurnsEntry> = {};
+  for (const [key, entry] of Object.entries(source.agents?.aiTurns ?? {}))
+    if (pins[key]) aiTurns[key] = entry;
+  for (const [key, entry] of Object.entries(source.agents?.pins ?? {}))
+    if (aiTurns[callOf(key)?.agent ?? ""]) pins[key] = entry;
   // Each failure a step's On error handled becomes a simulated one: its
   // code, outcome and attempts, never its message (run data, and the
   // platform's copy for the code applies). What a simulation can't take
@@ -406,7 +419,7 @@ export function testDataFromRun(
     }
   }
   if (
-    [pins, humans, signals, errors].some(
+    [pins, humans, signals, errors, aiTurns].some(
       (section) => Object.keys(section).length > SECTION_LIMIT,
     )
   )
@@ -418,6 +431,7 @@ export function testDataFromRun(
     ...(Object.keys(humans).length ? { humans } : {}),
     ...(Object.keys(signals).length ? { signals } : {}),
     ...(Object.keys(errors).length ? { errors } : {}),
+    ...(Object.keys(aiTurns).length ? { aiTurns } : {}),
   };
   if (!fitsTestData(data)) return { refused: TOO_LARGE_FOR_TEST_DATA };
   return {
@@ -428,11 +442,13 @@ export function testDataFromRun(
       ...Object.keys(humans).map((key) => `/humans/${escape(key)}`),
       ...Object.keys(signals).map((key) => `/signals/${escape(key)}`),
       ...Object.keys(errors).map((key) => `/errors/${escape(key)}`),
+      ...Object.keys(aiTurns).map((key) => `/aiTurns/${escape(key)}`),
     ],
     leftOut,
     stopAt,
     recomputed: [...recomputed],
     reached: [...visited],
+    ...(source.agents ? { agents: source.agents } : {}),
   };
 }
 
@@ -449,10 +465,17 @@ export function mergedTestData(
   const reached = new Set(fromRun.reached);
   const merged: StudioTestData = { ...current, updatedAt: now };
   if (fromRun.data.input) merged.input = fromRun.data.input;
-  for (const section of ["pins", "humans", "signals", "errors"] as const) {
+  for (const section of [
+    "pins",
+    "humans",
+    "signals",
+    "errors",
+    "aiTurns",
+  ] as const) {
+    // A call's pin goes with its agent, whose turns the run's replace.
     const kept = Object.fromEntries(
       Object.entries(current[section] ?? {}).filter(
-        ([key]) => !reached.has(key),
+        ([key]) => !reached.has(key) && !reached.has(callOf(key)?.agent ?? ""),
       ),
     );
     const entries = { ...kept, ...(fromRun.data[section] ?? {}) };
@@ -494,12 +517,20 @@ function copiedText(data: StudioTestData): string {
   };
   const parts = [
     ...(data.input ? ["the run's input"] : []),
-    ...named(data.pins, "output", "outputs"),
+    // A call's result is said with its agent's turns.
+    ...named(
+      Object.fromEntries(
+        Object.entries(data.pins ?? {}).filter(([key]) => !callOf(key)),
+      ),
+      "output",
+      "outputs",
+    ),
     ...named(answers(data.humans, false), "answer", "answers"),
     ...named(answers(data.humans, true), "expiry", "expiries"),
     ...named(answers(data.signals, false), "signal", "signals"),
     ...named(answers(data.signals, true), "time out", "time outs"),
     ...named(data.errors, "failure", "failures"),
+    ...named(data.aiTurns, "turns", "turns"),
   ];
   // A long run: the first few by name, then how many more.
   const shown =
@@ -537,6 +568,7 @@ const CHECK_PHRASES: Readonly<Record<CheckCode, string>> = {
   "WV-SCHEMA-CLASSIFICATION": "Weave can't tell whether it's secret",
   "WV-STUDIO-TESTDATA-SCHEMA": "doesn't fit the step's fields",
   "WV-STUDIO-TESTDATA-UNRESOLVED": "its fields aren't known yet",
+  "WV-STUDIO-TESTDATA-PATTERN": "looks like a key or a token",
 };
 const phraseOf = (item: LeftOut) =>
   item.reason === "omitted"

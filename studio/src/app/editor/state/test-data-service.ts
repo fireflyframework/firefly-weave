@@ -169,7 +169,12 @@ function withoutEntry(data: StudioTestData, pointer: string): StudioTestData {
     return next;
   }
   const key = rest.join("/").replace(/~1/g, "/").replace(/~0/g, "~");
-  if (section !== "pins" && section !== "humans" && section !== "signals")
+  if (
+    section !== "pins" &&
+    section !== "humans" &&
+    section !== "signals" &&
+    section !== "aiTurns"
+  )
     return data;
   const entries = { ...(data[section] ?? {}) } as Record<string, unknown>;
   delete entries[key];
@@ -416,12 +421,22 @@ export class TestDataService {
     next: StudioTestData,
     pointers: readonly string[],
     holds: () => boolean = () => true,
+    /**
+     * An AI agent's saved turns the check refused: the data without them, or
+     * without the turns it named (from 0), and their calls' pins. Without
+     * it the entry goes alone.
+     */
+    dropTurns?: (
+      data: StudioTestData,
+      agent: string,
+      turns: readonly number[] | null,
+    ) => StudioTestData,
   ): Promise<
     | {
         ok: true;
         previous: StudioTestData;
         version: number;
-        refused: { pointer: string; code: CheckCode }[];
+        refused: { pointer: string; code: CheckCode; turns?: number[] }[];
       }
     | { ok: false; message: string }
     | { ok: false; stale: true }
@@ -443,13 +458,29 @@ export class TestDataService {
         ok: false,
         message: "The test data changed meanwhile. Try again.",
       };
-    const refused: { pointer: string; code: CheckCode }[] = [];
+    const refused: { pointer: string; code: CheckCode; turns?: number[] }[] =
+      [];
     let kept = next;
-    for (const [pointer, verdict] of verdicts)
-      if (!verdict.ok) {
-        refused.push({ pointer, code: verdict.code });
-        kept = withoutEntry(kept, pointer);
-      }
+    // Whole entries first: dropping an agent's turns renumbers its calls' pins.
+    const agents: [string, number[] | null][] = [];
+    for (const [pointer, verdict] of verdicts) {
+      if (verdict.ok) continue;
+      refused.push({
+        pointer,
+        code: verdict.code,
+        ...(verdict.turns ? { turns: verdict.turns } : {}),
+      });
+      if (dropTurns && pointer.startsWith("/aiTurns/"))
+        agents.push([
+          pointer
+            .slice("/aiTurns/".length)
+            .replace(/~1/g, "/")
+            .replace(/~0/g, "~"),
+          verdict.turns ?? null,
+        ]);
+      else kept = withoutEntry(kept, pointer);
+    }
+    for (const [agent, turns] of agents) kept = dropTurns!(kept, agent, turns);
     this.set(kept);
     this.keep();
     return { ok: true, previous, version: this.version(), refused };

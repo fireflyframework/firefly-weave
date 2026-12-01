@@ -245,6 +245,9 @@ const LEFT_OUT: Readonly<Record<OmissionReason, string>> = {
 function own<T>(table: Readonly<Record<string, T>>, key: string): T | null {
   return Object.hasOwn(table, key) ? table[key] : null;
 }
+/** Why the platform left a value out, in the log's words: "secret field", "too large" or "no reason given". */
+export const leftOutReason = (reason: string): string =>
+  own(LEFT_OUT, reason) ?? "no reason given";
 function projected(
   value: SafeProjection | null,
   prose = false,
@@ -254,7 +257,7 @@ function projected(
     const reason = value.omissions[0]?.reason ?? "classification_unavailable";
     return {
       kind: "left-out",
-      words: `The platform left this out (${own(LEFT_OUT, reason) ?? "no reason given"}).`,
+      words: `The platform left this out (${leftOutReason(reason)}).`,
     };
   }
   return shownValue(value.value, prose);
