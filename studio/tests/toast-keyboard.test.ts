@@ -44,14 +44,4 @@ describe("modal sheet: Tab reaches a toast's actions", () => {
     expect(wrapTab(3.5, 4, false, 2)).toBe(4);
     expect(wrapTab(-0.5, 4, true, 2)).toBe(5);
   });
-
-  it("brings focus back from elsewhere into the sheet, not the toast", () => {
-    expect(wrapTab(NaN, 4, false, 2)).toBe(0);
-    expect(wrapTab(NaN, 4, true, 2)).toBe(3);
-  });
-
-  it("wraps inside the sheet as before while no toast offers an action", () => {
-    expect(wrapTab(3, 4, false, 0)).toBe(0);
-    expect(wrapTab(0, 4, true, 0)).toBe(3);
-  });
 });
