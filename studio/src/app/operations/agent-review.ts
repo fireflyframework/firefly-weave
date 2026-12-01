@@ -186,6 +186,7 @@ export type AnswerState =
   | { kind: "waiting" }
   | { kind: "sent"; decision: string; first: boolean }
   | { kind: "other" }
+  | { kind: "taken" }
   | { kind: "expired" }
   | { kind: "ended" }
   | { kind: "refused"; reason: string };
@@ -219,6 +220,11 @@ export function readAnswer(
       return { kind: "expired" };
     case "cancelled":
       return { kind: "ended" };
+    case "claimed":
+      // Reassigned: another person answers it now, so this answer can't be sent.
+      return record["claimant_id"] && record["claimant_id"] !== me
+        ? { kind: "taken" }
+        : { kind: "waiting" };
     default:
       return { kind: "waiting" };
   }
@@ -306,6 +312,11 @@ export function answerWords(
       return [
         `Someone else already answered this ${review ? "review" : "question"}.`,
         "Your answer wasn't used.",
+      ];
+    case "taken":
+      return [
+        `Someone else has this ${review ? "review" : "question"} now.`,
+        "Your answer wasn't sent.",
       ];
     case "expired":
       return review

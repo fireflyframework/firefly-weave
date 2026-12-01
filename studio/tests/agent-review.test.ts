@@ -442,6 +442,39 @@ describe("answering a question", () => {
   });
 });
 
+describe("a task someone else has now", () => {
+  const card = reviewOf(review())!;
+  const question = reviewOf(
+    { question: { question: "Close it?" }, tool: "ask_lead", aiWritten: true },
+    "assistant#1.3",
+  )!;
+  it("reads a task claimed by someone else as theirs now", () => {
+    const reassigned = {
+      status: "claimed",
+      claimant_id: "lead-2",
+      revision: 5,
+    };
+    expect(readAnswer(reassigned, "me", "approve")).toEqual({ kind: "taken" });
+    expect(
+      answerAfterRefusal(reassigned, "me", "approve", "Task revision changed"),
+    ).toEqual({ kind: "taken" });
+    // Still yours: it waits.
+    expect(
+      readAnswer({ ...reassigned, claimant_id: "me" }, "me", "approve"),
+    ).toEqual({ kind: "waiting" });
+  });
+  it("says someone else has the review or the question now, and the answer wasn't sent", () => {
+    expect(answerWords({ kind: "taken" }, card, "")).toEqual([
+      "Someone else has this review now.",
+      "Your answer wasn't sent.",
+    ]);
+    expect(answerWords({ kind: "taken" }, question, "")).toEqual([
+      "Someone else has this question now.",
+      "Your answer wasn't sent.",
+    ]);
+  });
+});
+
 describe("after the platform refused an answer (409)", () => {
   // The platform changed nothing, so Studio reads the task and says what it finds.
   const waiting = { id: "task-1", status: "claimed", revision: 5 };

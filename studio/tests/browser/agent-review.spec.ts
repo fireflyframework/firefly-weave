@@ -377,7 +377,7 @@ test("a stale revision (409) is read again, and the next answer goes through", a
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  // The task was reassigned meanwhile: its revision moved from 3 to 5.
+  // The task changed meanwhile (its revision moved from 3 to 5); it is still yours.
   const revisions: number[] = [];
   const detail = await answering(
     page,
@@ -584,4 +584,42 @@ test("a question's first answer that lands late is the one shown", async ({
   await expect(status).toContainText("Answered ask_lead.");
   await expect(status).toContainText("Your first answer was used.");
   expect(sent).toBe(2);
+});
+
+test("a review reassigned to someone else says so, and no answer is left to send", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The platform's reassign: claimed by another person, a new revision.
+  const sent: number[] = [];
+  const detail = await answering(
+    page,
+    (route) => {
+      sent.push(route.request().postDataJSON().expected_revision);
+      return route.fulfill({
+        status: 409,
+        json:
+          sent.length === 1
+            ? {
+                code: "WV-HUMAN-TASK-REVISION",
+                message: "Task revision changed",
+              }
+            : {
+                code: "WV-HUMAN-TASK-OWNER",
+                message: "Claim ownership is required",
+              },
+      });
+    },
+    [() => ({ ...task, revision: 5, claimant_id: "lead-2" })],
+  );
+  await detail.getByRole("button", { name: "Approve", exact: true }).click();
+  const status = detail.locator(".review-answer");
+  await expect(status).toContainText("Someone else has this review now.");
+  await expect(status).toContainText("Your answer wasn't sent.");
+  await expect(status).not.toContainText("Couldn't send your answer.");
+  await expect(
+    detail.getByRole("button", { name: "Approve", exact: true }),
+  ).toHaveCount(0);
+  await expect(detail).toContainText("Claimed by someone else.");
+  expect(sent).toEqual([3]);
 });

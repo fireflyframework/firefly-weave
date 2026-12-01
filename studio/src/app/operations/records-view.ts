@@ -1217,7 +1217,9 @@ export class RecordsView {
     );
     this.cdr.markForCheck();
     // A final state removes the decision form and its focused button.
-    const final = ["sent", "other", "expired", "ended"].includes(state.kind);
+    const final = ["sent", "other", "taken", "expired", "ended"].includes(
+      state.kind,
+    );
     if ((final || focus) && task === this.selectedId())
       afterNextRender(
         () =>
@@ -1237,7 +1239,12 @@ export class RecordsView {
     const id = task["id"];
     const shown = h.selectedRecord?.["id"] === id ? h.selectedRecord : null;
     const listed = h.records.find((item) => item["id"] === id);
-    if ((shown ?? listed)?.["status"] === task["status"]) {
+    // The same task, still in the same hands: only its revision moves.
+    const known = shown ?? listed;
+    if (
+      known?.["status"] === task["status"] &&
+      known?.["claimant_id"] === task["claimant_id"]
+    ) {
       for (const item of [shown, listed])
         if (item) item["revision"] = task["revision"];
       return;
