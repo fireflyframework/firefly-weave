@@ -1990,7 +1990,12 @@ leads with what the call does to data:
   action that a person reviews.
 
 The arguments follow under **Written by the AI model**, with **Set by the
-workflow** on each fixed one. **Approve** runs the call with exactly those
+workflow** on each fixed one. A value the platform left out reads **Hidden by
+the platform**, and one it hid part of keeps its value with **Partly hidden by
+the platform**. Only the platform's own record of what it hid sets these:
+`[redacted]` that the model wrote shows as written. An argument the tool
+doesn't have, such as a look-alike of a real one's name, says **Not a field of
+this tool**. Text the model stacks on one character stays inside its row. **Approve** runs the call with exactly those
 arguments; **Reject** tells the agent, with your comment ("The model reads it
 when you reject."). See [Complete human work](#complete-human-work).
 

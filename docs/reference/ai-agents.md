@@ -87,7 +87,20 @@ input schema, which arguments the workflow fixed, and a mark that the model wrot
 also names the workflow version the call runs, as `name@version` in the `workflow` field of the task's context: the
 platform adds it when it stores the task, from the version the run's workflow pinned. The field can be missing: a
 review in a debug run and a review stored by an earlier platform version have none, and other reviews and questions
-never have it. Read the tool's `description` when it is missing. They approve or reject, with an optional comment the
+never have it. Read the tool's `description` when it is missing.
+
+A model can write `[redacted]` itself, so only the platform says what it hid. When it stores a review or a question
+of an agent, it adds three lists of JSON pointers into the shown `arguments` (or `question`) to the task's context,
+one pointer per top-level field, `""` for the whole value:
+
+| Field | Lists |
+| --- | --- |
+| `hidden` | Fields the platform replaced whole with `[redacted]`: a field marked `x-secret` or `writeOnly`, a value it can't classify field by field, or text that is all secret-shaped. |
+| `partlyHidden` | Fields with something hidden inside them: a nested secret field, or text with a secret-shaped part. |
+| `undeclared` | Fields the tool's input schema doesn't name in its `properties`, such as a look-alike of a real field's name. Missing when the schema isn't a plain object schema the redaction follows field by field. |
+
+A task stored by an earlier platform version, a review in a debug run and the task of a run the platform can't read
+have none of these lists: treat a `[redacted]` field there as the model's text. They approve or reject, with an optional comment the
 model reads after a rejection. An approval runs exactly the input the review showed. An expired
 review tells the model `{"status": "expired"}`.
 
@@ -118,7 +131,10 @@ feature.
 ```
 
 - **The key.** It must evaluate to text of 1 to 256 characters (`WV-COMP-AGENT_MEMORY` when it can't, and
-  `WV-AGENT-CONVERSATION-KEY` at run time, which fails the agent before it loads anything). It can't read a value marked secret
+  `WV-AGENT-CONVERSATION-KEY` at run time, which fails the agent before it loads anything). At run time, at least
+  one of its characters must draw: a key of only spaces, separators, control or format characters, or characters
+  that draw nothing (such as a zero-width space) is refused with `WV-AGENT-CONVERSATION-KEY`, since every run with
+  such a key would share one conversation. It can't read a value marked secret
   (`WV-COMP-AI_SECRET_INPUT`). The platform never stores or sends the key: it keeps the SHA-256 of the workflow's
   name, a zero byte and the key's value. The hash is pseudonymous, not anonymous: anyone who can guess a key can
   compute its hash.
@@ -181,7 +197,7 @@ A run spends at most 2,000,000 tokens across all its agents.
 | `WV-AGENT-BUDGET` | A turn crossed the step's or the run's token budget. Retry grants one forced final turn. |
 | `WV-AGENT-TIMEOUT` | The agent's deadline passed. |
 | `WV-AGENT-TOOL-FAILED` | A tool failed with `onToolError: incident`. |
-| `WV-AGENT-CONVERSATION-KEY` | The conversation's key was empty, longer than 256 characters, or not text. |
+| `WV-AGENT-CONVERSATION-KEY` | The conversation's key was empty, blank or drew nothing, longer than 256 characters, or not text. |
 | `WV-TASK-AMBIGUOUS` | A call that changes data and is never retried may have applied. |
 
 `onError` takes the agent's failure, like any step's. A call that changes data and is never retried, still running when
@@ -264,9 +280,10 @@ Values follow the run views' rules. `arguments` are classified by the parameters
 tool's output schema and `final` by the step's result schema. A value that can't be shown is left out with its
 reason: an output with a field marked `x-secret` has `available: false` and the omission `classified_secret`, and a
 value that doesn't fit in the page's 8 MiB has the omission `resource_limit`. The
-`name` is the model's own text, so it's shown escaped: format characters are dropped; control characters, lone
-surrogates, line separators and characters that draw nothing (variation selectors, fillers, the Braille blank) are
-written as `\uXXXX` (`\u{XXXXX}` past U+FFFF); a backslash is written as `\\`; and it's cut at 256 characters.
+`name` is the model's own text, so it's shown escaped: control and format characters (direction marks and zero-width
+characters included), lone surrogates, line separators and characters that draw nothing (variation selectors,
+fillers, the Braille blank) are written as `\uXXXX` (`\u{XXXXX}` past U+FFFF), so a name never shows as another
+tool's; a backslash is written as `\\`; and it's cut at 256 characters.
 
 See also: [history and replay](history-and-replay.md), [incident operations](incident-operations.md),
 [simulating an agent](simulation.md#simulate-ai-agents), and the [worker protocol](worker-protocol.md).
