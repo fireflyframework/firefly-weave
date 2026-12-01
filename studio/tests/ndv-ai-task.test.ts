@@ -885,6 +885,34 @@ describe("an answer kept for this session only", () => {
     actions.get(kept)!.run();
     expect(testData.data().aiTurns).toBeUndefined();
   });
+  it("without permission to read runs, keeps the answer in this session and never sends it", async () => {
+    const { controller, testData, notices, actions } = details(realAnswer());
+    await testData.open({
+      kind: "connected",
+      scope: {
+        profileName: "Acme",
+        subject: "user-1",
+        tenantId: "7b0c1c43-3f5a-4cde-9f0e-3c2d5a6b7c8d",
+        projectId: "9b1c2d3e-4f50-4a61-8b72-c3d4e5f60718",
+      },
+      draftId: "d-1",
+    });
+    testData.syncFrom(null);
+    expect(
+      await controller.pinReal("summarize", { cantReadRuns: true }),
+    ).toBeNull();
+    const kept = "Kept the answer until you close or reload Studio.";
+    expect(notices).toEqual([kept]);
+    expect(testData.toPlatform().document.aiTurns).toBeUndefined();
+    expect(controller.answerNotice("summarize")).toEqual([
+      "This answer stays only until you close or reload Studio.",
+      "Without permission to read runs, Studio can't save it as test data.",
+    ]);
+    // Its way out: Undo takes the answer back.
+    actions.get(kept)!.run();
+    expect(testData.data().aiTurns).toBeUndefined();
+    expect(controller.answerNotice("summarize")).toBeNull();
+  });
 });
 
 describe("a plain AI task's answer the platform couldn't check", () => {

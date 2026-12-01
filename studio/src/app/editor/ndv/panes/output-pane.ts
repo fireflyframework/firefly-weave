@@ -196,7 +196,7 @@ import { downloadFile } from "../../../forms/core/file-transfer";
 import { fileValue } from "./file-value";
 import { describeError } from "../../../errors";
 import { formatPointer } from "../../../forms/core/json";
-import { sessionOnlyNotice } from "../../state/session-only";
+import { noReadOffer, sessionOnlyNotice } from "../../state/session-only";
 import { SessionOnlyNotice } from "./session-only-notice";
 
 @Component({
@@ -468,6 +468,9 @@ import { SessionOnlyNotice } from "./session-only-notice";
             You need permission to read runs in
             {{ realOf()?.environmentName }} to keep this test's {{ turns }}.
           </p>
+          @if (noReadOffer(); as offer) {
+            <p>{{ offer }}</p>
+          }
           <div class="pane-empty-actions">
             <button type="button" class="sm" (click)="keepAnswerOnly()">
               Keep the answer only
@@ -1320,10 +1323,26 @@ export class OutputPane {
     const count = typeof turns === "number" && turns > 0 ? turns : 1;
     return `${count.toLocaleString("en-US")} ${count === 1 ? "turn" : "turns"}`;
   }
-  /** Keep the answer only: the agent's answer as its one saved turn, without the turns. */
+  /**
+   * What Keep the answer only does on a platform draft, where the platform
+   * saves data from a run only for people who may read it; null elsewhere.
+   */
+  readonly noReadOffer = computed(() => {
+    const { controller } = this.session();
+    // Opening another draft bumps the version: where it is kept is read again.
+    controller.testData.version();
+    const environment = this.realOf()?.environmentName;
+    return environment && controller.testData.place().kind === "connected"
+      ? noReadOffer(environment)
+      : null;
+  });
+  /**
+   * Keep the answer only: the agent's answer as its one saved turn, without
+   * the turns, for this session only, since the person can't read the run.
+   */
   async keepAnswerOnly() {
     const { controller, target } = this.session();
-    const refused = await controller.pinReal(target);
+    const refused = await controller.pinReal(target, { cantReadRuns: true });
     this.problem.set(refused ?? "");
     if (!refused) this.focusPin();
   }

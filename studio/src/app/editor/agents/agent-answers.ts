@@ -77,7 +77,11 @@ export interface AnswerPlace {
   call?: number;
   /** A remembered message's place, with `memory`. */
   message?: number;
-  /** A row's field; `add` is Add a turn, `approve` the review box, `sample` opens with Generate a sample. */
+  /**
+   * A row's field; `add` is Add a turn, `insert` opens with a calls turn
+   * added at `turn`, `approve` the review box, `sample` opens with Generate
+   * a sample.
+   */
   field:
     | "tool"
     | "args"
@@ -85,6 +89,7 @@ export interface AnswerPlace {
     | "final"
     | "end"
     | "add"
+    | "insert"
     | "approve"
     | "sample"
     | "memory";

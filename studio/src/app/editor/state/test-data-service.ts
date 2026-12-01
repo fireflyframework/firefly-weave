@@ -61,7 +61,7 @@ import {
 import { canonicalJson } from "../../forms/core/json";
 import type { CheckCode } from "./execution";
 import { readTestData } from "./test-data-read";
-import type { StudioDocument, StudioTestData } from "./test-data";
+import type { Provenance, StudioDocument, StudioTestData } from "./test-data";
 
 const unescapePointer = (segment: string) =>
   segment.replace(/~1/g, "/").replace(/~0/g, "~");
@@ -148,8 +148,9 @@ export interface TestDataHost {
 /**
  * Why an entry lasts this session only: the platform couldn't check it yet
  * ("unchecked"), it is an agent's data from a run on a draft kept on this
- * computer ("local"), or the account can't read runs, so the platform won't
- * save it ("no-read"). None is written to this computer's copy.
+ * computer ("local"), or it comes from a run this account can't read, so the
+ * platform won't save it ("no-read", `cantReadRuns`). None is written to
+ * this computer's copy.
  */
 export type SessionOnlyReason = "unchecked" | "local" | "no-read";
 export type ChangeOutcome =
@@ -229,6 +230,11 @@ export class TestDataService {
   private readFailure = false;
   /** A change was kept since the read failed: it lasts this session only. */
   private changedSinceFailure = false;
+  /**
+   * Environments whose runs this account can't read, so the platform saves
+   * no data from their runs for it: entries from one last this session only.
+   */
+  private unreadable = new Set<string>();
 
   constructor(private readonly host: TestDataHost) {
     this.current = emptyTestData(host.now().toISOString());
@@ -294,6 +300,7 @@ export class TestDataService {
       key && place.kind === "connected" ? storeKeyFor(key, "local") : null;
     if (this.waitingKey) this.forgotten.delete(this.waitingKey);
     this.waiting = new Set();
+    this.unreadable = new Set();
     if (this.waitingKey) {
       try {
         const list: unknown = JSON.parse(
@@ -377,6 +384,7 @@ export class TestDataService {
     this.key = null;
     this.waitingKey = null;
     this.waiting = new Set();
+    this.unreadable = new Set();
     this.problem = null;
     this.failuresKept = false;
     this.platformRead = false;
@@ -525,11 +533,30 @@ export class TestDataService {
     this.version();
     const entry = entryAt(this.current, pointer);
     if (!runDerived(entry)) return null;
-    if (this.where.kind === "connected")
+    if (this.where.kind === "connected") {
+      if (this.unreadableRun(entry)) return "no-read";
       return this.waiting.has(pointer) ? "unchecked" : null;
+    }
     return this.where.kind === "local" && this.agentRunEntry(pointer, entry)
       ? "local"
       : null;
+  }
+  /**
+   * This account can't read runs in `environmentId` (Keep the answer only),
+   * and the platform saves data from a run only for people who may read it:
+   * on a platform draft, entries from those runs are never sent and last
+   * this session only, until another draft or account opens.
+   */
+  cantReadRuns(environmentId: string): void {
+    if (this.unreadable.has(environmentId)) return;
+    this.unreadable.add(environmentId);
+    this.version.update((value) => value + 1);
+  }
+  /** Whether `entry` comes from a run in an environment whose runs this account can't read. */
+  private unreadableRun(entry: unknown): boolean {
+    if (!runDerived(entry)) return false;
+    const environment = (entry as Provenance).runEnvironmentId;
+    return environment !== undefined && this.unreadable.has(environment);
   }
   /**
    * Whether closing or reloading Studio would lose test data: an entry that
@@ -688,11 +715,18 @@ export class TestDataService {
       const entry = entryAt(this.current, pointer);
       if (entry !== undefined) next = withEntry(next, pointer, entry);
     }
+    // What the platform won't save for this account stays for the session.
+    for (const { path, entry } of entriesOf(this.current))
+      if (this.unreadableRun(entry)) next = withEntry(next, path, entry);
     this.platformRevision = document.revision;
     this.set(next);
     this.keep();
   }
-  /** What the platform receives: the document without the entries kept on this computer. */
+  /**
+   * What the platform receives: the document without the entries kept on
+   * this computer, and without data from runs this account can't read,
+   * which the platform would refuse the whole save for.
+   */
   toPlatform(): { document: StudioTestData; localOnly: string[] } {
     let document = this.withoutKeptFailures(this.current);
     const localOnly = [...this.waiting].filter(
@@ -700,6 +734,9 @@ export class TestDataService {
     );
     for (const pointer of localOnly)
       document = withEntry(document, pointer, undefined);
+    for (const { path, entry } of entriesOf(document))
+      if (this.unreadableRun(entry))
+        document = withEntry(document, path, undefined);
     return { document, localOnly };
   }
   /**

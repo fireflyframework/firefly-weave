@@ -1093,6 +1093,17 @@ weave-input-pane.is-compact .pane-source-field::before {
 .pane-run-notice p {
   margin: 0;
 }
+/* Without permission to read runs: what can't be kept, what Keep the answer
+   only does instead, then that action, all from the text's edge. */
+.pane-no-read > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+.pane-no-read .pane-empty-actions {
+  justify-content: flex-start;
+}
 /* A real transaction in doubt: what failed, then the way to Operate. */
 .pane-in-doubt > div {
   display: flex;
