@@ -1173,8 +1173,10 @@ export class RunsPage implements DoCheck, OnInit, OnDestroy {
     const query = resolveRunsQuery(this.filters, new Date());
     // Made for the person Studio knows; keys typed go only that way.
     const reads = readsFor(this.host.api, this.host.identity);
-    if (!reads && typedKeys(query)) return false;
+    // A new read starts here even when it isn't sent: an earlier one, for
+    // other filters, then lands nowhere.
     const generation = ++this.generation;
+    if (!reads && typedKeys(query)) return false;
     const key = scopeKeyOf(this.host);
     try {
       const page = await listRunSummaries(

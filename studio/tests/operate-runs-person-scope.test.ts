@@ -18,12 +18,29 @@ SPDX-License-Identifier: Apache-2.0
 // Operate's reads of runs and logs name the person Studio knows is signed
 // in, so a search or key one person typed is never answered in the next
 // person's session: the platform refuses a read made for someone else.
-import { describe, expect, it } from "vitest";
+import "@angular/compiler";
+import {
+  ChangeDetectorRef,
+  Injector,
+  runInInjectionContext,
+} from "@angular/core";
+import { Router } from "@angular/router";
+import { Subject } from "rxjs";
+import { describe, expect, it, vi } from "vitest";
+
+vi.hoisted(() =>
+  // The run detail's dialogs listen for focus when they load.
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    documentElement: { style: {} },
+  }),
+);
 import {
   principalChanged,
   readsFor,
   typedKeys,
 } from "../src/app/operate/runs/person-scope";
+import { RunsPage } from "../src/app/operate/runs/runs-page";
 import { ApiError } from "../src/app/api";
 
 const JANE = "7f9c2b1e-1111-4222-8333-444455556666";
@@ -105,5 +122,45 @@ describe("reads made for the person Studio knows", () => {
       false,
     );
     expect(principalChanged(new Error("offline"))).toBe(false);
+  });
+});
+
+describe("the runs list while Studio doesn't know who is signed in", () => {
+  it("shows no runs an earlier read finds once keys are typed", async () => {
+    let answer: (page: unknown) => void = () => {};
+    const environment =
+      "/studio/api/api/v1/tenants/t/projects/p/environments/e";
+    const host = {
+      profile: { name: "acme" },
+      identity: null,
+      signInEnded: false,
+      api: {
+        environment,
+        request: () => new Promise((done) => (answer = done)),
+      },
+    };
+    const injector = Injector.create({
+      providers: [
+        {
+          provide: ChangeDetectorRef,
+          useValue: { markForCheck() {}, detectChanges() {} },
+        },
+        { provide: Router, useValue: { events: new Subject() } },
+      ],
+    });
+    const page = runInInjectionContext(injector, () => new RunsPage());
+    page.host = host as never;
+    // A read for the filters before any key was typed is out.
+    const earlier = page.refreshFirstPage();
+    page.filters = { ...page.filters, business_key: "INV-1" };
+    // Keys typed: not sent while Studio doesn't know for whom.
+    expect(await page.refreshFirstPage()).toBe(false);
+    answer({
+      items: [{ id: "9d8c7b6a-1111-4222-8333-444455556666" }],
+      next_cursor: null,
+    });
+    expect(await earlier).toBe(false);
+    expect(page.runs).toEqual([]);
+    page.ngOnDestroy();
   });
 });
