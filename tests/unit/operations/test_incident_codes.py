@@ -93,6 +93,22 @@ def test_a_loop_entry_lists_only_terminate(code):
     assert INCIDENT_CODES[code].decisions == ("terminate",)
 
 
+@pytest.mark.parametrize(
+    ("code", "way_out"),
+    [
+        ("WV-AGENT-ITERATIONS", "Change the workflow or its limits, then start a linked retry of the run."),
+        ("WV-SCHEMA-INVALID_INSTANCE", "Fix the cause, then start a linked retry of the run."),
+        ("WV-TASK-FAILED", "Fix the cause, then start a linked retry of the run."),
+    ],
+    ids=["terminate-only-code", "code-not-listed", "code-that-takes-a-retry"],
+)
+def test_a_refused_decision_names_the_way_out_the_guide_gives_for_its_code(code, way_out):
+    from firefly_weave.operations.incidents import terminate_only
+
+    # Only a code that takes nothing but terminate lends its note: another code's note may advise a retry.
+    assert terminate_only(code) == f"Only terminate applies to this incident. {way_out}"
+
+
 def test_glossary_text_is_plain_and_bounded():
     planning = re.compile(r"\b(O[0-9]+|lane|wave|phase|ledger)\b", re.IGNORECASE)
     for code, entry in INCIDENT_CODES.items():

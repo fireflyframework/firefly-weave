@@ -475,6 +475,26 @@ def test_an_unusable_key_without_an_error_setting_holds_the_agents_incident(star
     assert memory_intents(result) == [] and "support" not in run.state.agents
 
 
+def test_a_retry_of_an_unusable_key_is_refused_and_its_incident_stays_open():
+    # The agent never started, so a retry has nothing to run: accepting it would leave the run waiting on nothing.
+    run = kernel_run("")
+    run.send("started")
+
+    result = run.send(
+        "incident_resolved",
+        incident_key="support:0",
+        receipt_id=str(uuid4()),
+        node_id="support",
+        generation=0,
+        kind="retry_safe",
+        actor_id=str(uuid4()),
+    )
+
+    assert (run.state.status, run.state.incident) == ("suspended", "WV-AGENT-CONVERSATION-KEY")
+    assert {key: item.code for key, item in run.state.incidents.items()} == {"support:0": "WV-AGENT-CONVERSATION-KEY"}
+    assert result.commands == [] and result.steps == []
+
+
 @pytest.mark.parametrize("customer", ["C", "C" * 256], ids=["1-character", "256-characters"])
 def test_a_key_at_either_limit_still_loads_its_conversation(customer):
     run = kernel_run(customer)

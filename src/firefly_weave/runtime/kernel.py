@@ -1888,6 +1888,18 @@ def _advance_owned(
         unchanged = state.model_copy(deep=True)
         return checkpoint(Transition(state=unchanged.model_copy(update={"accepted_sequence": event.sequence})))
 
+    def retriable(prior: IncidentState) -> bool:
+        """Whether a retry of an incident's step has something to run again: the task or child run the step still
+        waits for, which the platform dispatches again, or the forced final turn of an agent its budget stopped. A
+        retry of a step the run no longer waits for runs nothing and only closes the incident. A step whose evaluation
+        failed never started, and an agent's own key runs no task, so a retry of either would leave the run waiting
+        on nothing."""
+        if rules_2() and txns is not None and leftover(txns, current_state, prior):
+            return True
+        if isinstance(nodes[node_of(prior.node_id)], AgentNode) and parse_agent_key(prior.node_id) is None:
+            return prior.code == "WV-AGENT-BUDGET"
+        return prior.node_id in current_state.active
+
     def lift() -> None:
         """A barrier lifted: run the steps it stopped, then the results it deferred."""
         nonlocal current_state
@@ -2606,6 +2618,9 @@ def _advance_owned(
                 ):
                     # Only a step with an On error setting can go on after its effect was confirmed not to happen.
                     raise KernelError("WV-RUNTIME-EVENT")
+                if kind == "retry_safe" and not retriable(prior):
+                    # Nothing would run again: only terminate ends this incident.
+                    return refused_resolution()
                 current_state.incidents.pop(str(key))
                 current_state = current_state.model_copy(
                     update={
