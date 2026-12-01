@@ -19,7 +19,8 @@ SPDX-License-Identifier: Apache-2.0
 // this computer at the start: choose one the platform lists, create another
 // in place, test it, and find the choice again after a reload; then execute
 // the step in the environment (the platform asks for a confirmation first),
-// pin what it returned, and find the pin and where it came from after a reload.
+// pin what it returned, and find the pin again after a reload, read back from
+// the platform with nothing of the run kept on this computer.
 import { expect, test } from "@playwright/test";
 import {
   PRODUCTION,

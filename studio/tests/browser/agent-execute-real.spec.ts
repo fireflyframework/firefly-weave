@@ -1109,6 +1109,7 @@ for (const size of [
         message.type() === "error" &&
         !(
           message.text().startsWith("Failed to load resource") &&
+          message.text().includes("status of 404") &&
           /\/drafts\/[^/?]+\/studio\/[^/?]+(?:\?|$)/.test(url)
         )
       )
