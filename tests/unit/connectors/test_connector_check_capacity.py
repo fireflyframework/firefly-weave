@@ -21,6 +21,8 @@ the answer arrived, the connector checks the answer again and never sends the re
 real connector on a real reservation of one slot; only the destination is recorded.
 """
 
+import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -335,3 +337,40 @@ async def test_an_answer_whose_check_never_gets_a_slot_ends_the_attempt_at_its_d
     finally:
         reservation.slots.release()
     assert call.destination.requests == 1
+
+
+class HiddenCancellation(ReservedSlots):
+    """One slot, which another call takes while the request is out.
+
+    The answer's check then waits for the slot until the attempt's deadline cancels it, and the wait ends in the
+    reservation's refusal instead of the cancellation, as an error that replaces a CancelledError does. A check run
+    again after that fails the test instead of waiting for a cancellation that never comes again.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(1)
+        self.taken, self.waits = False, 0
+
+    def take(self) -> None:
+        assert self.slots.acquire(blocking=False)
+        self.taken = True
+
+    async def lease(self, owner: Any, wait: float) -> Any:
+        if self.taken:
+            self.waits += 1
+            if self.waits > 1:
+                raise AssertionError("the answer was checked again after the deadline cancelled its check")
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.Event().wait()
+        return await super().lease(owner, wait)
+
+
+async def test_an_answer_check_whose_cancellation_was_hidden_ends_the_attempt_at_its_deadline():
+    reservation = HiddenCancellation()
+    call = http_v1(reservation.take, seconds=0.5)
+    try:
+        async with reservation.execution():
+            assert await ending(call) == ("TIMEOUT", "unknown")
+    finally:
+        reservation.slots.release()
+    assert (call.destination.requests, reservation.waits) == (1, 1)

@@ -22,6 +22,7 @@ from collections.abc import Callable
 from firefly_weave.contracts.connectors import ConnectorFailure
 from firefly_weave.definitions.models import capacity_rejected
 from firefly_weave.operations.execution import execute_pure
+from firefly_weave.operations.loop_health import raise_if_cancelled
 
 
 async def check_input[Result](check: Callable[[], Result]) -> Result:
@@ -44,13 +45,15 @@ async def check_output[Result](check: Callable[[], Result]) -> Result:
 
     Refused for capacity, the check ran nothing, so it runs again after a short pause, until a slot frees. The caller
     runs it inside the attempt's deadline: if the deadline passes first, the attempt ends as one that timed out after
-    it sent its request.
+    it sent its request. Only that cancellation ends the loop, so an error that hid it still ends the loop, before the
+    pause, as the cancellation it hid.
     """
     retry = 0
     while True:
         try:
             return await execute_pure(check)
         except Exception as error:
+            raise_if_cancelled(error)
             if not capacity_rejected(error):
                 raise
         await asyncio.sleep(min(0.05 * 2 ** min(retry, 3), 0.25))
