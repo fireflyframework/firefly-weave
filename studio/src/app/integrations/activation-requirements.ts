@@ -790,15 +790,18 @@ async function lookup<T>(read: () => Promise<T>): Promise<Lookup<T>> {
       @if (notice()) {
         <p class="hint">{{ notice() }}</p>
       }
-      @if (toolsNotice()) {
-        <!-- Information, not a warning: nothing here is the builder's to fix. -->
-        <p class="notice tools-unread" data-tone="neutral">
-          <weave-icon name="info" [size]="16" /><span>{{ toolsNotice() }}</span>
-        </p>
-      }
       @for (group of groups; track group[0]) {
-        @if (rowsOf(group[0]).length) {
+        <!-- Without the export, the agents' people aren't listed: the note
+             stands where their rows would, under People and teams. -->
+        @let unread = group[0] === "assignment" ? toolsNotice() : "";
+        @if (rowsOf(group[0]).length || unread) {
           <h3>{{ group[1] }}</h3>
+          @if (unread) {
+            <!-- Information, not a warning: nothing here is the builder's to fix. -->
+            <p class="notice tools-unread" data-tone="neutral">
+              <weave-icon name="info" [size]="16" /><span>{{ unread }}</span>
+            </p>
+          }
           <div class="binding-list">
             @for (row of rowsOf(group[0]); track $index) {
               <div class="binding-row">

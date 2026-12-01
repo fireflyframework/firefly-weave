@@ -256,6 +256,12 @@ test("without the version's export, the dialog says it can't list who reviews an
   await expect(dialog).toContainText(
     "Studio couldn't read this version's tools, so it doesn't list who reviews their calls. Activating says what is missing.",
   );
+  // It stands where the People rows would, under their heading.
+  expect(
+    await dialog
+      .locator(".tools-unread")
+      .evaluate((note) => note.previousElementSibling?.textContent?.trim()),
+  ).toBe("People and teams");
   // No row is guessed from the draft's review.
   await expect(dialog.getByLabel(/^leads/)).toHaveCount(0);
 });
