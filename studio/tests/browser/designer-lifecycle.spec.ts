@@ -172,6 +172,17 @@ for (const viewport of [
       await expect
         .poll(() => calls)
         .toEqual(["save", "publish", "activate", "save"]);
+      // The edited draft is neither the published nor the active version:
+      // More refuses to activate it or start its runs, and says what comes
+      // first.
+      await toolbar(page).getByRole("button", { name: "More" }).click();
+      await expect(
+        page.getByRole("menuitem", { name: /^Activate…/ }).locator("small"),
+      ).toHaveText("Publish this version before activating it.");
+      await expect(
+        page.getByRole("menuitem", { name: /^Start run…/ }).locator("small"),
+      ).toHaveText("Activate this version to start runs.");
+      await page.keyboard.press("Escape");
     });
 
     test("a blocked command stays focusable and says why when pressed", async ({

@@ -2404,7 +2404,14 @@ export class App implements CanvasHost {
     if (!this.profile) return `Connect to a platform to ${verb}.`;
     if (!this.identity)
       return "Studio is still checking what your account can do.";
-    if (command === "activate" && !this.published)
+    // A draft changed since publishing is not the version that was
+    // published or activated: it is published, then activated, first.
+    const lifecycle = this.lifecycle;
+    if (
+      command === "activate" &&
+      lifecycle !== "published" &&
+      lifecycle !== "active"
+    )
       return "Publish this version before activating it.";
     const capability = {
       save: "definition.write",
@@ -2414,7 +2421,7 @@ export class App implements CanvasHost {
     }[command];
     if (!this.can(capability))
       return `Your account can't ${verb} in this workspace.`;
-    if (command === "run" && this.view === "designer" && !this.activation)
+    if (command === "run" && this.view === "designer" && lifecycle !== "active")
       return "Activate this version to start runs.";
     if (this.model.readonly && (command === "save" || command === "publish"))
       return "Fix the workflow source first.";
