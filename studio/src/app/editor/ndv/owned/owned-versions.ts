@@ -276,12 +276,6 @@ export const publishRefusal = (
       ? "Executing this step for real publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace."
       : "Your account can't publish actions in this workspace.";
 
-/** What Save to file adds while some of the workflow's actions aren't published. */
-export const ownedExportNote = (count: number): string =>
-  count
-    ? `These files don't keep the settings of ${count} ${count === 1 ? "action" : "actions"} of this workflow's Call an API, email or file steps yet. Publish the workflow to keep ${count === 1 ? "it" : "them"} in the project.`
-    : "";
-
 /** What a canvas holds besides the workflow, for a sentence: "notes and trigger choices". */
 export function canvasExtras(canvas: CanvasSidecar): string {
   const sticky = (canvas.notes?.length ?? 0) > 0;
