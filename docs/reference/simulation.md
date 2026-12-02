@@ -46,10 +46,9 @@ either with a step or continue. Virtual time and a server session's real-time
 expiry are independent.
 [Open diagram at full size](../diagrams/authoring-simulation-controls.svg)
 
-## Execute in Studio's new editor
+## Execute in Studio
 
-In the new editor (on by default), Studio simulates on its own host, on this
-computer, instead of on the platform: **Execute step**, **Execute previous
+Studio simulates on its own host, on this computer, instead of on the platform: **Execute step**, **Execute previous
 steps** and **Execute workflow** (see the
 [Studio guide](../guides/studio.md#execute-steps-and-read-the-run-log)).
 
@@ -88,39 +87,13 @@ steps** and **Execute workflow** (see the
 - **What reaches the platform.** Only the catalog read. Executing never starts
   a run or an activation, never publishes, and needs no `simulate` permission.
 
-## Simulate in Studio
-
-In the classic designer (with **Use the new editor** off), in Studio, select **Simulate** on a workflow. Studio needs a connected platform
-and an account with permission to simulate (the `developer` role grants it),
-because it creates a real debug session on the platform (see
-[Server sessions](#server-sessions)).
-
-1. In **Simulate this workflow**, enter the run input under **Workflow input**.
-   When the workflow calls actions, enter under **Action results** the result
-   each action should return (its mock). Select **Skip this action** to leave an
-   action without a result; the simulation stops when it reaches it.
-2. Select **Start simulation**. The **Simulation** panel opens beside the
-   canvas, in the inspector's place, and shows the status, the simulated time,
-   and the current steps after **Now at**. The canvas highlights the current
-   step, draws the path taken in color, marks finished steps with a check, and
-   dims steps not reached. Editing is paused until you select **Stop
-   simulation**.
-3. Use **Step** and **Continue** to move on. To stop at chosen steps, open
-   **Breakpoints** and check them; **Continue** pauses before each one. When the
-   run waits, the panel's main button matches the wait: **Submit decision** for
-   a human task, the send button under **Send a signal**, or a duration under
-   **Advance time**.
-4. Read **Step results**, **Workflow output**, and **Activity**. **Start over**
-   returns to the setup.
-
-**Simulate** is unavailable until Studio is connected to a platform and your
-account may simulate in the workspace; select it and Studio says why under the
-toolbar.
-
-**This panel is new in 0.1.0a7;** an alpha6 or earlier Studio does not have it.
-The [Studio guide](../guides/studio.md#simulate-a-run) describes the
-panel; the rest of this page explains the commands it sends and how to run them
-yourself.
+**Studio no longer starts server sessions.** Studio 0.1.0a20 and earlier had a
+**Simulate** panel in the classic designer, which created a
+[debug session](#server-sessions) on the platform and needed the `simulate`
+permission. Later versions execute on Studio's own host, as
+[Execute in Studio](#execute-in-studio) describes.
+The rest of this page explains the commands a simulation takes and how to run
+them from the CLI, or against the platform's API.
 
 ## Run the echo artifact from the CLI
 
@@ -778,8 +751,8 @@ it is queued.
 
 ## Server sessions
 
-A **debug session** is a simulation stored on the platform, so Studio and other
-clients can drive it across requests. Routes are project-scoped under
+A **debug session** is a simulation stored on the platform, so clients can
+drive it across requests. Routes are project-scoped under
 `/api/v1/tenants/{tenant}/projects/{project}`:
 
 | Request | Body | Result |
@@ -888,8 +861,8 @@ fingerprints.
 
 ## Next steps
 
-- [Studio: Simulate a run](../guides/studio.md#simulate-a-run): the same commands
-  from the editor.
+- [Studio: Execute steps and read the run log](../guides/studio.md#execute-steps-and-read-the-run-log):
+  simulate from the editor, on this computer.
 - [Compile workflows and read the results](compiler.md): produce the artifact and
   find node IDs.
 - [Human tasks](../guides/human-tasks.md): assignments and decisions on a real
@@ -903,7 +876,7 @@ fingerprints.
 | --- | --- | --- |
 | `WV-DEBUG-REQUEST` from the CLI | The request file is not valid JSON, misses a field, or its input or mocks violate a schema | Check `artifact`, `mocks`, `input`, and a `now` with a time zone |
 | `WV-DEBUG-COMMAND` | The command file is not a JSON array, or a command lacks the field its kind needs, such as a `signal` without `name`, or carries one it doesn't take: a `payload` on a `resolve` other than `accept_reconciled_result`, `skip_undo` on a command other than `cancel`, or `frame` on a `cancel` | Check each command against the [command reference](#command-reference) |
-| `WV-DEBUG-MISSING_MOCK`, status `failed` | An action has no mock (in Studio, **Skip this action** was selected) | Add a mock under one of the keys in the diagnostic's hint |
+| `WV-DEBUG-MISSING_MOCK`, status `failed` | An action has no mock | Add a mock under one of the keys in the diagnostic's hint |
 | `WV-DEBUG-MISSING_MOCK` at a **Call a workflow** step | The step waits for another workflow, and the request has neither a mock for the call nor the called workflow's artifact | Add a `node:` mock for the call, or the artifact under `workflows` (`--workflow` in the CLI); see [Simulate workflow calls](#simulate-workflow-calls) |
 | `WV-DEBUG-MISSING_MOCK` at an AI agent's turn or call | The saved turns end before the agent does, or a tool's mock sequence is used up | Add a turn under the `agent:` key, a value to the sequence, or pin the agent's output; see [Simulate AI agents](#simulate-ai-agents) |
 | `WV-DEBUG-MISSING_MOCK` at a confirm, cancel, or undo | The phase has no mock, and its output needs fields | Add a mock under one of the hint's keys, such as `node:add#undo`; see [Simulate transactions](#simulate-transactions) |
