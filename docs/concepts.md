@@ -102,8 +102,9 @@ overwriting the first person's change.
 
 ## Workflow, steps, and integrations
 
-A workflow is made of **steps**. Each step has an ID and a kind. Studio and this
-documentation use these names:
+A workflow is made of **steps**. Each step has an ID and a kind. The table below
+lists the core kinds; the [Steps table](contracts.md#steps) lists all 14. Studio
+and this documentation use these names:
 
 | Step (Studio name) | Kind in YAML | What it does |
 | --- | --- | --- |
@@ -114,7 +115,7 @@ documentation use these names:
 | **Wait for time** | `wait` | Pauses the run for a fixed duration |
 | **Wait for signal** | `signal` | Waits for a named external event, up to a timeout |
 | **Human task** | `humanTask` | Asks a person to decide, with a form |
-| **Fail** | `fail` | Ends the run as failed with a business error code |
+| **Stop with error** | `fail` | Ends the run as failed with a business error code |
 
 The [step reference](guides/studio-step-reference.md) explains every property, and
 [definition contracts](contracts.md) give the exact fields.
@@ -156,7 +157,7 @@ Tenant: your organization or customer boundary
 
 A tenant, a project, and an environment together form a **workspace**: where
 you work when you use the CLI or Studio. The API reference calls the same three
-IDs a *scope*. With a [saved platform](#platforms-sign-in-and-permissions), you
+IDs a _scope_. With a [saved platform](#platforms-sign-in-and-permissions), you
 choose your workspace once when you connect, and the CLI and Studio remember it. Knowing a workspace's IDs gives nobody access to it.
 
 PostgreSQL stores definitions, run state, task leases, and receipts durably.
@@ -169,13 +170,13 @@ A **platform** is a running Weave server: the one your team operates, or a
 [local platform](guides/local-platform.md) on your laptop. You connect to it by
 its server address.
 
-**Signing in** answers "who are you?". You sign in at your organization's
+**Signing in** answers one question: who are you? You sign in at your organization's
 identity provider (an OIDC service such as Keycloak), in a browser or with a
 code on another device. Weave never sees your password. Weave then checks the
 token's signature, issuer, audience, and client, and finds the Weave **principal**
 (person or application record) that an administrator linked to that account.
 
-**Permissions** answer "what may you do here?". Weave's own **grants** give a
+**Permissions** answer another: what may you do here? Weave's own **grants** give a
 principal roles in a tenant, project, or environment: `developer` to author and
 publish, `deployer` to activate, `operator` to start and manage runs,
 `task_participant` to complete human tasks, and so on. A role in your identity
@@ -185,7 +186,7 @@ lists every role.
 
 Two more terms appear in the Studio and CLI guides:
 
-- A **saved platform** (the CLI also calls it a *profile*) records a platform's
+- A **saved platform** (the CLI also calls it a _profile_) records a platform's
   address, the sign-in settings you reviewed, and your workspace. The CLI,
   Studio, and the desktop app share it. It holds no password or token: tokens
   stay in your operating system's credential store, or in a private file you
@@ -237,8 +238,8 @@ Weave cannot tell from the missing completion whether the record exists. For a
 safe retry, the other system should recognize a stable **idempotency key** and
 return the earlier result instead of creating a duplicate. Otherwise someone must
 reconcile the two systems. This is what **at least once** means: an external
-call may be delivered more than once, and Weave never promises exactly-once
-effects. The [worker guide](guides/workers.md) shows how a handler uses the
+call may be delivered more than once, and Weave never promises that an
+effect happens exactly once. The [worker guide](guides/workers.md) shows how a handler uses the
 operation key.
 
 ## Waiting and reacting to events
@@ -252,6 +253,7 @@ operation key.
 | Webhook trigger | A signed HTTP event should start a run or signal one | A payment provider reports a settled payment |
 | Broker trigger | A Kafka record should start a run or signal one | An order event arrives on a topic |
 | Email or messaging source | An email, or a Teams, WhatsApp, or Telegram message, should start a run or signal one | A customer replies to a confirmation email |
+| Platform-event trigger | A transaction in another run ends or goes in doubt, and a workflow should react with a new run | Tell a team that a move between two systems is in doubt |
 | Integration event subscription | Another system should hear about a committed Weave event | Notify your product when a run's status changes |
 
 Waits, signals, and human tasks are stored with the run. Restarting the API does
@@ -260,9 +262,14 @@ retried delivery of the same event is recognized instead of starting a second
 run. Each receipt has its own deduplication scope: a receipt for one source does
 not promise that every external event happened only once.
 
+A platform event comes from Weave itself, not from another system: each one
+starts each matching trigger's workflow once, as the trigger's owner, and a
+chain of reactions stops after a fixed depth and number of starts.
+
 [Schedules and timers](reference/schedules-and-timers.md),
 [HTTP and webhooks](reference/http-and-webhooks.md), [Kafka](connectors/kafka.md),
 [email](connectors/email.md), [provider sources](reference/provider-sources.md),
+[platform-event triggers](reference/platform-event-triggers.md),
 and [integration events](reference/integration-events.md) explain each mechanism.
 
 ## Debugging without confusing it with execution
@@ -296,9 +303,9 @@ Use this table to translate what you know:
 | Deployment | Publish, then activation | Activation pins the version and its bindings for one environment |
 | Process instance | Run | Use a business key to group the runs of one business case |
 | Process variables, data objects | The workflow input and each step's output | Read them with references such as `/input/amount` or `/steps/review/output`; schemas check their shape |
-| Start event | Start a run from Studio, the CLI, the API, or the SDK; or a webhook trigger, schedule, Kafka broker trigger, or email or messaging source | See [Waiting and reacting to events](#waiting-and-reacting-to-events) |
+| Start event | Start a run from Studio, the CLI, the API, or the SDK; or a webhook trigger, schedule, Kafka broker trigger, email or messaging source, or platform-event trigger | A platform-event trigger starts a run when a transaction of another run ends or goes in doubt; see [Waiting and reacting to events](#waiting-and-reacting-to-events) |
 | Service task | **Call an action** (`action`) | Calls a published Action, run by a connector or a worker |
-| Script task, business rule task | **Transform** (`transform`) | Expressions only: literals, references, objects, arrays, and the operators `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `and`, `or`, `not`, `exists`, `coalesce`. There is no scripting language |
+| Script task, business rule task | **Transform** (`transform`); for a business rule task, also **Decision table** (`decisionTable`) | Expressions only: literals, references, objects, arrays, and 19 operators, from comparisons, `and`, `or`, `not`, `exists`, and `coalesce` to text and list tests such as `contains` and `startsWith`, and `concat` and `join` to build text; see [Expressions](contracts.md#expressions). Weave has no scripting language |
 | User task | **Human task** (`humanTask`) | A form schema, the allowed decisions (`approve` and `reject` by default), and optional due and expiry times |
 | Lane, performer, candidate group | Assignment binding | Each environment maps the task's binding to people or a group (`weave human-assignments`, `weave human-groups`); bindings are managed with the CLI or the API, not in Studio |
 | Exclusive gateway (XOR) | **Decision** (`switch`) | Cases are tested in order; the first true case runs, otherwise the required default path, which Studio labels **Otherwise**. Each route declares an output |
@@ -307,12 +314,12 @@ Use this table to translate what you know:
 | Event-based gateway | Not available | A Wait for signal waits for one named signal |
 | Timer intermediate event | **Wait for time** (`wait`) | A durable timer; nothing sleeps while it waits |
 | Message intermediate catch event | **Wait for signal** (`signal`) | A named signal whose payload must match a schema |
-| Timer boundary event on a task | The timeout of a Wait for signal, the expiry of a Human task, or the workflow timeout | **A timeout ends the whole run as timed out.** It does not follow an alternative path. An Action's own `timeoutSeconds` does not end the run: it is the time budget for that call, retries included, and a call still unfinished when it runs out suspends the run with an incident |
-| Error end event, terminate end event | **Fail** (`fail`) | Ends the whole run as failed with your code and message, including any other parallel branches |
-| Error boundary event | Not in the language | A failed Action retries when that is safe; otherwise the run is suspended with an incident for an operator. To branch on a business outcome, return it in the Action's output and test it with a Decision |
+| Timer boundary event on a task | The timeout of a Wait for signal, the expiry of a Human task, or the workflow timeout | With **On error** (`onError`), a Wait for signal's timeout or a Human task's expiry is a failure of that step (`WV-SIGNAL-TIMEOUT` or `WV-HUMAN-EXPIRED`): the run goes on with no output, or runs the step's error path. **Without it, and always for the workflow timeout, the timeout ends the whole run as timed out.** An Action's own `timeoutSeconds` does not end the run: it is the time budget for that call, retries included, and a call still unfinished when it runs out suspends the run with an incident |
+| Error end event, terminate end event | **Stop with error** (`fail`) | Ends the whole run as failed with your code and message, including any other parallel branches |
+| Error boundary event | **On error** (`onError`) on the step | **Continue with error output** (`errorOutput`) runs the step's error path, whose output becomes the step's output, and the run goes on after the step; **Continue** (`continue`) goes on with no output. Without the setting, a failed Action retries when that is safe; otherwise the run is suspended with an incident for an operator. To branch on a business outcome, return it in the Action's output and test it with a Decision. See [Handle step errors](guides/handle-step-errors.md) |
 | Message throw or end event | **Call an action**, or an integration event subscription | A subscription notifies another system when a run's status changes |
 | Call activity, subprocess | **Call a workflow** (`callWorkflow`) | Starts the exact published version it names as a separate child run, then waits for its result or continues at once; see [Call another workflow](guides/call-workflows.md) |
-| Loop, multi-instance activity | **Loop over items** (`forEach`) | Runs its body once per element of a list, `concurrency` at a time, inside the same run, and collects one result per element in element order; see [loops at run time](reference/compiler.md#loops-at-run-time). A failure in one element stops the whole run, as in a Parallel |
+| Loop, multi-instance activity | **Loop over items** (`forEach`) | Runs its body once per element of a list, `concurrency` at a time, inside the same run, and collects one result per element in element order; see [loops at run time](reference/compiler.md#loops-at-run-time). A step that fails for good in one element stops the whole run behind an incident, as in a Parallel, unless that step handles it with **On error**; see [Let one item fail](guides/loop-over-items.md#5-let-one-item-fail-without-stopping-the-run) |
 | Compensation, transaction subprocess | **Transaction** (`transaction`) | Each step inside it says how it is undone: reserve then confirm, an action that reverses it, or can't be undone; the compiler checks the order before publishing. At run time Weave undoes what went through, newest first, when a step fails, the run is canceled, or it times out; when it can't tell what happened, a person resolves it. See [Undo steps together with a transaction](guides/transactions.md) |
 | Instance migration | Not available | A running run keeps its version; new runs use the new activation |
 | Process monitoring, cockpit | **Runs**, history, and incidents in Studio and the CLI; logs, metrics, and traces | Studio draws a run's graph and marks its current step **Now**; see [follow and manage runs](guides/studio.md#save-publish-activate-and-run), [execution management](guides/execution-management.md), and [observability](operations/observability.md) |

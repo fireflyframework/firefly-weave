@@ -16,6 +16,7 @@
 
 """The language examples have their final shape, and every feature they use compiles."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ EXPECTED = {
     "order-intake.workflow.yaml": [],
     "move-between-systems.workflow.yaml": [],
     "step-errors.workflow.yaml": [],
+    "notify-team.workflow.yaml": [],
 }
 
 
@@ -56,8 +58,31 @@ def test_example_shape_is_final_and_unsupported_features_are_reported(name):
     )
 
 
-@pytest.mark.parametrize("name", ["notify-customer.workflow.yaml", "order-summary.workflow.yaml"])
-def test_the_examples_without_loops_or_calls_compile_today(name):
+@pytest.mark.parametrize(
+    "name", ["notify-customer.workflow.yaml", "order-summary.workflow.yaml", "notify-team.workflow.yaml"]
+)
+def test_self_contained_examples_compile(name):
     text = (EXAMPLES / name).read_text()
     result = compile_source(text, format="yaml", catalog=CatalogSnapshot.from_definitions([]))
+    assert result.ok, [d.code for d in result.diagnostics]
+
+
+def test_an_event_triggered_workflow_keeps_the_first_ir_version():
+    """A trigger reads eventTrigger from the published definition, so the executable needs no language feature."""
+    text = (EXAMPLES / "notify-team.workflow.yaml").read_text()
+    result = compile_source(text, format="yaml", catalog=CatalogSnapshot.from_definitions([]))
+    assert result.ok, [d.code for d in result.diagnostics]
+    executable = json.loads(result.to_bytes())["artifact"]["executable"]
+    assert (executable["irVersion"], executable.get("features", [])) == ("weave/ir-v1alpha1", [])
+
+
+def test_order_intake_compiles_with_the_workflow_it_calls():
+    callee = load_definition(
+        parse_source((EXAMPLES / "notify-customer.workflow.yaml").read_text(), format="yaml").value
+    )
+    result = compile_source(
+        (EXAMPLES / "order-intake.workflow.yaml").read_text(),
+        format="yaml",
+        catalog=CatalogSnapshot.from_definitions([callee]),
+    )
     assert result.ok, [d.code for d in result.diagnostics]

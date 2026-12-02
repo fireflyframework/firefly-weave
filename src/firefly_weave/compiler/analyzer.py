@@ -162,6 +162,16 @@ _SEPARATOR: tuple[JsonObject, tuple[JsonObject, ...]] = (
 _POINTER = re.compile(r"^/spec(?:/(?:[^~/]|~[01])*)*$")
 # The longest name of a parallel branch: the place of each step inside a branch names it.
 MAX_BRANCH_NAME = 64
+# The code a reference to a missing catalog resource is reported under, by the resource's kind; any other kind is
+# reported as UNKNOWN_RESOURCE.
+UNKNOWN_REFERENCE_CODES: dict[str, str] = {
+    "Action": "UNKNOWN_ACTION",
+    "Connector": "UNKNOWN_CONNECTOR",
+    "TaskCapability": "UNKNOWN_TASK",
+    "Adapter": "UNKNOWN_ADAPTER",
+    "Workflow": "UNKNOWN_WORKFLOW",
+}
+UNKNOWN_RESOURCE = "UNKNOWN_RESOURCE"
 _MESSAGES = {
     "BRANCH_NAME": f"A parallel branch name can have at most {MAX_BRANCH_NAME} characters.",
     "UNKNOWN_COMPATIBILITY": "Schema containment is unproved; runtime validation is required.",
@@ -565,13 +575,7 @@ class _Analyzer:
             )
             return None
         if resource is None:
-            code = {
-                "Action": "UNKNOWN_ACTION",
-                "Connector": "UNKNOWN_CONNECTOR",
-                "TaskCapability": "UNKNOWN_TASK",
-                "Adapter": "UNKNOWN_ADAPTER",
-                "Workflow": "UNKNOWN_WORKFLOW",
-            }.get(kind, "UNKNOWN_RESOURCE")
+            code = UNKNOWN_REFERENCE_CODES.get(kind, UNKNOWN_RESOURCE)
             self.issue(code, path, stage="resolution")
             return None
         key = kind, reference

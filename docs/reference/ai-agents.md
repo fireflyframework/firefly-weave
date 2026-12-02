@@ -190,6 +190,27 @@ neither reads nor deletes conversations.
 
 A run spends at most 2,000,000 tokens across all its agents.
 
+## Diagnostics
+
+The compiler checks an agent step before the workflow publishes. Each problem is a diagnostic at the field it names;
+the warnings don't stop the workflow from compiling.
+
+| Code | Severity | Raised when |
+| --- | --- | --- |
+| `WV-COMP-AGENT_PROFILE` | Error | `profile` names no entry of `llmProfiles`, or the profile sets a reasoning `pattern` other than `none` or allows more than 8 requests (`maxCalls`): each turn is one request, two when the answer is formatted. |
+| `WV-COMP-AGENT_ACTION` | Error | `uses` isn't `weave-agentic-turn@1.0.0`, or an action step or an undo action would run an AI model; see [Activation](#activation). |
+| `WV-COMP-AGENT_TOOL_NAME` | Error | A tool's `name` doesn't start with a letter, uses characters other than letters, digits, `_`, and `-`, is longer than 64 characters, repeats another tool's name, or is `final_result`. |
+| `WV-COMP-AGENT_TOOL_TARGET` | Error | A tool sets none, or more than one, of `action`, `workflow`, and `human`; the catalog doesn't hold its action or workflow; the action runs an AI model or takes input that isn't an object; or the workflow's input or the person's `questionSchema` isn't an object. |
+| `WV-COMP-AGENT_TOOL_SCHEMA` | Error | One tool's parameters take more than 16 KiB, all the step's tools take more than 64 KiB, or a tool's parameters refer to another schema document. The model reads them on every turn. |
+| `WV-COMP-AGENT_TOOL_FIXED` | Error | A `fixed` value names a field the tool's input doesn't have, or doesn't fit that field. |
+| `WV-COMP-AGENT_UNREVIEWED_EFFECT` | Error | A tool that changes data sets `approval: auto`. |
+| `WV-COMP-AGENT_REVIEW` | Error | A tool whose calls are reviewed has no `review` on the tool or the step. |
+| `WV-COMP-AGENT_MEMORY` | Error or warning | A memory setting doesn't fit its scope (a `key` with `step`, a key that isn't text with `run`, a key that isn't an expression with `conversation`, or `ttlSeconds` without `conversation`); a conversation's key can't be text of 1 to 256 characters; or a fixed key draws nothing. It is a warning when agents that share memory can run at the same time: in a loop that runs more than one item at once, or in parallel branches with the same run memory `key`. |
+| `WV-COMP-AI_SECRET_INPUT` | Error | `instructions`, `prompt`, `context`, or a fixed tool value reads a value marked secret. |
+| `WV-COMP-TXN_AGENT` | Error | The agent sits inside a transaction: its tool calls aren't known before it runs, so they can't be undone. |
+| `WV-COMP-AGENT_LIMITS` | Warning | `maxIterations` times the profile's `options.max_tokens` is more than `maxTotalTokens`, so the budget can run out before the agent uses all its turns. |
+| `WV-COMP-AGENT_STATE` | Warning | The loops around the agent run more than 32 of its activations at once, so their transcripts can fill the run's state. Lower the loop's `concurrency`. |
+
 ## Failures
 
 | Code | Raised when |
