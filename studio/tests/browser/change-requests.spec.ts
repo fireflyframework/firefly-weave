@@ -1344,6 +1344,61 @@ test.describe("the progress view for someone who did not request the change", ()
     );
   });
 
+  test("a read sent before Plan this change that answers after it doesn't take the plan back", async ({
+    page,
+  }) => {
+    const id = "c0000000-0000-4000-8000-0000000000fa";
+    const checked = changeRecord({
+      id,
+      state: "ready_to_plan",
+      plan_id: null,
+      plan_digest: null,
+      plan_expires_at: null,
+      planned_by: null,
+    });
+    const state = await platform(page, full, [checked]);
+    await page.clock.install();
+    await page.goto(`/operate/clusters/change-requests/${id}`);
+    const progress = page.locator("weave-change-request-progress");
+    const pill = progress.locator(".change-summary .status-pill");
+    await expect(pill).toHaveText("Making the plan");
+    // The next poll's read of the change waits: the platform answers it as
+    // the change was when the read was sent, after the plan is made.
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    let asked = 0;
+    await page.route(
+      `**/deployment-change-requests/${id}`,
+      async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        asked++;
+        await held;
+        return route.fulfill({ json: checked });
+      },
+      { times: 1 },
+    );
+    await page.clock.fastForward(5_000);
+    await expect.poll(() => asked).toBe(1);
+    await progress.getByRole("button", { name: "Plan this change" }).click();
+    await expect
+      .poll(
+        () =>
+          state.calls.filter((call) => call.path.endsWith("/advance")).length,
+      )
+      .toBe(1);
+    await expect(pill).toHaveText("Waiting for approval");
+    answer();
+    // The poll has ended once Refresh is on again, drawn with what the poll
+    // left: read once, since the next poll would hide an older read applied.
+    await expect(
+      page.getByRole("button", { name: "Refresh" }),
+    ).not.toHaveAttribute("aria-disabled", "true");
+    expect(await pill.innerText()).toBe("Waiting for approval");
+    expect(
+      await progress.getByRole("button", { name: "Plan this change" }).count(),
+    ).toBe(0);
+  });
+
   test("a direct link names the target and the plan's two deadlines", async ({
     page,
   }) => {
