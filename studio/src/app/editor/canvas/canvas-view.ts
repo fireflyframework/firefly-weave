@@ -203,7 +203,7 @@ import { CANVAS_MAX_BYTES } from "../state/test-data";
 import {
   applyGroup,
   groupInTransaction,
-  nestedReason,
+  groupRefusal,
   type GroupRun,
   type GroupedSteps,
 } from "../transactions/group";
@@ -3058,7 +3058,7 @@ export class CanvasView implements OnInit, DoCheck {
       this.targetLacks ??
       blockedReason("group", chosen, places) ??
       (run.ok
-        ? this.nestedMemo(
+        ? this.groupMemo(
             h.tick(),
             h.model.definition,
             run.owner,
@@ -3068,14 +3068,14 @@ export class CanvasView implements OnInit, DoCheck {
         : null)
     );
   }
-  private readonly nestedMemo = memo(
+  private readonly groupMemo = memo(
     (
       _tick: number,
       workflow: Workflow,
       owner: string,
       from: number,
       to: number,
-    ) => nestedReason(workflow, { owner, from, to }),
+    ) => groupRefusal(workflow, { owner, from, to }),
   );
   /** Why the target can't run transactions, once it is known. */
   private targetLacks: string | null = null;
