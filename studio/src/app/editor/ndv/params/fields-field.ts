@@ -23,7 +23,10 @@ SPDX-License-Identifier: Apache-2.0
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
+  ElementRef,
   forwardRef,
+  inject,
   input,
 } from "@angular/core";
 import { Icon } from "../../../icon";
@@ -100,7 +103,7 @@ import { ParamField } from "./param-field";
             <button
               type="button"
               class="text-link param-add"
-              (click)="session().expandChild(child)"
+              (click)="expand(child)"
             >
               <weave-icon name="plus" [size]="16" />{{ child.label }}
             </button>
@@ -114,6 +117,8 @@ export class FieldsField {
   spec = input.required<ParamSpec>();
   labelId = input("");
   readOnly = input<string | null>(null);
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly lifetime = inject(DestroyRef);
   private actionCache: {
     session: FormSession;
     children: string;
@@ -154,6 +159,31 @@ export class FieldsField {
     const last = shown.at(-1);
     return last?.spec.type === "conditions" ? last : null;
   }
+  /**
+   * Shows a child that waited behind its button. The button goes away with
+   * it, so focus moves to the child's first value control instead of the
+   * page: a decision's first condition, a path's result.
+   */
+  expand(child: ParamSpec): void {
+    const session = this.session();
+    session.expandChild(child);
+    session.announce(`Added ${child.label}.`);
+    const root = this.element.nativeElement;
+    session.focusLater(
+      root,
+      child,
+      () => {
+        const field = root.querySelector<HTMLElement>(
+          `[data-param="${CSS.escape(child.id)}"][data-param-path="${CSS.escape(JSON.stringify(child.path))}"] .param-control`,
+        );
+        // The value, not a field's own label or menu.
+        return field
+          ? session.firstControl(field, ".param-label-row, .param-tools")
+          : null;
+      },
+      () => !this.lifetime.destroyed && this.session() === session,
+    );
+  }
   addActions(collapsed: ParamSpec[]): { label: string; run: () => void }[] {
     const session = this.session();
     const children = JSON.stringify(
@@ -168,7 +198,7 @@ export class FieldsField {
         children,
         actions: collapsed.map((child) => ({
           label: child.label,
-          run: () => session.expandChild(child),
+          run: () => this.expand(child),
         })),
       };
     return this.actionCache.actions;
