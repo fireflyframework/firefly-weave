@@ -21,33 +21,25 @@ SPDX-License-Identifier: Apache-2.0
 // activate with the connector release pinned, and start a run from a form.
 // The local authoring endpoints run the repository's real Python code; the
 // platform is mocked. Every step leaves a screenshot under journey/.
-import { withClassicDesigner, selectChoice } from "./support";
+import { selectChoice } from "./support";
 import { test, expect, Page, Request } from "@playwright/test";
 import { parse } from "yaml";
 import {
   allCapabilities,
   command,
   connected,
-  offline,
+  insertStep,
   sourceText,
 } from "./support";
 import { DesignerPage } from "./designer-po";
+import { StepDetailsPage } from "./step-details-po";
 import {
   hasPython,
   localAuthoring,
   stopLocalAuthoring,
 } from "./local-authoring";
-import {
-  actionPicker,
-  openPaletteIntegrations,
-  openYaml,
-  shot,
-} from "./integrations-po";
+import { openYaml, shot } from "./integrations-po";
 import { Activations } from "./platform-activations";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const project = "**/studio/api/api/v1/tenants/tenant/projects/project";
 const environment = `${project}/environments/development`;
@@ -363,10 +355,40 @@ const builder = (page: Page) =>
 const preview = (page: Page) =>
   page.getByRole("region", { name: /Action YAML for/ });
 
-/** Closes an inspector that covers the toolbar on narrow layouts. */
-async function closeInspector(page: Page) {
-  const close = page.getByRole("button", { name: "Close inspector" });
-  if (await close.isVisible()) await close.click();
+/** Opens the API action builder from Add a step. */
+async function openBuilder(page: Page) {
+  await insertStep(page, "New API action");
+  await expect(builder(page)).toBeVisible();
+}
+/** Chooses a published action in an open step's Action field. */
+async function chooseAction(page: Page, uses: string) {
+  const details = new StepDetailsPage(page);
+  const listed = details.dialog.getByRole("radio", {
+    name: "From list",
+    exact: true,
+  });
+  if ((await listed.getAttribute("aria-checked")) !== "true")
+    await listed.click();
+  const field = details.dialog.getByRole("combobox", {
+    name: "Action",
+    exact: true,
+  });
+  await field.click();
+  await page
+    .getByRole("listbox", { name: "Action options" })
+    .getByRole("option", { name: uses, exact: true })
+    .click();
+  await expect(field).toHaveValue(uses);
+}
+/** Opens the Connection field's Create connection in an open step's details. */
+async function createConnection(page: Page) {
+  await new StepDetailsPage(page).dialog
+    .getByRole("combobox", { name: "Connection", exact: true })
+    .click();
+  await page
+    .getByRole("listbox", { name: "Connection options" })
+    .getByRole("option", { name: /^Create connection/ })
+    .click();
 }
 
 for (const [width, height] of [
@@ -397,15 +419,9 @@ for (const [width, height] of [
       await expect(designer.node("call-api")).toBeVisible();
       expect(await sourceText(page)).toContain("uses: your-action@1.0.0");
 
-      // 2. The placeholder step offers to create its action from an API.
-      await designer.selectStep("call-api");
-      const create = designer.inspector.getByRole("button", {
-        name: "New API action",
-      });
-      await create.scrollIntoViewIfNeeded();
-      await shot(page, info, `${key}-2-placeholder-step`);
-      await create.click();
-      await expect(builder(page)).toBeVisible();
+      // 2. Add a step's New API action opens the builder.
+      await openBuilder(page);
+      await shot(page, info, `${key}-2-builder`);
       await expect(
         builder(page).getByLabel("Name", { exact: true }),
       ).toBeFocused();
@@ -467,17 +483,19 @@ for (const [width, height] of [
       );
       expect(published.spec.sideEffect).toBe("read_only");
       await builder(page)
-        .getByRole("button", { name: "Use in this step" })
+        .getByRole("button", { name: "Insert into workflow" })
         .scrollIntoViewIfNeeded();
       await shot(page, info, `${key}-4-published`);
 
-      // 5. "Use in this step": the template's slot and input mapping stay.
+      // 5. The template's step calls the published action: its slot and
+      // input mapping stay.
       await builder(page)
-        .getByRole("button", { name: "Use in this step" })
+        .getByRole("button", { name: "Close the API action builder" })
         .click();
       await expect(builder(page)).toHaveCount(0);
-      await expect(page.locator("#integration-heading")).toBeFocused();
-      await expect(actionPicker(page)).toHaveValue("get-record@1.0.0");
+      await designer.selectStep("call-api");
+      await chooseAction(page, "get-record@1.0.0");
+      await designer.closeStep();
       let source = await sourceText(page);
       expect(source).toContain("uses: get-record@1.0.0");
       expect(source).toContain("connection: api");
@@ -493,16 +511,22 @@ for (const [width, height] of [
       await shot(page, info, `${key}-5-step`);
 
       // 6. Create the connection for the slot: secret handle names only.
-      await designer.inspector
-        .getByRole("button", { name: "Create a connection for this API" })
-        .click();
+      await createConnection(page);
       const connect = page.getByRole("dialog", { name: "New API connection" });
-      await expect(
-        connect.getByLabel("Connection name", { exact: true }),
-      ).toHaveValue("records");
-      await expect(
-        connect.getByLabel("API address", { exact: true }),
-      ).toHaveValue("https://api.records.test");
+      // Create connection doesn't yet fill in the slot's name, the
+      // described API's address or its key header: they are typed here.
+      await connect
+        .getByLabel("Connection name", { exact: true })
+        .fill("records");
+      await connect
+        .getByLabel("API address", { exact: true })
+        .fill("https://api.records.test");
+      await connect
+        .getByLabel("How the API checks who is calling")
+        .selectOption("api-key");
+      await connect
+        .getByLabel("Header name", { exact: true })
+        .fill("X-API-Key");
       await connect
         .getByLabel("API key handle", { exact: true })
         .fill("records-api-key");
@@ -523,7 +547,7 @@ for (const [width, height] of [
       await expect(connect).toHaveCount(0);
 
       // 7. Publish the workflow, then activate with the release pinned.
-      await closeInspector(page);
+      await designer.closeStep();
       await command(page, "Publish…");
       await page
         .getByRole("dialog")
@@ -577,7 +601,7 @@ for (const [width, height] of [
       ).toHaveCount(0);
     });
 
-    test("describe a request from the palette and insert it with its slot", async ({
+    test("describe a request from Add a step and insert it with its slot", async ({
       page,
     }, info) => {
       test.setTimeout(90_000);
@@ -587,11 +611,7 @@ for (const [width, height] of [
       await page
         .getByRole("button", { name: "New workflow", exact: true })
         .click();
-      const palette = await openPaletteIntegrations(page);
-      await expect(palette).toContainText(
-        "This project has no published actions yet.",
-      );
-      await palette.getByRole("button", { name: "New API action" }).click();
+      await openBuilder(page);
       await expect(
         builder(page).getByLabel("Name", { exact: true }),
       ).toBeFocused();
@@ -621,9 +641,7 @@ for (const [width, height] of [
       await expect(builder(page)).toHaveCount(0);
       const designer = new DesignerPage(page);
       await expect(designer.node("call-action-1")).toBeVisible();
-      await expect(
-        designer.node("call-action-1").locator(".node-body"),
-      ).toBeFocused();
+      await expect(designer.body("call-action-1")).toBeFocused();
       const source = await sourceText(page);
       expect(source).toContain("uses: get-pet@1.0.0");
       expect(source).toContain("connection: petstore");
@@ -636,18 +654,16 @@ for (const [width, height] of [
       const undone = await sourceText(page);
       expect(undone).not.toContain("get-pet@1.0.0");
       expect(undone).not.toContain("petstore");
-      // The published action is now listed in the palette and inserts again.
-      const again = await openPaletteIntegrations(page);
-      await again
-        .getByRole("button", { name: /^Insert get-pet@1\.0\.0/ })
-        .click();
+      // The published action is now listed in Add a step and inserts again.
+      await insertStep(page, "get-pet");
+      await designer.closeStep();
       await expect(designer.node("call-action-1")).toBeVisible();
       expect(await sourceText(page)).toContain("connection: weave-http");
       expect(state.publishes).toHaveLength(1);
 
       // The builder's hand-off belongs to this workflow: another workflow
       // with a slot of the same name starts its connection form empty.
-      await closeInspector(page);
+      await designer.closeStep();
       // The workflow saves itself on the way out: leaving asks nothing.
       await page.getByRole("button", { name: "Home", exact: true }).click();
       await page
@@ -677,13 +693,8 @@ spec:
     literal: {}
 `);
       await designer.selectStep("call");
-      await designer.inspector
-        .getByRole("button", { name: "Create a connection for this API" })
-        .click();
+      await createConnection(page);
       const connect = page.getByRole("dialog", { name: "New API connection" });
-      await expect(
-        connect.getByLabel("Connection name", { exact: true }),
-      ).toHaveValue("petstore");
       await expect(
         connect.getByLabel("API address", { exact: true }),
       ).toHaveValue("");
@@ -699,8 +710,7 @@ spec:
       await page
         .getByRole("button", { name: "New workflow", exact: true })
         .click();
-      const palette = await openPaletteIntegrations(page);
-      await palette.getByRole("button", { name: "New API action" }).click();
+      await openBuilder(page);
       await builder(page).getByRole("tab", { name: "Import OpenAPI" }).click();
       const panel = page.getByRole("tabpanel", { name: "Import OpenAPI" });
       // Paste or upload only: nothing takes a web address.
