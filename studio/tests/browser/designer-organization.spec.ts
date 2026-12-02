@@ -27,18 +27,21 @@ for (const width of [1440, 1280, 600, 390, 320]) {
     test("toolbar groups remain aligned and keep overflow commands reachable", async ({
       page,
     }) => {
-      // A known fault: at 320 px the toolbar is wider than its room and More
-      // ends past the window edge. This case fails until that is fixed, and
-      // then reports itself so the mark goes.
-      test.fail(width === 320, "At 320 px More ends past the window edge.");
+      // A known fault: at 320 px the toolbar needs more room than it has and
+      // More ends past the window edge. Those two checks assert the fault, so
+      // they fail once it is fixed; everything else is checked as usual.
+      const overflows = width === 320;
       const canvas = await openNewWorkflow(page);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
       ).toBeLessThanOrEqual(width);
       const toolbar = page.getByRole("toolbar", { name: "Workflow commands" });
-      expect(await toolbar.evaluate((e) => e.scrollWidth)).toBeLessThanOrEqual(
-        await toolbar.evaluate((e) => e.clientWidth),
-      );
+      const room = await toolbar.evaluate((e) => ({
+        needed: e.scrollWidth,
+        given: e.clientWidth,
+      }));
+      if (overflows) expect(room.needed).toBeGreaterThan(room.given);
+      else expect(room.needed).toBeLessThanOrEqual(room.given);
       for (const name of ["Edit workflow", "Check workflow", "Save and run"])
         await expect(
           toolbar.getByRole("group", { name, exact: true }),
@@ -68,7 +71,10 @@ for (const width of [1440, 1280, 600, 390, 320]) {
       }
       if (width < 768) {
         const more = toolbar.getByRole("button", { name: "More", exact: true });
-        expect((await more.boundingBox())!.width).toBeGreaterThanOrEqual(60);
+        const moreBox = (await more.boundingBox())!;
+        expect(moreBox.width).toBeGreaterThanOrEqual(60);
+        if (overflows) expect(moreBox.x + moreBox.width).toBeGreaterThan(width);
+        else expect(moreBox.x + moreBox.width).toBeLessThanOrEqual(width);
         await more.click();
         for (const name of [
           /^Undo$/,
