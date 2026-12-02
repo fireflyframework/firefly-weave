@@ -17,7 +17,8 @@ SPDX-License-Identifier: Apache-2.0
 */
 // A platform check of a workflow whose Call an API, email or file steps call
 // actions that aren't published yet: the check can't find those actions, and
-// that is expected, because Publish… and Simulate publish them first. Each
+// that is expected, because Publish… and Execute in an environment publish
+// them first. Each
 // such "unknown action" becomes a note at its step, counted in
 // `ownedPending`, so the publish gate can go on. Every other problem stays,
 // including a published owned action the catalog lacks.
@@ -67,7 +68,7 @@ export function withOwnedPending<T extends PendingAware>(
       code: OWNED_UNPUBLISHED,
       severity: "info",
       message:
-        "This step's action is published with the workflow: Publish… and Simulate publish it first.",
+        "This step's action is published with the workflow: Publish… and Execute in an environment publish it first.",
     };
   });
   if (!notes) return result;

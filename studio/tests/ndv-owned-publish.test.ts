@@ -419,7 +419,7 @@ describe("publishing the actions a workflow owns", () => {
     await locked.publisher.prepare();
     expect(locked.publisher.phase()).toBe("blocked");
     expect(locked.publisher.summary()).toBe(
-      "Stop the simulation first: actions that changed after they were published need new versions.",
+      "Go back to editing first: actions that changed after they were published need new versions.",
     );
     expect(locked.model.nodes()[0].step["uses"]).toBe(API);
     const broken = setup();

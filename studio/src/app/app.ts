@@ -148,7 +148,7 @@ import {
   Modal,
   type DialogOptions,
 } from "./dialog";
-import { commandNotLoaded, describeError, PlainError } from "./errors";
+import { describeError, PlainError, PUBLISH_NOT_LOADED } from "./errors";
 import {
   ExportedFile,
   exportFile,
@@ -7463,9 +7463,7 @@ export class App implements CanvasHost {
     if (this.model.readonly || this.model.unplaced.length) return;
     // The actions of Call an API, email and file steps publish first, after
     // validation; their dialog is the confirmation.
-    const owned = await this.publishOwnedFirst("publish", () =>
-      this.validate(),
-    );
+    const owned = await this.publishOwnedFirst(() => this.validate());
     if (owned === "stopped") return;
     if (
       owned === "none" &&
@@ -7988,31 +7986,26 @@ export class App implements CanvasHost {
   private ownedPublishedNow = 0;
   /**
    * Publishes the actions of Call an API, email and file steps that aren't
-   * published yet, in step details' dialog, before Publish… or Simulate goes
-   * on, once `check` passes; published actions changed since (in Source)
+   * published yet, in step details' dialog, before Publish… goes on, once
+   * `check` passes; published actions changed since (in Source)
    * take their next version first. "none" when there were none, "stopped"
    * when any is left unpublished (the dialog or the banner says why).
    */
   private async publishOwnedFirst(
-    purpose: "publish" | "simulate",
-    check = async () => true,
+    check: () => Promise<boolean>,
   ): Promise<"none" | "published" | "stopped"> {
-    if (purpose === "publish") this.ownedPublishedNow = 0;
+    this.ownedPublishedNow = 0;
     let commands: typeof import("./editor/ndv/owned/owned-commands");
     try {
       commands = await import("./editor/ndv/owned/owned-commands");
     } catch (error) {
-      console.error(`Studio couldn't load what ${purpose} needs`, error);
-      this.error = commandNotLoaded(purpose);
+      console.error("Studio couldn't load what Publish… needs", error);
+      this.error = PUBLISH_NOT_LOADED;
       this.errorCode = "";
       this.cdr.markForCheck();
       return "stopped";
     }
-    const { result, published } = await commands.publishOwnedFirst(
-      this,
-      purpose,
-      check,
-    );
+    const { result, published } = await commands.publishOwnedFirst(this, check);
     // The code may arrive after the click was drawn: show what it decided
     // (a refusal in the banner, say) without waiting for another change.
     this.cdr.markForCheck();
