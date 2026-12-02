@@ -108,7 +108,8 @@ SPDX-License-Identifier: Apache-2.0
 - Pasting or moving an AI agent, or a loop that holds one, into a transaction
   is refused with "An AI agent can't run inside a transaction."
 - Enter or a double-click on a Runs tile while the chosen run loads opens that
-  run's step once it loads, not the draft.
+  run's step once it loads, not the draft. Escape, another tile, another run,
+  or leaving the tab ends the wait.
 - Words on the canvas keep their spaces below 100% zoom on Linux.
 - The Manual form trigger shows the platform-event note instead of warning
   "This schema uses $ref" about a platform-event input.
