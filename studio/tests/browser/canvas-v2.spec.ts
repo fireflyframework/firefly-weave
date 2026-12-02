@@ -509,6 +509,61 @@ test.describe("the left-to-right canvas", () => {
     await expect(canvas.tile("approval").locator(".tile-label")).toBeHidden();
   });
 
+  test("keeps a space between the words of names and subtitles below 100% zoom", async ({
+    page,
+  }) => {
+    const canvas = await openWorkflow(page);
+    await canvas.root
+      .getByRole("button", { name: /^Reset zoom to 100%/ })
+      .click();
+    await expect.poll(() => canvas.zoomPercent()).toBe(100);
+    const zoomOut = canvas.root.getByRole("button", {
+      name: "Zoom out",
+      exact: true,
+    });
+    for (const zoom of [83, 69, 58]) {
+      await zoomOut.click();
+      await expect.poll(() => canvas.zoomPercent()).toBe(zoom);
+      // On screen, the gap between two words of one line of a label.
+      const gaps = await canvas.root.evaluate((root) => {
+        const found: { text: string; gap: number }[] = [];
+        for (const line of root.querySelectorAll(
+          ".tile-label strong, .tile-label span",
+        )) {
+          const words: DOMRect[] = [];
+          const texts: string[] = [];
+          const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const text = node.textContent ?? "";
+            for (const match of text.matchAll(/\S+/g)) {
+              const range = document.createRange();
+              range.setStart(node, match.index!);
+              range.setEnd(node, match.index! + match[0].length);
+              const box = range.getBoundingClientRect();
+              if (!box.width) continue;
+              words.push(box);
+              texts.push(match[0]);
+            }
+          }
+          for (let i = 1; i < words.length; i++) {
+            const [a, b] = [words[i - 1], words[i]];
+            if (Math.abs(a.top - b.top) > 1) continue;
+            found.push({
+              text: `${texts[i - 1]} ${texts[i]}`,
+              gap: Math.round((b.left - a.right) * 10) / 10,
+            });
+          }
+        }
+        return found;
+      });
+      expect(gaps.length, `word pairs at ${zoom}%`).toBeGreaterThan(0);
+      expect(
+        gaps.filter(({ gap }) => gap < 2),
+        `words closer than 2 px at ${zoom}%`,
+      ).toEqual([]);
+    }
+  });
+
   test("wraps a long step name onto two lines before it ends in an ellipsis", async ({
     page,
   }) => {

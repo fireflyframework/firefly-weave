@@ -24,6 +24,12 @@ weave-canvas-view,
 .canvas-v2 weave-sub-node-row {
   display: contents;
 }
+/* Text on the zoomed canvas lays out at its exact widths. Hinted widths, as
+   Linux uses them, round a 12 px space down to 2 px before the zoom shrinks
+   it, so below 100% the words of a label ran together. */
+.canvas-v2 f-canvas {
+  text-rendering: geometricPrecision;
+}
 .canvas-v2-loading {
   margin: var(--space-4);
   color: var(--muted);
