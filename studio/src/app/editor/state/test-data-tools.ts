@@ -44,7 +44,7 @@ import { eventFields } from "../triggers/platform-event";
 import { loadFileTestData } from "./test-data-file";
 import type { Workflow } from "../../model";
 export { checkInputsOf } from "./test-data-inputs";
-export { studioCallees } from "../calls/callee-drafts";
+export { calleeTestDataHooks, studioCallees } from "../calls/callee-drafts";
 
 /**
  * Studio's definitions for its host: the drafts and copies the workflow
@@ -158,19 +158,6 @@ export function pinStatesOf(
     });
   }
   return states;
-}
-
-/** What the simulation's editors start from, or null without test data. */
-export function simulationDataOf(
-  data: StudioTestData,
-): { input?: Json; pins: Record<string, Json> } | null {
-  const pins: Record<string, Json> = {};
-  for (const [id, view] of pinsView(data, new Map()))
-    pins[id] = view.entry.output as Json;
-  const input = data.input?.value as Json | undefined;
-  return input === undefined && !Object.keys(pins).length
-    ? null
-    : { ...(input === undefined ? {} : { input }), pins };
 }
 
 /** What the Studio host checks test data against, with the drafts and copies the workflow uses. */

@@ -390,7 +390,7 @@ describe("issues of a step", () => {
           code: "WV-STUDIO-OWNED_UNPUBLISHED",
           severity: "info",
           message:
-            "This step's action is published with the workflow: Publish… and Simulate publish it first.",
+            "This step's action is published with the workflow: Publish… and Execute in an environment publish it first.",
           path: "/spec/steps/0/uses",
         },
       ],

@@ -137,12 +137,10 @@ function host(definition = workflow(), fail = false, held?: Promise<void>) {
     newWorkflow() {
       model.replace(workflow());
     },
-    scheduleFit() {},
     refreshView() {},
     error: "",
     message: "",
     dirty: false,
-    showInspector: false,
     showPalette: true,
     apiBuilder: null,
     lastUse: null,
@@ -220,7 +218,7 @@ describe("inserting a published action", () => {
     );
     await insertCatalogAction(h, { uses: "sql.lookup@1.0.0", id: "a1" });
     expect(h.model.definition.spec.steps[0]["connection"]).toBeUndefined();
-    expect(h.message).toContain("Choose its connection slot in the inspector");
+    expect(h.message).toContain("Choose its connection slot in step details");
   });
   it("needs no slot for a worker action, and guesses none without the contract", async () => {
     const worker = host();
@@ -356,6 +354,9 @@ describe("using an action from the API action builder", () => {
     h.model.clearHistory();
     h.apiBuilder = { context: "step", tab: "describe", step: "call-action-1" };
     expect(useApiAction(h, use())).toBe("call-action-1");
+    expect(h.message).toBe(
+      "call-action-1 now calls get-pet@1.0.0 through the connection slot pet-store. Map its input in step details.",
+    );
     expect(h.apiBuilder).toBeNull();
     expect(h.model.definition.spec.steps).toHaveLength(1);
     expect(h.model.definition.spec.steps[0]).toMatchObject({
@@ -363,7 +364,6 @@ describe("using an action from the API action builder", () => {
       uses: "get-pet@1.0.0",
       connection: "pet-store",
     });
-    expect(h.showInspector).toBe(true);
     h.model.undo();
     expect(h.model.definition.spec.steps[0]["connection"]).toBeUndefined();
     expect(h.model.definition.spec["connections"]).toBeUndefined();

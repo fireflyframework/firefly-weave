@@ -15,7 +15,7 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// Publish…, Simulate and Save to file, on the shell's side, for workflows
+// Publish… and Save to file, on the shell's side, for workflows
 // whose Call an API, email and file steps call actions the workflow owns:
 // published actions changed since (in Source, for example) take their next
 // version, the actions that aren't published yet go through step details'
@@ -26,7 +26,6 @@ import type { StructuredCanvasAdapter } from "../../../model";
 import type { KeptWhere } from "../../state/draft-canvas";
 import type {
   OwnedPublishOutcome,
-  OwnedPublishPurpose,
   OwnedPublishRequest,
   StepDetailsService,
 } from "../step-details-service";
@@ -43,7 +42,6 @@ import {
   driftedOwned,
   forkEdited,
   ownedDraftNote,
-  ownedExportNote,
   pendingOwned,
   publishRefusal,
   publishedVersionsOf,
@@ -57,8 +55,6 @@ export interface OwnedCommandHost {
   readonly editingLocked: boolean;
   readonly actionVersions: readonly Record<string, unknown>[];
   readonly stepDetails: Pick<StepDetailsService, "ownedPublish" | "mounted">;
-  /** "Use the new editor": the publish dialog is part of it. */
-  readonly editorNext?: boolean;
   /** What the last check found, and the workflow it was made for. */
   readonly diagnostics?: { diagnostics?: readonly DiagnosticInput[] } | null;
   readonly diagnosticsDefinition?: unknown;
@@ -98,21 +94,13 @@ export function publishOwned(
   request: OwnedPublishRequest,
 ): Promise<OwnedPublishOutcome> {
   const reason = !details.mounted
-    ? "Open the workflow in the designer to publish its actions."
+    ? "Open the workflow on the canvas to publish its actions."
     : details.ownedPublish()
       ? "Wait for the current command to finish."
       : "";
   if (reason) return Promise.resolve({ done: false, published: 0, reason });
   return new Promise((settle) => details.ownedPublish.set({ request, settle }));
 }
-
-/** Why Publish… or Simulate stops while the new editor is off. */
-export const NEW_EDITOR_OFF =
-  "Turn on Use the new editor in Settings › Preferences to publish the actions of this workflow's Call an API, email and file steps.";
-
-/** What Save to file adds while some of the workflow's actions aren't published. */
-export const exportNote = (model: StructuredCanvasAdapter): string =>
-  ownedExportNote(pendingOwned(model).length);
 
 /** What Save draft adds on a platform while the draft holds more than the workflow. */
 export const draftNote = (
@@ -138,7 +126,7 @@ export function versionChangedOwned(host: OwnedCommandHost): boolean {
   if (host.editingLocked) {
     stop(
       host,
-      "Stop the simulation first: actions that changed after they were published need new versions.",
+      "Go back to editing first: actions that changed after they were published need new versions.",
     );
     return false;
   }
@@ -157,7 +145,7 @@ export function versionChangedOwned(host: OwnedCommandHost): boolean {
 }
 
 /**
- * Before Publish… or Simulate goes on: gives changed published actions
+ * Before Publish… goes on: gives changed published actions
  * their next version, runs `check` (Publish… validates the workflow), then
  * publishes the actions that aren't published yet in step details' dialog.
  * "none" when there were none, "stopped" when the check failed or any action
@@ -166,7 +154,6 @@ export function versionChangedOwned(host: OwnedCommandHost): boolean {
  */
 export async function publishOwnedFirst(
   host: OwnedCommandHost,
-  purpose: OwnedPublishPurpose,
   check: () => Promise<boolean>,
 ): Promise<{ result: OwnedFirst; published: number }> {
   if (!versionChangedOwned(host)) return { result: "stopped", published: 0 };
@@ -174,24 +161,20 @@ export async function publishOwnedFirst(
   if (!(await check())) {
     // A transaction that isn't safe says so before Publish… goes on, when the
     // check answered about this workflow; one that couldn't run says so itself.
-    if (purpose === "publish" && host.diagnostics !== before && aboutNow(host))
+    if (host.diagnostics !== before && aboutNow(host))
       showTransactionProblems(host, host.diagnostics ?? null);
     return { result: "stopped", published: 0 };
   }
   if (!pendingOwned(host.model).length) return { result: "none", published: 0 };
   if (!host.can("definition.publish")) {
-    stop(host, publishRefusal(purpose));
-    return { result: "stopped", published: 0 };
-  }
-  if (host.editorNext === false) {
-    stop(host, NEW_EDITOR_OFF);
+    stop(host, publishRefusal("publish"));
     return { result: "stopped", published: 0 };
   }
   const { name, version } = host.model.definition.metadata;
-  host.busy = purpose;
+  host.busy = "publish";
   try {
     const outcome = await publishOwned(host.stepDetails, {
-      purpose,
+      purpose: "publish",
       workflow: { name, version },
     });
     if (outcome.reason) stop(host, outcome.reason);
@@ -204,9 +187,7 @@ export async function publishOwnedFirst(
     ) {
       stop(
         host,
-        purpose === "publish"
-          ? "The workflow changed while its actions were published, so it wasn't published. Its actions stay published; select Publish… again."
-          : "The workflow changed while its actions were published, so the simulation didn't start. Select Simulate again.",
+        "The workflow changed while its actions were published, so it wasn't published. Its actions stay published; select Publish… again.",
       );
       return { result: "stopped", published: outcome.published };
     }

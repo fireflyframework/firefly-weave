@@ -99,9 +99,9 @@ commands use [explicit mode](../guides/connect-to-api.md#scripts-and-ci-explicit
     | `WV-AGENT-BUDGET`, `WV-AGENT-ITERATIONS`, `WV-AGENT-TIMEOUT`, `WV-AGENT-TOOL-FAILED` | An AI agent stopped without a final answer, and its step has no On error setting | See [AI agent incidents](#ai-agent-incidents) |
     | `WV-AGENT-CONVERSATION-KEY` | An AI agent couldn't use its conversation's key, and its step has no On error setting | See [AI agent incidents](#ai-agent-incidents) |
 
-    The Action's side effect decides what is safe. Studio shows it as **Side
-    effect**, under **What this action needs** in the **Call an action** step's
-    inspector, when connected; from the CLI, read
+    The Action's side effect decides what is safe. Studio shows what the action
+    does to data under **About this step**, on the **Settings** tab of the
+    **Call an action** step's details, when connected; from the CLI, read
     `spec.sideEffect` in `weave definitions export ACTION_VERSION_ID
     --collection actions --output json`.
 

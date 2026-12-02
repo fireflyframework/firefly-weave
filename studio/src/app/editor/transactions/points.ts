@@ -22,11 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 // the editor.
 import type { Step, Workflow } from "../../model";
 import { blocksOf } from "../step-blocks";
-import {
-  NESTED_TRANSACTION,
-  enclosingTransaction,
-  holdsTransaction,
-} from "./group";
+import { enclosingTransaction, insideTransactionRefusal } from "./group";
 import type { UndoMode } from "./transaction-words";
 
 /** How a step is undone; null while nothing is chosen. */
@@ -291,7 +287,8 @@ export function moveRefusal(
 ): string | null {
   const transaction = enclosingTransaction(workflow, at.owner);
   if (!transaction) return null;
-  return holdsTransaction([moving])
-    ? NESTED_TRANSACTION
-    : dropAfterPointOfNoReturn(transaction, moving, at.owner, at.index);
+  return (
+    insideTransactionRefusal([moving]) ??
+    dropAfterPointOfNoReturn(transaction, moving, at.owner, at.index)
+  );
 }

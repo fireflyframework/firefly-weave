@@ -57,7 +57,7 @@ happens on the platform and keeps running after you close Studio.
 | Open Studio as a native desktop app | A matching desktop build for your operating system | [Install desktop](desktop.md) |
 | Draw, import, or validate a workflow on your computer | Studio's local host; no account | [Install Studio](#install-the-alpha20-browser-application), then [work locally](#work-locally-without-signing-in) |
 | Learn the editor with a small example | Studio's local host | [Try it: draw your first workflow](#try-it-draw-your-first-workflow) |
-| Configure steps in the new editor's step details | Studio's local host | [Configure a step in step details](#configure-a-step-in-step-details) |
+| Configure steps in step details | Studio's local host | [Configure a step in step details](#configure-a-step-in-step-details) |
 | Edit decision tables in a grid and try inputs offline | Studio's local host | [Decision tables in the grid](#decision-tables-in-the-grid) |
 | Call one workflow from another, and test both together | Studio's local host; a platform to call published workflows | [Call a workflow](#call-a-workflow) and [let other workflows call this one](#let-other-workflows-call-this-one) |
 | Let a step's failure continue the run or take an error path, and test it | Studio's local host; a connected platform that handles step errors | [Handle step errors](#handle-step-errors) |
@@ -646,43 +646,42 @@ This five-minute exercise works without a platform. You build a workflow that
 waits 30 seconds, watch Studio check it, and save it as a file.
 
 1. **Start a blank workflow.** On **Home**, select **New workflow**. Expected:
-   the **Designer** tab shows **Start** and **End** with an **Add your first
-   step** card between them. A new workflow is named `untitled-workflow`,
-   version `1.0.0`.
-2. **Name it.** Select **Start** to open the workflow settings, change **Name**
-   to `first-wait`. Valid edits are kept automatically. The name identifies the
-   workflow on a platform and names the files you save.
-3. **Add a step.** Select **Add your first step**. A picker titled "Add a step
-   here, at the start" opens. Type `wait` in **Search steps and actions** and
-   choose **Wait for time**. Expected: a step named `wait-1` appears with the
-   summary `1 min`, and the inspector opens.
-4. **Change the duration.** In the inspector, set **Duration** to `30`, choose
-   **seconds**, and leave the field. Expected: the step summary reads `30 s`.
+   the **Canvas** tab shows **Add first step**, with **Start from a template**
+   under it. A new workflow is named `untitled-workflow`, version `1.0.0`.
+2. **Name it.** Select the gear next to the version (**Open workflow
+   settings**) and change **Name** to `first-wait`. Each change is kept as you
+   make it. The name identifies the workflow on a platform and names the files
+   you save.
+3. **Add a step.** Select **Add first step**. The **Add a step** panel opens
+   with its search box focused. Type `wait` and choose **Wait for time**.
+   Expected: a step named `wait-1` appears between the **Manual form** trigger
+   and **End**, and its step details open.
+4. **Change the duration.** In **Wait for**, enter `30` and choose
+   **seconds**, then select **Close**. Focus returns to `wait-1` on the canvas.
 5. **Read the check.** A moment later, the **Diagnostics** bar at the bottom
    reads "Checked locally — Validate to check against the project". Studio's
    local host ran this check; nothing left your computer. A local check does
    not claim that the project's actions and connections are ready.
-   Next to the version, the status reads **Draft saved**: Studio
-   keeps your work in this browser as you edit.
+   Next to the version, the status reads **Saved** with the time, such as
+   "Saved 12:04": Studio keeps your work in this browser as you edit.
 6. **Look at the source.** Open the **Source** tab: the same workflow is YAML,
    with `kind: wait` and `durationSeconds: 30`. Canvas edits update the source
    at once; edits you type in **Source** take effect when you select **Apply
    changes**.
 7. **Save it to a file.** Select **Save to file**. Expected: in a browser, two
-   downloads, `first-wait.yaml` and `first-wait.layout.json`; the desktop app
+   downloads, `first-wait.yaml` and `first-wait.canvas.json`; the desktop app
    saves both files to your Downloads folder. The YAML file is the workflow;
-   the layout file only keeps the positions on the canvas.
+   the canvas file keeps what the canvas shows beside it, such as notes.
 
-**What you learned:** a workflow is a sequence of steps between Start and End,
-valid inspector edits update that workflow automatically, and Studio checks
-your work as you go. Next, [connect to a platform](#connect-to-a-platform)
+**What you learned:** a workflow is a sequence of steps between its trigger and
+End, each change in step details updates that workflow at once, and Studio
+checks your work as you go. Next, [connect to a platform](#connect-to-a-platform)
 to publish and run it, or read on to learn every editor feature.
 
-If a field contains an invalid edit, Studio keeps that draft visible and asks
-you to fix it before switching views, validating, saving to a file, or
-publishing. This prevents a downloaded or published workflow from silently
-using the previous value. Hiding the inspector keeps your draft; reopen it to
-finish editing.
+A field entry that can't apply yet, such as a number outside its limits, stays
+in its field marked **Not applied**, and the workflow keeps the last value that
+applied, so a saved or published workflow never holds half an edit; see
+[Settings, issues and entries that don't apply yet](#settings-issues-and-entries-that-dont-apply-yet).
 
 ### Start a workflow
 
@@ -702,7 +701,7 @@ name in your environment, as in [human tasks, step 2](human-tasks.md#2-create-a-
 
 **Working locally, your workflows stay on this computer.** Studio keeps each
 workflow in this browser shortly after every change, and the status next to the
-version reads **Draft saved**. **Workflows** lists them on the **On
+version reads **Saved**. **Workflows** lists them on the **On
 this computer** tab, next to **Published** and **Drafts**, which need a platform.
 On Home, **Continue editing** reopens the last one. **Delete** on a row removes
 a workflow from this computer after you confirm, and the message that follows
@@ -711,80 +710,11 @@ you are connected, a new workflow replaces the one in the window, so save a draf
 first. If the browser refuses storage, Studio says "Studio can't keep drafts in
 this browser. Use Save to file to keep your work."
 
-Opening a workflow shows it at a readable zoom, between 75 and 100 percent,
-with **Start** at the top; scroll to see the rest.
+### Add and arrange steps on the canvas
 
-### Add and arrange steps
-
-Select a **+** on the canvas to open the step picker at that exact position; in a
-new workflow, select **Add your first step**. The picker's title says where the
-step goes, such as "Add a step here, after check". Type to filter under **Search
-steps and actions**; everyday words work too, so `approval` finds **Human
-task**. Then choose a step: **Call an action**, **AI task**, **Transform**,
-**Decision**, **Decision table**, **Parallel**, **Wait for time**,
-**Wait for signal**, **Human task**, or **Fail**. When you are connected, the picker also lists **Published actions**;
-choosing one inserts a step that already calls it. Focus moves to the new step;
-Escape closes the picker and returns focus to the **+**.
-
-The **Steps** palette on the left groups the same steps under **Logic**
-(Decision, Decision table, Parallel, Fail), **Data** (Transform), **Waiting**
-(Wait for time, Wait for signal), **People** (Human task), and **Actions**
-(Call an action, AI task).
-Hover a step to read what it does. Select a palette step to add it after the
-selected step, or drag it onto a **+** to place it there. Under **Actions**,
-**Use an existing action** lists your project's published actions. Working
-locally, **Connect to a platform** opens the connection assistant to browse that
-catalog. The separate **Create an API action** section opens **New API action**;
-you can configure and save an action file locally before connecting to publish
-it. Each section has an information control for more detail. In a window 1024
-pixels wide or narrower, **Insert step** in the toolbar opens the palette.
-
-- **An empty branch shows a dashed card** with the path's name and **Add a
-  step**. In a Decision or Parallel, select the card to add the branch's first
-  step.
-- **Each node summarizes its configuration.** It shows, for example, the action
-  it calls, a duration, or its conditions, such as "Amount > 1000 · otherwise".
-  A step that still needs a choice has a dashed border and a chip such as
-  **Choose an action** or **Choose a condition**; a step with errors has a red
-  border and a chip such as "1 problem".
-- **A Decision's paths are labeled by their conditions.** Each case's label on
-  the canvas summarizes its condition, and the default path is **Otherwise**.
-- **Add a path for each answer**, at the top of a selected Human task's
-  inspector, adds a Decision after it with one case for each decision people
-  can make.
-- **Drag a step onto a highlighted + to change execution order.** The move
-  offers Undo. Dropping on blank canvas leaves the step in its original place.
-  The node's actions menu also offers **Move to…**, **Duplicate** and **Delete
-  step** on hover, keyboard focus or right-click. A Decision or
-  Parallel group keeps ownership of its nested steps; cycles and moving a group
-  inside itself are rejected.
-- A palette drop onto blank canvas creates an unplaced step. Studio lists unplaced
-  steps in a bar under the canvas, each with a button, such as "Place Wait for
-  time", that works like **Move to…**. Unplaced steps block saving to a file
-  and publishing.
-
-The canvas tools at the bottom right zoom out and in; the percentage between
-them returns to 100%. **Fit all** shows the whole workflow, and **Tidy layout**
-restores automatic positions and re-fits, reporting when the layout was already
-tidy. Below 60 percent, the overview keeps wrapped names, lane labels and problem
-dots. The **+** controls remain usable at 40 percent; press **A** or **/** with
-a step focused to open its following insertion slot. Very large graphs may fit
-below 40 percent; insertion buttons are hidden to avoid overlapping targets.
-Press **A** or **/** on a step to zoom to 40 percent and open its following
-insertion slot, or use the palette. A Human task without following
-answer paths offers **Branch on the answer** below its card. Scroll to pan, and
-hold Ctrl or Command while you scroll to zoom.
-
-Start and End are fixed visual boundaries, including an empty Start → End flow;
-they are never added as synthetic execution steps.
-
-### The new canvas
-
-Studio's canvas lays workflows out from left to right. It is part of the new
-editor, which is on by default. To use the classic designer instead, turn off
-**Use the new editor** in **Settings → Preferences**; Studio keeps the choice in
-this browser, and you can turn it on again at any time. **Outline** and **Source**
-work the same with either canvas.
+Studio's canvas lays workflows out from left to right, and places every step
+itself: you choose where a step runs, never where it is drawn. **Outline** and
+**Source** show the same workflow as a tree and as text.
 
 - **Trigger and End.** A workflow starts at its **Trigger** tile, which reads
   **Manual form · 3 fields** underneath (just **Manual form** when the workflow
@@ -846,9 +776,9 @@ work the same with either canvas.
 - **Tidy layout.** Shift+Alt+T or **Tidy layout** in the canvas tools moves
   notes that cover a step out of the way and fits the view; a note that
   follows a step stays with it. Undo puts them back.
-- **Files.** With the new editor, **Save to file** writes the workflow and a
-  `.canvas.json` file with its notes and trigger choices. To open both, choose
-  the two files together in **Import workflow**.
+- **Files.** **Save to file** writes the workflow and a `.canvas.json` file
+  with its notes and trigger choices. To open both, choose the two files
+  together in **Import workflow**.
 - **Move, duplicate and delete.** Point at a step, or move focus to it, to show
   its toolbar with **Delete** and **More** above the step; right-click a step
   for the same menu. **More** holds **Open**, **Rename**, **Duplicate**, **Move to…** and
@@ -874,19 +804,17 @@ work the same with either canvas.
   opens at 50 percent from the trigger, with the rest a pan away. Step names
   wrap to two lines. Below 40 percent zoom, steps drop their labels; below 30
   percent they are plain boxes with their icons.
-- **Badges and simulations.** A step shows one badge in its corner, most
+- **Badges and executed runs.** A step shows one badge in its corner, most
   important first: a failed step, an error, **Setup needed**, a warning, then a
-  step that finished in the last run, with a check. While a simulation runs, the
-  step it is at has a steady amber border and the edges it took are amber; when
-  the simulation ends, those edges turn green and the edges it never took are
-  dashed.
+  step that finished in the last run, with a check. While a run you execute
+  plays back, the step it is at has a steady amber border and the edges it took
+  are amber; when the run ends, those edges turn green and the edges it never
+  took are dashed.
 
 Tab stops at one step at a time, the selected step or else the Trigger tile, and then
 at that step's toolbar and its **+** controls; the arrow keys move between
 steps. Press ? on the canvas, or select **Keyboard shortcuts** in the canvas
-tools, to see every key. These keys are for the new canvas; the table under
-[Edit source, undo, and save to a file](#edit-source-undo-and-save-to-a-file)
-describes the current one.
+tools, to see every key:
 
 | Keys | What they do |
 | --- | --- |
@@ -915,64 +843,23 @@ On a focused note, Enter edits it, Delete removes it and the arrow keys move it
 (with Shift, farther); Escape ends editing. In **Add a step**, ↑ and ↓ move,
 Enter adds, → opens a category or app, ← goes back and Escape closes.
 
-### Edit workflow settings and step properties
-
-**Workflow settings** hold the name, version, input and output schemas,
-connection slots, workflow timeout, and workflow output. Open them by selecting
-empty canvas, the Start node, or the inspector's **Workflow settings** link,
-or by pressing Escape once to deselect the step. Inputs, Result, Connections,
-and Limits group the settings. Existing schema fields expand when selected.
-Valid edits are kept automatically.
-
-Select a step to edit it in the inspector. **Step name** comes first. The step's
-settings follow in sections you can fold, such as **Action**, **Connection**,
-**Input**, and **Output** for **Call an action**, and **Properties** (**Paths**
-for a Decision, **Branches** for a Parallel); Studio remembers which sections
-you folded. Durations take an amount and a unit (seconds, minutes, hours, or
-days). Valid edits update the local definition after a short pause or when you
-leave a field. One Undo restores the edit. Invalid drafts stay inline while the
-canvas and source keep the last valid value; valid sibling fields still save.
-Leaving an invalid draft shows a **Go back** link to resume editing it.
-**Advanced JSON**, at the end of the inspector, provides a growing editor for
-the step. **Show inspector** and **Hide inspector** control the panel; in a
-window wider than 1280 pixels, drag its edge to resize it.
-
-Choice fields open a list inside the window, even at the bottom of an inspector.
-Long lists have search. Use the arrow keys to move, Enter to choose, and Escape
-to close without changing the value. Page Up and Page Down move by a visible
-page of options.
-
-Outcome messages offer **Dismiss notification** so you can clear feedback before
-continuing. Dismissing a message does not undo the change; use **Undo** when that
-is the action you want.
-
-**Renaming a step updates what reads it.** Type the new name in **Step name** and
-press Enter, or move to another field. Studio updates every expression that reads
-the step's output, keeps YAML comments, and moves its layout. Fixed literal
-values are never rewritten. New steps get readable names, such as
-`call-action-1`, `decision-1`, or `approval-1`.
-
-**Duplicate and delete steps from the Step actions menu.** The inspector's ⋯
-menu (**Step actions**) offers **Move to…**, **Duplicate**, which copies the
-step right after itself, and **Delete step**. On the canvas, Delete or Backspace
-deletes the step that has keyboard focus. Studio refuses to delete a step that
-other steps or the workflow output still read, and names them. Deleting a
-Decision or Parallel group with steps inside asks you to confirm first. After a
-deletion, a message at the bottom of the window offers **Undo**; **Undo** in the
-toolbar also reverses a rename or a deletion.
+New steps get readable names, such as `call-action-1`, `decision-1`, or
+`wait-1`. Deleting a Decision or Parallel group with steps inside asks you to
+confirm first. After a deletion, a message at the bottom of the window offers
+**Undo**; **Undo** in the toolbar also reverses a rename or a deletion. Outcome
+messages offer **Dismiss notification** so you can clear feedback before
+continuing. Dismissing a message does not undo the change; use **Undo** when
+that is the action you want.
 
 ### Configure a step in step details
 
-Step details are part of the new editor, which is on by default (turn off **Use
-the new editor** in **Settings → Preferences** for the classic designer).
 Double-click a step on the canvas, or focus it and press Enter or Space, to open its details over the
 canvas. A single click only selects the step. **Open** in a step's **More**
 menu, a step's problem badge, the location of a row in **Diagnostics** and Enter
 on a row of **Outline** open them too; a problem opens them on the field it
 concerns. Every step you add opens its details, on its first required field that
 is still empty. The **Trigger** opens its own details, and so does **End**, for
-the workflow result. With the new editor off, Studio keeps the inspector
-described above.
+the workflow result.
 
 Step details cover Studio below its header, and the rest of Studio waits until
 they close: nothing behind them takes clicks, keys or a screen reader's focus.
@@ -1008,10 +895,11 @@ after; past six, a "+N" menu lists the rest.
   such as "Call an API · HTTP request". Select the name, or press F2 in the
   header, to rename the step: type any text, and Studio stores a valid ID, such
   as `get-customer-orders`, and updates everything that reads the step.
-  **Execute step** (**Execute workflow** in the trigger's details) keeps its
-  place for running one step; running a single step isn't available yet, so it
-  says so, and its menu offers **Simulate the workflow**. The **More** menu holds **Rename**, **Duplicate**, **Copy as
-  YAML**, **Edit as YAML** and **Delete**.
+  **Execute step** (**Execute workflow** in the trigger's details) runs the
+  step on this computer, and its menu offers **Execute previous steps**; see
+  [Execute steps and read the run log](#execute-steps-and-read-the-run-log).
+  The **More** menu holds **Rename**, **Duplicate**, **Copy as YAML**, **Edit
+  as YAML** and **Delete**.
 - **Tabs.** **Parameters** and **Settings** sit under the header, with **Docs**,
   which opens the step's section of the
   [step reference](studio-step-reference.md#configure-each-step).
@@ -1046,6 +934,9 @@ and the same goes for a field's ⋯ menu:
   opens **Edit formula**. See [Formulas in Studio](../reference/formulas.md).
 - Text fields such as a message can mix both: data you drop into the text is
   kept where you dropped it, between the words you typed.
+
+What each step may read, and how Studio stores a Fixed or a Mapped value, is in
+[Decide where a value comes from](studio-step-reference.md#decide-where-a-value-comes-from).
 
 **Text templates.** **Add a step** › **Data transformation** › **Text
 template** adds a step that builds text. Its tile and the header of its step
@@ -1082,10 +973,10 @@ API** keeps its **URL** as a path, with a row under it for the value of each
 The step reference lists
 [each step's fields in step details](studio-step-reference.md#fields-in-step-details).
 
-**Call an API, email and file steps.** With the new editor on, **Add a step**
-lists them under **Action in an app**, and each one gets an action of its own,
-edited right in step details. **Publish…** and **Simulate** publish those
-actions first, after you confirm; see
+**Call an API, email and file steps.** **Add a step** lists them under
+**Action in an app**, and each one gets an action of its own, edited right in
+step details. **Publish…** publishes those actions first, after you confirm;
+see
 [where Studio keeps their actions](studio-step-reference.md#email-and-file-steps).
 
 #### Settings, issues and entries that don't apply yet
@@ -1124,19 +1015,17 @@ the same field the **Diagnostics** row opens.
 
 #### Edit workflow settings with the gear
 
-With the new editor on, the gear next to the version (**Open workflow
-settings**) opens **Workflow settings** with the same fields as step details:
+The gear next to the version (**Open workflow settings**) opens **Workflow settings** with the same fields as step details:
 **Name** and **Version**, and, under **Add option**, **Stop runs after** and
 **Callable by other workflows**. Below them, **Connection slots** lists each
 slot with the steps that use it; its ⋯ menu offers **Rename slot**, and
 **Remove slot** once no step uses it. **AI profiles** lists each profile, and
 its ⋯ menu opens the steps that use it.
 
-The gear first applies a pending inspector edit, as opening a step does. In
-**Source**, it applies text you typed but haven't applied as **Apply changes**
-would, except while the source has an error: then the dialog stays closed, with
-"Apply or discard the changes typed in Source first.". While a simulation runs,
-or while the source has an error, workflow settings open read-only and say why.
+In **Source**, the gear applies text you typed but haven't applied as **Apply
+changes** would, except while the source has an error: then the dialog stays
+closed, with "Apply or discard the changes typed in Source first.". While the
+source has an error, workflow settings open read-only and say why.
 
 #### Keys and accessibility in step details
 
@@ -1234,37 +1123,6 @@ then, **Publish…** stops with "Publish payment-policy@1.2.1 before publishing
 this workflow." Executing and checking test data use the draft, and Studio keeps a
 copy of each published version it reads so they also work offline.
 
-### Choose where each value comes from
-
-Each field of an action's input offers three sources:
-
-- **Value**: type the value.
-- **Data**: use the workflow input or an earlier step's output. Suggestions follow
-  what that field can actually read, including case and branch outputs.
-- **Formula**: combine data with an operation.
-
-Other expression fields in the inspector, such as a Transform's **Value**, also
-offer **Fields**, to build an object field by field, and **List**. Data you
-choose shows as a readable name, such as "Input › Amount".
-
-The **Fields** builder opens with a row ready for its name. Select **+ Add field**
-to add another, **Use data** to read workflow data, or **Calculate…** in the row's
-⋯ menu to build a formula. Reorder or remove rows without opening JSON. Empty
-path and branch results start collapsed as **Not set (optional)**.
-
-Workflow settings and action steps share **Connection slots**. Rename a slot to
-update all its uses, see **Used by N steps**, or **Remove** it after reviewing the
-impact. **Undo** restores the slot and its assignments. When an action has no
-compatible slot, its **Add a PostgreSQL connection slot** button (named for the
-connector) creates and selects one for you.
-
-Fields you do not touch keep their original expression. To write the whole input
-as one expression instead, select **Write one expression for the whole input**;
-**Edit the input field by field** switches back. Fields that a schema marks as
-secret are locked: Studio never enters, sends, or stores their values. In an
-action's input, the connection's credentials supply them. The expression rules
-are in [Decide where a value comes from](studio-step-reference.md#decide-where-a-value-comes-from).
-
 ### Use test data while you build
 
 Test data is what Studio uses to show you data while you build, without
@@ -1308,7 +1166,6 @@ becomes part of the workflow definition.
 - **Execute.** Executing a step or the workflow uses the test input and the
   pinned outputs, and keeps what each step returned as its last results (see
   [Execute steps and read the run log](#execute-steps-and-read-the-run-log)).
-  The classic editor's simulation forms start from them too.
 - **Where it is kept.** For a workflow on this computer, next to the draft; in
   the desktop app, in Studio's private store, so it survives quitting. For a
   platform draft, on the platform with the draft, with a copy on this
@@ -1355,8 +1212,7 @@ problems as a red border and a chip such as "2 problems".
 
 ### Execute steps and read the run log
 
-In the new editor (on by default), you test a workflow by executing it. Executing
-is a simulation that the Studio host on this computer runs: it never calls a
+You test a workflow by executing it. Executing is a simulation that the Studio host on this computer runs: it never calls a
 connector, a worker, a model or the platform's runtime, needs no platform
 account, and publishes nothing. When you are connected, the host reads the
 project's catalog once, with your own session, so actions from the catalog
@@ -2699,35 +2555,6 @@ button says why it is unavailable. A link to a run
 (`/workflows/<draft>/designer?tab=runs&run=<run>`) opens the Runs tab on that
 run and never changes test data.
 
-### Simulate a run
-
-This section describes the classic editor. In the new editor (on by default),
-**Execute workflow** and the run log take the simulation's place.
-
-**Simulate** runs the compiled workflow step by step without calling real
-systems. It needs a connected platform and permission to simulate. When Call an
-API, email or file steps call actions that aren't published yet, Studio first
-asks to publish them (**Publish 2 actions and simulate**), which also needs
-permission to publish; the workflow itself isn't published. In **Simulate
-this workflow**, enter the **Workflow input** and, under **Action results**, the
-result each action should return, or select **Skip this action** to stop the
-simulation there. Select **Start simulation**.
-
-The **Simulation** panel takes the inspector's place beside the canvas. It shows
-the status, the simulated time, and the current steps after **Now at**. On the
-canvas, the current step is highlighted, the path taken is drawn in color,
-finished steps show a check, and steps the run has not reached are dimmed. Select
-a step to see its simulated input and output in the panel. While a simulation
-runs, editing is paused: the canvas says "Simulating. Editing is paused." and
-offers **Stop simulation**.
-
-When the run waits, the panel offers the matching control as its main button:
-**Submit decision** for a human task, the send button under **Send a signal**,
-or a duration under **Advance time**. **Continue** and **Step** move on, and
-under **Breakpoints** you choose steps where **Continue** pauses. **Step
-results** shows each step's output and, at the end, the **Workflow output**;
-**Activity** lists what happened. **Start over** returns to the setup.
-
 ### Edit source, undo, and save to a file
 
 **Source** shows the same workflow as YAML or JSON; choose the format in
@@ -2744,7 +2571,7 @@ Text you typed in **Source** but haven't applied is never lost or edited
 around. Leaving **Source** with it, by another view, a step's details, another
 page, **Connect to a platform** or the browser's Back, asks "Apply the changes
 typed in Source?", and so do an edit or a command started from **Source** (Undo,
-a notification's **Undo**, Validate, Publish…, Simulate, Save to file) and a new
+a notification's **Undo**, Validate, Publish…, Save to file) and a new
 **Source format**:
 
 - **Apply changes** applies the text as the button beside it does, then goes
@@ -2765,33 +2592,25 @@ there, and **Undo** in the toolbar takes back one edit at a time.
 and its layout, never a published version, a started run, a human decision, or
 a sent email. Every insertion and move also has a keyboard-operated button or
 target picker. Press ? on the canvas, or select **Keyboard shortcuts** in the
-canvas tools, to see the shortcuts:
+canvas tools, to see the shortcuts; the
+[canvas keys table](#add-and-arrange-steps-on-the-canvas) lists them too.
 
-| Keys | What they do |
-| --- | --- |
-| Ctrl+Z or Command-Z, with Shift to redo | Undo and redo |
-| Ctrl+S or Command-S | Save a draft on a connected platform, or save to a file while you work locally |
-| Ctrl+Enter or Command-Enter, in the inspector | Flush valid edits immediately |
-| Arrow up and down, while the canvas or outline has focus | Select the previous or next step |
-| Enter, on a focused step | Edit the step in the inspector |
-| Delete or Backspace, while the canvas has focus | Delete the focused step |
-| + and −, while the canvas has focus | Zoom in or out |
-| Ctrl+0 or Command-0 | Zoom to 100% |
-| Shift+1 | Fit all steps on screen |
-| Escape | Cancel a gesture or close a picker; on a selected step, show the workflow settings |
+**Save to file** saves the definition and a separate `.canvas.json` file, and
+`<name>.testdata.json` when the workflow has test data. The canvas file keeps
+the notes, trigger choices, step notes, the settings of the actions the workflow
+owns, the view and the definition's digest, so the files together hold
+everything Studio shows; it is never part of what runs. The browser downloads
+the files; the desktop app saves them to your Downloads folder. Working locally,
+**Save to file** is the designer's main button; while you are connected, it is
+in the toolbar's **More** menu. Choose the files together in **Import
+workflow** to open them together.
 
-**Save to file** saves the definition and a separate `.layout.json` file. The
-layout file holds positions, the viewport, and the definition's digest; it is
-never part of what runs. The browser downloads both files; the desktop app saves
-them to your Downloads folder. Working locally, **Save to file** is the
-designer's main button; while you are connected, it is in the toolbar's **More**
-menu (⋯).
-
-With the new editor on, **Save to file** writes a `.canvas.json` file instead
-of the layout file. It keeps the notes, trigger choices, step notes and the
-settings of the actions the workflow owns, so the two files together hold
-everything Studio shows. Choose both files in **Import workflow** to open them
-together.
+**Layout files from earlier versions still open.** The classic designer of
+Studio 0.1.0a20 and earlier saved a `.layout.json` file beside the workflow.
+Choose it with the workflow in **Import workflow**: Studio checks it as it
+checks a canvas file, keeps its view, and lays the steps out itself, because
+the canvas places every step. Workflows an earlier Studio kept on this computer
+open the same way.
 
 **Studio is designed for a desktop-size screen.** In the designer, the
 navigation opens in full, with the names, in a window 1440 pixels wide or wider,
@@ -2801,11 +2620,11 @@ it, and Studio remembers your choice in this browser. In a window from 900 to
 1280 pixels wide, the designer shows the navigation in full when you have expanded
 it; in a window narrower than 900 pixels it shows icons only, and the button is
 not offered. In the other views, the navigation shows icons only in a window
-1280 pixels wide or narrower. At 1024 pixels or narrower, **Insert step** opens
-the step palette. At 767 pixels or narrower, the inspector opens over the
-canvas, and the toolbar moves its other commands into **More**. Below 600
-pixels, a workflow opens on its **Outline**, and **Show canvas** switches to the
-designer.
+1280 pixels wide or narrower. At 767 pixels or narrower, the view tabs become one
+menu button beside the workflow's name, step details fill the screen, and the
+toolbar moves **Undo**, **Redo** and **Execute workflow** into **More**. Below
+600 pixels, a workflow opens on its **Outline**, and **Show canvas** switches to
+the designer.
 
 While you are connected, the workflow you are editing lives in the page's
 memory, so save a draft before you reload the page; the browser asks first.
@@ -2836,15 +2655,13 @@ roles each person needs, and the equivalent CLI commands are in
 
 Any of these opens **New API action**:
 
-- In the inspector of a **Call an action** step that has no action yet, select
-  **New API action** under **Action**.
-- In the palette, under **Create an API action**, or in the step's action picker,
-  select **New API action**.
+- In **Add a step**, search for `New API action`, or for `openapi`, and choose
+  **New API action**.
 - In **Workflows**, open **More ways to start** and select **New API action**.
 
-While you work locally, these entries are always there. While you are connected,
-they appear only when your account may publish definitions in the workspace;
-otherwise the palette says to ask a developer to publish an action.
+While you are connected without permission to publish actions in the workspace,
+**New API action** in **Add a step** is dimmed with "Your account can't publish
+actions in this workspace."
 
 While you are connected, the builder starts with one readiness line: "Ready to
 publish", or how much is missing, such as "2 things to set up". Select **Show**
@@ -2914,25 +2731,23 @@ publish it yourself after you connect.
 
 ### Insert the action into your workflow
 
-After publishing, select **Use in this step** when you opened the builder from a
-step, or **Insert into workflow** otherwise. Studio sets the step's action and
-binds it to a connection slot named after the API, declaring that slot when the
-workflow does not have it yet. A step that already uses a compatible slot keeps
-it. The whole insert is one undo step.
+After publishing, select **Insert into workflow**. Studio adds a **Call an
+action** step that calls the new action after the selected step, and binds it to
+the workflow's connection slot for that API, declaring a slot named after the
+API when the workflow does not have one yet. The whole insert is one undo step.
 
 When you cannot publish, because you work locally, the platform refuses the
 publication, or the platform has no built-in HTTP connector, **Insert as
-placeholder** and **Use as a placeholder in this step** add a step that refers to
-the action anyway. Download the file, and have it published before you run the
-workflow.
+placeholder** adds a step that refers to the action anyway. Download the file,
+and have it published before you run the workflow.
 
 ### Create the API connection
 
 Every environment binds the slot to a connection when a version is activated.
-While you are connected, select **Create a connection for this API** in the
-step's inspector, or **New connection** in **Connections**. The **New API
-connection** dialog takes the names and the API address from the builder when
-you come from it:
+While you are connected, choose **Create connection** at the end of a step's
+**Connection** list (see
+[Use connections and execute steps in an environment](#use-connections-and-execute-steps-in-an-environment)),
+or select **New connection** in **Connections**. The connection form asks for:
 
 - Under **API**, **Connection name**, the name you choose when you activate a
   workflow, and **API address**, the HTTPS or HTTP origin only. An `http://`
@@ -3044,8 +2859,9 @@ same goes when the environment or your account changed while it was open.
 ## Save, publish, activate and run
 
 The editor header separates **where you are** from **what you can do**. Its
-first row shows the workflow name, version, save state, and Designer / Source /
-Outline views. The second row groups editing controls, validation and simulation,
+first row shows the workflow name, version, save state, and the view switcher
+(Canvas, Source, Outline). The second row groups editing controls, validation and
+**Execute workflow**,
 then the main save or run action. Secondary commands are in **More**; narrow
 screens move additional commands there to keep the primary controls reachable.
 Zoom, Fit all, and Tidy layout remain with the canvas because they affect only
@@ -3308,7 +3124,7 @@ alert checker isn't running.
 
 [Manage runs and business cases](execution-management.md) explains business
 keys, archiving, and deletion in depth. To try a workflow without running it for
-real, use [Simulate](#simulate-a-run).
+real, use [Execute workflow](#execute-steps-and-read-the-run-log).
 
 **Connect a local cluster in Clusters.** To try Kubernetes on this computer,
 open **Operate › Clusters**, select **Add target**, and select **Connect a

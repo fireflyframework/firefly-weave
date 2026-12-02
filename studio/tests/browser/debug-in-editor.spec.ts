@@ -127,12 +127,12 @@ test("Debug in editor stops at the step that failed, with the run's error", asyn
   const calls = await localAuthoring(page);
   await choose(page, runs, RUN_IDS.failed);
   await runs.canvas.getByRole("button", { name: "Debug in editor" }).click();
-  // No test data yet: no question. The Designer shows, and step details
+  // No test data yet: no question. The canvas shows, and step details
   // open on send at its Output, with the run's error.
   const details = new StepDetailsPage(page);
   await expect(details.dialogFor("send")).toBeVisible();
   await expect(
-    runs.tabs.getByRole("tab", { name: "Designer" }),
+    runs.tabs.getByRole("tab", { name: "Canvas", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   const stopped = outputRegion(details).locator(".pane-run-stopped");
   await expect(stopped).toContainText(
@@ -221,7 +221,7 @@ test("back on the Runs tab, the canvas shows only the run, with all its room", a
   const details = new StepDetailsPage(page);
   await expect(details.dialogFor("send")).toBeVisible();
   await details.close();
-  // The run log docks beside the Designer's canvas, and the tiles show what
+  // The run log docks beside the canvas, and the tiles show what
   // the execution gave each step.
   await expect(page.getByRole("region", { name: "Run log" })).toBeVisible();
   await expect(
@@ -237,7 +237,7 @@ test("back on the Runs tab, the canvas shows only the run, with all its room", a
   await expect(
     runs.canvas.locator('.tile-node[data-tile="fetch"] .tile-output'),
   ).toHaveCount(0);
-  // send was selected in the Designer: the Runs canvas draws no selection.
+  // send was selected on the Canvas tab: the Runs canvas draws no selection.
   await expect(
     runs.canvas.locator('.tile-node[data-tile="send"] .tile-body'),
   ).toHaveAttribute("aria-pressed", "false");
@@ -249,7 +249,7 @@ test("back on the Runs tab, the canvas shows only the run, with all its room", a
   expect(await right("weave-runs-view")).toBe(await right(".canvas-panel"));
 });
 
-test("on the Runs tab, keys never act on the Designer's selection or pins", async ({
+test("on the Runs tab, keys never act on the Canvas tab's selection or pins", async ({
   page,
 }) => {
   const { runs, saved } = await openDraftRuns(page);
@@ -259,7 +259,7 @@ test("on the Runs tab, keys never act on the Designer's selection or pins", asyn
   const details = new StepDetailsPage(page);
   await expect(details.dialogFor("send")).toBeVisible();
   await details.close();
-  // The Designer keeps send selected, and the run's data pinned fetch.
+  // The Canvas tab keeps send selected, and the run's data pinned fetch.
   await expect.poll(() => savedPins(saved).at(-1)).toContain("fetch");
   const saves = saved.length;
   await runs.tabs.getByRole("tab", { name: "Runs" }).click();
@@ -328,7 +328,7 @@ test("with test data present it asks, and Merge keeps what the run didn't reach"
   await localAuthoring(page);
   // Samples pinned on send, where the run failed, and on notify, which the
   // run never reached.
-  await runs.tabs.getByRole("tab", { name: "Designer" }).click();
+  await runs.tabs.getByRole("tab", { name: "Canvas", exact: true }).click();
   await expect(
     page.getByRole("toolbar", { name: "Workflow commands" }),
   ).toBeVisible();

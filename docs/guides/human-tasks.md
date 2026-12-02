@@ -484,9 +484,8 @@ construct in the workflow needs; see the
 ## Next steps
 
 - [Complete tasks in Studio](studio.md#complete-human-work) with **My tasks**.
-- [Branch on the decision](studio-step-reference.md#human-task) with **Add a
-  path for each answer** in the human task's inspector, such as "Add a path for
-  each answer (approve, reject)".
+- [Branch on the decision](studio-step-reference.md#human-task) with **Add
+  paths for answers** in the human task's **More** menu on the canvas.
 - [Manage runs and business cases](execution-management.md): find runs by
   business key, archive them, and delete them permanently.
 - [Give people the right access](people-and-access.md) to add reviewers.

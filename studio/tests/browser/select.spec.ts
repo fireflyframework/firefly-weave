@@ -17,21 +17,12 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { test, expect, type Page } from "@playwright/test";
 import { parse } from "yaml";
-import {
-  withClassicDesigner,
-  offline,
-  newWorkflow,
-  sourceText,
-  expectHitTarget,
-} from "./support";
+import { offline, newWorkflow, sourceText, expectHitTarget } from "./support";
 import { DesignerPage } from "./designer-po";
+import { StepDetailsPage } from "./step-details-po";
 import { expectInViewport } from "./ux-assertions";
 
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
-
-/** An offline workflow whose one step uses the first of `count` connection slots; its Connection slot field. */
+/** An offline workflow whose one step uses the first of `count` connection slots; its Connection field in step details. */
 async function slotChoice(page: Page, count: number) {
   await offline(page);
   await newWorkflow(page);
@@ -64,8 +55,8 @@ async function slotChoice(page: Page, count: number) {
   const designer = new DesignerPage(page);
   await designer.setSource(JSON.stringify(workflow));
   await designer.selectStep("call");
-  const field = page.getByRole("combobox", {
-    name: "Connection slot",
+  const field = new StepDetailsPage(page).dialog.getByRole("combobox", {
+    name: "Connection",
     exact: true,
   });
   await field.scrollIntoViewIfNeeded();
@@ -84,7 +75,7 @@ for (const viewport of [
       const field = await slotChoice(page, 16);
       await field.click();
       const list = page.getByRole("listbox", {
-        name: "Connection slot options",
+        name: "Connection options",
         exact: true,
       });
       await expectInViewport(list, 8);
@@ -100,6 +91,7 @@ for (const viewport of [
       await field.press("Enter");
       await expect(list).toBeHidden();
       await expect(field).toHaveValue("connection-12");
+      await new StepDetailsPage(page).close();
       expect(parse(await sourceText(page)).spec.steps[0].connection).toBe(
         "connection-12",
       );

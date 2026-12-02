@@ -15,7 +15,7 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The workflow's Runs view beside Designer, Source and Outline: a fourth
+// The workflow's Runs view beside Canvas, Source and Outline: a fourth
 // view tab, on which the workflow is read-only and nothing executes.
 import { expect, test, type Page } from "@playwright/test";
 import { useNewEditor } from "./canvas-po";
@@ -60,12 +60,12 @@ const workflowText = (page: Page) =>
 test("the workflow views include Runs", async ({ page }) => {
   const tabs = await openWorkflow(page);
   await expect(tabs.getByRole("tab")).toHaveText([
-    "Designer",
+    "Canvas",
     "Source",
     "Outline",
     "Runs",
   ]);
-  const designer = tabs.getByRole("tab", { name: "Designer" });
+  const designer = tabs.getByRole("tab", { name: "Canvas", exact: true });
   const runs = tabs.getByRole("tab", { name: "Runs" });
   await designer.click();
   await designer.focus();
@@ -109,7 +109,7 @@ test("nothing edits the workflow on the Runs tab", async ({ page }) => {
   await tabs.getByRole("tab", { name: "Source" }).click();
   expect(await workflowText(page)).toBe(before);
   // The edit made before the Runs tab is still the one Undo takes back.
-  await tabs.getByRole("tab", { name: "Designer" }).click();
+  await tabs.getByRole("tab", { name: "Canvas", exact: true }).click();
   await expect(undo).toBeEnabled();
 });
 
@@ -127,7 +127,7 @@ test("Execute workflow isn't offered on the Runs tab", async ({ page }) => {
   );
   await expect(execute).toHaveCount(0);
   await expect(simulate).toHaveCount(0);
-  await tabs.getByRole("tab", { name: "Designer" }).click();
+  await tabs.getByRole("tab", { name: "Canvas", exact: true }).click();
   await expect(execute).toBeVisible();
 });
 

@@ -15,11 +15,10 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The workflow designer: the editor bar, the step palette, the canvas (or
-// the source and outline), the inspector, the docked simulation and the
-// diagnostics strip. Loaded lazily (@defer) when a workflow opens, so the
-// initial bundle stays small; the shell passes itself as the host and keeps
-// owning the workflow and every command.
+// The workflow editor: the editor bar, the canvas (or the source, outline
+// and runs), step details and the diagnostics strip. Loaded lazily (@defer)
+// when a workflow opens, so the initial bundle stays small; the shell passes
+// itself as the host and keeps owning the workflow and every command.
 import {
   ChangeDetectionStrategy,
   Component,
@@ -30,24 +29,13 @@ import {
   input,
   viewChild,
 } from "@angular/core";
-import { FFlowModule } from "@foblex/flow";
 import { Icon } from "../icon";
 import { StepDetailsMount } from "../editor/ndv/step-details-mount";
-import { ModalSheet } from "../modal-sheet";
 import { RowMenu, type RowMenuItem } from "../row-menu";
-import { StepPropertyGrid } from "../property-grid";
-import { PaletteIntegrations } from "../integrations/palette-integrations";
-import { ConnectionSlotList } from "../integrations/connection-slot-list";
-import { ActionInspector } from "./action-inspector";
-import { DecisionInspector } from "./decision-inspector";
-import { LlmInspector } from "./llm-inspector";
-import { HumanInspector } from "./human-inspector";
-import { PathInspector } from "./path-inspector";
 import { DiagnosticsList, type ChosenFix } from "./diagnostics-list";
 import { PublishDialog } from "../editor/transactions/publish-dialog";
 import { publishSummary } from "../editor/transactions/publish-summary";
 import { runProblemFix } from "../editor/transactions/run-fix";
-import { SimulationPanel } from "./simulation/simulation-panel";
 import { RunLogPanel } from "../editor/debugger/run-log-panel";
 import { CanvasView } from "../editor/canvas/canvas-view";
 import { AddStepFailed } from "../editor/add-step/add-step-failed";
@@ -62,6 +50,9 @@ import { readFailedNotice } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
+/** What a view's tab says, where it differs from the view's name in the shell. */
+const VIEW_LABELS: Readonly<Record<string, string>> = { Designer: "Canvas" };
+const viewLabel = (view: string) => VIEW_LABELS[view] ?? view;
 
 @Component({
   selector: "weave-designer",
@@ -71,20 +62,9 @@ const SPLIT_MIN_WIDTH = 1024;
   imports: [
     Icon,
     StepDetailsMount,
-    FFlowModule,
-    ModalSheet,
     RowMenu,
-    StepPropertyGrid,
-    PaletteIntegrations,
-    ActionInspector,
-    DecisionInspector,
-    LlmInspector,
-    HumanInspector,
-    PathInspector,
-    ConnectionSlotList,
     DiagnosticsList,
     PublishDialog,
-    SimulationPanel,
     RunLogPanel,
     CanvasView,
     AddStepFailed,
@@ -179,9 +159,6 @@ const SPLIT_MIN_WIDTH = 1024;
         gap: 0;
         padding: 0;
       }
-      .editor-grid.runs-mode .inspector {
-        display: none !important;
-      }
       .editor-grid.runs-mode .canvas-panel {
         border: 0;
         border-radius: 0;
@@ -231,7 +208,7 @@ const SPLIT_MIN_WIDTH = 1024;
             h.model.definition.metadata.version
           }}</span>
           <!-- Workflow settings edit: the Runs tab doesn't offer them. -->
-          @if (h.stepDetailsOn() && h.tab !== "Runs") {
+          @if (h.tab !== "Runs") {
             <button
               type="button"
               class="icon-button workflow-settings-button"
@@ -300,7 +277,7 @@ const SPLIT_MIN_WIDTH = 1024;
             @if (t === "Runs") {
               <weave-icon name="runHistory" [size]="16" />
             }
-            {{ t }}
+            {{ viewLabel(t) }}
           </button>
         }
       </div>
@@ -310,8 +287,8 @@ const SPLIT_MIN_WIDTH = 1024;
         class="editor-view-switcher"
         icon="chevronDown"
         [iconSize]="16"
-        [text]="h.tab"
-        [label]="'Workflow view: ' + h.tab"
+        [text]="viewLabel(h.tab)"
+        [label]="'Workflow view: ' + viewLabel(h.tab)"
         [items]="viewItems()"
       />
       <!-- Every command edits, checks or executes the draft: the Runs tab,
@@ -323,36 +300,19 @@ const SPLIT_MIN_WIDTH = 1024;
           aria-label="Workflow commands"
         >
           <div class="toolbar-group" role="group" aria-label="Edit workflow">
-            @if (h.editorNext) {
-              <button
-                type="button"
-                class="insert-popover-button add-step-button"
-                aria-label="Add a step"
-                aria-haspopup="dialog"
-                [attr.aria-expanded]="!!h.addStep"
-                [attr.aria-disabled]="
-                  h.editingLocked || h.model.readonly || null
-                "
-                (click)="h.openAddStepFromToolbar($event)"
+            <button
+              type="button"
+              class="insert-popover-button add-step-button"
+              aria-label="Add a step"
+              aria-haspopup="dialog"
+              [attr.aria-expanded]="!!h.addStep"
+              [attr.aria-disabled]="h.editingLocked || h.model.readonly || null"
+              (click)="h.openAddStepFromToolbar($event)"
+            >
+              <weave-icon name="plus" /><span class="insert-label"
+                >Add a step</span
               >
-                <weave-icon name="plus" /><span class="insert-label"
-                  >Add a step</span
-                >
-              </button>
-            } @else {
-              <button
-                type="button"
-                class="insert-popover-button"
-                aria-label="Insert step"
-                [attr.aria-expanded]="h.showPalette"
-                [attr.aria-disabled]="h.editingLocked || null"
-                (click)="!h.editingLocked && (h.showPalette = !h.showPalette)"
-              >
-                <weave-icon name="plus" /><span class="insert-label"
-                  >Insert step</span
-                >
-              </button>
-            }
+            </button>
             <button
               type="button"
               class="icon-button wide-only"
@@ -387,45 +347,26 @@ const SPLIT_MIN_WIDTH = 1024;
                 h.busy === "validate" ? "Validating…" : "Validate"
               }}</span>
             </button>
-            @if (h.editorNext && h.execution) {
-              <!-- The Runs tab reads runs that happened: nothing executes there. -->
-              @if (h.tab !== "Runs") {
-                @let ways = executeWays();
-                <button
-                  type="button"
-                  class="primary execute-workflow"
-                  [class.has-ways]="ways.length > 0"
-                  aria-label="Execute workflow"
-                  title="Execute workflow (Ctrl/Cmd+Enter)"
-                  (click)="h.executeWorkflow()"
-                >
-                  <weave-icon name="execute" /><span class="execute-label"
-                    >Execute<span class="execute-label-rest">
-                      workflow</span
-                    ></span
-                  >
-                </button>
-                @if (ways.length) {
-                  <weave-row-menu
-                    class="execute-more"
-                    label="More ways to execute"
-                    icon="chevronDown"
-                    [items]="ways"
-                  />
-                }
-              }
-            } @else {
-              <button
-                type="button"
-                class="wide-only"
-                [attr.aria-disabled]="!!h.blocker('simulate') || null"
-                [attr.aria-describedby]="
-                  h.blocker('simulate') ? 'simulate-blocked' : null
-                "
-                (click)="h.runCommand('simulate')"
+            @let ways = executeWays();
+            <button
+              type="button"
+              class="primary execute-workflow"
+              [class.has-ways]="ways.length > 0"
+              aria-label="Execute workflow"
+              title="Execute workflow (Ctrl/Cmd+Enter)"
+              (click)="h.executeWorkflow()"
+            >
+              <weave-icon name="execute" /><span class="execute-label"
+                >Execute<span class="execute-label-rest"> workflow</span></span
               >
-                {{ h.busy === "simulate" ? "Simulating…" : "Simulate" }}
-              </button>
+            </button>
+            @if (ways.length) {
+              <weave-row-menu
+                class="execute-more"
+                label="More ways to execute"
+                icon="chevronDown"
+                [items]="ways"
+              />
             }
           </div>
           @if (!h.profile) {
@@ -489,31 +430,12 @@ const SPLIT_MIN_WIDTH = 1024;
             @if (more.length) {
               <weave-row-menu label="More" text="More" [items]="more" />
             }
-            <button
-              type="button"
-              class="icon-button inspector-toggle wide-only"
-              aria-controls="inspector"
-              [attr.aria-label]="
-                h.showInspector ? 'Hide inspector' : 'Show inspector'
-              "
-              [attr.title]="
-                h.showInspector ? 'Hide inspector' : 'Show inspector'
-              "
-              [attr.aria-pressed]="h.showInspector"
-              [attr.aria-expanded]="h.showInspector"
-              (click)="h.toggleInspector()"
-            >
-              <weave-icon name="panel" />
-            </button>
           </div>
         </div>
       }
     </div>
 
     <!-- Why a command the person pressed can't run. -->
-    <span class="sr-only" id="simulate-blocked">{{
-      h.blocker("simulate")
-    }}</span>
     <span class="sr-only" id="primary-blocked">{{ h.primaryBlocker }}</span>
     <p class="command-note" role="status">{{ h.commandNote }}</p>
     <!-- Why the workflow's test data is empty: unreadable, or holding data
@@ -567,136 +489,19 @@ const SPLIT_MIN_WIDTH = 1024;
       </div>
     }
     <div
-      class="editor-grid"
-      [class.side-open]="
-        (h.showInspector || !!h.simulationSession) &&
-        h.tab !== 'Source' &&
-        h.tab !== 'Runs'
-      "
+      class="editor-grid no-palette"
       [class.source-mode]="h.tab === 'Source'"
       [class.runs-mode]="h.tab === 'Runs'"
-      [class.simulating]="!!h.simulationSession"
-      [class.no-palette]="h.editorNext"
-      [style.--palette-w.px]="h.paletteWidth"
-      [style.--inspector-w.px]="h.inspectorWidth"
     >
-      @if (!h.editorNext) {
-        <!-- A section, not an aside: as a modal sheet it takes role="dialog". -->
-        <section
-          class="palette"
-          role="complementary"
-          aria-labelledby="palette-title"
-          [class.popover-visible]="h.showPalette"
-          [attr.inert]="h.editingLocked || null"
-          [weaveModalSheet]="h.showPalette"
-          [sheetWhen]="h.sheetWhen.palette"
-          sheetInitialFocus=".palette .search-field input"
-          (sheetDismiss)="h.showPalette = false"
-        >
-          <button
-            class="pane-resizer"
-            role="separator"
-            aria-label="Resize step palette"
-            aria-orientation="vertical"
-            [attr.aria-valuenow]="h.paletteWidth"
-            aria-valuemin="176"
-            aria-valuemax="256"
-            (pointerdown)="h.paneResize($event, 'palette')"
-            (pointermove)="h.paneMove($event)"
-            (pointerup)="h.resizing = null"
-            (keydown)="h.paneKey($event, 'palette')"
-          ></button>
-          <header class="palette-header">
-            <div class="palette-heading-row">
-              <h2 id="palette-title">Steps</h2>
-              <details
-                #paletteHelp
-                class="palette-help"
-                (keydown.escape)="closeHelp(paletteHelp, $event)"
-              >
-                <summary aria-label="How to add steps" title="How to add steps">
-                  i
-                </summary>
-                <p class="pane-help">
-                  Click to add after the selected step, or drag onto a + on the
-                  canvas.
-                </p>
-              </details>
-            </div>
-            <label class="search-field"
-              ><weave-icon name="search" /><input
-                aria-label="Search steps"
-                placeholder="Search steps"
-                [value]="h.paletteQuery"
-                (input)="h.paletteQuery = h.value($event)"
-            /></label>
-          </header>
-          @for (group of h.palette; track group.label) {
-            <div
-              class="palette-group"
-              role="group"
-              [attr.aria-labelledby]="
-                'palette-group-' + group.label.toLowerCase()
-              "
-            >
-              <h3
-                class="palette-heading"
-                [id]="'palette-group-' + group.label.toLowerCase()"
-              >
-                {{ group.label }}
-              </h3>
-              @for (kind of group.kinds; track kind) {
-                <button
-                  class="palette-step"
-                  [draggable]="!h.model.readonly"
-                  [attr.title]="h.description(kind)"
-                  [attr.aria-describedby]="'palette-hint-' + kind"
-                  (dragstart)="h.dragPalette($event, kind)"
-                  (dragend)="h.dragPreview = null"
-                  (click)="h.insert(kind)"
-                  [disabled]="h.model.readonly"
-                >
-                  <span class="step-icon"><weave-icon [name]="kind" /></span
-                  ><span class="palette-label">{{ h.label(kind) }}</span
-                  ><span class="drag-grip" aria-hidden="true"
-                    ><weave-icon name="menu" [size]="16"
-                  /></span>
-                </button>
-                <span hidden [id]="'palette-hint-' + kind">{{
-                  h.description(kind)
-                }}</span>
-              }
-              @if (group.label === "Actions") {
-                @defer (on immediate) {
-                  <weave-palette-integrations
-                    [host]="h"
-                    (connect)="h.showPalette = false; h.menuChoice('connect')"
-                    [query]="h.paletteQuery"
-                  />
-                }
-              }
-            </div>
-          }
-        </section>
-      }
       <section
         class="canvas-panel"
         [class.with-run-log]="
-          h.editorNext && h.tab !== 'Runs' && h.runLogOpen() && !!h.execution
+          h.tab !== 'Runs' && h.runLogOpen() && !!h.execution
         "
         id="editor-view"
         role="tabpanel"
         [attr.aria-labelledby]="'view-tab-' + h.tab.toLowerCase()"
       >
-        @if (h.simulationSession) {
-          <div class="editing-paused" role="status">
-            <weave-icon name="lock" [size]="16" /><span
-              >Simulating. Editing is paused.</span
-            ><button type="button" class="sm" (click)="h.closeSimulation()">
-              Stop simulation
-            </button>
-          </div>
-        }
         @if (h.tab === "Source") {
           <div class="source-heading">
             <div>
@@ -740,8 +545,8 @@ const SPLIT_MIN_WIDTH = 1024;
           <div class="outline-heading">
             <h2>Outline</h2>
             <p>
-              Arrow keys move through the steps. Select one to edit it in the
-              inspector.
+              Arrow keys move through the steps. Press Enter to open a step's
+              details.
             </p>
           </div>
           @if (h.outlineNotice) {
@@ -775,7 +580,7 @@ const SPLIT_MIN_WIDTH = 1024;
               </button>
             }
             @if (!h.nodes.length) {
-              <p>No steps yet. Insert a step from the palette.</p>
+              <p>No steps yet. Add a step on the canvas.</p>
             }
           </div>
         } @else if (h.tab === "Runs") {
@@ -790,7 +595,7 @@ const SPLIT_MIN_WIDTH = 1024;
               <span class="loading-spinner small"></span>Opening the runs…
             </p>
           }
-        } @else if (h.editorNext) {
+        } @else {
           @defer (on immediate) {
             <weave-canvas-view [host]="h" [listening]="listeningTrigger()" />
           } @placeholder {
@@ -803,703 +608,9 @@ const SPLIT_MIN_WIDTH = 1024;
               <weave-run-log [host]="h" />
             }
           }
-        } @else {
-          <div
-            class="canvas"
-            role="group"
-            aria-roledescription="workflow canvas"
-            aria-label="Workflow canvas"
-            aria-describedby="canvas-help"
-            tabindex="0"
-            [class.overview]="h.overview"
-            [class.tiny-overview]="h.zoom < 0.4"
-            [class.moving]="!!h.connectingNode"
-            [class.simulating]="!!h.simulationSession"
-            (wheel)="h.panCanvas($event)"
-            (scroll)="h.scrollToPan($event)"
-            (dragover)="h.allowDrop($event)"
-            (drop)="h.drop($event)"
-            (pointerdown)="h.canvasPointerDown($event)"
-            (pointerup)="h.canvasPointerUp($event)"
-          >
-            <div class="canvas-context">
-              <span class="canvas-chip"
-                ><weave-icon name="workflows" [size]="16" />{{
-                  h.nodes.length
-                }}
-                {{ h.nodes.length === 1 ? "step" : "steps" }}</span
-              >
-              @if (h.model.readonly) {
-                <span class="canvas-chip warning"
-                  >Read-only until the source is fixed</span
-                >
-              }
-              @if (h.overview) {
-                <span class="canvas-chip">{{
-                  h.zoom < 0.4
-                    ? "Overview · zoom in to insert"
-                    : "Overview · zoom in for details"
-                }}</span>
-              }
-              @if (h.connectingNode) {
-                <span class="canvas-chip info"
-                  >Moving {{ h.connectingNode }}: choose a +</span
-                >
-              }
-            </div>
-            <f-flow
-              class="graph-flow"
-              [style.--zoom]="h.zoom"
-              (fFullRendered)="h.fitAfterRender()"
-              (scroll)="h.scrollToPan($event)"
-              ><f-canvas [position]="h.pan" [scale]="h.zoom"
-                ><div fNodes>
-                  <svg
-                    class="edges"
-                    [attr.width]="h.graphWidth()"
-                    [attr.height]="h.graphHeight()"
-                    aria-hidden="true"
-                  >
-                    <defs>
-                      <marker
-                        id="arrow"
-                        viewBox="0 0 10 10"
-                        refX="9"
-                        refY="5"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path class="edge-arrow" d="M0 0L10 5L0 10Z" />
-                      </marker>
-                      <marker
-                        id="arrow-taken"
-                        viewBox="0 0 10 10"
-                        refX="9"
-                        refY="5"
-                        markerWidth="6"
-                        markerHeight="6"
-                        orient="auto"
-                      >
-                        <path class="edge-arrow taken" d="M0 0L10 5L0 10Z" />
-                      </marker>
-                    </defs>
-                    @for (edge of h.edgePaths; track edge.key) {
-                      <path
-                        class="edge"
-                        [attr.data-from]="edge.key.split('>')[0]"
-                        [class.edge-taken]="h.edgeTaken(edge.key)"
-                        [attr.d]="edge.d"
-                        fill="none"
-                        [attr.marker-end]="
-                          h.edgeTaken(edge.key)
-                            ? 'url(#arrow-taken)'
-                            : 'url(#arrow)'
-                        "
-                      />
-                    }
-                  </svg>
-                  @for (group of h.laneGroups; track group.id) {
-                    <div
-                      class="lane-group"
-                      [style.left.px]="group.point.x"
-                      [style.top.px]="group.point.y"
-                      [style.width.px]="group.width"
-                      [style.height.px]="group.height"
-                      aria-hidden="true"
-                    ></div>
-                    @for (lane of group.lanes; track lane.owner) {
-                      <div
-                        class="lane-header"
-                        [attr.data-owner]="lane.owner"
-                        [style.left.px]="lane.point.x"
-                        [style.top.px]="lane.point.y"
-                        [style.width.px]="lane.width"
-                      >
-                        {{ lane.label }}
-                      </div>
-                    }
-                  }
-                  @for (terminal of h.laneTerminals; track terminal.step) {
-                    <span
-                      class="lane-terminal"
-                      [attr.data-terminal]="terminal.step"
-                      [style.left.px]="terminal.point.x - 6"
-                      [style.top.px]="terminal.point.y - 6"
-                      role="img"
-                      aria-label="This path ends here"
-                    ></span>
-                  }
-                  <div
-                    fNode
-                    fNodeId="$start"
-                    [fNodePosition]="h.boundaries.start"
-                    class="boundary-node start-node"
-                  >
-                    <button
-                      type="button"
-                      aria-label="Start — workflow settings"
-                      (dblclick)="h.openStepDetails('$trigger')"
-                      (keydown.enter)="h.openTriggerDetails($event)"
-                      title="Workflow settings"
-                      (click)="h.openWorkflowSettings()"
-                    >
-                      <weave-icon name="play" />Start
-                    </button>
-                  </div>
-                  <div
-                    fNode
-                    fNodeId="$end"
-                    [fNodePosition]="h.boundaries.end"
-                    class="boundary-node end"
-                    role="img"
-                    aria-label="Workflow end"
-                  >
-                    <weave-icon name="check" />End
-                  </div>
-                  @for (node of h.nodes; track node.step.id) {
-                    @let info = h.nodeInfo(node);
-                    @let sim = h.simState(node.step.id);
-                    <div
-                      fNode
-                      [fNodeId]="node.step.id"
-                      [fNodePosition]="h.nodePoint(node)"
-                      class="graph-node"
-                      [class.selected]="h.model.selected === node.step.id"
-                      [class.decision]="node.step.kind === 'switch'"
-                      [class.has-error]="info.status === 'error'"
-                      [class.has-warning]="info.status === 'warning'"
-                      [class.incomplete]="info.status === 'incomplete'"
-                      [class.is-live]="sim === 'live'"
-                      [class.pulse]="sim === 'live'"
-                      [class.is-done]="sim === 'done'"
-                      [class.is-unreached]="sim === 'unreached'"
-                      [class.sim-breakpoint]="
-                        h.simNodes.breakpoints.includes(node.step.id)
-                      "
-                      [attr.data-step]="node.step.id"
-                      [class.dragging]="h.dragNode?.id === node.step.id"
-                      (contextmenu)="
-                        $event.preventDefault(); nodeMenu.toggleMenu()
-                      "
-                    >
-                      <button
-                        class="node-body"
-                        [attr.title]="h.label(node.step.kind)"
-                        (pointerdown)="h.pointerDown($event, node)"
-                        (pointermove)="h.pointerMove($event)"
-                        (pointerup)="h.pointerUp($event)"
-                        (pointercancel)="h.cancelGesture()"
-                        (click)="h.nodeClick(node)"
-                        (dblclick)="
-                          h.openStepDetails(h.model.selected || node.step.id)
-                        "
-                        (focus)="h.nodeFocused(node)"
-                        (keydown)="h.nodeKey($event, node)"
-                        [attr.aria-label]="
-                          info.label + h.simulationNote(node.step.id)
-                        "
-                      >
-                        <span class="step-icon"
-                          ><weave-icon [name]="node.step.kind" /></span
-                        ><span class="node-text"
-                          ><strong class="node-title">{{ node.step.id }}</strong
-                          ><small class="node-summary">{{
-                            info.summary || h.label(node.step.kind)
-                          }}</small></span
-                        >
-                        @if (sim === "done") {
-                          <span class="node-badge" aria-hidden="true"
-                            ><weave-icon name="check" [size]="16"
-                          /></span>
-                        }
-                      </button>
-                      <weave-row-menu
-                        #nodeMenu
-                        class="node-actions"
-                        [class.menu-open]="nodeMenu.open()"
-                        [label]="'Actions for ' + node.step.id"
-                        [items]="h.nodeActions(node)"
-                      />
-                      @if (
-                        node.answerPrompt &&
-                        !h.editingLocked &&
-                        !h.model.readonly
-                      ) {
-                        <button
-                          type="button"
-                          class="answer-branch-prompt"
-                          (click)="h.branchOnDecision(node.step.id)"
-                        >
-                          <weave-icon name="switch" [size]="16" />{{
-                            node.answerPrompt
-                          }}
-                        </button>
-                      }
-                      @if (info.chip) {
-                        <button
-                          type="button"
-                          class="node-chip"
-                          [attr.data-tone]="info.status"
-                          [attr.aria-label]="info.chip"
-                          [attr.title]="info.chip"
-                          (click)="h.openNodeIssue(node)"
-                        >
-                          <weave-icon
-                            [name]="
-                              info.status === 'error' ? 'failCircle' : 'warning'
-                            "
-                            [size]="16"
-                          /><span class="node-chip-text" aria-hidden="true">{{
-                            info.chip
-                          }}</span>
-                        </button>
-                      }
-                      @if (h.connectingNode) {
-                        <span class="port input-port" aria-hidden="true"></span
-                        ><span
-                          class="port output-port"
-                          [class.connecting]="h.connectingNode === node.step.id"
-                          aria-hidden="true"
-                        ></span>
-                      }
-                    </div>
-                  }
-                  @if (!h.nodes.length && !h.model.readonly) {
-                    <div
-                      class="canvas-empty"
-                      [style.left.px]="h.boundaries.start.x"
-                      [style.top.px]="h.boundaries.start.y + 84"
-                    >
-                      <button
-                        type="button"
-                        class="first-step"
-                        aria-haspopup="dialog"
-                        (dragover)="h.allowDrop($event)"
-                        (drop)="h.drop($event, h.targets[0])"
-                        [attr.aria-expanded]="h.pickerOpenAt(h.targets[0])"
-                        [attr.aria-disabled]="h.editingLocked || null"
-                        (click)="h.connectTo(h.targets[0], $event)"
-                      >
-                        <weave-icon name="plus" />Add your first step
-                      </button>
-                      <button
-                        type="button"
-                        class="text-link"
-                        (click)="h.showTemplates = true"
-                      >
-                        Start from a template
-                      </button>
-                    </div>
-                  }
-                  @for (
-                    target of h.nodes.length && !h.editingLocked
-                      ? h.targets
-                      : [];
-                    track target.owner + ":" + target.index
-                  ) {
-                    <button
-                      class="insertion-target"
-                      [class.branch-placeholder]="!!target.empty"
-                      [class.drop-active]="
-                        h.dragPreview || h.validMoveTarget(target)
-                      "
-                      [class.drop-hover]="
-                        h.dragTarget?.owner === target.owner &&
-                        h.dragTarget.index === target.index
-                      "
-                      [attr.data-owner]="target.owner"
-                      [attr.data-index]="target.index"
-                      (focus)="h.targetFocused(target)"
-                      [style.left.px]="target.point.x"
-                      [style.top.px]="target.point.y"
-                      [attr.aria-label]="
-                        h.connectingNode
-                          ? target.label.replace(
-                              'Add a step here',
-                              'Move ' + h.connectingNode + ' here'
-                            )
-                          : target.label
-                      "
-                      [attr.title]="
-                        target.empty ? target.empty : 'Add a step here'
-                      "
-                      [attr.aria-haspopup]="h.connectingNode ? null : 'dialog'"
-                      [attr.aria-expanded]="
-                        h.connectingNode ? null : h.pickerOpenAt(target)
-                      "
-                      (dragover)="h.allowDrop($event)"
-                      (drop)="h.drop($event, target)"
-                      (click)="h.connectTo(target, $event)"
-                    >
-                      @if (target.empty) {
-                        <span class="placeholder-branch">{{
-                          h.shortLabel(target.empty)
-                        }}</span
-                        ><span class="placeholder-hint"
-                          ><weave-icon name="plus" [size]="16" />Add a
-                          step</span
-                        >
-                      } @else {
-                        <weave-icon name="plus" [size]="16" />
-                        @if (target.lane) {
-                          <span class="lane-add-label"
-                            >Add to {{ target.lane }}</span
-                          >
-                        }
-                      }
-                    </button>
-                  }
-                </div></f-canvas
-              ></f-flow
-            >
-            <div class="canvas-tools" role="toolbar" aria-label="Canvas view">
-              <button
-                type="button"
-                class="icon-button"
-                aria-label="Zoom out"
-                title="Zoom out (−)"
-                (click)="h.zoomBy(1 / 1.2)"
-              >
-                −</button
-              ><!-- The current zoom; a click goes back to 100%. -->
-              @let percent = (h.zoom * 100).toFixed(0) + "%";
-              <button
-                type="button"
-                class="zoom-level"
-                title="Zoom to 100% (⌘/Ctrl 0)"
-                [attr.aria-label]="'Zoom to 100%, now ' + percent"
-                (click)="h.zoomReset()"
-              >
-                {{ percent }}</button
-              ><span class="sr-only" aria-live="polite">Zoom {{ percent }}</span
-              ><button
-                type="button"
-                class="icon-button"
-                aria-label="Zoom in"
-                title="Zoom in (+)"
-                (click)="h.zoomBy(1.2)"
-              >
-                +</button
-              ><span class="toolbar-divider"></span
-              ><button type="button" title="Fit all (⇧1)" (click)="h.fitAll()">
-                <weave-icon name="fit" [size]="16" /><span class="tool-text"
-                  >Fit all</span
-                ></button
-              ><span class="toolbar-divider"></span
-              ><button
-                type="button"
-                title="Put the steps back in order. You can undo this."
-                [attr.aria-disabled]="h.editingLocked || null"
-                (click)="h.tidyLayout()"
-              >
-                <weave-icon name="tidy" [size]="16" /><span class="tool-text"
-                  >Tidy layout</span
-                ></button
-              ><button
-                type="button"
-                class="icon-button"
-                aria-label="Keyboard shortcuts"
-                title="Keyboard shortcuts (?)"
-                aria-haspopup="dialog"
-                (click)="h.shortcutsOpen = true"
-              >
-                <weave-icon name="help" [size]="16" />
-              </button>
-            </div>
-            <p class="canvas-key-help" id="canvas-help">
-              Scroll to pan, Ctrl + scroll to zoom. Press ? for shortcuts.
-            </p>
-          </div>
-        }
-        @if (h.model.unplaced.length) {
-          <div class="unplaced">
-            <strong>{{ h.model.unplaced.length }} unplaced step(s)</strong
-            ><span>These steps block export and publication.</span>
-            @for (step of h.model.unplaced; track step.id) {
-              <button (click)="h.startMove(step.id)">
-                Place {{ h.label(step.kind) }}
-              </button>
-            }
-          </div>
         }
       </section>
-      <section
-        class="inspector"
-        id="inspector"
-        role="complementary"
-        [class.visible]="h.showInspector && !h.simulationSession"
-        aria-label="Inspector"
-        [weaveModalSheet]="h.showInspector && !h.simulationSession"
-        [sheetWhen]="h.sheetWhen.inspector"
-        sheetInitialFocus=".inspector-header h2"
-        [sheetReturnFocus]="h.selectedNodeElement"
-        (sheetDismiss)="h.closeInspector()"
-      >
-        <button
-          class="pane-resizer left"
-          role="separator"
-          aria-label="Resize inspector"
-          aria-orientation="vertical"
-          [attr.aria-valuenow]="h.inspectorWidth"
-          [attr.aria-valuemin]="h.inspectorLimits.min"
-          [attr.aria-valuemax]="h.inspectorLimits.max"
-          (pointerdown)="h.paneResize($event, 'inspector')"
-          (pointermove)="h.paneMove($event)"
-          (pointerup)="h.resizing = null"
-          (keydown)="h.paneKey($event, 'inspector')"
-        ></button>
-        <header class="inspector-header">
-          <h2 tabindex="-1">
-            {{ h.selected ? h.label(h.selected.step.kind) : "Workflow" }}
-          </h2>
-          @if (h.selected) {
-            <button
-              type="button"
-              class="text-link inspector-settings"
-              (click)="h.deselect()"
-            >
-              Workflow settings
-            </button>
-          }
-          <button
-            class="icon-button inspector-close"
-            aria-label="Close inspector"
-            (click)="h.closeInspector()"
-          >
-            <weave-icon name="close" />
-          </button>
-        </header>
-        <div
-          class="inspector-body"
-          (change)="h.inspectorInteraction($event)"
-          (focusout)="h.inspectorInteraction($event)"
-          (click)="h.inspectorInteraction($event)"
-        >
-          @if (h.selected) {
-            <form
-              class="rename-step"
-              data-field="id"
-              (submit)="$event.preventDefault(); h.commitRename($event)"
-            >
-              <label for="step-name-input">Step name</label>
-              <input
-                id="step-name-input"
-                autocomplete="off"
-                spellcheck="false"
-                [attr.data-step-id]="h.selected.step.id"
-                [value]="h.renameDraft"
-                (input)="h.inputRename($event)"
-                [disabled]="h.model.readonly || h.editingLocked"
-                [attr.aria-invalid]="!!h.renameError"
-                [attr.aria-describedby]="
-                  h.renameError ? 'rename-error' : 'rename-hint'
-                "
-                (blur)="h.commitRename($event)"
-                (keydown.enter)="
-                  $event.preventDefault(); h.commitRename($event)
-                "
-              />
-              @if (h.renameError) {
-                <p id="rename-error" class="field-error" role="alert">
-                  <weave-icon name="failCircle" [size]="16" />{{
-                    h.renameError
-                  }}
-                </p>
-              } @else {
-                <p id="rename-hint" class="hint">
-                  {{ h.placeLabel(h.selected.owner) }}. Later steps read this
-                  step's output by its name; renaming updates them.
-                </p>
-              }
-            </form>
-            @if (agentInDetails(h.selected.step)) {
-              <!-- An agent's form lives in step details only; on a phone
-                   they open full screen from here. -->
-              <p class="hint">
-                Its model, tools, memory and reviewers are set in step details.
-              </p>
-              <button
-                type="button"
-                class="primary agent-open-details"
-                (click)="h.openStepDetails(h.selected.step.id)"
-              >
-                Open step details
-              </button>
-            }
-            @if (h.selected.step.kind === "action") {
-              @defer (on immediate) {
-                <weave-action-inspector [host]="h" />
-              } @placeholder {
-                <p class="hint">Loading the action…</p>
-              }
-            }
-            @if (
-              !agentInDetails(h.selected.step) &&
-              (h.selected.step.kind !== "action" ||
-                h.advancedProperties ||
-                !h.inspectorHiddenFields.includes("with"))
-            ) {
-              <details
-                class="inspector-section"
-                [open]="h.sectionOpen('properties')"
-                (toggle)="h.sectionToggled('properties', $event)"
-              >
-                <summary class="properties-heading">
-                  {{ sectionTitle() }}
-                </summary>
-                @if (!h.advancedProperties) {
-                  @for (session of [h.inspectorSession]; track session) {
-                    @if (h.selected.step.kind === "switch") {
-                      @defer (on immediate) {
-                        <weave-path-inspector [host]="h" />
-                      }
-                    } @else if (h.selected.step.kind === "humanTask") {
-                      @defer (on immediate) {
-                        <weave-human-inspector [host]="h" />
-                      } @placeholder {
-                        <p class="hint">Loading the human task…</p>
-                      }
-                    } @else if (h.selected.step.kind === "decisionTable") {
-                      @defer (on immediate) {
-                        <weave-decision-inspector [host]="h" />
-                      } @placeholder {
-                        <p class="hint">Loading the decision table…</p>
-                      }
-                    } @else if (h.selected.step.kind === "llm") {
-                      @defer (on immediate) {
-                        <weave-llm-inspector [host]="h" />
-                      } @placeholder {
-                        <p class="hint">Loading the AI task…</p>
-                      }
-                    } @else {
-                      @defer (on immediate) {
-                        <weave-step-property-grid
-                          [step]="h.propertyStep || h.selected.step"
-                          [readOnly]="h.model.readonly || h.editingLocked"
-                          [hiddenFields]="h.inspectorHiddenFields"
-                          [expressionSchema]="
-                            h.selected.step.kind === 'action'
-                              ? h.actionInputSchema()
-                              : null
-                          "
-                          [scope]="h.referenceContext"
-                          [inferSchema]="h.inferSchema"
-                          (fieldChange)="h.stepEdit($event.value, $event.path)"
-                          (fieldValidity)="h.inspectorFieldValidity($event)"
-                          (validityChange)="h.propertyValid.set($event)"
-                          (input)="h.touchInspector('step')"
-                          (change)="h.touchInspector('step')"
-                          (click)="h.touchInspector('step', $event)"
-                        />
-                      } @placeholder {
-                        <p class="hint">Loading the properties…</p>
-                      }
-                    }
-                  }
-                } @else {
-                  <label
-                    >Step configuration<textarea
-                      class="step-editor"
-                      spellcheck="false"
-                      [value]="h.inspectorBuffer"
-                      (input)="h.editInspectorJson($event)"
-                      aria-label="Step configuration JSON"
-                    ></textarea>
-                  </label>
-                  @if (!h.propertyValid()) {
-                    <p class="field-error" role="alert">
-                      Enter valid step JSON, keeping the step name and kind
-                      unchanged.
-                    </p>
-                  }
-                }
-                @if (h.selected.step.kind === "parallel") {
-                  <section class="branch-management">
-                    <h3>Parallel branches</h3>
-                    <p class="hint">
-                      Every branch runs. Move contained steps before removing a
-                      branch.
-                    </p>
-                    @for (name of h.branchNames(); track name) {
-                      <div class="branch-row">
-                        <input
-                          [value]="name"
-                          [disabled]="h.model.readonly || !h.propertyValid()"
-                          [attr.aria-label]="'Rename branch ' + name"
-                          (change)="h.manageBranch('rename', name, $event)"
-                        />
-                        <button
-                          (click)="h.manageBranch('remove', name)"
-                          [disabled]="h.model.readonly || !h.propertyValid()"
-                          [attr.aria-label]="'Remove branch ' + name"
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    }
-                    <button
-                      (click)="h.manageBranch('add')"
-                      [disabled]="h.model.readonly || !h.propertyValid()"
-                    >
-                      Add branch
-                    </button>
-                  </section>
-                }
-              </details>
-            }
-            <button
-              type="button"
-              class="text-link property-mode"
-              (click)="h.switchPropertyMode()"
-            >
-              {{ h.advancedProperties ? "Properties table" : "Advanced JSON" }}
-            </button>
-          } @else {
-            @defer (on immediate) {
-              <weave-step-property-grid
-                [step]="h.workflowProperties"
-                [readOnly]="h.model.readonly || h.editingLocked"
-                [scope]="h.referenceContext"
-                [inferSchema]="h.inferSchema"
-                (fieldChange)="h.workflowEdit($event)"
-                (fieldValidity)="h.inspectorFieldValidity($event)"
-                (validityChange)="h.workflowValid.set($event)"
-                (input)="h.touchInspector('workflow')"
-                (change)="h.touchInspector('workflow')"
-                (click)="h.touchInspector('workflow', $event)"
-                ><weave-connection-slots [host]="h"
-              /></weave-step-property-grid>
-            } @placeholder {
-              <p class="hint">Loading the workflow settings…</p>
-            }
-          }
-        </div>
-        @if (h.selected) {
-          <footer class="inspector-actions">
-            <weave-row-menu label="Step actions" [items]="h.stepMenu" />
-          </footer>
-        }
-      </section>
-      @if (h.simulation && !h.editorNext) {
-        @defer (on immediate) {
-          <weave-simulation-panel
-            [artifact]="h.simulation.artifact"
-            [testData]="h.simulationTestData()"
-            [session]="h.simulationSession"
-            [busy]="h.busy !== ''"
-            [error]="h.simulationError"
-            [selectedStep]="h.model.selected"
-            (start)="h.createDebug($event)"
-            (command)="h.debugCommand($event)"
-            (nodesChange)="h.simulationNodes($event)"
-            (close)="h.closeSimulation()"
-          />
-        }
-      }
-      @if (
-        h.editorNext && h.addStep && !h.addStep.tools && h.tab !== "Source"
-      ) {
+      @if (h.addStep && !h.addStep.tools && h.tab !== "Source") {
         @defer (on immediate) {
           <weave-add-step-panel [host]="h" />
         } @error {
@@ -1573,7 +684,7 @@ const SPLIT_MIN_WIDTH = 1024;
               [diagnostics]="h.diagnostics!.diagnostics"
               [definition]="h.diagnosticsDefinition"
               [readonly]="h.model.readonly"
-              [stepDetails]="h.stepDetailsOn()"
+              [stepDetails]="true"
               [editor]="h"
               (locate)="h.openDiagnostic($event)"
               (apply)="h.applySuggestion($event)"
@@ -1583,12 +694,10 @@ const SPLIT_MIN_WIDTH = 1024;
         </div>
       }
     </section>
-    @if (h.stepDetailsOn()) {
-      <weave-step-details-mount [host]="h" [canvas]="canvas()" />
-    }
+    <weave-step-details-mount [host]="h" [canvas]="canvas()" />
     <!-- Add a tool opens over step details: beside them, not in the editor
          grid they make inert while open. -->
-    @if (h.editorNext && h.addStep?.tools && h.tab !== "Source") {
+    @if (h.addStep?.tools && h.tab !== "Source") {
       @defer (on immediate) {
         <weave-add-step-panel [host]="h" />
       } @error {
@@ -1613,10 +722,6 @@ export class DesignerView implements DoCheck, OnDestroy {
   /** The editor shell. */
   host = input.required<App>();
   protected readonly readFailedNotice = readFailedNotice;
-  /** An AI agent whose form only step details show: the inspector opens them instead. */
-  agentInDetails(step: { kind: string }): boolean {
-    return step.kind === "agent" && this.host().stepDetailsOn();
-  }
   /** What stopped Publish… on the workflow's transactions, or null. */
   readonly unsafe = computed(() => publishSummary(this.host()));
   /** Runs the fix of a transaction's problem, from its row or before publishing. */
@@ -1638,7 +743,7 @@ export class DesignerView implements DoCheck, OnDestroy {
     if (!h.designerLink) return;
     const link = parseRunsLink(h.designerLink);
     h.designerLink = "";
-    if (!link || !h.editorNext) return;
+    if (!link) return;
     handOverLinkedRun(h.draftId, link.run);
     if (h.tab !== "Runs") void h.selectTab("Runs");
   }
@@ -1655,6 +760,8 @@ export class DesignerView implements DoCheck, OnDestroy {
     const item = workflowTestItem(this.host(), this.dialogs);
     return item ? [item] : [];
   }
+  /** The tab's words for a view: the canvas view's tab says Canvas. */
+  protected readonly viewLabel = viewLabel;
   /**
    * More: the shell's commands and, when the bar has no room for the split,
    * Execute workflow in the environment, after Execute workflow (a phone's
@@ -1683,7 +790,7 @@ export class DesignerView implements DoCheck, OnDestroy {
       this.viewMenu = {
         key,
         items: views.map((view) => ({
-          label: view,
+          label: viewLabel(view),
           checked: view === h.tab,
           run: () => {
             if (view !== h.tab) void h.selectTab(view);
@@ -1696,24 +803,5 @@ export class DesignerView implements DoCheck, OnDestroy {
     details.open = false;
     details.querySelector("summary")?.focus();
     event.stopPropagation();
-  }
-  sectionTitle() {
-    const kind = this.host().selected?.step.kind ?? "";
-    return (
-      (
-        {
-          action: "Custom input",
-          transform: "Transform data",
-          wait: "Wait time",
-          signal: "Signal settings",
-          fail: "Failure details",
-          humanTask: "Human task setup",
-          llm: "AI task setup",
-          decisionTable: "Decision table setup",
-          switch: "Paths",
-          parallel: "Branches",
-        } as Record<string, string>
-      )[kind] ?? "Step settings"
-    );
   }
 }

@@ -85,18 +85,19 @@ const SOURCE = stringify({
 
 /**
  * The local check, as the compiler runs it without the project's catalog: it
- * fails closed and asks who reviews every action tool, a read-only one too.
+ * asks who reviews every action tool, a read-only one too. Failing closed, the
+ * finding is an error; otherwise a warning the check passes with.
  */
-async function failClosedChecks(page: Page) {
+async function reviewChecks(page: Page, failClosed = true) {
   await page.route("**/studio/local/validate", (route) =>
     route.fulfill({
       json: {
-        validationOk: false,
-        errorCount: 1,
+        validationOk: !failClosed,
+        errorCount: failClosed ? 1 : 0,
         diagnostics: [
           {
             code: "WV-COMP-AGENT_REVIEW",
-            severity: "error",
+            severity: failClosed ? "error" : "warning",
             path: "/spec/steps/0/tools/0",
             message: "Nobody reviews this tool's calls.",
           },
@@ -107,9 +108,8 @@ async function failClosedChecks(page: Page) {
   );
 }
 
-test("Validate counts only what Problems lists when it drops a read-only tool's review", async ({
-  page,
-}) => {
+/** The agent workflow open, its read-only tool's action read; Problems lists nothing. */
+async function openAgent(page: Page, failClosed: boolean) {
   await useNewEditor(page);
   await connected(page, {
     catalog: [{ id: "act-get", document: READ_ONLY_ACTION }] as never,
@@ -121,7 +121,7 @@ test("Validate counts only what Problems lists when it drops a read-only tool's 
     });
     served = true;
   });
-  await failClosedChecks(page);
+  await reviewChecks(page, failClosed);
   await newWorkflow(page);
   await applySource(page, SOURCE);
   const problems = page.getByRole("region", { name: "Compiler diagnostics" });
@@ -130,6 +130,13 @@ test("Validate counts only what Problems lists when it drops a read-only tool's 
   ).toBeVisible();
   await expect.poll(() => served).toBe(true);
   await expect(problems.locator(".diagnostic-text")).toHaveCount(0);
+  return problems;
+}
+
+test("Validate counts only what Problems lists when it drops a read-only tool's review", async ({
+  page,
+}) => {
+  const problems = await openAgent(page, true);
 
   await page.getByRole("button", { name: "Validate", exact: true }).click();
 
@@ -139,5 +146,16 @@ test("Validate counts only what Problems lists when it drops a read-only tool's 
     "Your account can't check workflows against the project catalog.",
   );
   await expect(page.locator(".toast")).not.toContainText("problem");
+  await expect(problems.locator(".diagnostic-text")).toHaveCount(0);
+});
+
+test("Validate finds no problems when the check's only finding is a review Problems drops", async ({
+  page,
+}) => {
+  const problems = await openAgent(page, false);
+
+  await page.getByRole("button", { name: "Validate", exact: true }).click();
+
+  await expect(page.locator(".toast")).toContainText("No problems found.");
   await expect(problems.locator(".diagnostic-text")).toHaveCount(0);
 });

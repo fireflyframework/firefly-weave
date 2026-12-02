@@ -54,8 +54,8 @@ export interface StepDetailsRequest {
   revealAll: boolean;
 }
 
-export type OwnedPublishPurpose = "publish" | "simulate" | "execute";
-/** Publish…, Simulate or Execute in an environment asks to publish the workflow's own actions first. */
+export type OwnedPublishPurpose = "publish" | "execute";
+/** Publish… or Execute in an environment asks to publish the workflow's own actions first. */
 export interface OwnedPublishRequest {
   purpose: OwnedPublishPurpose;
   workflow: { name: string; version: string };

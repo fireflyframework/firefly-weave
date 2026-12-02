@@ -104,7 +104,7 @@ function toolsBlocked(
   return [
     `${first.name} ${first.clause}, so Studio doesn't run it from a step test.`,
     more ? `${plural(more, "more tool")} can't run here either.` : "",
-    `Simulate it, or use Execute workflow in ${environment}, where reviews are real.`,
+    `Use Execute workflow in ${environment}, where reviews are real.`,
   ]
     .filter(Boolean)
     .join(" ");

@@ -419,7 +419,7 @@ describe("publishing the actions a workflow owns", () => {
     await locked.publisher.prepare();
     expect(locked.publisher.phase()).toBe("blocked");
     expect(locked.publisher.summary()).toBe(
-      "Stop the simulation first: actions that changed after they were published need new versions.",
+      "Go back to editing first: actions that changed after they were published need new versions.",
     );
     expect(locked.model.nodes()[0].step["uses"]).toBe(API);
     const broken = setup();
@@ -441,9 +441,9 @@ describe("publishing the actions a workflow owns", () => {
       message: "Your account can't publish actions in this workspace.",
     });
   });
-  it("for a simulation, says the simulation didn't start", async () => {
+  it("for a step executed in an environment, says the step didn't run", async () => {
     const { publisher } = setup(() => ({
-      purpose: "simulate",
+      purpose: "execute",
       publish: async () => {
         throw new ApiError(503, { code: "WV-UNAVAILABLE", message: "Busy" });
       },
@@ -451,7 +451,7 @@ describe("publishing the actions a workflow owns", () => {
     await publisher.prepare();
     expect(await publisher.publish()).toBe(false);
     expect(publisher.summary()).toBe(
-      "0 of 2 actions published. The simulation didn't start. Try again publishes the rest.",
+      "0 of 2 actions published. The step didn't run. Try again publishes the rest.",
     );
   });
   it("is busy from the moment publishing starts, takes no second start, and sends nothing once abandoned", async () => {
@@ -611,8 +611,8 @@ describe("publishing the actions a workflow owns", () => {
     expect(publishLabel("publish", publisher.rows())).toBe(
       "Publish 1 action and the workflow",
     );
-    expect(publishLabel("simulate", publisher.rows())).toBe(
-      "Publish 1 action and simulate",
+    expect(publishLabel("execute", publisher.rows())).toBe(
+      "Publish 1 action and execute",
     );
     expect(publisher.proposals()).toContain(
       "Studio publishes this one as order-intake.send-email-2-2 1.0.0.",

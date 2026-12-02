@@ -295,7 +295,7 @@ test.describe("a workflow that reacts to a transaction at 1440x900", () => {
     await source.fill(
       (await source.inputValue()).replace("version: 1.0.0", "version: 1.1.0"),
     );
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await page
       .getByRole("dialog", { name: "Apply the changes typed in Source?" })
       .getByRole("button", { name: "Apply changes", exact: true })

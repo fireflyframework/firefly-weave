@@ -631,7 +631,7 @@ test("a tool that changes data keeps Execute in Production off and says why", as
   const item = await executeIn(details, "Production");
   await expect(item).toBeDisabled();
   await expect(item).toContainText(
-    "look_up_record changes data, so Studio doesn't run it from a step test. Simulate it, or use Execute workflow in Production, where reviews are real.",
+    "look_up_record changes data, so Studio doesn't run it from a step test. Use Execute workflow in Production, where reviews are real.",
   );
   await page.screenshot({ path: testInfo.outputPath("blocked-1440.png") });
   // The way out stays: Execute step simulates it.

@@ -100,6 +100,12 @@ async function tabToErrorPath(page: Page, canvas: CanvasPage) {
   await canvas.tileBody("submit").click();
   await canvas.closeInspector();
   await canvas.tileBody("submit").focus();
+  // The canvas draws the focused step as the tab stop, with its toolbar, on
+  // its next render: Tab goes on from what the person sees.
+  await expect(canvas.tileBody("submit")).toHaveAttribute("tabindex", "0");
+  await expect(
+    page.getByRole("button", { name: "Delete submit", exact: true }),
+  ).toBeVisible();
   const reached: string[] = [];
   for (let i = 0; i < 6; i++) {
     await page.keyboard.press("Tab");

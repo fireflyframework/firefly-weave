@@ -15,17 +15,12 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The new editor: a per-viewer preference stored under the ui: prefix, on
-// unless the person turned it off. `?editor=classic` and `?editor=next` in the
-// URL choose for that page, which is how tests open either editor.
-import { uiKey } from "./browser-store";
+// Per-viewer true or false choices, stored under the ui: prefix in this
+// browser (the desktop app keeps them in its Studio host store).
 import { studioStorage } from "./studio-storage";
 
-export const EDITOR_NEXT_KEY = uiKey("weave.editorNext");
 export type FlagStorage = Pick<Storage, "getItem" | "setItem">;
 const defaultStorage = (): FlagStorage | null => studioStorage();
-const currentSearch = () =>
-  typeof location === "undefined" ? "" : location.search;
 
 /**
  * The true or false choice browser storage holds under `key`; null when
@@ -69,23 +64,4 @@ export function writeUiFlag(
   } catch {
     return false;
   }
-}
-
-/** True when this viewer uses the new editor: always, unless they turned it off. */
-export function editorNextEnabled(
-  search: string = currentSearch(),
-  storage: () => FlagStorage | null = defaultStorage,
-): boolean {
-  const asked = new URLSearchParams(search).get("editor");
-  if (asked === "next") return true;
-  if (asked === "classic") return false;
-  return readUiChoice(EDITOR_NEXT_KEY, storage) !== false;
-}
-
-/** Saves the preference; false when browser storage refuses it. */
-export function setEditorNext(
-  enabled: boolean,
-  storage: () => FlagStorage | null = defaultStorage,
-): boolean {
-  return writeUiFlag(EDITOR_NEXT_KEY, enabled, storage);
 }

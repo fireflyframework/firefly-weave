@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openWorkflow, vendorPayment } from "./canvas-po";
 import { StepDetailsPage } from "./step-details-po";
-import { offline, withClassicDesigner } from "./support";
+import { offline } from "./support";
 
 const NAV_KEY = "ui:weave.editor.navExpanded";
 const navButton = (page: Page) =>
@@ -135,38 +135,12 @@ test.describe("the editor's navigation", () => {
     [1440, 900, false],
     [1920, 1080, false],
   ] as const) {
-    test(`never scrolls the page sideways with the navigation expanded and a step open at ${width}x${height}`, async ({
-      page,
-    }) => {
-      await page.setViewportSize({ width, height });
-      const canvas = await openWorkflow(page);
-      // At 1280 the navigation opens as the rail: the person expands it.
-      if (choose) await navButton(page).click();
-      await expectExpanded(page);
-      // A click only selects: up to 1280 px the inspector waits for its button.
-      await canvas.tileBody("prepare-request").click();
-      await expect(canvas.tileBody("prepare-request")).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
-      const inspector = page
-        .getByRole("complementary", { name: "Inspector" })
-        .or(page.getByRole("dialog", { name: "Inspector" }));
-      if (width <= 1280) {
-        await expect(inspector).toBeHidden();
-        await page
-          .getByRole("button", { name: "Show inspector", exact: true })
-          .click();
-      }
-      await expect(inspector).toBeVisible();
-      await expectFits(page);
-    });
-
     test(`never scrolls the page sideways with the navigation expanded and step details open at ${width}x${height}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width, height });
       const canvas = await openWorkflow(page);
+      // At 1280 the navigation opens as the rail: the person expands it.
       if (choose) await navButton(page).click();
       await expectExpanded(page);
       const details = new StepDetailsPage(page);
@@ -209,30 +183,6 @@ test.describe("the editor's navigation", () => {
     await page.setViewportSize({ width: 820, height: 1000 });
     await offline(page);
     await expect(navButton(page)).toHaveCount(1);
-  });
-
-  test("opens the classic editor expanded at 1440 px too", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await withClassicDesigner(page);
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(vendorPayment);
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    await expect(page.locator(".canvas-v2")).toHaveCount(0);
-    await expect(
-      page.getByLabel("Workflow canvas", { exact: true }),
-    ).toBeVisible();
-    await expectExpanded(page);
-    await navButton(page).click();
-    await expectCollapsed(page);
-    await page.reload();
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(vendorPayment);
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    await expectCollapsed(page);
   });
 
   test("leaves the other views to their own, unsaved choice", async ({

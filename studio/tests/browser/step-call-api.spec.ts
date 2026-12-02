@@ -43,13 +43,7 @@ import {
 } from "./step-details-po";
 import { formulaBox, formulaText, setTestInput } from "./formula-po";
 import { box, density, expectAligned } from "./step-geometry";
-import {
-  connected,
-  newWorkflow,
-  offline,
-  sourceText,
-  withClassicDesigner,
-} from "./support";
+import { connected, newWorkflow, offline, sourceText } from "./support";
 
 test.skip(!hasPython, "Needs the repository's Python environment.");
 test.afterAll(() => stopLocalAuthoring());
@@ -674,45 +668,6 @@ test.describe("inserting from Add a step with the platform", () => {
     ).toHaveCount(0);
     expect(parse(await sourceText(page)).spec.steps).toEqual([]);
   });
-});
-
-test.describe("the step picker with the new editor off", () => {
-  test.beforeEach(async ({ page }) => {
-    await withClassicDesigner(page);
-  });
-  for (const size of sizes)
-    test.describe(`at ${size.tag}`, () => {
-      test.use({ viewport: { width: size.width, height: size.height } });
-
-      test("offers no common actions and inserts without opening step details", async ({
-        page,
-      }) => {
-        await offline(page);
-        await newWorkflow(page);
-        await page
-          .getByRole("button", { name: START_PLUS })
-          .filter({ visible: true })
-          .first()
-          .click();
-        await expect(
-          page.getByRole("group", { name: "Steps" }).first(),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("group", { name: "Common actions" }),
-        ).toHaveCount(0);
-        await page
-          .getByRole("option", { name: /^Call an action/ })
-          .filter({ visible: true })
-          .first()
-          .click();
-        await expect(page.locator('[data-step="call-action-1"]')).toHaveCount(
-          1,
-        );
-        await expect(
-          page.getByRole("dialog", { name: /^Step details: / }),
-        ).toHaveCount(0);
-      });
-    });
 });
 
 const allSizes = [

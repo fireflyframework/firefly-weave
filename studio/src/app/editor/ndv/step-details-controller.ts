@@ -135,7 +135,7 @@ import {
   type AnswerOpening,
   type AnswerPlace,
 } from "../agents/agent-answers";
-import { TestDataService } from "../state/test-data-service";
+import { MADE_FROM_RUN, TestDataService } from "../state/test-data-service";
 import { checkInputsOf } from "../state/test-data-inputs";
 import {
   failureOf,
@@ -222,6 +222,7 @@ import { LoopScopes, enclosingLoops } from "../formula/loops";
 import { isRecordedRun, type RecordedRun } from "../canvas/run-state";
 import { Iterations, itemPicks, resultItems } from "../state/iterations";
 import { SIGN_IN_TO_LIST, type TableCatalog } from "./table-catalog";
+import { actionCatalogState } from "../add-step/catalog-sources";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ActionDraftEntry } from "../state/action-drafts";
 import { HttpActionClient } from "../../integrations/http-action-client";
@@ -258,13 +259,22 @@ import {
 } from "./settings/on-error";
 
 /** The run a value came from, as test data names it: a step test's, or a run's copied from the Runs tab. */
-export interface RunOrigin {
+export interface RunMark {
   source: "test-call" | "run";
   runId: string;
   runEnvironmentId: string;
 }
+/**
+ * An output Execute made from a run's data (`fromRun`): it names no one
+ * run, so an edit of it can't be kept as test data.
+ */
+export interface MadeFromRun {
+  source: "made-from-run";
+}
+/** Where an output on show came from: a run, or an execution that carried a run's data. */
+export type RunOrigin = RunMark | MadeFromRun;
 /** The run a test data entry holds; null for one made up, typed or simulated. */
-function runOf(entry: unknown): RunOrigin | null {
+function runOf(entry: unknown): RunMark | null {
   if (!entry || typeof entry !== "object") return null;
   const { source, runId, runEnvironmentId } = entry as Record<string, unknown>;
   return (source === "test-call" || source === "run") &&
@@ -363,6 +373,8 @@ export type ControllerHost = Pick<
       StepDetailsHost,
       | "openStepDetails"
       | "catalogState"
+      | "catalogError"
+      | "identity"
       | "loadActionCatalog"
       | "openToolPanel"
       | "actionNextCursor"
@@ -590,15 +602,23 @@ export class StepDetailsController {
   /** Keeps the trigger's Test event as the test input; null when kept, else why not. */
   private eventWrite: Promise<unknown> = Promise.resolve();
   private eventTicket = 0;
-  /** Typing writes in order, and only the latest value waiting is checked and kept. */
+  /**
+   * Typing writes in order, and only the latest value waiting is checked and
+   * kept. One that waited while the workflow, connection or account changed
+   * (a sign-out) belongs to the test data open when it was typed: it is
+   * refused, so its value, and its real IDs, never reach the next one's.
+   */
   setTestEvent(
     value: Json | undefined,
     source: "manual" | "schema" = "manual",
   ): Promise<string | null> {
     const ticket = ++this.eventTicket;
-    const run = this.eventWrite.then(() =>
-      ticket === this.eventTicket ? this.writeTestEvent(value, source) : null,
-    );
+    const owner = this.testEventOwner();
+    const run = this.eventWrite.then(() => {
+      if (ticket !== this.eventTicket) return null;
+      if (!owner()) return "The test data changed meanwhile. Try again.";
+      return this.writeTestEvent(value, source);
+    });
     this.eventWrite = run.catch(() => null);
     return run;
   }
@@ -1189,7 +1209,7 @@ export class StepDetailsController {
     this.host.closeToast?.(kept.undo);
   }
   /** The step test whose result the step shows, as test data names its run; null when it shows none. */
-  private testCallRun(target: string): RunOrigin | null {
+  private testCallRun(target: string): RunMark | null {
     const real = this.realResult(target);
     return real && this.pickedStepData(target)?.source === "test-call"
       ? {
@@ -1206,7 +1226,8 @@ export class StepDetailsController {
    * keeps the run and its source, edited or not, and the platform reads it
    * back only for people who may read that run. Run data is a step test's
    * result, a pin kept from a run (Pin output, Debug from run), or an AI
-   * task's answer kept from one, which Execute step replays.
+   * task's answer kept from one, which Execute step replays. A result
+   * Execute made with a run's data names no run: "made-from-run".
    */
   shownRun(target: string, phase: Phase | null = null): RunOrigin | null {
     if (phase) {
@@ -1222,8 +1243,12 @@ export class StepDetailsController {
             ?.entry,
         );
       case "simulated":
-        return this.answerSection(target) === "aiTurns"
-          ? runOf(this.scriptOf(this.pinKey(target)))
+        if (this.answerSection(target) === "aiTurns")
+          return runOf(this.scriptOf(this.pinKey(target)));
+        // The item's result, else the step's: either one made from a run's data counts.
+        return this.lastResult(this.pinKey(target))?.fromRun ||
+          this.lastResult(target)?.fromRun
+          ? { source: "made-from-run" }
           : null;
       default:
         return null;
@@ -1232,7 +1257,9 @@ export class StepDetailsController {
   /**
    * Pins a value set by hand (Edit output, Set test output): with the run it
    * started from and its source, as Pin output keeps a run's output, else as
-   * made by hand. Null when pinned, else why not.
+   * made by hand. Null when pinned, else why not. One started from an output
+   * Execute made with a run's data is refused: it names no run, so kept by
+   * hand it would reach people who may not read that run.
    */
   pinByHand(
     target: string,
@@ -1240,6 +1267,7 @@ export class StepDetailsController {
     from: RunOrigin | null,
   ): Promise<string | null> {
     if (!from) return this.pin(target, value, "manual");
+    if (from.source === "made-from-run") return Promise.resolve(MADE_FROM_RUN);
     const { source, ...provenance } = from;
     return this.pin(target, value, source, provenance);
   }
@@ -2120,7 +2148,8 @@ export class StepDetailsController {
     // A chosen run still loading reads as the run it will show.
     if (this.host.viewingRuns && shown?.loading && shown.chosen)
       return `You're looking at run ${shortId(shown.chosen)}. Go back to editing to change this step.`;
-    if (this.host.viewingRuns)
+    // Editing is locked only while the Runs tab shows.
+    if (this.host.viewingRuns || this.host.editingLocked)
       return shown?.listed
         ? "Choose a run to see what this step did in it. Go back to editing to change this step."
         : "Steps are read-only on the Runs tab. Go back to editing to change this step.";
@@ -2128,8 +2157,6 @@ export class StepDetailsController {
       return target === "$workflow"
         ? "Fix the source to edit workflow settings."
         : "Fix the source to edit this step.";
-    if (this.host.editingLocked)
-      return "A simulation is running. Stop it to edit.";
     return null;
   }
   /**
@@ -3216,6 +3243,10 @@ export class StepDetailsController {
     const model = host.model;
     const opened = model.opened;
     const none = { state: "none" as const };
+    // Where the output the port last handed out came from, read as it was
+    // handed out: an edit of it keeps that origin, even when an execution
+    // finished meanwhile. Undefined until it hands one out.
+    let shownFrom: RunOrigin | null | undefined;
     const ctx: NdvContext = {
       version: 2,
       step,
@@ -3292,6 +3323,7 @@ export class StepDetailsController {
         },
         output: () => {
           const data = this.stepData(target);
+          shownFrom = data ? this.shownRun(target) : null;
           return data ? { state: "available" as const, ...data } : none;
         },
         setPin: async (value) => {
@@ -3299,7 +3331,7 @@ export class StepDetailsController {
           const message = await this.pinByHand(
             this.pinKey(target),
             value,
-            this.shownRun(target),
+            shownFrom === undefined ? this.shownRun(target) : shownFrom,
           );
           return message === null ? { ok: true } : { ok: false, message };
         },
@@ -3314,6 +3346,29 @@ export class StepDetailsController {
             return { uses, title: uses };
           }),
         contract: async (uses) => this.actionContract(uses),
+        actionsState: () => {
+          // A host without a catalog has nothing to say of it.
+          if (!host.catalogState) return { status: "offline" };
+          const state = actionCatalogState({
+            profile: host.profile,
+            identity: host.identity ?? null,
+            can: (capability) => host.can(capability),
+            catalogState: host.catalogState,
+            catalogError: host.catalogError ?? null,
+          });
+          if (state === "error")
+            return {
+              status: "error",
+              error: {
+                message: host.catalogError?.message ?? "",
+                code: host.catalogError?.code ?? "",
+              },
+            };
+          return state === "ready" && !host.actionVersions.length
+            ? { status: "empty" }
+            : { status: state };
+        },
+        reloadActions: () => void host.loadActionCatalog?.(false, true),
         workflows: async (filter) => {
           const sources = this.callSources();
           sources.refresh();

@@ -16,6 +16,8 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   LOCAL_PREFIX,
@@ -31,12 +33,9 @@ import {
   uiKey,
   type BrowserStorage,
 } from "../src/app/editor/state/browser-store";
-import {
-  EDITOR_NEXT_KEY,
-  editorNextEnabled,
-  readUiChoice,
-  setEditorNext,
-} from "../src/app/editor/state/editor-flag";
+import * as editorFlag from "../src/app/editor/state/editor-flag";
+import { readUiChoice } from "../src/app/editor/state/editor-flag";
+import type { StoreBackend } from "../src/app/editor/state/browser-store";
 
 class MemoryStorage implements BrowserStorage {
   items = new Map<string, string>();
@@ -192,32 +191,97 @@ describe("keys from before prefixes", () => {
   });
 });
 
-describe("the new editor flag", () => {
-  it("is on by default, off with ?editor=classic or a stored false", () => {
+/** The desktop host store's shape: keys live in a map, and removals can be refused. */
+function hostBackend(
+  entries: Record<string, string>,
+  refuseRemove = false,
+): StoreBackend & { items: Map<string, string> } {
+  const items = new Map(Object.entries(entries));
+  return {
+    items,
+    keys: async (prefix) =>
+      [...items.keys()].filter((key) => key.startsWith(prefix)),
+    get: async (key) => items.get(key) ?? null,
+    set: async (key, value) => {
+      items.set(key, value);
+      return true;
+    },
+    remove: async (key) => {
+      if (refuseRemove) return false;
+      return items.delete(key);
+    },
+  };
+}
+
+describe("the classic designer's stored choice", () => {
+  it("is deleted once, from the host store as from the browser", async () => {
+    const host = hostBackend({
+      "ui:weave.editorNext": "false",
+      "ui:weave.canvas.minimap": "true",
+    });
+    expect(await migrateLegacyKeys(host)).toEqual({
+      moved: 0,
+      deleted: 1,
+      kept: 0,
+    });
+    expect(Object.fromEntries(host.items)).toEqual({
+      "ui:weave.canvas.minimap": "true",
+    });
     const storage = new MemoryStorage();
-    expect(editorNextEnabled("", () => storage)).toBe(true);
-    expect(editorNextEnabled("?editor=classic", () => storage)).toBe(false);
-    expect(editorNextEnabled("?editor=next", () => storage)).toBe(true);
-    expect(setEditorNext(false, () => storage)).toBe(true);
-    expect(storage.getItem(EDITOR_NEXT_KEY)).toBe("false");
-    expect(EDITOR_NEXT_KEY).toBe("ui:weave.editorNext");
-    expect(editorNextEnabled("", () => storage)).toBe(false);
-    expect(editorNextEnabled("?editor=next", () => storage)).toBe(true);
-    setEditorNext(true, () => storage);
-    expect(editorNextEnabled("", () => storage)).toBe(true);
-    expect(editorNextEnabled("?editor=classic", () => storage)).toBe(false);
+    storage.setItem("ui:weave.editorNext", "true");
+    expect(await migrateLegacyKeys(browserBackend(() => storage))).toEqual({
+      moved: 0,
+      deleted: 1,
+      kept: 0,
+    });
+    expect(storage.getItem("ui:weave.editorNext")).toBeNull();
   });
 
-  it("reads anything else stored as the default", () => {
-    const storage = new MemoryStorage();
-    storage.setItem(EDITOR_NEXT_KEY, "maybe");
-    expect(editorNextEnabled("", () => storage)).toBe(true);
-    expect(editorNextEnabled("?editor=other", () => storage)).toBe(true);
+  it("stays quietly when the store refuses to delete it", async () => {
+    const host = hostBackend({ "ui:weave.editorNext": "false" }, true);
+    expect(await migrateLegacyKeys(host)).toEqual({
+      moved: 0,
+      deleted: 0,
+      kept: 0,
+    });
+    expect(host.items.get("ui:weave.editorNext")).toBe("false");
   });
 
-  it("stays on when storage refuses, and says the choice wasn't kept", () => {
-    expect(editorNextEnabled("", refusing)).toBe(true);
-    expect(setEditorNext(false, refusing)).toBe(false);
+  it("is named in Studio's code only where the key cleanup deletes it", () => {
+    const root = join(__dirname, "../src");
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
+        entry.isDirectory()
+          ? files(join(dir, entry.name))
+          : /\.(ts|html)$/.test(entry.name)
+            ? [join(dir, entry.name)]
+            : [],
+      );
+    const hits: string[] = [];
+    for (const file of files(root))
+      readFileSync(file, "utf8")
+        .split("\n")
+        .forEach((line) => {
+          // The classic editor's switch and query, and the platform's debug
+          // sessions only the classic Simulate called (Execute uses the host's).
+          if (/editorNext|[?&]editor=|api\.project\}\/debug\//.test(line))
+            // Forward slashes, so the path reads the same on Windows.
+            hits.push(
+              `${file.slice(root.length + 1).replaceAll("\\", "/")}: ${line.trim()}`,
+            );
+        });
+    expect(hits).toEqual([
+      'app/editor/state/browser-store.ts: retired: [uiKey("weave.editorNext")],',
+    ]);
+  });
+
+  it("is no longer read or written by any per-viewer helper", () => {
+    expect(Object.keys(editorFlag).sort()).toEqual([
+      "CHOICE_NOT_KEPT",
+      "readUiChoice",
+      "readUiFlag",
+      "writeUiFlag",
+    ]);
   });
 });
 

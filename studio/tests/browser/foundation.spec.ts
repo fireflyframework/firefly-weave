@@ -22,20 +22,16 @@ SPDX-License-Identifier: Apache-2.0
 // the amber accent is a fixed brand anchor.
 import { test, expect, Locator, Page } from "@playwright/test";
 import {
-  withClassicDesigner,
   allCapabilities,
+  addStep,
   connected,
-  insertStep,
   newWorkflow,
   offline,
   tokenColor,
 } from "./support";
-import { DesignerPage } from "./designer-po";
+import { addStepSearch } from "./add-step-po";
+import { settingsGear } from "./step-details-po";
 import { crossingOf } from "./woven-crossing";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 /** The brand amber (--accent, --focus): a fixed anchor, not read from CSS. */
 const amber = "rgb(255, 179, 74)";
@@ -93,7 +89,11 @@ test.describe("1440x900", () => {
   }) => {
     await offline(page);
     await newWorkflow(page);
-    const name = new DesignerPage(page).inspectorField("Name");
+    await settingsGear(page).click();
+    const settings = page.getByRole("dialog", { name: "Workflow settings" });
+    const name = settings.getByLabel("Name", { exact: true });
+    // The dialog opens on Name: measure it at rest with focus elsewhere.
+    await settings.getByLabel("Version", { exact: true }).focus();
     const rest = (await css(name, "border-top-color"))["border-top-color"];
     expect(rest).toBe(await tokenColor(page, "--field-border"));
     for (const surface of ["--sunken", "--surface", "--raised", "--hover"])
@@ -102,20 +102,18 @@ test.describe("1440x900", () => {
         surface,
       ).toBeGreaterThanOrEqual(3);
     await name.click();
+    // A form field's ring is its own edge: the border turns amber and a
+    // 1 px amber shadow around it makes the ring 2 px.
     const focused = await css(
       name,
       "outline-style",
-      "outline-width",
-      "outline-color",
-      "outline-offset",
       "border-top-color",
+      "box-shadow",
     );
     expect(focused).toEqual({
-      "outline-style": "solid",
-      "outline-width": "2px",
-      "outline-color": amber,
-      "outline-offset": "1px",
+      "outline-style": "none",
       "border-top-color": amber,
+      "box-shadow": `${amber} 0px 0px 0px 1px`,
     });
   });
 
@@ -124,13 +122,30 @@ test.describe("1440x900", () => {
   }) => {
     await offline(page);
     await newWorkflow(page);
-    const search = page.getByPlaceholder("Search steps");
-    await expect(search).toBeVisible();
-    const look = await search.evaluate((input) => ({
-      color: getComputedStyle(input, "::placeholder").color,
-      opacity: getComputedStyle(input, "::placeholder").opacity,
-      background: getComputedStyle(input).backgroundColor,
-    }));
+    await page
+      .getByRole("toolbar", { name: "Workflow commands" })
+      .getByRole("button", { name: "Add a step", exact: true })
+      .click();
+    const search = addStepSearch(page);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveAttribute("placeholder", /\S/);
+    const look = await search.evaluate((input) => {
+      // The search sits on its panel's surface: the first painted background.
+      let background = "";
+      for (
+        let e: Element | null = input;
+        e && !background;
+        e = e.parentElement
+      ) {
+        const color = getComputedStyle(e).backgroundColor;
+        if (color !== "rgba(0, 0, 0, 0)") background = color;
+      }
+      return {
+        color: getComputedStyle(input, "::placeholder").color,
+        opacity: getComputedStyle(input, "::placeholder").opacity,
+        background,
+      };
+    });
     expect(look.color).toBe(await tokenColor(page, "--subtle"));
     expect(look.opacity).toBe("1");
     expect(contrast(look.color, look.background)).toBeGreaterThanOrEqual(4.5);
@@ -282,8 +297,8 @@ test.describe("1440x900", () => {
   }) => {
     await offline(page);
     await newWorkflow(page);
-    await insertStep(page, "Wait for signal");
-    await insertStep(page, "Human task");
+    await addStep(page, "Wait for signal");
+    await addStep(page, "Approve or reject");
     const icons = await page
       .locator("weave-icon[data-icon]")
       .evaluateAll((elements) =>

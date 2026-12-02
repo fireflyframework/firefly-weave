@@ -334,7 +334,7 @@ describe("choosing an entry", () => {
       ),
     ).toBe("refused");
     expect(host.calls.at(-1)).toBe(
-      "notify Editing is paused while the simulation runs.",
+      "notify The workflow is read-only on the Runs tab. Go back to editing to change it.",
     );
     expect(ids(host.model)).toEqual([]);
   });

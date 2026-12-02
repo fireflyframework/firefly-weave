@@ -91,9 +91,7 @@ spec:
 
 test.describe("on a narrow window", () => {
   test.use({ viewport: { width: 600, height: 700 } });
-  test("the workflow commands menu executes; the classic simulation isn't offered", async ({
-    page,
-  }) => {
+  test("the workflow commands menu executes", async ({ page }) => {
     await openStepFixture(
       page,
       yamlFile(
@@ -113,9 +111,6 @@ spec:
     const calls = await localAuthoring(page);
     const toolbar = page.getByRole("toolbar", { name: "Workflow commands" });
     await toolbar.getByRole("button", { name: "More", exact: true }).click();
-    await expect(page.getByRole("menuitem", { name: /^Simulate/ })).toHaveCount(
-      0,
-    );
     await page.getByRole("menuitem", { name: /^Execute workflow/ }).click();
     await expect.poll(() => executions(calls).length).toBe(1);
   });

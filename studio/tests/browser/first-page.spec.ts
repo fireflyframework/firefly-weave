@@ -83,12 +83,13 @@ test("the first page of the production build holds no test data code", () => {
 });
 
 /**
- * The first page's bytes on main when this branch last merged it: it must not
- * grow. Counted before compression, because every machine builds the same
- * files while gzip counts depend on the zlib inside Node (Node 24's and the
- * macOS system zlib differ by about 480 bytes on this page).
+ * The first page's bytes, as measured once the classic designer's code left
+ * it, plus 1 %: it must not grow. Counted before compression, because every
+ * machine builds the same files while gzip counts depend on the zlib inside
+ * Node (Node 24's and the macOS system zlib differ by about 480 bytes on this
+ * page).
  */
-const FIRST_PAGE_BUDGET = 807_656;
+const FIRST_PAGE_BUDGET = 748_787;
 /** The decision grid's chunk, at most (gzip). */
 const GRID_BUDGET = 61_440;
 const gzipped = (file: string) =>

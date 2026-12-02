@@ -367,9 +367,7 @@ function editor(name: Name) {
       opened.push([target, request]);
       return true;
     },
-    openDiagnostic: async (at: unknown) => void opened.push(["open", at]),
     openWorkflow: (uses: string) => void workflows.push(uses),
-    editorNext: true,
   };
   return { model, host, opened, workflows, toasts, undos };
 }
@@ -738,14 +736,6 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
     expect(made.opened).toEqual([]);
   });
 
-  it("shows the step in the classic editor, which has no How it's undone", async () => {
-    const made = editor("undeclared");
-    const { fix, location } = row("undeclared", "TXN_UNDECLARED");
-    made.host.editorNext = false;
-    await runProblemFix(made.host as never, fix!, location!);
-    expect(made.opened).toEqual([["open", location]]);
-  });
-
   it("makes no change to a workflow that changed since its check, and says why", async () => {
     for (const [name, code] of [
       ["unsafe", "TXN_AFTER_PIVOT_UNSAFE"],
@@ -766,7 +756,7 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
     }
   });
 
-  it("makes no change while a simulation runs", async () => {
+  it("makes no change on the Runs tab", async () => {
     for (const [name, code] of [
       ["unsafe", "TXN_AFTER_PIVOT_UNSAFE"],
       ["order", "TXN_ORDER"],
@@ -778,7 +768,7 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
       await runProblemFix(made.host as never, fix!, location!);
       expect([name, made.model.canUndo]).toEqual([name, false]);
       expect(made.toasts).toEqual([
-        "Editing is paused while the simulation runs.",
+        "The workflow is read-only on the Runs tab. Go back to editing to change it.",
       ]);
       expect(made.opened).toEqual([]);
     }
@@ -1058,14 +1048,10 @@ describe.skipIf(!available)("publishing a transaction that isn't safe", () => {
         refreshView: () => undefined,
         actionVersions: [],
       });
-      const outcome = await publishOwnedFirst(
-        host as never,
-        "publish",
-        async () => {
-          check(host);
-          return passes;
-        },
-      );
+      const outcome = await publishOwnedFirst(host as never, async () => {
+        check(host);
+        return passes;
+      });
       return { outcome, summary: publishSummary(host)() };
     };
     const stopped = await publish("order", false);

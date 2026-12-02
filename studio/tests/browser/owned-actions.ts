@@ -221,7 +221,7 @@ export async function applySource(page: Page, text: string) {
   await page
     .getByRole("button", { name: "Apply changes", exact: true })
     .click();
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
 }
 
 /**

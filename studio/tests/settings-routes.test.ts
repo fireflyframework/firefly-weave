@@ -24,8 +24,18 @@ import {
   settingsTabs,
 } from "../src/app/settings/settings-routes";
 
-const everything = { people: true, ai: true, administration: true };
-const nothing = { people: false, ai: false, administration: false };
+const everything = {
+  people: true,
+  ai: true,
+  preferences: true,
+  administration: true,
+};
+const nothing = {
+  people: false,
+  ai: false,
+  preferences: false,
+  administration: false,
+};
 describe("Settings addresses", () => {
   it("gives each tab its own address", () => {
     expect(SETTINGS_TABS.map((tab) => settingsPath(tab.id))).toEqual([
@@ -37,7 +47,9 @@ describe("Settings addresses", () => {
     ]);
   });
   it("opens the tab an address names", () => {
-    expect(settingsTab("/settings/preferences", nothing)).toBe("preferences");
+    expect(settingsTab("/settings/preferences", everything)).toBe(
+      "preferences",
+    );
     expect(settingsTab("/settings/people", everything)).toBe("people");
     expect(settingsTab("/settings/ai", everything)).toBe("ai");
     expect(settingsTab("/settings/platforms", everything)).toBe("platforms");
@@ -51,16 +63,27 @@ describe("Settings addresses", () => {
     expect(settingsTab("/settings/administration", nothing)).toBe("platforms");
     expect(settingsTab("/settings/people", nothing)).toBe("platforms");
     expect(settingsTab("/settings/ai", nothing)).toBe("platforms");
+    expect(settingsTab("/settings/preferences", nothing)).toBe("platforms");
   });
-  it("shows People and access to managers, AI models once a platform is connected, and Administration to status readers", () => {
+  it("shows People and access to managers, AI models once a platform is connected, Preferences once it has a card, and Administration to status readers", () => {
     expect(settingsTabs(nothing).map((tab) => tab.label)).toEqual([
       "Platforms",
-      "Preferences",
     ]);
     expect(
-      settingsTabs({ people: false, ai: true, administration: false }).map(
-        (tab) => tab.label,
-      ),
+      settingsTabs({
+        people: false,
+        ai: true,
+        preferences: false,
+        administration: false,
+      }).map((tab) => tab.label),
+    ).toEqual(["Platforms", "AI models"]);
+    expect(
+      settingsTabs({
+        people: false,
+        ai: true,
+        preferences: true,
+        administration: false,
+      }).map((tab) => tab.label),
     ).toEqual(["Platforms", "AI models", "Preferences"]);
     expect(settingsTabs(everything).map((tab) => tab.label)).toEqual([
       "Platforms",

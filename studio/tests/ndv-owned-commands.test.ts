@@ -23,7 +23,6 @@ import { COMMON_ACTIONS } from "../src/app/editor/ndv/owned/common-actions";
 import { insertOwnedStep } from "../src/app/editor/ndv/owned/insert-owned";
 import {
   draftNote,
-  exportNote,
   publishOwnedFirst,
   versionChangedOwned,
   type OwnedCommandHost,
@@ -101,15 +100,7 @@ beforeAll(async () => {
   await loadKindRegistrations();
 });
 
-describe("Publish…, Simulate and Save to file for a workflow's own actions", () => {
-  it("says what Save to file leaves out", () => {
-    const { model } = shell();
-    expect(exportNote(model)).toBe(
-      "These files don't keep the settings of 2 actions of this workflow's Call an API, email or file steps yet. Publish the workflow to keep them in the project.",
-    );
-    model.canvas = markPublished(model, API);
-    expect(exportNote(model)).toContain("of 1 action of");
-  });
+describe("Publish… and Save to file for a workflow's own actions", () => {
   it("says what Save draft keeps only while the draft is open", () => {
     const { model } = shell();
     expect(draftNote(model)).toBe(
@@ -127,7 +118,7 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
     model.canvas = withStepNote(model.canvas, "call-api", null);
     expect(draftNote(model)).toBe("");
   });
-  it("gives an action changed outside step details its next version, unless a simulation runs", () => {
+  it("gives an action changed outside step details its next version, unless the Runs tab is open", () => {
     const unchanged = shell();
     expect(versionChangedOwned(unchanged.host)).toBe(true);
     expect(unchanged.model.canUndo).toBe(false);
@@ -135,7 +126,7 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
     changedInSource(locked.model);
     expect(versionChangedOwned(locked.host)).toBe(false);
     expect(locked.host.error).toBe(
-      "Stop the simulation first: actions that changed after they were published need new versions.",
+      "Go back to editing first: actions that changed after they were published need new versions.",
     );
     expect(locked.model.nodes()[0].step["uses"]).toBe(API);
     const { host, model, notes } = shell();
@@ -148,7 +139,7 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
   });
   it("checks first, then waits for the dialog while busy, and goes on once every action is published", async () => {
     const { host, model, checks, check, ownedPublish } = shell();
-    const going = publishOwnedFirst(host, "publish", check);
+    const going = publishOwnedFirst(host, check);
     await Promise.resolve();
     await Promise.resolve();
     expect(checks).toEqual([""]);
@@ -165,7 +156,7 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
   it("stops when the workflow changed after the actions were confirmed, keeping their count", async () => {
     const { host, model, check, ownedPublish } = shell();
     const confirmed = model.source;
-    const going = publishOwnedFirst(host, "publish", check);
+    const going = publishOwnedFirst(host, check);
     await Promise.resolve();
     await Promise.resolve();
     // An edit lands while the actions publish.
@@ -175,29 +166,10 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
     expect(host.error).toBe(
       "The workflow changed while its actions were published, so it wasn't published. Its actions stay published; select Publish… again.",
     );
-    const simulating = shell();
-    const before = simulating.model.source;
-    const started = publishOwnedFirst(
-      simulating.host,
-      "simulate",
-      simulating.check,
-    );
-    await Promise.resolve();
-    await Promise.resolve();
-    simulating.model.renameStep("send-email", "notify");
-    simulating
-      .ownedPublish()!
-      .settle({ done: true, published: 2, source: before });
-    expect(await started).toEqual({ result: "stopped", published: 2 });
-    expect(simulating.host.error).toBe(
-      "The workflow changed while its actions were published, so the simulation didn't start. Select Simulate again.",
-    );
   });
   it("stops without opening the dialog when the check fails, nothing is pending, or the account can't publish", async () => {
     const failed = shell();
-    expect(
-      await publishOwnedFirst(failed.host, "publish", async () => false),
-    ).toEqual({
+    expect(await publishOwnedFirst(failed.host, async () => false)).toEqual({
       result: "stopped",
       published: 0,
     });
@@ -208,35 +180,19 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
       none.model,
       "order-intake.send-email@1.0.0",
     );
-    expect(await publishOwnedFirst(none.host, "publish", none.check)).toEqual({
+    expect(await publishOwnedFirst(none.host, none.check)).toEqual({
       result: "none",
       published: 0,
     });
     const denied = shell({ can: () => false });
-    expect(
-      await publishOwnedFirst(denied.host, "simulate", denied.check),
-    ).toEqual({
+    expect(await publishOwnedFirst(denied.host, denied.check)).toEqual({
       result: "stopped",
       published: 0,
     });
     expect(denied.host.error).toBe(
-      "Simulating this workflow publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace.",
+      "Your account can't publish actions in this workspace.",
     );
     expect(denied.ownedPublish()).toBeNull();
-  });
-  it("says to turn on the new editor, whose dialog publishes the actions, when it is off", async () => {
-    const off = shell({
-      editorNext: false,
-      stepDetails: { ownedPublish: signal(null), mounted: 0 },
-    });
-    expect(await publishOwnedFirst(off.host, "publish", off.check)).toEqual({
-      result: "stopped",
-      published: 0,
-    });
-    expect(off.host.error).toBe(
-      "Turn on Use the new editor in Settings › Preferences to publish the actions of this workflow's Call an API, email and file steps.",
-    );
-    expect(off.checks).toEqual([""]);
   });
   it("says why when no designer can show the dialog, or one is open already", async () => {
     const hidden = shell();
@@ -244,24 +200,22 @@ describe("Publish…, Simulate and Save to file for a workflow's own actions", (
       ...hidden.host,
       stepDetails: { ownedPublish: hidden.ownedPublish, mounted: 0 },
     };
-    expect(
-      await publishOwnedFirst(hidden.host, "publish", hidden.check),
-    ).toEqual({
+    expect(await publishOwnedFirst(hidden.host, hidden.check)).toEqual({
       result: "stopped",
       published: 0,
     });
     expect(hidden.host.error).toBe(
-      "Open the workflow in the designer to publish its actions.",
+      "Open the workflow on the canvas to publish its actions.",
     );
     const busy = shell();
     busy.ownedPublish.set({
       request: {
-        purpose: "simulate",
+        purpose: "execute",
         workflow: { name: "x", version: "1.0.0" },
       },
       settle: () => undefined,
     });
-    expect(await publishOwnedFirst(busy.host, "publish", busy.check)).toEqual({
+    expect(await publishOwnedFirst(busy.host, busy.check)).toEqual({
       result: "stopped",
       published: 0,
     });

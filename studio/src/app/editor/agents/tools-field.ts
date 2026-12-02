@@ -128,18 +128,22 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
                 <span class="agent-tool-tile" aria-hidden="true">
                   <weave-icon [name]="iconOf(row)" [size]="16" />
                 </span>
+                <!-- A space between the parts, which lay out as flex items, keeps
+                     the row's words apart for a check of label in name. -->
                 <span class="agent-tool-text">
-                  <span class="agent-tool-name">{{ row.name }}</span>
-                  <span class="agent-tool-what" [attr.title]="row.what">{{
-                    row.what
-                  }}</span>
+                  <span class="agent-tool-name">{{ row.name }}</span
+                  >&ngsp;<span
+                    class="agent-tool-what"
+                    [attr.title]="row.what"
+                    >{{ row.what }}</span
+                  >
                   @if (row.problem) {
-                    <span class="agent-tool-problem">
+                    &ngsp;<span class="agent-tool-problem">
                       <weave-icon name="warning" [size]="16" />{{ row.problem }}
                     </span>
                   }
                 </span>
-                <span class="agent-tool-effect">{{ row.effect }}</span>
+                &ngsp;<span class="agent-tool-effect">{{ row.effect }}</span>
               </button>
               <button
                 type="button"
@@ -175,8 +179,8 @@ const GROUP_TYPES: ReadonlySet<ParamSpec["type"]> = new Set([
             Tools
           </button>
           <span class="agent-tool-back-text">
-            <span class="agent-tool-name">{{ row.name }}</span>
-            <span class="agent-tool-what" [attr.title]="row.what">{{
+            <span class="agent-tool-name">{{ row.name }}</span
+            >&ngsp;<span class="agent-tool-what" [attr.title]="row.what">{{
               row.what
             }}</span>
           </span>

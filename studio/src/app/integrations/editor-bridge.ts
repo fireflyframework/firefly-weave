@@ -117,9 +117,9 @@ export function insertActionStep(
     : plan.connection
       ? `Inserted ${id}, which calls ${uses} through the connection slot ${plan.connection}.`
       : requirement
-        ? `Inserted ${id}, which calls ${uses}. Choose its connection slot in the inspector.`
+        ? `Inserted ${id}, which calls ${uses}. Choose its connection slot in step details.`
         : detailsMissing
-          ? `Inserted ${id}, which calls ${uses}. Its details didn't load, so no connection slot was chosen; check the step in the inspector.`
+          ? `Inserted ${id}, which calls ${uses}. Its details didn't load, so no connection slot was chosen; check the step in step details.`
           : `Inserted ${id}, which calls ${uses}.`;
   host.focusStep(id);
   return id;
@@ -233,8 +233,7 @@ export function useApiAction(host: EditorHost, use: HttpActionUse): string {
   );
   if (host.error) return "";
   host.lastUse = { ...use, slot: plan.connection ?? use.slot };
-  host.message = `${id} now calls ${use.uses} through the connection slot ${plan.connection}. Map its input in the inspector.`;
-  host.showInspector = true;
+  host.message = `${id} now calls ${use.uses} through the connection slot ${plan.connection}. Map its input in step details.`;
   host.focusInspector();
   host.refreshView();
   return id;
@@ -250,7 +249,7 @@ export function startFromTemplate(
   host.perform(() => host.model.setSource(choice.yaml, "yaml"));
   host.model.clearHistory();
   host.dirty = false;
-  host.scheduleFit();
+  host.refreshView();
   // A template that doesn't parse shows its source error; claim nothing else.
   if (!host.error && !host.model.error) {
     host.message = `Opened the template "${choice.title}" as a new draft.`;

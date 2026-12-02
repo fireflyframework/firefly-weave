@@ -143,7 +143,7 @@ export async function insertEntry(
     host.notify(
       model.readonly
         ? "Fix the source before adding steps."
-        : "Editing is paused while the simulation runs.",
+        : "The workflow is read-only on the Runs tab. Go back to editing to change it.",
     );
     return "refused";
   }

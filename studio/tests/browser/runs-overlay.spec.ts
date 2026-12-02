@@ -238,7 +238,7 @@ for (const size of sizes)
         .or(page.getByRole("menuitem", { name: "Back to editing" }))
         .first()
         .click();
-      // The Designer shows (its tab names the view at every width).
+      // The canvas shows (its tab names the view at every width).
       await expect(page.locator("#editor-view")).toHaveAttribute(
         "aria-labelledby",
         "view-tab-designer",

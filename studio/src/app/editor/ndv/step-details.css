@@ -261,6 +261,33 @@ weave-step-details {
   color: var(--text);
   border-bottom-color: var(--accent);
 }
+/* Forced colors draw every border in the text color, a transparent one too,
+   so every tab would look underlined: there the selected tab is filled with
+   the system's highlight and the others draw no line. */
+@media (forced-colors: active) {
+  .step-details :is(.sd-tabs, .sd-data-tabs, .sd-segments) button[role="tab"] {
+    forced-color-adjust: none;
+    background: Canvas;
+    color: CanvasText;
+    border-bottom-color: Canvas;
+    box-shadow: none;
+  }
+  .step-details
+    :is(.sd-tabs, .sd-data-tabs, .sd-segments)
+    button[role="tab"][aria-selected="true"] {
+    background: Highlight;
+    color: HighlightText;
+    border-bottom-color: Highlight;
+  }
+  .step-details
+    :is(.sd-tabs, .sd-data-tabs, .sd-segments)
+    button[role="tab"]:focus-visible {
+    outline-color: CanvasText;
+  }
+  .step-details :is(.sd-tabs, .sd-data-tabs, .sd-segments) .sd-dot {
+    background: currentColor;
+  }
+}
 /* Some settings differ from their defaults, or the step has a note. */
 .sd-dot {
   flex: none;

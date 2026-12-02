@@ -21,14 +21,12 @@ SPDX-License-Identifier: Apache-2.0
 // button in its content is never under it, a toast's dismiss button and
 // action are full targets without making the toast taller, a toast over step
 // details sits in their panes' corner inside one pane and off the focused
-// control, and Save to file delivers its files even when code loaded on
-// demand can't load.
+// control.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   addCommonStep,
   openStepFixture,
   settingsGear,
-  stepFixture,
 } from "./step-details-po";
 import {
   box,
@@ -39,13 +37,7 @@ import {
   showParameters,
   type Box,
 } from "./step-geometry";
-import {
-  command,
-  connected,
-  offline,
-  showView,
-  withClassicDesigner,
-} from "./support";
+import { command, connected, showView } from "./support";
 import { hasPython, stopLocalAuthoring } from "./local-authoring";
 import { publishDialog, withOwnedSteps } from "./owned-actions";
 import { openActivation, platform } from "./activation-po";
@@ -69,7 +61,7 @@ async function askAboutSource(page: Page): Promise<Locator> {
   await source.fill(
     (await source.inputValue()).replace("version: 1.0.0", "version: 1.0.1"),
   );
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   const dialog = page.getByRole("dialog", {
     name: "Apply the changes typed in Source?",
   });
@@ -788,39 +780,3 @@ for (const touch of [false, true])
       );
     });
   });
-
-test.describe("Save to file", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-
-  test("downloads the workflow even when code it loads on demand can't load", async ({
-    page,
-  }) => {
-    // Only the classic editor words that note: the new editor's canvas file
-    // keeps the steps' action settings.
-    await withClassicDesigner(page);
-    await offline(page);
-    await page.getByLabel("Choose a workflow file").setInputFiles(stepFixture);
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    // The code that words the note about unpublished actions fails to
-    // load, as after Studio was updated on the server.
-    let failed = () => undefined as void;
-    const chunkFailed = new Promise<void>((done) => (failed = done));
-    await page.route(/\/chunk-[^/]+\.js(?:\?.*)?$/, async (route) => {
-      try {
-        const response = await route.fetch();
-        const body = await response.text();
-        if (!body.includes("Open the workflow in the designer to publish"))
-          return await route.fulfill({ response, body });
-        failed();
-        return await route.abort();
-      } catch {
-        // The page closed while a chunk was on its way.
-      }
-    });
-    const download = page.waitForEvent("download");
-    await command(page, "Save to file");
-    expect((await download).suggestedFilename()).toBe("order-intake.yaml");
-    // The note's code did fail to load.
-    await chunkFailed;
-  });
-});

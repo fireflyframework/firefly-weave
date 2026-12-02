@@ -40,7 +40,6 @@ export interface FixHost {
   /** A simulation runs: nothing changes meanwhile. */
   readonly editingLocked?: boolean;
   readonly error: string;
-  readonly editorNext?: boolean;
   ensureApplied(): Promise<boolean>;
   perform(edit: () => void): void;
   notify(text: string, action?: ToastAction): void;
@@ -50,7 +49,6 @@ export interface FixHost {
     target: string,
     request?: Partial<StepDetailsRequest>,
   ): Promise<boolean>;
-  openDiagnostic(at: DiagnosticLocation): Promise<void>;
   openWorkflow?(uses: string): void;
 }
 
@@ -91,7 +89,9 @@ export async function runProblemFix(
     fix.kind === "clearUndo" ||
     fix.kind === "waitForCall";
   if (changes && host.editingLocked)
-    return host.notify("Editing is paused while the simulation runs.");
+    return host.notify(
+      "The workflow is read-only on the Runs tab. Go back to editing to change it.",
+    );
   if (fix.kind === "suggestion") {
     await host.applySuggestion(fix.change);
     if (host.error) return;
@@ -101,8 +101,6 @@ export async function runProblemFix(
     path: [...location.field, ...location.dataPath],
   });
   if (!focus) return;
-  // The classic inspector has no How it's undone: it shows the step.
-  if (host.editorNext === false) return host.openDiagnostic(location);
   const { stepId, path, open } = focus;
   await host.openStepDetails(stepId, {
     revealAll: true,

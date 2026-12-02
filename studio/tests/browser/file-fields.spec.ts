@@ -15,25 +15,19 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-import { withClassicDesigner, selectChoice } from "./support";
+// File fields: a human task's form field of type File writes the host's own
+// file reference schema, and a person answering a claimed task uploads the
+// file in chunks and submits only its reference.
 import { expect, test } from "@playwright/test";
-import { createHash } from "node:crypto";
 import { parse } from "yaml";
-import { DesignerPage } from "./designer-po";
+import { openNewWorkflow } from "./canvas-po";
+import { StepDetailsPage } from "./step-details-po";
 import {
   allCapabilities,
   connected,
-  lookupAction,
-  newWorkflow,
-  offline,
+  selectChoice,
   sourceText,
 } from "./support";
-import { chooseAction } from "./integrations-po";
-import { expectInViewport } from "./ux-assertions";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const fileSchema = {
   type: "object",
@@ -54,147 +48,32 @@ for (const viewport of [
 ]) {
   test.describe(`${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport });
-    test("File form fields use the canonical host schema and an inert reviewer preview", async ({
+    test("a File form field uses the canonical host schema and offers no upload while designing", async ({
       page,
     }) => {
-      await offline(page);
       await page.route("**/studio/contracts/file-reference", (route) =>
         route.fulfill({ json: fileSchema }),
       );
-      await newWorkflow(page);
-      const designer = new DesignerPage(page);
-      await designer.append("humanTask");
-      await designer.selectStep("approval-1");
-      const form = designer.inspector.locator('[data-field="formSchema"]');
-      await form
-        .getByRole("button", { name: "Add field", exact: true })
+      const canvas = await openNewWorkflow(page);
+      await canvas.addFirstStep("Custom form");
+      const details = new StepDetailsPage(page);
+      await details.dialog.getByRole("button", { name: "Add option" }).click();
+      await details.dialog
+        .getByRole("menu", { name: "Add option" })
+        .getByRole("menuitem", { name: /^Form fields/ })
         .click();
-      await form.getByLabel("Field name", { exact: true }).fill("invoice");
+      const form = details.field("form");
+      await form.getByRole("button", { name: "Add field" }).click();
+      await form.getByLabel("Field name").last().fill("invoice");
       await selectChoice(
         form.getByLabel("Type of “invoice”", { exact: true }),
         "file",
       );
-      await expect(form.locator(".sd-preview")).toContainText(
-        "File upload preview",
-      );
       await expect(form.locator("input[type=file]")).toHaveCount(0);
+      await details.close();
       const schema = parse(await sourceText(page)).spec.steps[0].formSchema
         .properties.invoice;
       expect(schema).toEqual(fileSchema);
-    });
-    test("file upload is chunked and source holds only the verified reference", async ({
-      page,
-    }) => {
-      const action = structuredClone(lookupAction) as any;
-      action.spec.inputSchema = {
-        type: "object",
-        required: ["invoice"],
-        properties: { invoice: fileSchema },
-      };
-      await connected(page, {
-        capabilities: [...allCapabilities, "file.read", "file.manage"],
-        catalog: [{ id: "invoice-action", document: action }],
-      });
-      const bytes = Buffer.alloc(262147, 65);
-      const digest = createHash("sha256").update(bytes).digest("hex");
-      let file: any;
-      const chunks: { index: number; contentBase64: string }[] = [];
-      await page.route("**/environments/development/files", async (route) => {
-        file = {
-          ...route.request().postDataJSON(),
-          kind: "weave/file",
-          id: "11111111-1111-4111-8111-111111111111",
-        };
-        await route.fulfill({
-          status: 201,
-          json: {
-            file,
-            state: "uploading",
-            received_chunks: [],
-            chunk_bytes: 262144,
-          },
-        });
-      });
-      await page.route("**/files/*/chunks", async (route) => {
-        chunks.push(route.request().postDataJSON());
-        await route.fulfill({
-          json: {
-            file,
-            state: "uploading",
-            received_chunks: chunks.map((item) => item.index),
-            chunk_bytes: 262144,
-          },
-        });
-      });
-      await page.route("**/files/*/finish", (route) =>
-        route.fulfill({
-          json: {
-            file,
-            state: "ready",
-            received_chunks: [0, 1],
-            chunk_bytes: 262144,
-          },
-        }),
-      );
-      await page.route(
-        "**/files/11111111-1111-4111-8111-111111111111",
-        (route) =>
-          route.fulfill({
-            json: {
-              file,
-              state: "ready",
-              received_chunks: [0, 1],
-              chunk_bytes: 262144,
-            },
-          }),
-      );
-      await page.route("**/files/*/download", (route) => {
-        const { index } = route.request().postDataJSON();
-        return route.fulfill({
-          json: {
-            index,
-            contentBase64: bytes
-              .subarray(index * 262144, (index + 1) * 262144)
-              .toString("base64"),
-          },
-        });
-      });
-      await newWorkflow(page);
-      const designer = new DesignerPage(page);
-      await designer.append("action");
-      await designer.selectStep("call-action-1");
-      await chooseAction(page, "sql.lookup@1.0.0");
-      const upload = designer.inspector.getByLabel("Upload Invoice", {
-        exact: true,
-      });
-      await upload.setInputFiles({
-        name: "invoice.txt",
-        mimeType: "text/plain",
-        buffer: bytes,
-      });
-      await expect(designer.inspector.locator(".file-selected")).toContainText(
-        "invoice.txt",
-      );
-      await upload.scrollIntoViewIfNeeded();
-      await expectInViewport(upload);
-      expect(
-        chunks.map((item) => Buffer.from(item.contentBase64, "base64").length),
-      ).toEqual([262144, 3]);
-      const download = page.waitForEvent("download");
-      await designer.inspector
-        .getByRole("button", { name: "Download Invoice", exact: true })
-        .click();
-      expect((await download).suggestedFilename()).toBe("invoice.txt");
-      const source = await sourceText(page);
-      const value = parse(source).spec.steps[0].with.literal.invoice;
-      expect(value).toMatchObject({
-        kind: "weave/file",
-        filename: "invoice.txt",
-        sizeBytes: 262147,
-        sha256: digest,
-      });
-      expect(source).not.toContain("contentBase64");
-      expect(source).not.toContain(bytes.toString("base64"));
     });
   });
 }

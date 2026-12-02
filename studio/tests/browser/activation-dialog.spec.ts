@@ -32,13 +32,7 @@ import {
   source,
   versionId,
 } from "./activation-po";
-import {
-  allCapabilities,
-  command,
-  connected,
-  newWorkflow,
-  withClassicDesigner,
-} from "./support";
+import { allCapabilities, command, connected, newWorkflow } from "./support";
 
 const MANIFEST = JSON.parse(
   readFileSync(resolve("tests/fixtures/language/manifest.json"), "utf8"),
@@ -460,7 +454,6 @@ test("a called workflow without a current activation blocks Activate with what t
 test("Publish… in More is disabled with its reason when the account can't publish", async ({
   page,
 }) => {
-  await withClassicDesigner(page);
   await connected(page, {
     capabilities: allCapabilities.filter(
       (capability) => capability !== "definition.publish",

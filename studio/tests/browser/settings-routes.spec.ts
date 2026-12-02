@@ -16,67 +16,55 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 import { expect, test } from "@playwright/test";
-import { allCapabilities, connected, newWorkflow, offline } from "./support";
+import { allCapabilities, connected, offline } from "./support";
 
-test("Settings tabs have their own addresses, and Preferences keeps the new editor on unless turned off", async ({
+test("Settings tabs have their own addresses, and Back returns to the last one", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await offline(page);
+  await connected(page, { capabilities: allCapabilities });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(/\/settings\/platforms$/);
   await expect(page.getByRole("tab", { name: "Platforms" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  await expect(
-    page.getByRole("tab", { name: "People and access" }),
-  ).toHaveCount(0);
   await page.getByRole("tab", { name: "Preferences" }).click();
   await expect(page).toHaveURL(/\/settings\/preferences$/);
-  const toggle = page.getByRole("switch", { name: "Use the new editor" });
-  await expect(toggle).toBeChecked();
-  await expect(page.locator("#editor-next-hint")).toHaveText(
-    "The new editor is on by default. Turn it off to use the classic designer, which Studio keeps for a little longer. Studio keeps this choice in this browser.",
+  await expect(page.getByRole("tab", { name: "Preferences" })).toHaveAttribute(
+    "aria-selected",
+    "true",
   );
-  await toggle.uncheck();
-  expect(
-    await page.evaluate(() => localStorage.getItem("ui:weave.editorNext")),
-  ).toBe("false");
   await page.goBack();
   await expect(page).toHaveURL(/\/settings\/platforms$/);
   await expect(page.getByRole("tab", { name: "Platforms" })).toHaveAttribute(
     "aria-selected",
     "true",
   );
-  // After a reload the designer is the classic one: its palette, no canvas.
-  await page.goto("/");
-  await newWorkflow(page);
-  await expect(page.locator(".palette-step").first()).toBeAttached();
-  await expect(page.locator(".canvas-v2")).toHaveCount(0);
-  await page.goto("/settings/preferences");
-  const again = page.getByRole("switch", { name: "Use the new editor" });
-  await expect(again).not.toBeChecked();
-  await again.check();
-  expect(
-    await page.evaluate(() => localStorage.getItem("ui:weave.editorNext")),
-  ).toBe("true");
 });
 
 test("/settings opens Platforms, and the tabs follow the arrow keys", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await offline(page);
+  await connected(page, { capabilities: allCapabilities });
   await page.goto("/settings");
   await expect(page).toHaveURL(/\/settings\/platforms$/);
   await page.getByRole("tab", { name: "Platforms" }).focus();
-  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("End");
   await expect(page.getByRole("tab", { name: "Preferences" })).toBeFocused();
   await expect(page).toHaveURL(/\/settings\/preferences$/);
   await page.keyboard.press("Home");
   await expect(page.getByRole("tab", { name: "Platforms" })).toBeFocused();
   await expect(page).toHaveURL(/\/settings\/platforms$/);
+});
+
+test("working locally, Settings has Platforms alone", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await offline(page);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/platforms$/);
+  await expect(page.getByRole("tab")).toHaveText(["Platforms"]);
 });
 
 test("AI models has its own address once a platform is connected", async ({

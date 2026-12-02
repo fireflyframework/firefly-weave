@@ -170,6 +170,13 @@ test("Next steps one step, Continue runs to a breakpoint set with F9", async ({
   page,
 }) => {
   await openExecuteWorkflow(page, CHAIN);
+  // Stepping through runs on the Studio host's debug sessions, never the
+  // platform's, which only the classic simulation used.
+  const sessions: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes("/debug/sessions")) sessions.push(path);
+  });
   await breakAt(page, tileBody(page, "second"));
   await executeInBar(page).click();
   const log = runLog(page);
@@ -189,6 +196,8 @@ test("Next steps one step, Continue runs to a breakpoint set with F9", async ({
   await expect(
     log.getByRole("button", { name: "Next", exact: true }),
   ).toHaveCount(0);
+  expect(sessions).toContain("/studio/local/debug/sessions");
+  expect(sessions.filter((path) => path.startsWith("/api/v1/"))).toEqual([]);
 });
 
 test("when the host keeps four run logs already, the toast closes them and starts again", async ({
@@ -267,23 +276,6 @@ test("a stale session revision shows the latest without losing the person's plac
   await expect(log.locator(".run-log-status")).toHaveText(
     "Paused before second",
   );
-});
-
-test("the classic simulation panel isn't used with the new editor", async ({
-  page,
-}) => {
-  const platform: string[] = [];
-  page.on("request", (request) => {
-    if (/\/api\/v1\/.*\/debug\/sessions/.test(request.url()))
-      platform.push(request.url());
-  });
-  await openExecuteWorkflow(page, CHAIN);
-  await executeInBar(page).click();
-  await expect(runLog(page)).toBeVisible();
-  await expect(
-    page.getByRole("dialog", { name: "Simulate this workflow" }),
-  ).toHaveCount(0);
-  expect(platform).toEqual([]);
 });
 
 test("a signal's test answer edited in step details is used by the next execution", async ({

@@ -290,7 +290,7 @@ for (const size of sizes)
       await page
         .getByRole("button", { name: "Apply changes", exact: true })
         .click();
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       await details.open("check-customer");
       await expect(
         details.dialog.getByRole("button", {
@@ -596,7 +596,7 @@ for (const size of sizes)
       await page
         .getByRole("button", { name: "Apply changes", exact: true })
         .click();
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       await details.openWithKeyboard("summarize");
       // Read-only: the text that applied, nothing marked or listed.
       await expect(formulaBox(details.field("prompt"))).toHaveAttribute(
@@ -617,7 +617,7 @@ for (const size of sizes)
       await page
         .getByRole("button", { name: "Apply changes", exact: true })
         .click();
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       await details.openWithKeyboard("summarize");
       await expect(formulaBox(details.field("prompt"))).toHaveAttribute(
         "data-text",
@@ -1138,7 +1138,7 @@ test.describe("entries not applied yet through a move between twin steps", () =>
           await page
             .getByRole("button", { name: "Apply changes", exact: true })
             .click();
-          await showView(page, "Designer");
+          await showView(page, "Canvas");
         }
         expect(await rootSteps(page)).not.toEqual(order);
         for (const move of ["Undo", "Redo"] as const) {

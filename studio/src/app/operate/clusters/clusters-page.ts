@@ -1460,7 +1460,11 @@ export class ClustersPage implements DoCheck, OnInit, OnDestroy {
         this.store.read("targets", selected.target_id).catch(() => null),
       ]);
       if (seq !== this.detailSequence) return true;
-      this.change = record;
+      // A read sent before a change made here (Plan this change, Approve…)
+      // can answer after it: the newer revision stays.
+      const shown = this.change;
+      if (!shown || shown.id !== record.id || record.revision >= shown.revision)
+        this.change = record;
       if (target) {
         this.changeTargetRecord = target;
         this.changeTargetStrict =

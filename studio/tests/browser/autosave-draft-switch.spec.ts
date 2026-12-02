@@ -203,7 +203,7 @@ test("a save sent again never writes another draft's content", async ({
   // The person leaves while it's saving, and opens draft B.
   await page.getByRole("button", { name: "Home", exact: true }).click();
   // The save is still going: leaving asks, and the person leaves.
-  await page.getByRole("button", { name: "Leave designer" }).click();
+  await page.getByRole("button", { name: "Leave editor" }).click();
   await page.getByRole("button", { name: /bravo/ }).first().click();
   await expect(page.locator('[data-step="bravo-step"]').first()).toBeVisible();
   // The answer to A's save comes, and B saves nothing it didn't change.
@@ -227,7 +227,7 @@ test("leaving while a draft is saving asks first", async ({ page }) => {
   await changeA(page);
   await expect.poll(() => puts.length, { timeout: 6000 }).toBe(1);
   await page.getByRole("button", { name: "Home", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Leave the designer?" });
+  const dialog = page.getByRole("dialog", { name: "Leave the editor?" });
   await expect(dialog).toBeVisible({ timeout: 4000 });
   await expect(dialog).toContainText(
     "Studio is still saving this draft and hasn't heard back from the platform. If you leave, Studio keeps a recovery copy of your edits on this computer.",

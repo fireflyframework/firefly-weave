@@ -785,16 +785,14 @@ guard per workflow.
 
 ## Storage on this computer
 
-Every key the new editor keeps on this computer goes through
-`studio/src/app/editor/state/browser-store.ts`. These rules apply once the new
-editor ships; until then Studio keeps its drafts and preferences under the keys
-it already uses.
+Every key the editor keeps on this computer goes through
+`studio/src/app/editor/state/browser-store.ts`.
 
 | Prefix | Holds |
 | --- | --- |
 | `<profileId>:<subjectHash>:<tenantId>:<projectId>:` | Connected work for one account in one project |
 | `local:` | Local drafts and their test data |
-| `ui:` | Preferences that hold no workflow data, such as pane widths and the new editor preference |
+| `ui:` | Preferences that hold no workflow data, such as pane widths |
 
 - `profileId` is `p` and the first 16 hex digits of the SHA-256 of the saved
   platform's name; `subjectHash` is the first 16 hex digits of the SHA-256 of
@@ -849,12 +847,12 @@ address without adding a history entry; leaving the tab drops the query. The
 address never carries filters or an environment: a link opens where the session
 is, and it never writes test data.
 
-## The new editor
+## One editor
 
-The new editor is on by default. It is a per-viewer preference: the key
-`ui:weave.editorNext` holds `"false"` when the person turned it off (and `"true"`
-when they turned it on again); any other value, no value, or browser storage that
-refuses reads means the new editor. `?editor=classic` and `?editor=next` in the URL
-choose for that page without changing the stored choice, which is how tests open
-either editor. Settings › Preferences offers the same choice with the **Use the
-new editor** switch; the classic designer stays one switch away for now.
+Studio has one editor, and no preference chooses it. An earlier Studio kept a
+per-viewer choice under `ui:weave.editorNext`; Studio deletes that key when it
+starts, with the other retired keys, after the desktop host's store loads, so
+the browser and the desktop app both lose it. The `?editor=` query parameter is
+ignored: any value opens the canvas and stores nothing. A `.layout.json` file
+or a local draft's stored layout from the classic designer reads as a version 1
+canvas: Studio keeps its viewport and digest and drops its positions.

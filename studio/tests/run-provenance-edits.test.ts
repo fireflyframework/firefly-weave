@@ -19,13 +19,18 @@ SPDX-License-Identifier: Apache-2.0
 // signal, a person's answer) keeps the run's source, run and environment,
 // so the platform's run.read gate still applies to the edited value.
 import "@angular/compiler";
+import { signal } from "@angular/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { loadKindRegistrations } from "../src/app/editor/ndv/kinds";
 import {
   StepDetailsController,
   type ControllerHost,
 } from "../src/app/editor/ndv/step-details-controller";
-import { TestDataService } from "../src/app/editor/state/test-data-service";
+import {
+  MADE_FROM_RUN,
+  TestDataService,
+} from "../src/app/editor/state/test-data-service";
+import type { LastResults } from "../src/app/editor/state/last-results";
 import { withPin, emptyTestData } from "../src/app/editor/state/test-data-ops";
 import type { StoreBackend } from "../src/app/editor/state/browser-store";
 import { StructuredCanvasAdapter } from "../src/app/model";
@@ -109,7 +114,7 @@ function setup() {
     testData,
   };
   const controller = new StepDetailsController(host, () => 1000);
-  return { model, controller, testData };
+  return { model, host, controller, testData };
 }
 
 describe("edits of test data copied from a run", () => {
@@ -229,5 +234,87 @@ describe("edits of test data copied from a run", () => {
       attempts: 2,
       ...FROM_RUN,
     });
+  });
+});
+
+describe("edits of an output Execute made from a run's data", () => {
+  const AT = "2026-10-20T10:00:00Z";
+  /** The last execution's result for `later`; `fromRun` when that execution carried a run's data. */
+  const executed = (fromRun: boolean): LastResults => ({
+    schemaVersion: 1,
+    at: AT,
+    status: "completed",
+    steps: {
+      later: {
+        status: "completed",
+        execution: "fnv1a64:00000000000000aa",
+        output: { customerId: "c-9" },
+        ...(fromRun ? { fromRun: true as const } : {}),
+      },
+    },
+  });
+  function withResults(fromRun: boolean) {
+    const made = setup();
+    const results = signal<LastResults | null>(executed(fromRun));
+    made.host.execution = { results } as never;
+    return { ...made, results };
+  }
+
+  it("is refused, and nothing is pinned, when the output came from an execution that carried a run's data", async () => {
+    const { controller, testData, results } = withResults(true);
+    // Edit output reads where the output came from when it opens.
+    const opened = controller.shownRun("later");
+    expect(
+      await controller.pinByHand("later", { customerId: "c-10" }, opened),
+    ).toBe(MADE_FROM_RUN);
+    expect(
+      await controller
+        .ndvContext("later")
+        .sample.setPin({ customerId: "c-11" }),
+    ).toEqual({ ok: false, message: MADE_FROM_RUN });
+    expect(testData.data().pins).toBeUndefined();
+    // An execution without run data meanwhile doesn't make the edit the builder's.
+    results.set(executed(false));
+    expect(
+      await controller.pinByHand("later", { customerId: "c-12" }, opened),
+    ).toBe(MADE_FROM_RUN);
+    expect(testData.data().pins).toBeUndefined();
+    // Edit output opened again on that output pins what is typed, as the builder's.
+    expect(
+      await controller.pinByHand(
+        "later",
+        { customerId: "c-13" },
+        controller.shownRun("later"),
+      ),
+    ).toBeNull();
+    expect(testData.data().pins?.["later"]).toMatchObject({
+      output: { customerId: "c-13" },
+      source: "manual",
+    });
+    expect(testData.data().pins?.["later"]).not.toHaveProperty("runId");
+  });
+
+  it("refuses an edit through the step's data port of the output it showed, after an execution without run data", async () => {
+    const { controller, testData, results } = withResults(true);
+    const sample = controller.ndvContext("later").sample;
+    expect(sample.output()).toMatchObject({ value: { customerId: "c-9" } });
+    // An execution without run data finishes while the edit is open.
+    results.set(executed(false));
+    expect(await sample.setPin({ customerId: "c-10" })).toEqual({
+      ok: false,
+      message: MADE_FROM_RUN,
+    });
+    expect(testData.data().pins).toBeUndefined();
+  });
+
+  it("pins an edit of an output Execute made without a run's data as the builder's", async () => {
+    const { controller, testData } = withResults(false);
+    expect(controller.shownRun("later")).toBeNull();
+    expect(
+      await controller
+        .ndvContext("later")
+        .sample.setPin({ customerId: "c-10" }),
+    ).toEqual({ ok: true });
+    expect(testData.data().pins?.["later"]?.source).toBe("manual");
   });
 });

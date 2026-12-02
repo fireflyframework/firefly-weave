@@ -145,10 +145,10 @@ const paths: {
   left: (page: Page, choice: Choice) => Promise<string>;
 }[] = [
   {
-    name: "the Designer tab",
-    leave: (page) => viewTab(page, "Designer").click(),
+    name: "the Canvas tab",
+    leave: (page) => viewTab(page, "Canvas").click(),
     left: async (page) => {
-      await expect(viewTab(page, "Designer")).toHaveAttribute(
+      await expect(viewTab(page, "Canvas")).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -278,7 +278,7 @@ test.describe("leaving Source with text that isn't applied", () => {
   }) => {
     await openStepFixture(page);
     const { typed } = await typeInSource(page, false);
-    await viewTab(page, "Designer").click();
+    await viewTab(page, "Canvas").click();
     await answer(page, "Apply changes");
     await expect(page.locator(".source-error")).toBeVisible();
     await stillTyping(page, typed);
@@ -289,8 +289,8 @@ test.describe("leaving Source with text that isn't applied", () => {
   }) => {
     await openStepFixture(page);
     await viewTab(page, "Source").click();
-    await viewTab(page, "Designer").click();
-    await expect(viewTab(page, "Designer")).toHaveAttribute(
+    await viewTab(page, "Canvas").click();
+    await expect(viewTab(page, "Canvas")).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -299,8 +299,8 @@ test.describe("leaving Source with text that isn't applied", () => {
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
     await expect(page.locator(".source-error")).toBeVisible();
-    await viewTab(page, "Designer").click();
-    await expect(viewTab(page, "Designer")).toHaveAttribute(
+    await viewTab(page, "Canvas").click();
+    await expect(viewTab(page, "Canvas")).toHaveAttribute(
       "aria-selected",
       "true",
     );
@@ -435,7 +435,7 @@ test.describe("leaving Source with text that isn't applied", () => {
   }) => {
     await openStepFixture(page);
     await typeInSource(page);
-    await viewTab(page, "Designer").click();
+    await viewTab(page, "Canvas").click();
     const dialog = question(page);
     await expect(
       dialog.getByRole("button", { name: "Keep editing", exact: true }),
@@ -571,7 +571,7 @@ for (const size of [
     test("lines up and fits the window", async ({ page }) => {
       await openStepFixture(page);
       await typeInSource(page);
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       const dialog = question(page);
       await expect(dialog).toBeVisible();
       const panel = await box(dialog);

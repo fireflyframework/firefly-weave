@@ -36,7 +36,6 @@ import {
 import { executions, openExecuteWorkflow, pinSample } from "./execute-po";
 import { openRunsTab, runFixture, type RunFixture } from "./runs-po";
 import type { StepFact } from "../../src/app/operate/run-contracts";
-import { withClassicDesigner } from "./support";
 
 /** One frame at 60 Hz, in milliseconds. */
 const FRAME_BUDGET_MS = 16.7;
@@ -171,56 +170,6 @@ function p95(sorted: number[]) {
 }
 
 test(
-  "records pointer frame latency for 50/250/1000 step workflows",
-  { tag: "@performance" },
-  async ({ page }, info) => {
-    test.setTimeout(60000);
-    // These numbers measure the classic designer's canvas.
-    await withClassicDesigner(page);
-    await openNewWorkflow(page);
-    const result: any = {
-      platform: platform(),
-      arch: arch(),
-      cpu: cpus()[0]?.model,
-      logicalCpus: cpus().length,
-      viewport: "1600x1000",
-      measurements: [],
-    };
-    for (const count of [50, 250, 1000]) {
-      await enterSteps(page, count);
-      const start = Date.now();
-      await applyChanges(page);
-      await page.getByRole("tab", { name: "Designer", exact: true }).click();
-      await expect(page.locator("[data-step]")).toHaveCount(count);
-      const sourceToGraphMs = Date.now() - start;
-      const node = page.locator('[data-step="step-0"] .node-body');
-      const bounds = await node.boundingBox();
-      expect(bounds).not.toBeNull();
-      let interaction = 0;
-      const { all: frames } = await sampleFrames(page, async () => {
-        await page.mouse.move(bounds!.x + 40, bounds!.y + 20);
-        await page.mouse.down();
-        interaction = Date.now();
-        await page.mouse.move(bounds!.x + 150, bounds!.y + 40, { steps: 30 });
-        await page.mouse.up();
-      });
-      result.measurements.push({
-        count,
-        sourceToGraphMs,
-        pointerGestureMs: Date.now() - interaction,
-        p95FrameMs: p95(frames),
-        samples: frames.length,
-      });
-    }
-    await info.attach("interaction-measurements", {
-      body: JSON.stringify(result, null, 2),
-      contentType: "application/json",
-    });
-    console.log(JSON.stringify(result));
-  },
-);
-
-test(
   "the new canvas opens 200 steps within a second and pans and zooms within a frame",
   { tag: "@performance" },
   async ({ page }, info) => {
@@ -253,7 +202,7 @@ test(
       await enterSteps(page, count);
       await applyChanges(page);
       const started = await page.evaluate(() => performance.now());
-      await page.getByRole("tab", { name: "Designer", exact: true }).click();
+      await page.getByRole("tab", { name: "Canvas", exact: true }).click();
       await page
         .locator(".canvas-v2[data-ready] [data-step]")
         .nth(count - 1)

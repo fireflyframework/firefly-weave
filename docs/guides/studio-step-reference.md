@@ -19,7 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 # Choose and configure a workflow step
 
 This page tells you which step to choose for each part of a process and what
-every field in Studio's inspector means. Keep it open next to the
+every field in Studio's step details means. Keep it open next to the
 [Studio guide](studio.md) while you draw. It is for process designers and
 developers; you need Studio running, locally or connected to a platform. Coming
 from a BPM suite? [Coming from BPM/BPMN](../concepts.md#coming-from-bpmbpmn)
@@ -31,151 +31,99 @@ Studio writes the same versioned definition language that you can edit as YAML
 or build with the CLI and the Python SDK, so every choice here is visible in
 the **Source** tab.
 
-**This page describes the Studio 0.1.0a20 editor.** The step kinds and native
-human tasks are also part of alpha6, but several controls described here, such
-as the canvas step picker, the searchable action picker, the **Value** /
-typed input rows with **Use data** and **Calculate…**, the schema designer, the API action builder,
-and the simulation setup and panel, are new in 0.1.0a7. An alpha6 or earlier
-browser bundle does not have them; to see the same screens,
-[install the alpha20 browser application](studio.md#install-the-alpha20-browser-application).
+**This page describes Studio's one editor:** the canvas, **Add a step**, and
+step details. Studio 0.1.0a20 and earlier also had a classic designer, with a
+step palette, an inspector, a step picker and **Simulate**, behind **Use the
+new editor** in **Settings › Preferences**. Later versions have neither the
+classic designer nor that switch. To see the same screens as this page,
+[install the browser application](studio.md#install-the-alpha20-browser-application).
 
 **How to use this page:**
 
 | You want to | Read |
 | --- | --- |
 | Pick the right step for a part of your process | [Start with the outcome you need](#start-with-the-outcome-you-need) |
-| Add, rename, move, or delete a step | [Add a step](#add-a-step) and [Edit a step in the inspector](#edit-a-step-in-the-inspector) |
-| Know each step's fields in the new editor's step details | [Fields in step details](#fields-in-step-details) |
+| Add, rename, move, or delete a step | [Add a step](#add-a-step) and [Configure a step in step details](studio.md#configure-a-step-in-step-details) |
+| Know each step's fields in step details | [Fields in step details](#fields-in-step-details) |
 | Fill in one kind of step | [Configure each step](#configure-each-step) |
 | Describe a form, a signal payload, or the workflow input | [Design forms and payloads](#design-forms-and-payloads-with-the-schema-designer) |
 | Call another system | [Configure Call an action](#configure-call-an-action) |
 | Pass data from one step to the next | [Decide where a value comes from](#decide-where-a-value-comes-from) |
-| Check, simulate, and run the result | [Validate](#validate-and-read-the-diagnostics), [simulate](#simulate-before-publishing), and [check before running](#check-before-running) |
+| Check, execute, and run the result | [Validate](#validate-and-read-the-diagnostics), [execute a step](#execute-a-step), and [check before running](#check-before-running) |
 
 ## Start with the outcome you need
 
-| I need to… | Choose in the palette | Kind in Source | What happens during a run |
+| I need to… | Choose in **Add a step** | Kind in Source | What happens during a run |
 | --- | --- | --- | --- |
-| Call a service, system, or connector | **Call an action** | `action` | Weave schedules a published Action and its admitted implementation |
-| Apply reusable business rules | **Decision table** | `decisionTable` | Weave evaluates a versioned table with a declared matching policy and result schema |
-| Ask a model for a typed result | **AI task** | `llm` | A durable worker uses an explicit workflow profile and authorized connection |
-| Let a model work in turns with tools, people, and memory | **AI agent** | `agent` | Each turn, the model answers or calls the step's tools; Weave runs each call, after a person's review where one is needed, before the next turn |
-| Build or select data | **Transform** | `transform` | Weave evaluates an expression without an external call |
-| Take one route based on data | **Decision** | `switch` | Weave evaluates cases in order and follows the first true case, or the **Otherwise** path |
-| Run independent branches | **Parallel** | `parallel` | Weave runs named branches within the configured concurrency |
-| Delay for a fixed period | **Wait for time** | `wait` | Weave records a durable timer; a worker does not sleep for the duration |
-| Wait for an external event | **Wait for signal** | `signal` | Weave waits, up to a timeout, for an authorized, schema-valid signal with the configured name |
-| Ask a person to decide | **Human task** | `humanTask` | Weave creates an assigned task with a form and allowed decisions |
-| Stop with a business error | **Fail** | `fail` | Weave records the supplied error code and message |
-| Run another workflow | **Call a workflow** | `callWorkflow` | Weave starts a run of an exact published version as a child run, and waits for its result unless the call doesn't wait |
-| Repeat steps for each item of a list | **Loop over items** | `forEach` | Weave runs the steps inside once per item, up to **At a time** at once, and collects one result per item in item order |
+| Call a service, system, or connector | **Action in an app › Call an action** | `action` | Weave schedules a published Action and its admitted implementation |
+| Apply reusable business rules | **Data transformation › Decision table** | `decisionTable` | Weave evaluates a versioned table with a declared matching policy and result schema |
+| Ask a model for a typed result | **AI › AI task** | `llm` | A durable worker uses an explicit workflow profile and authorized connection |
+| Let a model work in turns with tools, people, and memory | **AI › AI agent** | `agent` | Each turn, the model answers or calls the step's tools; Weave runs each call, after a person's review where one is needed, before the next turn |
+| Build or select data | **Data transformation › Transform** | `transform` | Weave evaluates an expression without an external call |
+| Take one route based on data | **Flow › Decision** | `switch` | Weave evaluates cases in order and follows the first true case, or the **Otherwise** path |
+| Run independent branches | **Flow › Parallel** | `parallel` | Weave runs named branches within the configured concurrency |
+| Delay for a fixed period | **Wait › Wait for time** | `wait` | Weave records a durable timer; a worker does not sleep for the duration |
+| Wait for an external event | **Wait › Wait for signal** | `signal` | Weave waits, up to a timeout, for an authorized, schema-valid signal with the configured name |
+| Ask a person to decide | **Human review › Approve or reject**, **Free text answer**, or **Custom form** | `humanTask` | Weave creates an assigned task with a form and allowed decisions |
+| Stop with a business error | **Flow › Stop with error** | `fail` | Weave records the supplied error code and message |
+| Run another workflow | **Flow › Call a workflow** | `callWorkflow` | Weave starts a run of an exact published version as a child run, and waits for its result unless the call doesn't wait |
+| Repeat steps for each item of a list | **Flow › Loop over items** | `forEach` | Weave runs the steps inside once per item, up to **At a time** at once, and collects one result per item in item order |
 
-Start and End mark the boundaries of the process. They are fixed visual nodes,
-not extra executable steps. **Start** is also a button: select it to open the
-workflow settings. A blank Start → End process can return its input or a literal
-output; it does not need an artificial Transform just to be a workflow.
+The **Trigger** tile and **End** mark the boundaries of the process. They are
+fixed tiles, not extra executable steps: open the trigger to edit the workflow's
+input fields and End to edit its result. A workflow with no steps can return
+its input or a literal output; it does not need an artificial Transform just to
+be a workflow.
 
 ## Add a step
 
-- **From the palette.** The **Steps** pane groups the kinds under **Logic**
-  (Decision, Decision table, Parallel, Fail), **Data** (Transform), **Waiting**
-  (Wait for time, Wait for signal), **People** (Human task), and **Actions**
-  (Call an action, AI task);
-  hover a kind to read its one-line description. Select a kind to insert it
-  after the selected step, or at the end of the main sequence when nothing is
-  selected. You can also drag it onto a **+** on the canvas. **Search steps**
-  filters the list, and everyday words work: `approval` finds **Human task**. In
-  a window 1024 pixels wide or narrower, open the palette with **Insert step**.
-- **From the canvas.** Each **+** opens a picker titled with the position, such
-  as "Add a step here, after call-api"; in an empty workflow, select **Add your
-  first step**. Type in **Search steps and actions**. The list has a **Steps**
-  group and a **Published actions** group. Choosing a published action inserts a
-  **Call an action** step that already uses it. In the new editor (on by default),
-  a **Common actions** group also lists [Call an API](#call-an-api) and the
-  [email and file steps](#email-and-file-steps). Escape closes the picker.
+- **From the canvas.** Select a **+** after a step, the **+** that appears
+  when you point at an edge or move focus to it, or, in an empty workflow,
+  **Add first step**. **Add a step** in the toolbar, and N or / on a focused
+  step, open the same panel. The **Add a step** panel opens
+  with its search box focused. On an empty workflow it asks **What triggers
+  this workflow?** first; after that it asks **What happens next?** and lists
+  **AI**, **Action in an app**, **Data transformation**, **Flow**, **Wait**,
+  **Human review** and **Add another trigger**. Type to search, and everyday
+  words work: `approval` finds the human review steps. When you are connected,
+  the project's published actions are listed under their apps; choosing one
+  inserts a **Call an action** step that already uses it. **Action in an app**
+  also lists [Call an API](#call-an-api) and the
+  [email and file steps](#email-and-file-steps). Escape closes the panel.
 - **Into an empty branch.** A decision case or parallel branch with no steps
-  shows a dashed card with the branch's label, such as "Condition not set",
-  **Otherwise**, or `first`, and **Add a step**. Screen readers announce it as
-  "Add a step here, in Case 1 of decision-1". The card keeps the empty route
-  visible; the branch still returns its own output.
+  shows a dashed box with **Add a step** under it. The box keeps the empty
+  route visible; the branch still returns its own output.
 
-After an insert, Studio selects the new step, opens it in the inspector, and
-moves keyboard focus to the new node. New steps get readable IDs by kind:
+After an insert, Studio opens the new step's details on its first required
+field that is still empty. New steps get readable IDs by kind:
 `call-action-1`, `transform-1`, `decision-1`, `parallel-1`, `wait-1`,
-`signal-1`, `approval-1` for a human task, and `fail-1`.
-Each node shows its ID and a one-line summary, for example
-`get-record@1.0.0 · api`, `1 min`, `Amount > 1000 · otherwise`, or
-`2 branches · max 2`. A step that still needs a choice has a dashed border and a
-chip that says what to choose: **Choose an action** for an action step that has
-none, or **Choose a condition** for a decision with a case whose condition is
-not set. A step with problems from the last check has a red border and a chip
-such as "1 problem".
+`signal-1`, `approval-1` for a human task, and `fail-1`. A step that still
+needs setup shows **Setup needed**, and a step with problems from the last
+check shows an error badge; the
+[Studio guide](studio.md#add-and-arrange-steps-on-the-canvas) describes the
+canvas, moving and deleting steps, and its keys.
 
-## Edit a step in the inspector
-
-Select a step to edit it. The inspector heading shows the kind's palette label.
-In the new editor (on by default), a step opens in step details instead, described
-in [Configure a step in step details](studio.md#configure-a-step-in-step-details).
-
-- **Step name.** This is the step's ID: later steps read this step's output by
-  it. Type a new name and press Enter, or move to another field. Studio checks
-  that the name is unique and updates every expression that reads the step;
-  values inside a literal are data and stay unchanged. The hint under the field
-  says where the step sits, such as "Main sequence" or "Case 1 of decision-1".
-- **Sections.** The step's fields follow in sections you can fold. A **Call an
-  action** step starts with choosing the action, its connection, and its input;
-  technical contract metadata is under **Action details**, and changing the
-  workflow's slots is under **Manage workflow connection slots**. Other steps
-  use purpose-specific headings such as **Transform data**, **Wait time**,
-  **AI task setup**, **Paths**, and **Branches**. Studio remembers which
-  sections you folded for each kind. Optional human-task deadlines stay folded
-  until you need them; folding a section preserves its controls and drafts.
-  **Advanced JSON**, at the end, shows the same step as JSON, and **Properties
-  table** switches back. Fields Studio does not edit are listed under
-  **Additional properties preserved**; change those in the Source tab.
-- **Automatic edits.** Valid fields update the local definition after a short
-  pause or on leaving the field, with one Undo for the edit. Invalid drafts stay
-  inline and preserve the last valid graph; valid sibling edits still save.
-  Fix an invalid field before switching steps or views, validating, saving to a
-  file, or publishing. Studio keeps the field visible and explains what needs
-  attention; it does not export an older value behind your back. Hiding the
-  inspector keeps its draft. The Source editor retains its separate **Apply
-  changes** action.
-- **Workflow settings.** The link in the inspector header opens the workflow's
-  own properties. Selecting empty canvas, selecting **Start**, or pressing
-  Escape does the same.
-- **Move, duplicate, and delete.** The footer's ⋯ menu (**Step actions**) offers
-  **Move to…**, which waits for you to select a **+** on the canvas,
-  **Duplicate**, and **Delete step**. A decision or parallel group with steps
-  inside reads "Delete group with 2 steps" (with its own count) and asks first.
-  Studio refuses to delete a step that later steps or the workflow output still
-  read, and names them. After a deletion, the message that appears offers
-  **Undo**.
-
-**Durations take an amount and a unit.** **Duration**, **Timeout**,
-**Due after**, **Expires after**, and **Workflow timeout** each pair a number
-with a unit select: **seconds**, **minutes**, **hours**, or **days**. Studio
-stores whole seconds, so `1.5` minutes is saved as `90`. The field shows the
-largest unit that divides the stored value evenly: `7200` appears as `2` hours.
-A value that is not a positive whole number of seconds shows "Enter a positive
-duration in whole seconds." Leave an optional duration empty to remove it.
+**Durations take an amount and a unit.** Fields such as **Wait for**,
+**Timeout**, **Due after** and **Expires after** each pair a number with a
+unit: **seconds**, **minutes**, **hours**, or **days**. Studio stores whole
+seconds.
 
 ## Configure each step
 
-| Palette label | Inspector fields | Why it matters |
-| --- | --- | --- |
-| Call an action | **Published action** (connected) or **Action version**, **Connection slot**, **Input** | Chooses the reusable operation and its per-call business data |
-| Decision table | **Published table**, **Table version**, **Table input**, **Create a reusable decision table** | Reuses a published rule set and maps the data it evaluates |
-| AI task | **AI action version**, **Workflow AI profile**, **AI connection slot**, **AI prompt**, **AI context** | Uses a bounded model configuration with explicit credentials and typed output |
-| Transform | **Value** | Its result becomes the step output available to later steps |
-| Decision | "Case 1 condition" and "Case 1 output", one pair per case, then **Otherwise output** | Every route has an explicit output, including an empty branch |
-| Parallel | **Run at most … branches at once**, then one output per branch, such as "first output" | Controls independent work and the shape of the combined result |
-| Wait for time | **Duration** | Sets a durable relative delay |
-| Wait for signal | **Signal name**, **Timeout**, **Payload schema** | Defines which event can resume the wait and what data is accepted |
-| Human task | **Assignment binding**, **Title**, **Context**, **Decisions**, **Due after**, **Expires after**, **Form schema** | Defines who may claim the work and what a valid decision contains |
-| Fail | **Error code**, **Message** | Gives operators and calling products a business failure they can recognize |
-| Call a workflow | **Workflow**, **Input**, **When it runs**, **If it fails**, and **Business key** under **Add option** | Chooses the version to run, what it receives, and whether this workflow waits for it and stops when it fails |
-| Loop over items | **Items**, then **At a time**, **Up to**, **Results**, and **Result per item** under **Add option** | Chooses the list, how many items run at once, the most the list may hold, and what the loop returns for each item |
+| Step | Why it matters |
+| --- | --- |
+| Call an action | Chooses the reusable operation and its per-call business data |
+| Decision table | Reuses a published rule set and maps the data it evaluates |
+| AI task | Uses a bounded model configuration with explicit credentials and typed output |
+| Transform | Its result becomes the step output available to later steps |
+| Decision | Every route has an explicit output, including an empty branch |
+| Parallel | Controls independent work and the shape of the combined result |
+| Wait for time | Sets a durable relative delay |
+| Wait for signal | Defines which event can resume the wait and what data is accepted |
+| Human task | Defines who may claim the work and what a valid decision contains |
+| Fail | Gives operators and calling products a business failure they can recognize |
+| Call a workflow | Chooses the version to run, what it receives, and whether this workflow waits for it and stops when it fails |
+| Loop over items | Chooses the list, how many items run at once, the most the list may hold, and what the loop returns for each item |
 
 Every step also has a unique ID. References to earlier step results use that ID;
 moving steps can change what they may read. The compiler checks those
@@ -184,7 +132,7 @@ rules.
 
 ### Fields in step details
 
-In the new editor (on by default), each step opens in
+Each step opens in
 [step details](studio.md#configure-a-step-in-step-details) with a short form.
 **Parameters** shows the fields a new step starts with, and **Add option** offers
 the rest. **Settings** holds **Notes** and **About this step** for every step
@@ -194,9 +142,7 @@ tab. **Result on error** joins **On error** while it is **Continue with error
 output**; [On error in Settings](#on-error-in-settings) lists what each step
 offers. A step inside a transaction that changes data also has
 [How it's undone](#how-its-undone-in-settings) between **Timeout** and **On
-error**. Labels can
-differ from the inspector's: the same property may read **Assign to** in step
-details and **Assignment binding** in the inspector.
+error**.
 
 | Step | Parameters | Add option | Also on Settings |
 | --- | --- | --- | --- |
@@ -310,16 +256,6 @@ per required input of the table; its optional inputs are under **Add option**.
 The table's declared output becomes available to later steps in the Data picker.
 The grid is described in
 [Decision tables in the grid](studio.md#decision-tables-in-the-grid).
-
-In the classic designer, choose **Decision table** from the Logic palette. Select a
-**Published table** when connected, or enter its immutable `name@version` in
-**Table version**. Map **Table input** from workflow data, a fixed value, or a
-formula. **Create a reusable decision table** opens the table editor. Set the table name
-and version, define its input and result fields, and choose the matching policy:
-first matching rule, exactly one matching rule, or collect all matching rules.
-Rule cards provide typed conditions, results, reorder buttons and Remove. Use
-**Try an input** to check sample data without running a workflow. You can export
-the table as YAML, or publish and use it with the required project permissions.
 The [decision table reference](../reference/decision-tables.md) defines exact
 matching, no-match behavior, limits and API/SDK usage.
 
@@ -402,49 +338,14 @@ connection for slot ai to execute summarize in Production." with **Fix**,
 which opens **Model**. A prompt or context that reads data from earlier steps
 offers **Execute previous steps** until that data is there.
 
-The classic inspector works as follows. Choose **AI task** from the Actions
-palette. The built-in action reference is
-`weave-agentic-generate@1.0.0`; Studio indicates whether that action is available
-in the connected catalog. Select a **Workflow AI profile** and an **AI connection
-slot**, then map **AI prompt** and **AI context** using Value, Data or Formula.
-
-Open **Configure workflow AI profiles** to create or edit a named profile in a
-dialog with room for the form. It uses the same **Model → Connection → Review**
-structure as Weave AI, but saves only to this workflow. To use another connection
-slot without changing the model, select that slot directly in the inspector.
-
-1. **Model:** choose the provider, model, and maximum response length, then
-   describe the expected result with the schema designer. For Azure, **Model**
-   is the deployment name. Expand **Advanced model settings** only when you need
-   generation controls, a reasoning strategy, or different execution limits.
-   Studio checks combinations of settings against the platform's model contract
-   before enabling **Continue to connection**. This check runs locally; it does
-   not contact the model or verify credentials.
-2. **Connection:** choose the **AI connection slot**, or select **Add AI connection
-   slot** to include a new slot when you apply. An authorized administrator can
-   also select **New AI connection**, which opens the AI connection side sheet
-   over the editor, to create an environment connection using an
-   operator-provisioned secret handle. Activation binds the slot to that
-   environment connection; this wizard does not activate the workflow.
-3. **Review:** check the profile, provider, model, slot, and list of affected AI
-   steps. **Apply workflow AI settings** applies the profile, slot, and current
-   step's references together. **Back** keeps the draft; **Cancel profile
-   changes** discards unapplied profile edits. Apply or cancel these edits before
-   switching to another step. Existing named profiles affect every step listed
-   in the review.
-
-Use **Shared AI context** to select results from earlier AI steps available on
-this path. Existing context stays under `data`; selected results appear under
-`sharedAiResults`. This is structured data within one execution, not memory
-shared between unrelated runs. The compiler enforces which prior results can be
-read. See [Share context between AI steps](shared-ai-context.md) for a complete
-example and the limits across branches, waits, and retries.
-
-Provider credentials belong to an authorized connection, not the prompt or
-profile. Workflow AI profiles are separate from Weave AI's settings in
-**Settings › AI models**.
+An AI task calls the built-in action `weave-agentic-generate@1.0.0`. Provider
+credentials belong to an authorized connection, not the prompt or the step's AI
+settings, and those settings are separate from Weave AI's in **Settings › AI
+models**. An AI step can also read the accepted results of earlier AI steps in
+the same run; [Share context between AI steps](shared-ai-context.md) explains
+how and the limits across branches, waits, and retries.
 The [AI worker guide](ai-workers.md) covers deployment, supported providers,
-credential binding and execution limits. A configured inspector alone does not
+credential binding and execution limits. A configured step alone does not
 install the action or start a worker.
 
 ### AI agent
@@ -558,35 +459,37 @@ to read from it.
   dots, underscores, and hyphens. A new step starts empty; `message-received` is
   a hint to replace with your own name. The
   compiler requires each signal name to be unique in the workflow.
-- **Timeout** is required; a new step waits up to 1 hour. If no matching signal
-  arrives first, the run ends as timed out.
-- **Payload schema** describes the accepted data. Edit it with the
-  [schema designer](#design-forms-and-payloads-with-the-schema-designer); its
-  preview reads "Preview of the signal fields".
+- **Wait at most**, on **Settings**, bounds the wait; a new step waits up to 1
+  hour. If no matching signal arrives first, the run ends as timed out.
+- **Payload fields**, under **Add option**, describe the accepted data. Edit
+  them with the
+  [schema designer](#design-forms-and-payloads-with-the-schema-designer).
 
 The step's output is the received payload, so later steps read
 `/steps/<step ID>/output/<field>`.
 
 ### Human task
 
-The inspector groups **Who**, **What they see**, **How they answer**,
-and **Deadlines**. Assignment suggestions use the connected environment; offline,
-enter the binding name directly. The title can be typed or bound with **Use
-data**. Context uses named Fields, and the reviewer form has a live inert preview.
+**Add a step › Human review** offers **Approve or reject**, **Free text
+answer** and **Custom form**; each adds a human task with matching answers or
+form. Step details show **Assign to**, **Title** and **Answers**; **Details to
+show** and **Form fields** are under **Add option**, and the deadlines are on
+**Settings**.
 
 | Field | What to enter |
 | --- | --- |
-| **Assignment binding** | A name, `reviewers` by default. Each environment maps it to an assignment binding with exactly this name when you activate the version (**Human task assignments**). A task manager must first create an enabled binding with that name in the environment, with `weave human-groups put` and `weave human-assignments put`; see [human tasks, step 2](human-tasks.md#2-create-a-reviewer-group-and-assignment). Studio cannot create bindings |
+| **Assign to** | A name, `reviewers` by default. Each environment maps it to an assignment binding with exactly this name when you activate the version (**Human task assignments**). A task manager must first create an enabled binding with that name in the environment, with `weave human-groups put` and `weave human-assignments put`; see [human tasks, step 2](human-tasks.md#2-create-a-reviewer-group-and-assignment). Studio cannot create bindings |
 | **Title** | An expression that produces 1–512 characters, such as a literal "Review request" |
-| **Context** | An expression that produces an object; reviewers see it as business context |
-| **Answers** | 1–32 unique identifiers, `approve` and `reject` by default. Add or edit an answer chip; renaming updates matching decision-path comparisons in one undoable edit |
+| **Details to show** | An expression that produces an object; reviewers see it as business context |
+| **Answers** | 1–32 unique identifiers, `approve` and `reject` by default |
 | **Due after** | Optional. Marks the task overdue; it does not decide anything |
 | **Expires after** | Optional. When it passes, the whole run times out |
-| **Form schema** | The fields a reviewer fills in, edited with the schema designer; the preview reads "What reviewers will see" |
+| **Form fields** | The fields a reviewer fills in, edited with the schema designer |
 
 The task's output has two fields: `decision` (one of **Answers**) and `data`
-(the submitted form). **Create a path for each answer** adds a decision right after
-the task with one case per answer, each testing
+(the submitted form). **Add paths for answers**, in the task's **More** menu on
+the canvas, adds a decision right after the task with one case per answer, each
+testing
 `/steps/<task ID>/output/decision`. Reviewers complete the task in
 [My tasks](studio.md#complete-human-work); [human tasks](human-tasks.md) covers
 claims, eligibility, and audit history.
@@ -691,8 +594,7 @@ keeps "on this computer only". **Publish…** publishes these actions before the
 lists the ones that aren't published yet, with the steps that use them, checks
 them against the platform and asks once, for example **Publish 2 actions and
 the workflow**. It then publishes each action, and the workflow last.
-**Simulate** asks the same way, with **Publish 2 actions and simulate**, and
-publishes only the actions. Publishing them needs the same permission as
+**Execute workflow** publishes nothing. Publishing the actions needs the same permission as
 publishing workflows. Until then, checking the workflow against the platform
 notes each such step ("This step's action is published with the workflow")
 instead of reporting its action missing. What a step sends to such an action
@@ -704,7 +606,7 @@ A published version never changes. Your next change to a published action in
 step details starts its next version, such as 1.0.1, and every step that uses
 the action follows. Studio says so, and **Undo** returns to the published
 version. A change made elsewhere, such as a new query parameter name typed in
-Source, starts the next version when you select **Publish…** or **Simulate**.
+Source, starts the next version when you select **Publish…**.
 Renaming a step keeps its published action's name. If an action's name and
 version are already published with other content, Studio offers a free name or
 the next version, and publishes nothing under the taken one. If publishing
@@ -804,133 +706,45 @@ built-in HTTP connector.
 
 ## Configure Call an action
 
-The inspector's **Action** section walks through the step in order: choose the
-action, read what it needs, pick a connection slot, map the input, and use the
-output.
+In step details, a **Call an action** step shows, in order: **Action**,
+**Connection** when the action needs one, and one field per required input of
+the action. Its optional inputs are under **Add option**.
 
-### 1. Choose the action
+### Choose the action
 
-When you are connected and your account can read the catalog, **Published
-action** is a searchable list (placeholder "Search by name, API or operation").
-It matches every word you type against the name, version, connector or worker,
-operation, and description, and lists name matches first. Results are grouped
-under **HTTP APIs** for the built-in HTTP connector, one group per other
-connector, **Worker actions**, and **Other actions**. Use the arrow keys and
-Enter to choose, Escape to close the list, and Tab to leave without choosing.
-**Load more actions** fetches the next page of the catalog, and **New API action**
-opens the builder when you can publish.
-
-Choosing an action loads its contract. If exactly one workflow slot fits the
-action's connection, Studio selects it. Studio never declares a new slot from
-this list; use **Add connection slot** for that.
-
-The palette's **Use an existing action** list, under **Actions**, shows up to six
-published actions that match the palette search. Selecting one inserts the step
-and its slot as one undoable change: Studio reuses the workflow's only compatible
-slot or, when none fits, declares one named after the connector. When several
-slots fit, choose one in the inspector. Screen readers announce what happened,
-for example "Inserted call-action-1, which calls get-pet@1.0.0, and added the
-connection slot petstore."
-
-Working locally, **Connect to a platform** opens the connection assistant so you
-can browse the project's catalog. The separate **Create an API action** section
-opens **New API action**. You can configure and save an action file locally;
-publishing it for the project requires a platform connection and permission.
-The information controls explain each choice and support Enter and Escape.
-
-The action picker and inspector show a different state when the catalog is unavailable:
-
-| What you see | What it means | What to do |
-| --- | --- | --- |
-| **Working locally.** and **Open Settings** | Studio is not connected to a platform | Type the exact `name@version` in **Action version** at the top of the **Action** section, or connect in Settings to choose from the catalog |
-| "Studio could not confirm your account's permissions, so published actions are hidden." | The platform has not confirmed what your account may do | Check the platform connection in Settings |
-| "Your account cannot read the action catalog in this workspace." with "Needed permission: catalog.read" | Your grants lack `catalog.read` | Ask an administrator for a role that includes it, such as **Workflow editor**, or type the action version |
-| "Loading published actions…" | The catalog is loading | Wait for the list |
-| "Published actions could not be loaded." with a support code | The catalog request failed | Select **Try again**; quote the support code if it keeps failing |
-| "This project has no published actions yet." | The project's catalog is empty | Select **Refresh actions** after someone publishes one, or create one from an API |
-
+**Action** lists the project's published actions when you are connected. Choose
+one, or type its exact `name@version`, such as `orders.get@1.0.0`: the workflow
+uses that exact published version. Until you choose, the field says "Choose an
+action to call." and the step's tile shows **Setup needed**. When you are
+connected, **Add a step** also lists published actions under their apps;
+choosing one inserts a **Call an action** step that already uses it. Reading the
+catalog needs `catalog.read`;
 [Give people the right access](people-and-access.md) explains roles and grants.
 
-### 2. Read what the action needs
+**Timeout and retry belong to the published action version.** **Retry on
+fail** and **Timeout**, on **Settings**, are read-only for a published action.
+To change them, publish a new Action version and deliberately select it in the
+workflow. Do not add `retry` or `timeoutSeconds` to an action **step**: those
+fields are not part of the step's contract.
 
-**What this action needs** summarizes the published contract:
+### Choose a connection
 
-| Row | Shows |
-| --- | --- |
-| **Runs on** | **Connector** with its reference, such as `weave-http@2.0.0`, or **Worker** with its task type and version |
-| **Operation** | The connector operation the action calls (connector actions only) |
-| **Connection** | "No connection needed", "Requires a crm@1.0.0 connection", or "Optional crm@1.0.0 connection", with the action's own connector |
-| **Side effect** | "Read only — safe to retry", "Idempotent — safe to retry", "Retried with an idempotency key", "Not idempotent — never retried automatically", or "Not declared" |
-| **Timeout** | The action's timeout in seconds |
-| **Retry** | "One attempt, no automatic retry", or "Up to 3 attempts, waiting 1–30 seconds between them" with the action's own numbers |
+**A slot is a name, not a credential.** The step names a connection slot of
+the workflow, and activation maps each slot to an authorized connection
+revision for the chosen environment, so passwords and tokens never enter the
+workflow. Connected to an environment, the **Connection** field lists real
+connections and fills the slot for you; **Create connection** and **Edit** open
+the API connection form in a side sheet. **Workflow settings** lists the slots
+with the steps that use them, where you rename one, or remove one no step uses.
+The [no-code integration guide](../connectors/http-without-code.md) explains
+what a connection holds and who must grant it.
 
-**Timeout and retry belong to the published action version.** To change them,
-publish a new Action version and deliberately select it in the workflow. Do not
-add `retry` or `timeoutSeconds` to an action **step**: those fields are not part
-of the step's contract. **Output schema**, under the output section, shows what
-the action returns.
+### Map the input
 
-While the contract loads, the section reads "Loading the action's details…". If
-it fails, it shows "The action's details could not be loaded." with **Try again**.
-
-### 3. Choose a connection slot
-
-Under **Connection**, **Connection slot** lists the workflow's slots that fit the
-action: the same connector, and never an optional slot for a required
-connection. Until Studio knows the action's contract, it lists every slot the
-workflow declares. Each option reads `slot · connector`, for example `api ·
-weave-http@2.0.0`. The empty option reads "Choose a connection slot" when the
-action requires a connection, and "No connection" otherwise. A slot that no
-longer fits is marked "(not compatible)".
-
-If no slot fits, select **Add a PostgreSQL connection slot** (the connector's
-name changes with the action). Studio creates and selects the slot in one step.
-
-The **Connection slots** list is shared with workflow settings. Each row shows
-**Slot name**, **Connector**, **Required**, and **Used by N steps**:
-
-1. Change **Slot name** and leave the field to rename it. Studio updates all
-   steps that use it, including steps in decision paths and parallel branches.
-2. Choose a connector reference, or enter `name@version` when working offline.
-   Invalid names and versions stay in the field with an explanation.
-3. Turn **Required** on if every environment must supply a connection at activation.
-4. **Remove** explains which steps will lose their slot before changing anything.
-   **Undo** restores the slot and its step assignments together.
-
-In workflow settings, **Add connection slot** also lets you declare a slot
-before adding an action. Enter **New slot name** and **New slot connector**, then
-select **Add slot**.
-
-**A slot is a name, not a credential.** Activation maps each slot to an
-authorized connection revision for the chosen environment, so passwords and
-tokens never enter the workflow. In step details, connected to an environment,
-the **Connection** field lists real connections instead and fills the slot for
-you; **Create connection** and **Edit** open the API connection form in a side
-sheet. The
-[no-code integration guide](../connectors/http-without-code.md) explains what a
-connection holds and who must grant it.
-
-### 4. Map the input
-
-When the action's input schema lists fields, **Input** shows one row per field.
-Each row starts with the editor for its schema type: text, numbers, yes/no,
-choices, dates, lists, groups, or files. **Use data** opens the typed picker;
-a selected reference appears by name and **Remove data** restores the prior
-fixed value while editing that field. Choose **Calculate…** from the field's
-options menu to combine values with a formula. Formula operands have their own
-value or data control without another mode switch above the formula.
-
-Fields bound to **Data** or **Formula** count as filled in. Fields you do not
-touch keep their original expression. A secret field is locked and reads
-"Supplied by the connection's credentials; workflows can't set it."
-
-**Write one expression for the whole input** replaces the rows with one
-**Input** expression under **Properties**, starting from the values you typed.
-**Edit the input field by field** switches back; if the expression cannot be
-shown as fields, Studio asks first (**Replace with fields** or **Keep the
-expression**). While a value is invalid, Studio keeps it in view and asks you
-to fix it before switching. Without a contract, for
-example while working locally, map the input with the **Input** expression.
+Each input field of the action is a **Fixed** or a **Mapped** field, as the
+[Studio guide](studio.md#fill-in-a-steps-fields) describes. When the whole input
+is one Mapped expression, step details show one **Input** field instead, with
+"The whole input is mapped. Switch to Fixed to fill it field by field."
 
 Field-by-field input is stored as an ordinary expression:
 
@@ -946,54 +760,23 @@ Field-by-field input is stored as an ordinary expression:
       includeHistory: {literal: false}
 ```
 
-When every field holds a typed **Value**, Studio stores the whole input as one
-`literal` object instead.
+### Use the output
 
-### 5. Use the output
-
-Later steps read the action's result at `/steps/<step ID>/output`. **Copy output
-reference** copies that path. **Use action output as workflow result** asks you
-to confirm replacing the workflow result and its schema, then offers **Undo**.
-After confirmation, it sets the
-workflow output to that reference and copies the action's output schema into the
-workflow's **Output schema**. It is available for steps in the main sequence;
-for a nested action, expose the value through the enclosing branch output first.
-
-### 6. Resolve an incomplete configuration
-
-Until the step is complete, the section lists **Configuration incomplete** with
-the reasons:
-
-| Reason | What to do |
-| --- | --- |
-| "Choose a published action." or "Enter the action version to call." | Choose or type the exact `name@version` |
-| "crm-lookup@1.0.0 is not in the published catalog for this project. Choose a published action." | The version is unpublished or belongs to another project; choose one from the list |
-| "Fill in the required inputs: customerId." | Give each named field a value, data, or a formula |
-| "Choose a connection slot for crm@1.0.0." | Choose a compatible slot, or add one |
-| "The workflow has no connection slot named crm. Choose another slot or add it." | The step names a slot the workflow does not declare |
-| "Slot crm does not provide a required crm@1.0.0 connection." | Choose a slot whose connector matches and that is required |
-| "This action does not use a connection. Clear the slot." | Choose "No connection" |
-| "Fix the step configuration JSON." | **Advanced JSON** holds text that is not a valid step |
-
-These are quick inspector checks. **Validate** runs the compiler, which is the
-authority on whether the step is valid.
+Later steps read the action's result at `/steps/<step ID>/output`. To return it
+as the workflow's result, open **End** and map one of its **Result fields** to
+it. **Validate** runs the compiler, which is the authority on whether the step
+is valid.
 
 ### Create an action from an API
 
-While the step has no action, or still uses the placeholder `your-action@1.0.0`,
-the **Action** section says "No action yet? Describe the API request, or import
-an OpenAPI document, and Studio builds the action with no code." and offers **New
-API action**. That button, and **New API action** in the picker and the palette,
-open the **New API action** builder with two tabs: **Describe a request** and **Import OpenAPI**. After you
-publish the action, the builder offers **Use in this step** when you opened it
-from a step, or **Insert into workflow** when you opened it from the palette.
-
-When the builder cannot publish, for example while working locally, it offers
-**Use as a placeholder in this step** or **Insert as placeholder** instead. Save
-the action with **Download .action.yaml** and publish that file before you run
-the workflow. Connected without permission to publish, these entries are hidden
-and the palette reads "To call another API, ask a developer to publish an
-action." [Call a REST API from a step](studio.md#call-a-rest-api-from-a-step)
+**New API action**, found by searching **Add a step**, opens the **New API
+action** builder with two tabs: **Describe a request** and **Import OpenAPI**.
+After you publish the action, **Insert into workflow** adds a step that calls
+it. When the builder cannot publish, for example while working locally, it
+offers **Insert as placeholder** instead. Save the action with **Download
+.action.yaml** and publish that file before you run the workflow. Connected
+without permission to publish actions, **New API action** is dimmed with the
+reason. [Call a REST API from a step](studio.md#call-a-rest-api-from-a-step)
 walks through the builder in Studio, and
 [Call a REST API without code](../connectors/http-without-code.md) explains the
 built-in HTTP connector, what a described request may contain, OpenAPI import
@@ -1001,70 +784,23 @@ rules, and the operator's one-time setup.
 
 ## Decide where a value comes from
 
-In the new editor (on by default), step details use **Fixed** and **Mapped**
-instead of these modes: a Mapped value is a formula, described in
-[Formulas in Studio](../reference/formulas.md). The modes below are the
-classic editor's.
+In step details, a field that takes data is **Fixed** or **Mapped**. A Fixed
+value stays the same on every run, such as the message "Ready for review" or
+the number `3`; Studio stores it as a `literal`. A Mapped value is a formula,
+such as `input.amount > 1000`, that reads data which can change on each run:
+the workflow input or an earlier step's result. Studio stores it as a `ref` to
+that data, or as an `op` that applies a supported rule, and builds records as
+an `object` and lists as an `array`. This is not a JavaScript or Python editor;
+[Formulas in Studio](../reference/formulas.md) describes what a formula may use.
 
-Expression fields such as **Value**, **Title**, **Context**, **Input**, and
-outputs have a keyboard-operable mode switch beside their label. Typed action
-inputs start with their value control, **Use data**, and **Calculate…** in the
-field menu. Conditions keep rule rows, with **Edit as formula** for complex logic:
+Start by asking **“Does this value change between runs?”** If not, keep it
+Fixed. If it comes from the request or an earlier step, map it. An imported
+expression is never removed just because it does not match the expected type.
+Mapping a field does not prove the complete workflow is valid: use **Validate**
+after mapping data, and check the connection and worker requirements before
+running it.
 
-| Mode | Writes | Use it for |
-| --- | --- | --- |
-| **Value** | `literal` | Type something that stays the same on every run, such as the message "Ready for review" or the number `3`. |
-| **Data** | `ref` | Read a value that can change on each run, such as the customer ID in the workflow input or a previous step's result. |
-| **Formula** | `op` | Apply a supported rule to values: compare an amount, check whether a list contains an item, or choose the first available value. This is not a JavaScript or Python editor. |
-| **Fields** | `object` | Build one record with named properties, such as `customerId` and `channel`. Each property can use a fixed value, data, or a formula. |
-| **List** | `array` | Build an ordered collection, such as two recipients. Each item can use its own value or data source. |
-
-Start by asking **“Does this value change between runs?”** If not, choose
-**Value**. If it comes from the request or an earlier step, choose **Data**.
-Choose **Fields** when the receiving system expects a record with several named
-properties, and **List** when it expects several items. Use **Formula** only
-when you need a supported operation to produce the value.
-
-The **ⓘ Data source** chip opens a **When should I use each source?** guide
-with explanations and examples. Click it or focus it and press Enter; Escape
-closes it and returns focus. Help stays collapsed until you need it. The editor uses the expected field type to
-offer relevant sources:
-
-- An **AI prompt** or **human-task title** needs text. It offers Value, Data,
-  and Formula. Its formula list offers **first available of**, which selects
-  a value or fallback; comparisons produce Yes/No and do not belong in a prompt.
-- **Human-task context** needs an object. Use Fields to assemble it, Data to
-  reuse an object, or Formula to select a fallback object.
-- **Workflow output** follows the workflow's output schema. A list output
-  offers List; a record output offers Fields.
-- A **Transform** or untyped **AI context** can hold any JSON value, so all
-  sources remain available. For action input, the published action's schema
-  determines each field's controls.
-
-An imported expression is never removed just because it does not match the
-expected type. Studio retains it and shows a repair hint. Choosing a source
-does not prove the complete workflow is valid: use **Validate** after mapping
-data, and check the connection and worker requirements before running it.
-
-For example, to send a customer record to an integration:
-
-1. Select the integration step and open its **Input** section.
-2. If the published action provides input fields, use those rows. Otherwise,
-   choose **Fields** for the whole input and add a field named `customerId`.
-3. Choose **Use data** for `customerId`, then select the customer ID under
-   **Workflow input**. This reads the current request's ID on every run.
-4. Add `channel` and type `email` as a **Value**. It remains the same on every run.
-5. Validate the workflow. If a required input is missing, fill it before
-   publishing. The YAML example below shows the resulting mapping.
-
-**Fields** is the object builder for Transform values, human-task context, and
-results. Each row has a name and a value. **Use data** reads another field;
-**Calculate…** in the row's ⋯ menu builds a formula. **+ Add field** focuses the
-new name. Move rows with the arrow buttons or choose **Remove**. Existing
-literal objects retain their original YAML shape until you edit them. Raw JSON
-is available only through **Advanced: JSON value** in the row menu.
-
-These are the same rules in the property editor and YAML:
+These are the same rules in step details and YAML:
 
 ```yaml
 # A fixed string, unchanged for every run.
@@ -1098,25 +834,14 @@ when:
 
 Supported operations are `eq`, `ne`, `lt`, `lte`, `gt`, `gte`, `and`, `or`, `not`,
 `exists`, `coalesce`, `contains`, `notContains`, `in`, `notIn`, `startsWith`,
-and `endsWith`; the **Formula** list uses the same words as rule rows, such as
-"is" for `eq` and "first available" for `coalesce`. This is a bounded
-expression language, not JavaScript or arbitrary Python. The [schema and expression reference](../reference/schema-profile.md)
+and `endsWith`. This is a bounded expression language, not JavaScript or
+arbitrary Python. The [schema and expression reference](../reference/schema-profile.md)
 explains type rules and JSON pointers. Validate after changing a reference or condition.
 
 ### What each step can read
 
-A field set to **Data**, and the data in a condition row, suggests exactly the
-data the compiler lets that field read. Suggestions are grouped under **Workflow
-input** and under each earlier step's ID with its icon and kind, and a chosen
-reference shows as a readable token, such as "Input › Customer ID". Each
-suggestion shows its type, such as "Text" or "Whole number", and notes "may be
-absent" or "may not match this field" when that applies; mismatches are listed
-last. The picker starts empty, gives compatible leaf fields priority, and hides
-raw pointers until **Show path**. **Remove data** restores the prior fixed value
-while you are editing the same field. Rule comparisons can use another data
-reference on the right side as well as a typed value.
-
-The rules follow the compiler:
+A step's **Input** pane, a formula's suggestions and **Use data…** offer exactly
+the data the compiler lets that field read. The rules follow the compiler:
 
 - Every field can read `/input`.
 - A step reads the outputs of earlier steps in the same sequence.
@@ -1143,32 +868,20 @@ What `/steps/<step ID>/output` holds depends on the kind:
 | Human task | `decision` and `data` |
 | Fail | Nothing; the path ends |
 
-You can still type a path that is not suggested. Studio explains what it sees,
-for example "Data references start with /input or /steps/&lt;step ID&gt;/output."
-or "Not in the suggestions. Validate to check this reference." The compiler
-decides on **Validate**.
+The compiler decides on **Validate** whether a reference is readable.
 
 ## Configure the whole workflow too
 
-Step properties are only part of a complete definition. Open **Workflow
-settings** and edit the fields; valid changes are kept automatically. **Inputs**,
-**Result**, **Connections**, and **Limits** group these settings:
+Steps are only part of a complete definition. The rest is in three places, and
+each change is kept as you make it:
 
-Schema fields start as compact rows showing the name, type, and whether they
-are required. Open a row to edit its details, or use its **⋯** menu to move or
-remove it. **Undo** restores a removed field.
-
-| Workflow setting | Purpose |
+| Where | What it sets |
 | --- | --- |
-| **Name** and **Version** | Identify the definition and the semantic version you intend to publish |
-| **Input schema** | Describes the business data required when starting a run; its preview reads "What people starting a run will see" |
-| **Output schema** | Describes the result returned when the run finishes |
-| **Connection slots** | Maps each slot name to a connector `name@version` and a required flag |
-| **Workflow timeout** | Optional bound on the workflow's total execution time |
-| **Workflow output** | Selects or constructs that final result |
+| The gear next to the version (**Open workflow settings**) | **Name** and **Version**, which identify the definition and the semantic version you intend to publish; under **Add option**, **Stop runs after**, an optional bound on the workflow's total execution time, and **Callable by other workflows**; the **Connection slots** and **AI profiles** the steps use |
+| The **Trigger** tile's step details | **Input fields**, the business data required when starting a run |
+| **End**'s step details | **Result fields**, the result returned when the run finishes, and its **Result schema** |
 
-For a first local example, keep object input/output schemas and a literal empty
-object output. Add a **Wait for time** with a short duration, then validate. For
+For a first local example, keep the input and the result empty. Add a **Wait for time** with a short duration, then validate. For
 an integration example, choose an Action that your project actually publishes and
 use its schema to build the input. A made-up Action name cannot become executable
 by drawing it.
@@ -1214,7 +927,7 @@ the version again when it receives it.
 
 ## Execute a step
 
-In the new editor (on by default), **Execute step** in step details simulates the
+**Execute step** in step details simulates the
 step on this computer, with what it needs before it, and shows what it returned
 in its Output pane. The [Studio guide](studio.md#execute-steps-and-read-the-run-log)
 explains the three ways to execute and the run log. What each kind shows:
@@ -1236,66 +949,20 @@ action, an AI task or a call fails with the outcome you chose; a Transform or a
 Decision table changes nothing outside the run, so its failure always reads
 **Didn't start**.
 
-## Simulate before publishing
-
-This section describes the classic editor. In the new editor (on by default),
-**Execute workflow** replaces **Simulate**, publishes nothing first and needs no
-platform.
-
-**Simulate** runs the compiled workflow on the platform without calling any real
-system. It needs a connected platform and the `simulate` permission; otherwise
-selecting it shows why under the toolbar. If the workflow does not compile
-completely, Studio shows the diagnostics and "Simulation needs a fully compiled
-workflow. Fix the problems in the diagnostics first."
-
-When Call an API, email or file steps call actions that aren't published yet,
-**Simulate** first lists them and asks to publish them, as described in
-[where Studio keeps these actions](#email-and-file-steps). The workflow itself
-isn't published.
-
-1. In **Simulate this workflow**, fill in **Workflow input**. When the workflow
-   calls actions, an **Action results** tab, labeled with their count, lists each
-   one by step ID and version; enter the result it should return, or check
-   **Skip this action**. **Edit as JSON** and **Use the form** switch between
-   editors.
-2. Select **Start simulation**. Studio sends each result as a mock keyed
-   `node:<step ID>`. A skipped action stops the simulation when it is reached,
-   with "The simulation reached an action that has no result to return."
-3. The **Simulation** panel opens beside the canvas, in the inspector's place.
-   Use **Step** to advance one step, **Continue** to run until the next wait or
-   breakpoint, and **Start over** to return to the setup. The panel shows the
-   status, the simulated time, and the current steps after **Now at**. On the
-   canvas, the current step is highlighted, the path taken is drawn in color,
-   finished steps show a check, and steps not reached are dimmed; select a step
-   to see its simulated input and output. Editing is paused until you select
-   **Stop simulation** or close the panel.
-4. When the run waits, the matching control is the panel's main button:
-    - For a human task, choose a **Decision**, fill in **Decision data**, select
-        **Submit decision**, then **Continue**.
-    - For a signal, choose the **Signal**, fill in **Signal payload**, select the
-        send button named after the signal, such as "Send message-received", then
-        **Continue**.
-    - For a timer, select a shortcut such as "Finish the wait at pause (1 min)",
-        "Let approval time out (1 h)", or "Let review expire (30 min)", with your
-        own step IDs and times; or enter an **Amount**, choose a unit, and select
-        **Advance**.
-5. Read **Step results** and the **Workflow output** when the run finishes.
-   **Breakpoints** pauses **Continue** before the steps you check; **Activity**
-   lists what happened.
-
-**The simulation keeps the artifact it started with.** After you edit the
-workflow, select **Simulate** again to compile the current version. A failed
-command is shown in the panel with a plain explanation and a support code.
-[Mock-only simulation](../reference/simulation.md) describes the underlying
-debugger, its commands, and virtual time.
+**Execute workflow** runs every step the same way, with no platform and
+nothing published. [Mock-only simulation](../reference/simulation.md) describes
+what executing compiles against, and the debugger's commands and virtual time
+for the CLI.
 
 ## Check before running
 
-1. Resolve any inline invalid fields; valid inspector edits are kept automatically.
-   If you edited Source directly, select its **Apply changes** first.
+1. Resolve any entries marked **Not applied**; every other change in step
+   details is already in the workflow. If you edited Source directly, select its
+   **Apply changes** first.
 2. Fix every error in **Diagnostics**. When you are connected with `compile`,
    **Validate** until the status line reads "No problems found."
-3. **Simulate** the routes you care about with realistic action results.
+3. **Execute workflow** on the routes you care about, with realistic test data
+   for the steps that call actions.
 4. **Save draft** and **Publish…** the version. Then **Activate…** it: the
    activation dialog maps **Connections** and pins **Integration versions**,
    **Task versions**, and **People and teams** for the environment. Single

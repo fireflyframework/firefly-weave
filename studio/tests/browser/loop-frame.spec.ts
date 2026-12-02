@@ -556,14 +556,16 @@ test.describe("A long loop header at 1440x900", () => {
     const canvas = await openWorkflow(page, LONG);
     const head = header(canvas, "orders");
     // However little room it misses, a cut list never shows the suffix
-    // beside it: the header narrows 6 px at a time, from roomy to cut.
+    // beside it: the header narrows 6 px at a time, from roomy to cut. The
+    // zoom that fits the canvas decides whether the list is cut at the
+    // header's own width, so it narrows past that width, to 120 px.
     const states = await head.evaluate(async (element) => {
       const title = element.querySelector<HTMLElement>(".frame-title")!;
       const items = element.querySelector<HTMLElement>(".frame-items")!;
       const suffix = element.querySelector<HTMLElement>(".frame-suffix")!;
       const room = title.clientWidth;
       const found: { cut: boolean; suffix: number }[] = [];
-      for (let width = room + 600; width >= room; width -= 6) {
+      for (let width = room + 600; width >= 120; width -= 6) {
         title.style.width = `${width}px`;
         // Measured after the resize, as the canvas does.
         await new Promise((done) => setTimeout(done, 50));

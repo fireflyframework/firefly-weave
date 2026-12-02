@@ -25,7 +25,7 @@ It takes about 10 minutes. You need only the [installed `weave` CLI](../installa
 no platform, account, or network connection. Drawing a graph never calls a
 connector and never changes a saved workflow.
 
-**Already drawing in Studio?** Studio's **Designer** tab shows the same flow
+**Already drawing in Studio?** Studio's **Canvas** tab shows the same flow
 while you edit, and its **Outline** tab lists it as text; see the
 [Studio guide](studio.md). Use the commands on this page when you start from a
 YAML or JSON file, for example in a code review or a build pipeline.

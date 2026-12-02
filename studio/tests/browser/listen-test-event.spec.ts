@@ -392,7 +392,7 @@ test("a changed draft retires the test URL and listening says why; leaving the e
   await source.fill(
     (await source.inputValue()).replace("version: 1.0.0", "version: 1.0.1"),
   );
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   await page
     .getByRole("dialog", { name: "Apply the changes typed in Source?" })
     .getByRole("button", { name: "Apply changes", exact: true })

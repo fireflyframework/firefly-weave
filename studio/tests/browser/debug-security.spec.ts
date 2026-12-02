@@ -421,7 +421,7 @@ test("a Debug request whose run didn't load never starts Debug later", async ({
   ).toBeVisible();
 
   // The person leaves the Runs tab, comes back, and chooses the run to read it.
-  await runs.tabs.getByRole("tab", { name: "Designer" }).click();
+  await runs.tabs.getByRole("tab", { name: "Canvas", exact: true }).click();
   await runs.tabs.getByRole("tab", { name: "Runs" }).click();
   await expect(runs.rows).toHaveCount(listedKinds.length + 1);
   await expect(runs.canvas.locator(".run-header .run-caption")).toBeVisible();

@@ -770,6 +770,31 @@ On an earlier version, if every decision on such an incident answers HTTP 409
 **Before a rollback**, finish or cancel the runs that use transactions: an
 earlier server refuses the state of a run that follows this version's rules.
 
+## Studio has one editor
+
+Studio now has one editor: the canvas, **Add a step**, and step details. The
+classic designer, with its step palette, inspector, step picker and
+**Simulate**, is gone, and so is the **Use the new editor** switch in
+**Settings › Preferences**. Nothing changes on the server: workflows, drafts,
+published versions and their test data stay as they are.
+
+- **A stored choice is ignored.** When Studio starts, in a browser or in the
+  desktop app, it deletes the choice an earlier Studio stored for this switch
+  (the `ui:weave.editorNext` key) and opens every workflow on the canvas. An
+  address with `?editor=classic` or `?editor=next` opens the canvas too, and
+  keeps nothing.
+- **Layout files still import.** Choose a `.layout.json` file that the classic
+  designer saved together with its workflow in **Import workflow**. Studio
+  checks it as it checks a `.canvas.json` file, keeps its view, and lays the
+  steps out itself, because the canvas places every step. Workflows an earlier
+  Studio kept on this computer open the same way.
+- **Testing a workflow runs on this computer.** **Execute workflow** replaces
+  **Simulate**: it needs no platform and no `simulate` permission, and
+  publishes nothing. `weave workflow simulate` and the platform's
+  [debug sessions](../reference/simulation.md) are unchanged.
+- **Preferences needs a platform.** Working locally, **Settings** shows
+  **Platforms** alone, and `/settings/preferences` opens **Platforms**.
+
 ## Verify before admitting traffic
 
 Perform these checks in order for each project and execution path:
@@ -1147,8 +1172,9 @@ Check these changes before you reopen traffic:
   names someone other than the token's owner answers 409
   `WV-PRINCIPAL-CHANGED` before anything runs; requests without the header are
   unchanged.
-- **Studio opens the new editor by default.** Turn it off in **Settings ›
-  Preferences** to use the classic designer.
+- **Studio opens the new editor by default.** In alpha18 to alpha20, turning
+  it off in **Settings › Preferences** shows the classic designer; later
+  versions have [one editor](#studio-has-one-editor).
 
 ## What changes in alpha19
 

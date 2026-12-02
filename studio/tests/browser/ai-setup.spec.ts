@@ -17,16 +17,9 @@ SPDX-License-Identifier: Apache-2.0
 */
 // Settings › AI models and its AI connection side sheet against a mocked
 // platform, with real clicks at 1440x900 and 600x500.
-import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { python } from "../python-path";
-import {
-  withClassicDesigner,
-  connected,
-  newWorkflow,
-  selectChoice,
-} from "./support";
-import { DesignerPage } from "./designer-po";
+import { connected, insertStep, newWorkflow } from "./support";
+import { StepDetailsPage } from "./step-details-po";
 import {
   AI_CAPABILITIES,
   CONNECTOR_ID,
@@ -41,10 +34,6 @@ import {
   sheet,
   type AiPlatform,
 } from "./ai-models-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 async function start(page: Page, options: Partial<AiPlatform> = {}) {
   await connected(page, {
@@ -326,56 +315,27 @@ test("Build › Connections opens the same sheet and points AI connections to Se
   await expect(page).toHaveURL(/\/settings\/ai$/);
 });
 
-test("an AI task's connection step opens the same sheet over the editor", async ({
+test("an AI task's Set up AI opens the same sheet over step details, and closing it returns to them", async ({
   page,
 }) => {
   await start(page);
-  // The profile editor reads its fields from the real LLM profile schema.
-  const llmSchema = execFileSync(
-    python,
-    [
-      "-c",
-      "import json; from firefly_weave.contracts.llm import LLMProfile; print(json.dumps(LLMProfile.model_json_schema(by_alias=True)))",
-    ],
-    { cwd: "..", encoding: "utf8" },
-  );
-  await page.route("**/studio/contracts/llm-profile", (r) =>
-    r.fulfill({ contentType: "application/json", body: llmSchema }),
-  );
-  await page.route("**/studio/contracts/llm-profile/validate", (r) =>
-    r.fulfill({ json: { valid: true, issues: [] } }),
-  );
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await newWorkflow(page);
-  await page
-    .locator(".palette")
-    .getByRole("button", { name: "AI task", exact: true })
+  await insertStep(page, "AI task");
+  const details = new StepDetailsPage(page);
+  await expect(details.dialog).toBeVisible();
+  await details
+    .field("model")
+    .getByRole("button", { name: "Set up AI", exact: true })
     .click();
-  await new DesignerPage(page).selectStep("ask-ai-1");
-  const inspector = page.locator("weave-llm-inspector");
-  await inspector
-    .getByRole("button", {
-      name: "Configure workflow AI profiles",
-      exact: true,
-    })
-    .click();
-  await selectChoice(
-    inspector.getByLabel("Provider", { exact: true }),
-    "openai-chat",
-  );
-  await inspector.getByLabel("Model", { exact: true }).fill("qwen3:4b");
-  await inspector.getByLabel("Max tokens", { exact: true }).fill("512");
-  await inspector
-    .getByRole("button", { name: "Continue to connection", exact: true })
-    .click();
-  await inspector
-    .getByRole("button", { name: "New AI connection", exact: true })
-    .click();
-  await expect(sheet(page)).toBeVisible();
-  await sheet(page)
-    .getByRole("button", { name: "Close AI connection" })
-    .click();
-  await expect(inspector).toBeVisible();
+  const form = sheet(page);
+  await expect(form).toBeVisible();
+  await expect(
+    form.getByRole("group", { name: "Provider" }).getByRole("radio").first(),
+  ).toBeVisible();
+  await form.getByRole("button", { name: "Close AI connection" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(details.dialog).toBeVisible();
 });
 
 test("Home offers Connect a model to people who manage connections", async ({

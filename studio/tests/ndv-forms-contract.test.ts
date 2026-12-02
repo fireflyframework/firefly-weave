@@ -59,7 +59,6 @@ import {
   newConnectorRecipe,
   newHttpRecipe,
 } from "../src/app/editor/ndv/owned/owned-actions";
-import { propertyFields } from "../src/app/property-grid";
 import { lookupAction } from "./browser/support";
 
 const ctx: KindContext = {
@@ -524,11 +523,76 @@ describe("forms of every kind", () => {
     expect(wf(workflowSettingsForm()), "Workflow settings").toBe(2);
   });
 
+  /** Each field Studio edits on a new step of each kind: its first key and its label. */
+  const STEP_FIELDS: Record<string, [key: string, label: string][]> = {
+    action: [
+      ["uses", "Action version"],
+      ["connection", "Connection slot"],
+      ["with", "Input"],
+    ],
+    decisionTable: [
+      ["uses", "Table version"],
+      ["with", "Table input"],
+    ],
+    llm: [
+      ["uses", "AI action version"],
+      ["profile", "Workflow AI profile"],
+      ["connection", "AI connection slot"],
+      ["prompt", "Prompt"],
+      ["context", "Context"],
+    ],
+    transform: [["value", "Value"]],
+    switch: [
+      ["cases", "Case 1 condition"],
+      ["cases", "Case 1 output"],
+      ["default", "Otherwise output"],
+    ],
+    parallel: [
+      ["concurrency", "Run at most"],
+      ["branches", "first output"],
+      ["branches", "second output"],
+    ],
+    wait: [["durationSeconds", "Duration"]],
+    signal: [
+      ["name", "Signal name"],
+      ["timeoutSeconds", "Timeout"],
+      ["payloadSchema", "Payload schema"],
+    ],
+    humanTask: [
+      ["assignment", "Assignment binding"],
+      ["title", "Title"],
+      ["context", "Context"],
+      ["decisions", "Decisions"],
+      ["dueSeconds", "Due after"],
+      ["expirySeconds", "Expires after"],
+      ["formSchema", "Form schema"],
+    ],
+    fail: [
+      ["code", "Error code"],
+      ["message", "Message"],
+    ],
+    forEach: [
+      ["items", "Items"],
+      ["concurrency", "At a time"],
+      ["maxItems", "Up to"],
+      ["collect", "Results"],
+      ["body", "Result per item"],
+    ],
+  };
+  /** The workflow's own fields Studio edits: path and label. */
+  const WORKFLOW_FIELDS: [path: string, label: string][] = [
+    ["metadata/name", "Name"],
+    ["metadata/version", "Version"],
+    ["spec/inputSchema", "Input schema"],
+    ["spec/outputSchema", "Output schema"],
+    ["spec/output", "Workflow output"],
+    ["spec/timeoutSeconds", "Workflow timeout"],
+  ];
   /** Keys the AI task's Model field writes with the model it chooses. */
   const WRITTEN_BY_MODEL: Partial<Record<Kind, string[]>> = {
     llm: ["uses", "connection"],
   };
-  it("keeps every field the classic editor edits", () => {
+  it("keeps every field of each kind and of the workflow", () => {
     const withContract: Partial<Record<Kind, Record<string, unknown>>> = {
       action: { uses: "sql.lookup@1.0.0", with: { literal: {} } },
       decisionTable: { uses: "payment-policy@1.0.0", with: { literal: {} } },
@@ -548,11 +612,9 @@ describe("forms of every kind", () => {
           )
           .map(({ spec }) => String(spec.path[0] ?? "")),
       );
-      for (const field of propertyFields(step))
-        if (!(WRITTEN_BY_MODEL[kind] ?? []).includes(String(field.path[0])))
-          expect(covered, `${kind} ${field.label}`).toContain(
-            String(field.path[0]),
-          );
+      for (const [key, label] of STEP_FIELDS[kind])
+        if (!(WRITTEN_BY_MODEL[kind] ?? []).includes(key))
+          expect(covered, `${kind} ${label}`).toContain(key);
     }
     const workflowPaths = new Set(
       [triggerForm(), endForm(), workflowSettingsForm()].flatMap((form) =>
@@ -561,7 +623,7 @@ describe("forms of every kind", () => {
         ),
       ),
     );
-    for (const field of propertyFields(freshWorkflow()))
-      expect(workflowPaths, field.label).toContain(field.path.join("/"));
+    for (const [path, label] of WORKFLOW_FIELDS)
+      expect(workflowPaths, label).toContain(path);
   });
 });

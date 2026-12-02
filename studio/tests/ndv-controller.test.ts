@@ -31,7 +31,6 @@ import {
   type ControllerHost,
 } from "../src/app/editor/ndv/step-details-controller";
 import { NO_PREVIEW } from "../src/app/editor/ndv/params/preview";
-import { stepDetailsEnabled } from "../src/app/editor/ndv/step-details-host";
 import { CANVAS_MAX_BYTES } from "../src/app/editor/state/test-data";
 import { CANVAS_TOO_BIG } from "../src/app/editor/state/canvas-sidecar";
 import {
@@ -417,10 +416,6 @@ describe("step details requests", () => {
     service.closeWorkflowSettings();
     expect(service.isOpen()).toBe(false);
   });
-  it("uses the host's editor preference when provided", () => {
-    expect(stepDetailsEnabled({ editorNext: true })).toBe(true);
-    expect(stepDetailsEnabled({ editorNext: false })).toBe(false);
-  });
   it("has no resolved preview before a preview provider is connected", () => {
     expect(
       NO_PREVIEW.preview(
@@ -433,12 +428,12 @@ describe("step details requests", () => {
 });
 
 describe("step details edits and failures", () => {
-  it("does not edit while a simulation is running", () => {
+  it("does not edit on the Runs tab", () => {
     const { host, model, controller } = setup();
     const before = model.source;
-    host.editingLocked = true;
+    Object.assign(host, { editingLocked: true, viewingRuns: true });
     expect(controller.readOnlyReason()).toBe(
-      "A simulation is running. Stop it to edit.",
+      "Steps are read-only on the Runs tab. Go back to editing to change this step.",
     );
     expect(
       controller.commit(

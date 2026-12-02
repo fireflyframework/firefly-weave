@@ -16,8 +16,8 @@ Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
 // Publishing a workflow whose Call an API and email steps call actions the
-// workflow owns: Studio publishes those actions first, then the workflow,
-// and Simulate publishes only the actions. The platform here is a small
+// workflow owns: Studio publishes those actions first, then the workflow.
+// The platform here is a small
 // catalog kept by the test; its checks are the repository's own compiler.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { parse, stringify } from "yaml";
@@ -251,7 +251,7 @@ for (const size of sizes)
       const { details, platform } = await withOwnedSteps(page);
       await command(page, "Validate");
       await expect(page.locator("#main")).toContainText(
-        "No other problems found. Steps that call this workflow's own actions are checked again when Publish… or Simulate publishes those actions.",
+        "No other problems found. Steps that call this workflow's own actions are checked again when Publish… publishes those actions.",
       );
       await details.open("call-api");
       await expect(details.dialog.locator(".sd-issues-pill")).toHaveCount(0);
@@ -794,7 +794,7 @@ test.describe("when the publishing code can't load", () => {
       await page.route(/\.m?js(\?.*)?$/, async (route) => {
         const response = await route.fetch();
         const body = await response.text();
-        if (body.includes("Turn on Use the new editor in Settings")) {
+        if (/export\s*\{[^}]*\bpublishOwnedFirst\b/.test(body)) {
           refused++;
           return route.abort();
         }

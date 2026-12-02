@@ -30,7 +30,6 @@ import { triggerChoiceTarget } from "./editor/triggers/trigger-target";
 import type { AddStepRequest } from "./editor/add-step/add-step-host";
 import type { ToolPanelRequest } from "./editor/agents/tool-panel";
 import { isAiStep } from "./editor/agents/ai-steps";
-import { slotRemovalMessage, usesSlot } from "./editor/agents/agent-slots";
 import type { AlertWatch } from "./operate/alerts/alert-watch";
 import { EarlyKeys, type EarlyKey } from "./editor/add-step/early-keys";
 import { placeMark } from "./editor/add-step/place";
@@ -47,7 +46,6 @@ import { readImport } from "./import-files";
 import {
   connectedPrefix,
   storeKey,
-  uiKey,
   type AccountScope,
 } from "./editor/state/browser-store";
 import {
@@ -73,7 +71,6 @@ import type {
   ExecutionService,
   HostSession,
 } from "./editor/state/execution-service";
-import type { HumanEntry, SignalEntry } from "./editor/state/test-data";
 import type { ExecuteResponse, ExecuteTarget } from "./editor/state/execution";
 import type { StepFingerprints } from "./editor/state/fingerprints";
 import type {
@@ -83,12 +80,7 @@ import type {
   StudioDocumentKind,
   StudioTestData,
 } from "./editor/state/test-data";
-import {
-  stepDetailsEnabled,
-  type RealSetup,
-  type RunNotice,
-  type StepDetailsHost,
-} from "./editor/ndv/step-details-host";
+import { type RealSetup, type RunNotice } from "./editor/ndv/step-details-host";
 import { dropDebug } from "./editor/runs-tab/run-links";
 import {
   StepDetailsService,
@@ -96,7 +88,6 @@ import {
   type FocusTarget,
   type StepDetailsRequest,
 } from "./editor/ndv/step-details-service";
-import { changeSlot, slotValidation } from "./integrations/connection-slots";
 import {
   Component,
   ErrorHandler,
@@ -118,7 +109,7 @@ import { Title } from "@angular/platform-browser";
 import { NavigationEnd, Router } from "@angular/router";
 import { Icon } from "./icon";
 import { AnchoredPopover } from "./forms/ui/anchored-popover";
-import { type Schema, missingRequired } from "./task-schema";
+import { type Schema } from "./task-schema";
 import { ConnectionWizard } from "./connection-wizard";
 import {
   ConnectionClient,
@@ -154,7 +145,7 @@ import {
   Modal,
   type DialogOptions,
 } from "./dialog";
-import { commandNotLoaded, describeError, PlainError } from "./errors";
+import { describeError, PlainError, PUBLISH_NOT_LOADED } from "./errors";
 import {
   ExportedFile,
   exportFile,
@@ -166,12 +157,7 @@ import {
   ActivationDialog,
   type ActivationFailure,
 } from "./activation-dialog";
-import {
-  StepPicker,
-  type AnchorRect,
-  type PickerAction,
-  type StepPickerChoice,
-} from "./designer/step-picker";
+import type { AnchorRect } from "./designer/popover-placement";
 import type { CanvasHost, WorkflowSection } from "./editor/canvas/canvas-host";
 import { setupPhrase, type StepFacts } from "./editor/canvas/tile-facts";
 import {
@@ -186,18 +172,12 @@ import { StartRunDialog, type StartRunRequest } from "./run/start-run-dialog";
 import type { SuggestedChange } from "./designer/diagnostics-list";
 import type { DiagnosticLocation } from "./designer/diagnostic-location";
 import type { ContractGap } from "./designer/contract-gaps";
-import type { ReferenceContext } from "./forms/core/reference-context";
 import type { InferSchema } from "./forms/ui/schema-designer";
 import type {
   ValidationService,
   ValidationSnapshot,
 } from "./designer/validation";
-import type {
-  DebugCommandBody,
-  DebugCreateBody,
-  DebugSessionData,
-  SimulationNodes,
-} from "./designer/simulation/simulation-plan";
+import type { DebugCommandBody } from "./designer/simulation/simulation-plan";
 import {
   Kind,
   kinds,
@@ -210,19 +190,10 @@ import {
   Placeholder,
   Point,
   Target,
-  Step,
 } from "./model";
 import { parse, stringify } from "yaml";
-import {
-  incompleteChip,
-  stepIssues,
-  stepSummary,
-} from "./designer/canvas-summary";
-import {
-  conditionSummary,
-  shortLabel,
-  withConditionDiagnostics,
-} from "./designer/conditions";
+import { incompleteChip } from "./designer/canvas-summary";
+import { shortLabel, withConditionDiagnostics } from "./designer/conditions";
 import {
   stepKindDescriptions,
   stepKindGroups,
@@ -235,8 +206,6 @@ import {
   readableFit,
   reveal,
   revealGroup,
-  usableViewport,
-  wheelFactor,
   zoomAt,
   type Bounds,
 } from "./designer/viewport";
@@ -254,11 +223,7 @@ import { TemplateGallery } from "./templates/template-gallery";
 import { sheetWhen } from "./modal-sheet";
 import { ToastHost, ToastService, type ToastAction } from "./toast";
 import { LocalDrafts, type LocalDraftEntry } from "./local-drafts";
-import {
-  CHOICE_NOT_KEPT,
-  editorNextEnabled,
-  setEditorNext,
-} from "./editor/state/editor-flag";
+import { CHOICE_NOT_KEPT } from "./editor/state/editor-flag";
 import {
   editorNavExpanded,
   setEditorNavExpanded,
@@ -294,10 +259,6 @@ import type {
   UseContext,
 } from "./integrations/http-action-builder";
 import type { NewChoice } from "./templates/new-menu";
-import {
-  compatibleSlots as slotsFitting,
-  planSlot,
-} from "./integrations/slot-binding";
 /** No contract gaps yet: the same empty list, so caches keyed on it hold. */
 const noContractGaps: (ContractGap & { stepId: string })[] = [];
 export type View =
@@ -415,11 +376,6 @@ const accountOf = (scope: AccountScope): string =>
 const HOME_RUNS = 5;
 /** The narrowest window that shows the editor's navigation in full. */
 const EDITOR_NAV_FULL_MIN = 900;
-/** The inspector's width: 360–480 px by default, at most 640 px. */
-const INSPECTOR_MIN = 360;
-const INSPECTOR_MAX = 640;
-const inspectorWidthKey = uiKey("weave.studio.inspectorWidth");
-const inspectorSectionsKey = uiKey("weave.studio.inspectorSections");
 /** "12:04": local time, 24-hour, as Studio's other times. */
 const clockTime = (at: number) =>
   new Date(at).toLocaleTimeString("en-US", {
@@ -427,39 +383,6 @@ const clockTime = (at: number) =>
     minute: "2-digit",
     hour12: false,
   });
-/** The inspector width the person chose, if any is kept; otherwise the default. */
-function keptInspectorWidth() {
-  const kept = Number(stored(inspectorWidthKey));
-  return Number.isFinite(kept) && kept >= INSPECTOR_MIN && kept <= INSPECTOR_MAX
-    ? kept
-    : defaultInspectorWidth();
-}
-const defaultInspectorWidth = () =>
-  Math.round(Math.min(480, Math.max(INSPECTOR_MIN, window.innerWidth * 0.25)));
-/** The inspector sections the person closed, by kind of step. */
-function keptSections(): Record<string, string[]> {
-  try {
-    const value = JSON.parse(stored(inspectorSectionsKey) ?? "{}");
-    return value && typeof value === "object" ? value : {};
-  } catch {
-    return {};
-  }
-}
-/** Reads a stored value; storage may be missing or refuse (privacy modes). */
-function stored(key: string): string | null {
-  try {
-    return studioStorage()?.getItem(key) ?? null;
-  } catch {
-    return null;
-  }
-}
-function store(key: string, value: string) {
-  try {
-    studioStorage()?.setItem(key, value);
-  } catch {
-    // Not kept: a convenience only.
-  }
-}
 /** A trigger's name; the words about triggers load with the editor, not with the first page. */
 const triggerLabel = async (kind: TriggerKind) =>
   (await import("./editor/canvas/trigger-tiles")).TRIGGER_LABELS[kind];
@@ -482,19 +405,14 @@ const nextPatch = (version: string) => {
 const resourceName = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 /** "/workflows/:id/designer": a workflow open in the designer. */
 const designerPath = /^\/workflows\/([^/]+)\/designer\/?$/;
-const classicEditorViews = ["Designer", "Source", "Outline"];
-const nextEditorViews = [...classicEditorViews, "Runs"];
+const editorViews = ["Designer", "Source", "Outline", "Runs"];
+/** Why nothing changes the workflow while the Runs tab shows runs that happened. */
+const RUNS_READ_ONLY = "Go back to editing to change the workflow.";
 const versionedName =
   /^[A-Za-z0-9][A-Za-z0-9_.-]*@(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:[-+][0-9A-Za-z.+-]*)?$/;
 const placeholderAction = "your-action@1.0.0";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-/** True when an action input can be edited field by field (an object input). */
-const fieldable = (input: unknown) =>
-  input === undefined ||
-  (isRecord(input) &&
-    Object.keys(input).length === 1 &&
-    (isRecord(input["literal"]) || isRecord(input["object"])));
 /**
  * The schema without its secret (`x-secret`, `writeOnly`) fields: no
  * workflow input may set them, so they are never "missing".
@@ -545,7 +463,6 @@ const NO_PINS: ReadonlyMap<string, { stale: string | null }> = new Map();
     Modal,
     Autofocus,
     ActivationDialog,
-    StepPicker,
     StartRunDialog,
     IntegrationDialogs,
     AiConnectionSheet,
@@ -682,7 +599,6 @@ export class App implements CanvasHost {
   /** The published version `runCanvas` draws, exported once per open run. */
   private runCanvasVersion = "";
   runLifecycle: Record<string, unknown> | null = null;
-  debugSession: Record<string, unknown> | null = null;
   pendingMutation: {
     path: string;
     method: string;
@@ -848,32 +764,11 @@ export class App implements CanvasHost {
   windowWidth = window.innerWidth;
   /** Where the side panels cover the page and act as modal sheets. */
   readonly sheetWhen = sheetWhen;
-  /** The selected step's card: focus returns there when the inspector closes. */
-  readonly selectedNodeElement = () =>
-    this.model.selected
-      ? document.querySelector<HTMLElement>(
-          `[data-step="${CSS.escape(this.model.selected)}"] :is(.node-body, .tile-body)`,
-        )
-      : null;
   showPalette = false;
-  paletteWidth = window.innerWidth <= 1440 ? 192 : 208;
-  /** The inspector's width; a width the person chose is kept on this computer. */
-  inspectorWidth = keptInspectorWidth();
-  readonly inspectorLimits = { min: INSPECTOR_MIN, max: INSPECTOR_MAX };
   /** Why a command the person pressed can't run; read under the toolbar. */
   commandNote = "";
   /** The "Keyboard shortcuts" sheet. */
   shortcutsOpen = false;
-  /**
-   * "Use the new editor" (Settings › Preferences), or `?editor=next` in the
-   * address when Studio opened.
-   */
-  editorNext = editorNextEnabled();
-  setEditorNextPreference(enabled: boolean) {
-    this.editorNext = enabled;
-    if (!setEditorNext(enabled)) this.notify(CHOICE_NOT_KEPT);
-    this.cdr.markForCheck();
-  }
   /**
    * The diagnostics strip shows its problems; the person can fold it to its
    * 36 px status line (it is that line when there is nothing to list).
@@ -881,11 +776,6 @@ export class App implements CanvasHost {
   diagnosticsOpen = true;
   /** Narrow screens open on the outline, with a way to the canvas. */
   outlineNotice = false;
-  resizing: {
-    pane: "palette" | "inspector";
-    x: number;
-    initial: number;
-  } | null = null;
   /** Home, then "Build", "Work" and "Operate"; Settings sits at the bottom. */
   nav: { id: View; label: string }[] = [
     { id: "home", label: "Home" },
@@ -975,23 +865,6 @@ export class App implements CanvasHost {
   busy = "";
   error = "";
   sourceBuffer = this.model.source;
-  inspectorBuffer = "";
-  showOutline = false;
-  /**
-   * Whether the inspector shows. Above 1280 px it is a column that stays
-   * until the person hides it (Show/Hide inspector); narrower, it opens for
-   * a step and closes again. Showing it anywhere shows it in both.
-   */
-  get showInspector() {
-    return this.windowWidth > 1280 ? this.wideInspector : this.inspectorOpen;
-  }
-  set showInspector(open: boolean) {
-    this.inspectorOpen = open;
-    if (open) this.wideInspector = true;
-    else if (this.windowWidth > 1280) this.wideInspector = false;
-  }
-  private inspectorOpen = false;
-  private wideInspector = true;
   diagnostics: Validation | null = null;
   /** The definition the shown diagnostics point into. */
   diagnosticsDefinition: unknown = null;
@@ -1017,17 +890,6 @@ export class App implements CanvasHost {
   diagnosticsFromCatalog = false;
   /** Whether step details show an agent's Reviewers option, still empty; step details set it. */
   agentReviewersAdded: ((stepId: string) => boolean) | undefined = undefined;
-  /** The open simulation: the compiled artifact it runs. */
-  simulation: { artifact: Record<string, unknown> } | null = null;
-  simulationError: PlainError | null = null;
-  /** Where the simulated run is, for the canvas highlights. */
-  simNodes: SimulationNodes = {
-    status: "",
-    current: [],
-    active: [],
-    breakpoints: [],
-    done: [],
-  };
   homeTasks: Record<string, unknown>[] = [];
   homeRuns: Record<string, unknown>[] = [];
   /** Home "Needs you": tasks ready to claim, failed runs, waiting runs. */
@@ -1053,9 +915,10 @@ export class App implements CanvasHost {
   draftRevision: number | undefined;
   saveState = "Unsaved";
   published: Record<string, unknown> | null = null;
+  /** The source `published` was made from: an edit since leaves a draft, not that version. */
+  private publishedSource: string | null = null;
   activation: Record<string, unknown> | null = null;
   conflict: Record<string, unknown> | null = null;
-  selectedTarget = "root:0";
   adminPrincipals: Record<string, unknown>[] = [];
   adminMembers: Record<string, unknown>[] = [];
   adminPrincipalCursor: string | null = null;
@@ -1105,7 +968,7 @@ export class App implements CanvasHost {
   catalogAppending = false;
   private catalogScope: unknown = null;
   private catalogGeneration = 0;
-  // Action contracts by name@version; the inspector shows the one its buffer uses.
+  // Action contracts by name@version, as step details and the canvas read them.
   private contractCache = new Map<string, Record<string, unknown>>();
   readonly decisionContracts = new Map<string, Record<string, unknown>>();
   cacheDecisionContract(uses: string, document: Record<string, unknown>) {
@@ -1117,34 +980,10 @@ export class App implements CanvasHost {
   contractState: CatalogState = "idle";
   contractError = "";
   private contractGeneration = 0;
-  /** The action input is edited field by field, or as one custom expression. */
-  actionInputMode: "fields" | "expression" = "expression";
-  /** The `with` expression the field-by-field form starts from. */
-  actionInitialInput: unknown = undefined;
-  actionInputValid = signal(true);
-  /** Required inputs the field-by-field form reports as unset. */
-  actionMissing: string[] = [];
   /** Human-task decision form validity. */
   taskFormValid = true;
-  newSlotName = "";
-  // Until the person edits it, the slot name field shows the suggested name.
-  newSlotNameEdited = false;
-  newSlotConnector = "";
-  newSlotRequired = true;
-  slotError = "";
   workflowProperties = structuredClone(this.model.definition);
   workflowBuffer = JSON.stringify(this.model.definition);
-  workflowValid = signal(true);
-  propertyStep: Step | null = null;
-  propertyValid = signal(true);
-  // The model step JSON the inspector buffers were loaded from.
-  private inspectorBase = "";
-  private inspectorStepId = "";
-  inspectorSession = 0;
-  private scopeCache: { key: string; value: ReferenceContext | null } = {
-    key: "",
-    value: null,
-  };
   dirty = false;
   errorCode = "";
   sessionNotice = "";
@@ -1156,28 +995,7 @@ export class App implements CanvasHost {
   showActivation = false;
   /** Why the last activation failed, shown inside the activation dialog. */
   activationError: ActivationFailure | null = null;
-  private inspectorTimer: ReturnType<typeof setTimeout> | null = null;
-  private pendingInspector: {
-    scope: "step" | "workflow" | "rename";
-    id: string;
-    text: string;
-    key: string;
-    opened: number;
-    continueRevision?: number;
-  } | null = null;
-  private inspectorRename: {
-    from: string;
-    to: string;
-    model: StructuredCanvasAdapter;
-    opened: number;
-    revision: number;
-    source: string;
-  } | null = null;
-  private actionChoiceRevision: number | null = null;
-  private committingInspector = false;
-  renameDraft = "";
   private draftSavedAt = "";
-  advancedProperties = false;
   zoom = 1;
   pan = { x: 0, y: 0 };
   dragPreview: { kind: Kind; point: { x: number; y: number } } | null = null;
@@ -1191,14 +1009,8 @@ export class App implements CanvasHost {
   connectingNode = "";
   dragTarget: Target | null = null;
   private suppressNodeClick = false;
-  /** The open step picker and the "+" it inserts at. */
-  picker: { target: Target; anchor: HTMLElement | AnchorRect } | null = null;
-  /** A press on empty canvas; a release close to it returns to workflow settings. */
-  private canvasPress: Point | null = null;
   reply = "";
-  decisionData = "{}";
   decision = "approve";
-  commandKey: string | null = null;
   unknownCommand = false;
   taskFilter = "";
   showStartRun = false;
@@ -1235,11 +1047,6 @@ export class App implements CanvasHost {
   private cachedTargets: Target[] = [];
   private placeholderByOwner = new Map<string, Placeholder>();
   private graphSize = { width: 1320, height: 1240 };
-  private edgeCache: {
-    tick: number;
-    drag: unknown;
-    paths: { key: string; from: string; d: string }[];
-  } = { tick: -1, drag: null, paths: [] };
   /** Errors and warnings per step from the last diagnostics, counted and in order. */
   private diagnosticSteps = new Map<
     string,
@@ -1267,14 +1074,8 @@ export class App implements CanvasHost {
       }
     >;
   } = { tick: -1, steps: null, info: new Map() };
-  /** Why the last rename was refused, shown under the Step ID field. */
-  renameError = "";
   /** Whether the person edited the step or workflow fields since they loaded. */
   private touched = { step: false, workflow: false };
-  private pickerCache: {
-    source: unknown;
-    actions: PickerAction[];
-  } = { source: null, actions: [] };
   /** Bumped whenever an action contract is cached or dropped. */
   private contractRevision = 0;
   private findContractGaps:
@@ -1329,20 +1130,6 @@ export class App implements CanvasHost {
         ),
       { injector: this.injector },
     );
-  }
-  openNodeIssue(node: Node) {
-    if (stepDetailsEnabled(this as StepDetailsHost)) {
-      void this.openStepDetails(node.step.id, {
-        revealAll: true,
-        focus: this.badgeFocus(node.step.id),
-      });
-      return;
-    }
-    const issue = this.contractIssues.find(
-      (issue) => issue.stepId === node.step.id,
-    );
-    if (issue) void this.openContractIssue(issue);
-    else void this.select(node);
   }
   private contractView: {
     revision: number;
@@ -1512,7 +1299,7 @@ export class App implements CanvasHost {
     const suffix = "Firefly Weave Studio";
     if (!this.paired || this.connecting) return suffix;
     if (this.view === "designer")
-      return `${this.model.definition.metadata.name} | Designer | ${suffix}`;
+      return `${this.model.definition.metadata.name} | Canvas | ${suffix}`;
     if (this.view === "connect") return `Connect to a platform | ${suffix}`;
     const item = this.nav.find((n) => n.id === this.view);
     return item ? `${item.label} | ${suffix}` : suffix;
@@ -1626,8 +1413,6 @@ export class App implements CanvasHost {
       // Nothing kept is lost: the keys stay where they were until the next start.
     }
     onStudioStorageDropped(() => this.storageDropped());
-    this.inspectorWidth = keptInspectorWidth();
-    this.closedSections = keptSections();
   }
   /** Said once a session: values dropped while the platform shows signed in. */
   private droppedNoticeShown = false;
@@ -1648,10 +1433,13 @@ export class App implements CanvasHost {
   async pair() {
     if (!this.pairCode.trim() || this.busy) return;
     this.busy = "pair";
+    // The platform the open workflow belonged to before the session ended.
+    const platform = this.profile;
     try {
       await this.api.pair(this.pairCode.trim());
       this.paired = true;
       await this.bootStorage();
+      if (platform && !this.profile) this.keepAsLocalCopy();
       this.pairCode = "";
       this.error = "";
       this.errorCode = "";
@@ -1797,53 +1585,6 @@ export class App implements CanvasHost {
     this.nodes;
     return this.cachedLaneGroups;
   }
-  get laneTerminals() {
-    this.nodes;
-    return this.cachedLaneTerminals;
-  }
-  /** Edge paths; recomputed when the workflow changes or a node is dragged. */
-  get edgePaths() {
-    this.nodes;
-    const cache = this.edgeCache;
-    if (cache.tick !== this.cachedTick || cache.drag !== this.dragNode)
-      this.edgeCache = {
-        tick: this.cachedTick,
-        drag: this.dragNode,
-        paths: this.visualLinks.map((link) => ({
-          key: `${link.from}>${link.to}`,
-          from: link.from,
-          d: this.connectionPath(this.model, link.from, link.to, this.nodes),
-        })),
-      };
-    return this.edgeCache.paths;
-  }
-  /** Published actions offered by the step picker. */
-  get pickerActions(): PickerAction[] {
-    if (this.pickerCache.source !== this.actionVersions)
-      this.pickerCache = {
-        source: this.actionVersions,
-        actions: this.actionVersions.map((item) => ({
-          name: String(item["name"] ?? ""),
-          version: String(item["version"] ?? ""),
-          ...(item["description"]
-            ? { description: String(item["description"]) }
-            : {}),
-        })),
-      };
-    return this.pickerCache.actions;
-  }
-  /** Why the picker lists no published actions, in plain words. */
-  get pickerActionsNote() {
-    if (!this.profile)
-      return "Connect to a platform to insert published actions.";
-    if (this.identity && !this.can("catalog.read"))
-      return "Your account can't read the published actions in this workspace.";
-    if (this.catalogState === "error")
-      return "Published actions couldn't be loaded.";
-    if (this.catalogState === "ready" && !this.actionVersions.length)
-      return "This project has no published actions yet.";
-    return "";
-  }
   get selected() {
     return this.nodes.find((n) => n.step.id === this.model.selected);
   }
@@ -1900,11 +1641,9 @@ export class App implements CanvasHost {
   }
   changed() {
     this.tick.update((n) => n + 1);
-    if (!this.committingInspector) {
-      this.workflowProperties = structuredClone(this.model.definition);
-      this.workflowBuffer = JSON.stringify(this.model.definition);
-      this.touched.workflow = false;
-    }
+    this.workflowProperties = structuredClone(this.model.definition);
+    this.workflowBuffer = JSON.stringify(this.model.definition);
+    this.touched.workflow = false;
     this.sourceBuffer = this.model.source;
     this.saveState = "Unsaved";
     this.workflowOpen = true;
@@ -1912,100 +1651,41 @@ export class App implements CanvasHost {
     this.keepLocally();
     // Diagnostics stay until the next check; layout-only changes keep them.
     this.checkLater();
-    if (
-      this.model.selected &&
-      window.innerWidth >= 768 &&
-      this.tab === "Designer" &&
-      !this.stepDetails.isOpen()
-    )
-      this.showInspector = true;
-    // A field commit keeps the mounted controls and their invalid local drafts.
-    if (this.committingInspector) {
-      this.inspectorBase = this.selected
-        ? JSON.stringify(this.selected.step)
-        : "";
-      return;
-    }
-    // Layout-only or unrelated changes keep local inspector edits.
+    // Layout-only or unrelated changes leave the selected step's contract as it is.
     const step = this.selected?.step;
     if (
       !step ||
-      step.id !== this.inspectorStepId ||
-      JSON.stringify(step) !== this.inspectorBase
+      step.id !== this.selectedStepId ||
+      JSON.stringify(step) !== this.selectedStepBase
     )
-      this.loadInspector();
+      this.loadSelectedContract();
   }
   /** Loads the workflow settings fields from the model, dropping their edits. */
   private loadWorkflowSettings() {
     this.workflowProperties = structuredClone(this.model.definition);
     this.workflowBuffer = JSON.stringify(this.model.definition);
-    this.workflowValid.set(true);
     this.touched.workflow = false;
   }
-  private inspectorTopWatch: ResizeObserver | null = null;
+  /** The step the selected step's contract was last loaded for, and its JSON then. */
+  private selectedStepId = "";
+  private selectedStepBase = "";
   /**
-   * Scrolls the inspector to its top. A hidden overlay inspector is scrolled
-   * once it shows again, because showing it restores its old position.
+   * The catalog the workflow's action and AI steps need, and the selected
+   * action step's contract (step details and the canvas read it from the cache).
    */
-  private inspectorToTop() {
-    this.inspectorTopWatch?.disconnect();
-    this.inspectorTopWatch = null;
-    const body = document.querySelector<HTMLElement>(".inspector-body");
-    if (!body) return;
-    body.scrollTo(0, 0);
-    if (body.clientHeight > 0 || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => {
-      if (body.clientHeight === 0) return;
-      body.scrollTo(0, 0);
-      watch.disconnect();
-      if (this.inspectorTopWatch === watch) this.inspectorTopWatch = null;
-    });
-    this.inspectorTopWatch = watch;
-    watch.observe(body);
-  }
-  /** Loads the inspector buffers from the selected model step. */
-  loadInspector() {
-    this.inspectorSession++;
-    this.cancelInspectorCommit();
-    this.invalidInspectorFields.clear();
-    this.actionChoiceRevision = null;
-    this.renameDraft = this.selected?.step.id ?? "";
-    this.renameError = "";
-    this.touched.step = false;
+  private loadSelectedContract() {
     const step = this.selected?.step;
-    // Another step (or the workflow settings) starts at the top of the
-    // inspector, not where the previous one was scrolled to. After the next
-    // render: a narrow-layout inspector may still be hidden now, and the
-    // browser restores a hidden pane's old scroll position when it shows.
-    if ((step?.id ?? "") !== this.inspectorStepId)
-      afterNextRender(() => this.inspectorToTop(), {
-        injector: this.injector,
-      });
-    this.inspectorStepId = step?.id ?? "";
-    this.inspectorBase = step ? JSON.stringify(step) : "";
-    this.propertyStep = step ? structuredClone(step) : null;
-    this.inspectorBuffer = step ? JSON.stringify(step, null, 2) : "";
-    this.propertyValid.set(true);
-    this.actionInputValid.set(true);
-    this.advancedProperties = false;
-    this.slotError = "";
-    this.newSlotName = "";
-    this.newSlotNameEdited = false;
-    if (step?.kind !== "action") {
-      this.actionContract = null;
-      if (
-        this.nodes.some(
-          (node) => node.step.kind === "action" || isAiStep(node.step),
-        )
+    this.selectedStepId = step?.id ?? "";
+    this.selectedStepBase = step ? JSON.stringify(step) : "";
+    if (step?.kind === "action") {
+      void this.loadActionCatalog();
+      this.syncActionContract();
+    } else if (
+      this.nodes.some(
+        (node) => node.step.kind === "action" || isAiStep(node.step),
       )
-        void this.loadActionCatalog();
-      return;
-    }
-    this.actionContract = null;
-    this.actionInputMode = "expression";
-    this.actionMissing = [];
-    void this.loadActionCatalog();
-    this.syncActionContract();
+    )
+      void this.loadActionCatalog();
   }
   perform(fn: () => void) {
     try {
@@ -2063,8 +1743,7 @@ export class App implements CanvasHost {
     const leaving = this.view === "designer" && view !== "designer";
     const typed = leaving && this.sourcePending;
     const before = this.model.source;
-    if (leaving && (!this.leaveInspector() || !(await this.settleSource())))
-      return;
+    if (leaving && !(await this.settleSource())) return;
     // An output edit in step details not saved yet asks the same question as closing them.
     const ask = leaving ? this.stepDetails.askBeforeLeaving : null;
     if (ask && !(await ask())) return;
@@ -2111,7 +1790,7 @@ export class App implements CanvasHost {
     else {
       // The designer waits for the test data service; a failure is said where it happens.
       this.requireTestData().catch(() => undefined);
-      this.scheduleFit();
+      this.cdr.markForCheck();
     }
   }
   /**
@@ -2123,11 +1802,11 @@ export class App implements CanvasHost {
   private async confirmLeave(applied = false, saving = false) {
     if (this.profile || this.draftRevision !== undefined || this.published)
       return this.dialogs.confirm({
-        title: "Leave the designer?",
+        title: "Leave the editor?",
         message: saving
           ? "Studio is still saving this draft and hasn't heard back from the platform. If you leave, Studio keeps a recovery copy of your edits on this computer."
           : "Your edits stay in this Studio window, but they are not saved to a platform. Save a draft, or use Save to file, to keep a copy.",
-        confirmLabel: "Leave designer",
+        confirmLabel: "Leave editor",
         cancelLabel: "Keep editing",
       });
     this.flushLocalSave();
@@ -2353,7 +2032,6 @@ export class App implements CanvasHost {
   }
   /** Edits not yet kept anywhere: on this computer or on the platform. */
   get unsavedEdits() {
-    if (this.inspectorProblem) return true;
     // An output edit in step details not saved yet.
     if (this.stepDetails.outputEditDirty?.()) return true;
     if (this.sourcePending) return true;
@@ -2374,7 +2052,6 @@ export class App implements CanvasHost {
   @HostListener("window:beforeunload", ["$event"])
   beforeUnload(event: BeforeUnloadEvent) {
     if (!this.paired) return;
-    this.flushInspector();
     this.flushLocalSave();
     void this.flushDraftCanvas();
     // Not awaited: the recovery copy covers what doesn't land.
@@ -2397,13 +2074,8 @@ export class App implements CanvasHost {
     const model = new StructuredCanvasAdapter();
     model.setSource(document.source, document.format);
     model.clearHistory();
-    const layout = document.layout as Record<string, unknown> | null;
-    if (isRecord(layout) && isRecord(layout["positions"]))
-      model.layout = {
-        ...model.layout,
-        ...(structuredClone(layout) as Partial<typeof model.layout>),
-      };
-    // The canvas sidecar, or the layout drafts kept before it existed.
+    // The canvas sidecar, or the layout drafts kept before it existed: read
+    // through the canvas file's checks, never merged as stored.
     const stored = canvasFromStored(
       document.canvas ?? document.layout,
       model.definition,
@@ -2416,10 +2088,6 @@ export class App implements CanvasHost {
         undefined,
         "danger",
       );
-    // The viewport comes back with the workflow, unless it is the default.
-    const kept = usableViewport(model.layout.viewport);
-    this.restoredView =
-      !!kept && (kept.zoom !== 1 || kept.pan.x !== 0 || kept.pan.y !== 0);
     this.keptLocally = true;
     this.draftSavedAt = document.savedAt;
     this.model = model;
@@ -2435,7 +2103,6 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
     this.cdr.markForCheck();
     return true;
   }
@@ -2491,6 +2158,7 @@ export class App implements CanvasHost {
     this.draftCanvasPending = null;
     this.draftCanvasKept = "memory";
     load();
+    this.publishedSource = this.model.source;
     this.resetValidation();
     this.changed();
     this.dirty = false;
@@ -2543,7 +2211,7 @@ export class App implements CanvasHost {
     void this.restoreDraftCanvas();
     this.openTab();
     void this.router.navigateByUrl(`/workflows/${this.draftId}/designer`);
-    this.scheduleFit();
+    this.cdr.markForCheck();
   }
   /** "Delete from this computer", with Undo. */
   async deleteLocalDraft(entry: LocalDraftEntry) {
@@ -2573,11 +2241,9 @@ export class App implements CanvasHost {
     });
   }
   newWorkflow() {
-    if (this.view === "designer" && !this.leaveInspector()) return;
     this.flushLocalSave();
     this.importGeneration++;
     this.keptLocally = false;
-    this.restoredView = false;
     this.model.replace({
       apiVersion: "weave/v1alpha1",
       kind: "Workflow",
@@ -2601,11 +2267,11 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
+    this.cdr.markForCheck();
   }
   /**
-   * Selects a step and shows it in the inspector. `reveal: false` selects
-   * without opening the inspector (focus moving through the canvas).
+   * Selects a step and brings it into view. `reveal: false` selects
+   * without moving the view (focus moving through the outline).
    */
   async select(node: Node, reveal = true) {
     const selected = this.model.selected;
@@ -2618,18 +2284,14 @@ export class App implements CanvasHost {
       this.suppressNodeClick = false;
       return;
     }
-    // Selecting the step already in the inspector keeps its unapplied edits.
+    // Selecting the step already selected keeps what was loaded for it.
     if (
       this.model.selected === node.step.id &&
-      this.inspectorStepId === node.step.id
+      this.selectedStepId === node.step.id
     ) {
-      if (reveal) {
-        this.showInspector = true;
-        this.revealSelected();
-      }
+      if (reveal) this.revealSelected();
       return;
     }
-    if (!this.leaveInspector()) return;
     const id =
       node.step.id === selected
         ? this.model.selected || node.step.id
@@ -2637,10 +2299,9 @@ export class App implements CanvasHost {
     const applied = this.nodes.find((candidate) => candidate.step.id === id);
     if (!applied) return;
     node = applied;
-    if (reveal) this.showInspector = true;
     this.message = `Selected ${node.step.id}, ${this.label(node.step.kind)}, ${ownerLabel(node.owner, this.stepsById()).replace(/^Main sequence$/, "main sequence")}.`;
     this.model.selected = node.step.id;
-    this.loadInspector();
+    this.loadSelectedContract();
     if (reveal) this.revealSelected();
     this.cdr.markForCheck();
   }
@@ -2648,103 +2309,12 @@ export class App implements CanvasHost {
     this.nodes;
     return new Map([...this.nodeById].map(([id, n]) => [id, n.step]));
   }
-  /**
-   * Keyboard focus reached a step: it becomes the selection (not while the
-   * inspector holds edits for another step) and pans into view.
-   */
-  nodeFocused(node: Node) {
-    // A pending name edit can replace the card before its focus event arrives.
-    const current = this.nodes.find(
-      (candidate) => candidate.step.id === node.step.id,
-    );
-    if (!current) return;
-    node = current;
-    // Keyboard navigation supersedes the import's still-pending initial fit.
-    this.needsFit = false;
-    this.afterFocusScroll(() => this.revealStep(node.step.id));
-    if (this.model.selected !== node.step.id && !this.editsPending)
-      void this.select(node, this.windowWidth > 767 && this.showInspector);
-  }
-  /** Enter on a step opens it in the inspector and moves focus there. */
-  nodeKey(event: KeyboardEvent, node: Node) {
-    if (
-      event.key === "Enter" &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      stepDetailsEnabled(this as StepDetailsHost)
-    ) {
-      event.preventDefault();
-      void this.openStepDetails(node.step.id);
-      return;
-    }
-    if (event.key !== "Enter" || event.metaKey || event.ctrlKey) return;
-    event.preventDefault();
-    void this.select(node).then(() => {
-      if (this.model.selected !== node.step.id) return;
-      this.focusLater(
-        () =>
-          document.querySelector<HTMLElement>("#step-name-input") ??
-          document.querySelector<HTMLElement>(".inspector-header h2"),
-      );
-    });
-  }
   async insert(kind: Kind) {
-    if (stepDetailsEnabled(this as StepDetailsHost))
-      return this.insertAndOpen(kind);
-    this.showPalette = false;
-    if (this.editingLocked || !(await this.ensureApplied())) return;
-    const n = this.selected;
-    this.perform(() =>
-      this.model.insert(kind, n?.owner ?? "root", n ? n.index + 1 : undefined),
-    );
-    if (!this.error) this.revealSelected();
-    this.cdr.markForCheck();
+    return this.insertAndOpen(kind);
   }
-  /** What unapplied inspector edits belong to: a step, the workflow settings, or nothing. */
-  get editsPending(): "step" | "workflow" | "" {
-    if (this.model.readonly) return "";
-    // An invalid value counts only once the person has edited the inspector:
-    // a step stored with a missing or invalid value has no unapplied edits.
-    if (this.selected)
-      return this.inspectorDirty ||
-        (this.touched.step &&
-          (!this.propertyValid() ||
-            (this.actionInputMode === "fields" &&
-              !!this.actionContract &&
-              !this.actionInputValid())))
-        ? "step"
-        : "";
-    if (this.touched.workflow && !this.workflowValid()) return "workflow";
-    try {
-      return canonicalJson(JSON.parse(this.workflowBuffer)) !==
-        canonicalJson(this.model.definition)
-        ? "workflow"
-        : "";
-    } catch {
-      return "workflow";
-    }
-  }
-  /**
-   * Notes that the person edited the step or workflow fields (typing, a
-   * choice, or a button inside them), so an invalid value there is theirs.
-   */
-  touchInspector(scope: "step" | "workflow", event?: Event) {
-    if (
-      event &&
-      !(event.target as HTMLElement | null)?.closest?.("button, [role=button]")
-    )
-      return;
-    this.touched[scope] = true;
-  }
-  /** A specialized inspector may own an explicit Apply/Cancel draft. */
-  inspectorDraftGuard: (() => string) | null = null;
-  private invalidInspectorFields = new Set<string>();
-  /**
-   * Settles what isn't applied before an edit or a command goes on: the
-   * inspector's pending edit, then text typed in Source (see settleSource).
-   */
+  /** Settles text typed in Source before an edit or a command goes on (see settleSource). */
   async ensureApplied(): Promise<boolean> {
-    return this.leaveInspector() && (await this.settleSource());
+    return this.settleSource();
   }
   /** Text typed in Source that isn't applied to the workflow yet. */
   get sourcePending(): boolean {
@@ -2807,286 +2377,71 @@ export class App implements CanvasHost {
     );
     return false;
   }
-  private cancelInspectorCommit() {
-    if (this.inspectorTimer) clearTimeout(this.inspectorTimer);
-    this.inspectorTimer = null;
-    this.pendingInspector = null;
-  }
-  private queueInspector(
-    scope: "step" | "workflow" | "rename",
-    text: string,
-    key: string,
-    delay = 300,
-  ) {
-    if (this.editingLocked || this.model.readonly) return;
-    if (this.pendingInspector && this.pendingInspector.key !== key)
-      this.flushInspector();
-    this.cancelInspectorCommit();
-    this.pendingInspector = {
-      scope,
-      text,
-      key,
-      id: this.model.selected,
-      opened: this.model.opened,
-    };
-    this.inspectorTimer = setTimeout(() => this.flushInspector(), delay);
-  }
-  flushInspector() {
-    const pending = this.pendingInspector;
-    this.cancelInspectorCommit();
-    if (!pending || pending.opened !== this.model.opened || this.editingLocked)
-      return;
-    this.committingInspector = true;
-    try {
-      // Explicit field and schema row reordering must survive a commit.
-      const compare = JSON.stringify;
-      if (pending.scope === "rename") {
-        if (pending.id === pending.text) return;
-        this.inspectorRename = null;
-        this.model.renameStep(pending.id, pending.text);
-        this.inspectorRename = {
-          from: pending.id,
-          to: pending.text.trim(),
-          model: this.model,
-          opened: this.model.opened,
-          revision: this.model.revision,
-          source: this.model.source,
-        };
-        this.inspectorStepId = this.model.selected;
-        this.renameDraft = this.model.selected;
-        // Renaming must not remount the grid and erase invalid sibling text.
-        try {
-          const draft = this.bufferStep();
-          draft.id = this.model.selected;
-          this.inspectorBuffer = JSON.stringify(draft, null, 2);
-        } catch {
-          // Advanced JSON may still contain an unfinished edit.
-        }
-      } else if (pending.scope === "step") {
-        const step = this.model
-          .nodes()
-          .find((node) => node.step.id === pending.id)?.step;
-        if (!step || compare(step) === compare(JSON.parse(pending.text)))
-          return;
-        const next = JSON.parse(pending.text) as Step;
-        const answers = step["decisions"];
-        const nextAnswers = next["decisions"];
-        if (
-          pending.key === "decisions" &&
-          step.kind === "humanTask" &&
-          Array.isArray(answers) &&
-          Array.isArray(nextAnswers) &&
-          answers.length === nextAnswers.length
-        ) {
-          this.model.batch(() => {
-            for (let index = 0; index < answers.length; index++)
-              if (answers[index] !== nextAnswers[index])
-                this.model.renameDecision(
-                  pending.id,
-                  answers[index],
-                  nextAnswers[index],
-                );
-            this.model.update(pending.id, pending.text);
-          });
-        } else if (pending.continueRevision !== undefined)
-          this.model.continueEdit(pending.continueRevision, () =>
-            this.model.update(pending.id, pending.text),
-          );
-        else this.model.update(pending.id, pending.text);
-      } else {
-        const value = JSON.parse(pending.text) as Workflow;
-        if (compare(value) === compare(this.model.definition)) return;
-        this.model.updateWorkflow(value);
-      }
-      this.dirty = true;
-      this.changed();
-    } catch (error) {
-      this.renameError = describeError(error).message;
-    } finally {
-      this.committingInspector = false;
-      this.cdr.markForCheck();
-    }
-  }
-  inspectorFieldValidity(change: { path: string; valid: boolean }) {
-    if (change.valid) this.invalidInspectorFields.delete(change.path);
-    else this.invalidInspectorFields.add(change.path);
-    if (!change.valid && this.pendingInspector?.key === change.path)
-      this.cancelInspectorCommit();
-  }
-  inspectorInteraction(event: Event) {
-    const target = event.target as HTMLElement;
-    if (
-      event.type === "change" &&
-      target.matches("select, input[type=checkbox], input[type=radio]")
-    )
-      this.flushInspector();
-    if (
-      event.type === "focusout" &&
-      target.closest("[data-field], [data-path]") !==
-        ((event as FocusEvent).relatedTarget as HTMLElement | null)?.closest(
-          "[data-field], [data-path]",
-        )
-    )
-      this.flushInspector();
-    if (event.type === "click" && target.closest("button, [role=option]"))
-      this.flushInspector();
-  }
-  workflowEdit(change: { value: unknown; path: string }) {
-    this.workflowBuffer = JSON.stringify(change.value);
-    this.queueInspector("workflow", this.workflowBuffer, change.path);
-  }
-  editInspectorJson(event: Event) {
-    this.inspectorBuffer = this.value(event);
-    this.touched.step = true;
-    try {
-      const step = JSON.parse(this.inspectorBuffer) as Step;
-      if (
-        step.id !== this.selected?.step.id ||
-        step.kind !== this.selected?.step.kind
-      )
-        throw Error("Keep the step name and kind unchanged here.");
-      this.propertyValid.set(true);
-      this.queueInspector("step", this.inspectorBuffer, "advanced");
-    } catch {
-      this.propertyValid.set(false);
-      this.cancelInspectorCommit();
-    }
-  }
-  private get inspectorProblem(): string {
-    return (
-      this.inspectorDraftGuard?.() ||
-      (this.renameError ||
-      this.invalidInspectorFields.size ||
-      this.inspectorDirty ||
-      (this.touched.step &&
-        this.actionInputMode === "fields" &&
-        !!this.actionContract &&
-        !this.actionInputValid()) ||
-      (!this.selected && this.editsPending)
-        ? "Fix the invalid fields before continuing. Your edits are still here."
-        : "")
-    );
-  }
-  private inspectorNotice = "";
-  private leaveInspector(): boolean {
-    this.flushInspector();
-    const problem = this.inspectorProblem;
-    if (!problem) {
-      if (this.error === this.inspectorNotice) this.error = "";
-      this.inspectorNotice = "";
-      return true;
-    }
-    this.inspectorNotice = problem;
-    this.error = problem;
-    this.errorCode = "";
-    this.showInspector = true;
-    this.cdr.markForCheck();
-    return false;
-  }
-  closeInspector() {
-    this.flushInspector();
-    this.showInspector = false;
-  }
-  /** Returns the inspector to the workflow settings. */
+  /** Clears the selection: what the workflow settings describe again. */
   async deselect() {
     if (!this.model.selected) return true;
-    if (!this.leaveInspector()) return false;
     this.model.selected = "";
-    this.loadInspector();
+    this.loadSelectedContract();
     this.loadWorkflowSettings();
     this.message = "Showing the workflow settings.";
     this.cdr.markForCheck();
     return true;
   }
   async openWorkflowSettings() {
-    if (await this.deselect()) this.showInspector = true;
+    await this.deselect();
     this.cdr.markForCheck();
-  }
-  /** Remembers a press on empty canvas (not on a step, target or control). */
-  canvasPointerDown(event: PointerEvent) {
-    const target = event.target as HTMLElement | null;
-    this.canvasPress =
-      event.button === 0 &&
-      !target?.closest?.(
-        "button, a, input, select, textarea, .graph-node, .canvas-tools",
-      )
-        ? { x: event.clientX, y: event.clientY }
-        : null;
-  }
-  /** A click on empty canvas (moved less than 4 px) shows the workflow settings. */
-  canvasPointerUp(event: PointerEvent) {
-    const press = this.canvasPress;
-    this.canvasPress = null;
-    if (
-      press &&
-      Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4
-    )
-      void this.deselect();
-  }
-  /** Shows the inspector and moves focus to the first field with a problem. */
-  private focusInvalidField() {
-    this.showInspector = true;
-    this.message = "Fix the highlighted field, then try again.";
-    this.cdr.markForCheck();
-    afterNextRender(
-      () =>
-        // After the closing dialog has returned focus to its opener.
-        setTimeout(() => {
-          const inspector = document.querySelector(".inspector");
-          const problem = inspector?.querySelector<HTMLElement>(
-            ".property-error, .action-input-form :invalid, [aria-invalid='true']",
-          );
-          const field = problem?.matches("input, select, textarea")
-            ? problem
-            : problem
-                ?.closest("td, .value-editor, .expression-editor, label")
-                ?.querySelector<HTMLElement>("input, select, textarea");
-          field?.focus();
-        }),
-      { injector: this.injector },
-    );
   }
   /** Why a platform command is unavailable, or "" when it can run. */
   blocker(command: Command): string {
-    if (command === "simulate" && this.editorNext && this.execution) return "";
+    // Execute workflow runs on this computer: no account or platform needed.
+    if (command === "simulate") return "";
     const verb = {
       save: "save drafts",
       publish: "publish workflows",
-      simulate: "run simulations",
       activate: "activate versions",
       run: "start runs",
     }[command];
     if (!this.profile) return `Connect to a platform to ${verb}.`;
     if (!this.identity)
       return "Studio is still checking what your account can do.";
-    if (command === "activate" && !this.published)
+    // A draft changed since publishing is not the version that was
+    // published or activated: it is published, then activated, first. A
+    // change of the canvas alone (the triggers an activation set up, a note)
+    // waiting for its autosave leaves the workflow that version.
+    const version = this.isPublishedVersion;
+    if (command === "activate" && !version)
       return "Publish this version before activating it.";
     const capability = {
       save: "definition.write",
       publish: "definition.publish",
-      simulate: "simulate",
       activate: "release.activate",
       run: "run.start",
     }[command];
     if (!this.can(capability))
       return `Your account can't ${verb} in this workspace.`;
-    if (command === "run" && this.view === "designer" && !this.activation)
-      return "Activate this version to start runs.";
     if (
-      this.model.readonly &&
-      (command === "save" || command === "publish" || command === "simulate")
+      command === "run" &&
+      this.view === "designer" &&
+      !(version && this.activation)
     )
+      return "Activate this version to start runs.";
+    if (this.model.readonly && (command === "save" || command === "publish"))
       return "Fix the workflow source first.";
-    if (this.busy !== "" || (this.unknownCommand && command !== "simulate"))
+    if (this.busy !== "" || this.unknownCommand)
       return "Wait for the current command to finish.";
     return "";
+  }
+  /** The open workflow is the version published: only its canvas may have changed since. */
+  private get isPublishedVersion() {
+    return !!this.published && this.model.source === this.publishedSource;
   }
   /** Where the open workflow is: local, unsaved, saved, published or active. */
   get lifecycle(): Lifecycle {
     if (!this.profile) return "local";
     if (this.dirty) return "unsaved";
-    if (this.activation) return "active";
-    if (this.published) return "published";
+    // An edit saved since publishing is a draft again, whatever that version became.
+    if (this.isPublishedVersion)
+      return this.activation ? "active" : "published";
     if (this.draftRevision !== undefined) return "saved";
     return "unsaved";
   }
@@ -3122,14 +2477,13 @@ export class App implements CanvasHost {
    * "Active in Production". Null for a new local workflow with no edits.
    */
   get statusChip(): { text: string; tone: string; retry?: boolean } | null {
-    if (this.inspectorProblem) return { text: "Unsaved", tone: "warning" };
     const version = String(
       this.published?.["version"] ?? this.model.definition.metadata.version,
     );
     if (!this.profile) {
       if (this.localDrafts.failed) return { text: "Not saved", tone: "danger" };
       // Opening a workflow arms the autosave too; it keeps only edits.
-      if ((this.dirty && this.localTimer) || this.pendingInspector)
+      if (this.dirty && this.localTimer)
         return { text: "Unsaved", tone: "warning" };
       if (this.dirty || this.keptLocally)
         return { text: this.savedDraftLabel(), tone: "" };
@@ -3205,12 +2559,8 @@ export class App implements CanvasHost {
     if (command === "save") return this.save();
     if (command === "publish") return this.publish();
     if (command === "activate") return this.activate();
-    if (command === "simulate") {
-      // The new editor executes on this computer: nothing publishes first,
-      // and no account or platform is needed.
-      if (this.editorNext && this.execution) return this.executeWorkflow();
-      return this.simulate();
-    }
+    // Execute workflow runs on this computer: nothing publishes first.
+    if (command === "simulate") return this.executeWorkflow();
     return this.startRun();
   }
   /** The toolbar's "More" menu: secondary commands, Save to file, and on phones the rest. */
@@ -3230,19 +2580,11 @@ export class App implements CanvasHost {
           run: () => this.redo(),
         },
       );
-    // With the new editor, Execute workflow (simulated on this computer)
-    // takes the classic simulation's place; the Runs tab executes nothing.
-    if (this.editorNext && this.execution) {
-      if (narrow && this.tab !== "Runs")
-        items.push({
-          label: "Execute workflow",
-          run: () => this.executeWorkflow(),
-        });
-    } else if (narrow)
+    // Execute workflow runs on this computer; the Runs tab executes nothing.
+    if (narrow && this.tab !== "Runs")
       items.push({
-        label: "Simulate",
-        detail: this.blocker("simulate"),
-        run: () => void this.runCommand("simulate"),
+        label: "Execute workflow",
+        run: () => this.executeWorkflow(),
       });
     for (const command of this.secondaryCommands) {
       const blocked = this.blocker(command);
@@ -3257,16 +2599,10 @@ export class App implements CanvasHost {
     if (this.profile)
       items.push({ label: "Save to file", run: () => void this.export() });
     if (narrow)
-      items.push(
-        {
-          label: this.showInspector ? "Hide inspector" : "Show inspector",
-          run: () => this.toggleInspector(),
-        },
-        {
-          label: "Back to workflows",
-          run: () => void this.navigate("workflows"),
-        },
-      );
+      items.push({
+        label: "Back to workflows",
+        run: () => void this.navigate("workflows"),
+      });
     const key = JSON.stringify(
       items.map((i) => [i.label, i.detail, i.disabled]),
     );
@@ -3277,17 +2613,12 @@ export class App implements CanvasHost {
     key: "",
     items: [],
   };
-  toggleInspector() {
-    if (this.showInspector) this.closeInspector();
-    else this.showInspector = true;
-    if (this.showInspector) this.revealSelected();
-  }
   /**
    * Simulating, or reading the workflow's runs: the workflow can't change
    * until the simulation stops or another view is chosen.
    */
   get editingLocked() {
-    return !!this.simulationSession || this.tab === "Runs";
+    return this.tab === "Runs";
   }
   get viewingRuns() {
     return this.tab === "Runs";
@@ -3359,8 +2690,6 @@ export class App implements CanvasHost {
       (deletion.question && !(await this.dialogs.confirm(deletion.question)))
     )
       return false;
-    // Their inspector edits go with them.
-    if (ids.includes(this.model.selected)) this.loadInspector();
     const identities = stepIdentities(this.model.definition);
     this.perform(() =>
       one
@@ -3399,14 +2728,13 @@ export class App implements CanvasHost {
     );
     return true;
   }
-  /** Makes a copy of a step right after it (the inspector's ⋯ menu). */
+  /** Makes a copy of a step right after it (a step's ⋯ menu). */
   async duplicate(id = this.model.selected) {
     if (!id || this.editingLocked || !(await this.ensureApplied())) return;
     let copy = "";
     this.perform(() => (copy = this.model.duplicate(id)));
     if (this.error || !copy) return;
     this.notify(`Duplicated ${id} as ${copy}.`);
-    this.loadInspector();
     this.revealSelected();
     this.focusStep(copy);
   }
@@ -3417,7 +2745,6 @@ export class App implements CanvasHost {
   startMove(id = this.model.selected) {
     if (!id || this.editingLocked || this.model.readonly) return;
     this.connectingNode = id;
-    if (this.windowWidth <= 767) this.showInspector = false;
     this.notify(
       `Choose where ${id} goes: select a + on the canvas. Escape cancels.`,
     );
@@ -3445,135 +2772,15 @@ export class App implements CanvasHost {
     this.nodes;
     return this.cachedBoundaries;
   }
-  /**
-   * "Step name" commits on Enter or when the field loses focus, so a typed
-   * name is never dropped. The field carries the ID it was rendered for:
-   * by the time it loses focus, another step may already be selected.
-   */
-  inputRename(event: Event) {
-    const input = event.target as HTMLInputElement;
-    this.renameDraft = input.value;
-    const id = input.dataset["stepId"] ?? "";
-    this.renameError = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(input.value)
-      ? ""
-      : "Use letters, numbers, dots, underscores or hyphens.";
-    if (this.renameError) {
-      if (this.pendingInspector?.scope === "rename")
-        this.cancelInspectorCommit();
-      return;
-    }
-    if (id && id !== input.value)
-      this.queueInspector("rename", input.value, "id");
-  }
-  commitRename(event: Event) {
-    this.inputRename(event);
-    this.flushInspector();
-  }
-  /** Renames a step and every reference to it. */
-  async renameStep(id: string, value: string) {
-    this.renameError = "";
-    if (!id || value.trim() === id || this.editingLocked) return;
-    if (!(await this.ensureApplied())) return;
-    try {
-      const count = this.model.renameStep(id, value);
-      // The step's test data follows its new ID.
-      this.testData?.rename(id, value.trim());
-      this.dirty = true;
-      this.changed();
-      this.error = "";
-      this.errorCode = "";
-      this.message = `Renamed ${id} to ${value.trim()}${count ? ` and updated ${count === 1 ? "1 reference" : `${count} references`}` : ""}.`;
-    } catch (e) {
-      this.renameError = describeError(e).message;
-    } finally {
-      this.cdr.markForCheck();
-    }
-  }
-  async renameSelected(value: string) {
-    const id = this.selected?.step.id;
-    if (id) await this.renameStep(id, value);
-  }
-  /** The inspector's ⋯ menu: Move to…, Duplicate, Delete step. */
-  get stepMenu(): RowMenuItem[] {
-    const id = this.model.selected;
-    const locked = this.model.readonly || this.editingLocked;
-    const contained = id ? this.containedSteps(id) : 0;
-    const items: RowMenuItem[] = [];
-    if (this.selected?.step.kind === "humanTask")
-      items.push({
-        label: `Add a path for each answer (${this.decisionList()})`,
-        disabled: locked,
-        run: () => void this.branchOnDecision(),
-      });
-    items.push(
-      { label: "Move to…", disabled: locked, run: () => this.startMove(id) },
-      {
-        label: "Duplicate",
-        disabled: locked,
-        run: () => void this.duplicate(id),
-      },
-      {
-        label: contained
-          ? `Delete group with ${contained === 1 ? "1 step" : `${contained} steps`}`
-          : "Delete step",
-        danger: true,
-        disabled: locked,
-        run: () => void this.remove(id),
-      },
-    );
-    // The items act on this step: a new selection gets new items.
-    const key = JSON.stringify([id, items.map((i) => [i.label, i.disabled])]);
-    if (key !== this.stepMenuCache.key) this.stepMenuCache = { key, items };
-    return this.stepMenuCache.items;
-  }
-  private stepMenuCache: { key: string; items: RowMenuItem[] } = {
-    key: "",
-    items: [],
-  };
-  /**
-   * Inspector sections (Action, Connection, Input, Output, Properties) are
-   * open unless the person closed them for this kind of step; that choice
-   * is kept in this browser.
-   */
-  private closedSections: Record<string, string[]> = keptSections();
-  sectionOpen(section: string) {
-    const kind = this.selected?.step.kind ?? "workflow";
-    return !(this.closedSections[kind] ?? []).includes(section);
-  }
-  sectionToggled(section: string, event: Event) {
-    const open = (event.target as HTMLDetailsElement).open;
-    const kind = this.selected?.step.kind ?? "workflow";
-    const closed = new Set(this.closedSections[kind] ?? []);
-    if (open === !closed.has(section)) return;
-    if (open) closed.delete(section);
-    else closed.add(section);
-    this.closedSections = { ...this.closedSections, [kind]: [...closed] };
-    store(inspectorSectionsKey, JSON.stringify(this.closedSections));
-  }
-  /** The "Keyboard shortcuts" sheet. */
-  readonly classicShortcuts = [
-    { keys: "↑ ↓", does: "Select the previous or next step" },
-    { keys: "Enter", does: "Edit the focused step in the inspector" },
-    { keys: "A or /", does: "Add a step after the focused step" },
-    { keys: "Delete", does: "Delete the focused step (Backspace too)" },
-    { keys: "⌘/Ctrl Z", does: "Undo" },
-    { keys: "⌘/Ctrl Shift Z", does: "Redo" },
-    { keys: "⌘/Ctrl S", does: "Save the draft, or save to file locally" },
-    { keys: "+ −", does: "Zoom in or out" },
-    { keys: "⌘/Ctrl 0", does: "Zoom to 100%" },
-    { keys: "Shift 1", does: "Fit all steps on screen" },
-    { keys: "Escape", does: "Stop moving a step, or close the inspector" },
-    { keys: "?", does: "Show these shortcuts" },
-  ];
-  /** The new editor's rows, read from its shortcut table when the sheet first opens. */
+  /** The "Keyboard shortcuts" sheet's rows, read from the canvas's shortcut table when it first opens. */
   private editorShortcuts: { keys: string; does: string }[] = [];
   /**
-   * Opens the "Keyboard shortcuts" sheet. The new editor's table loads with
-   * it, so the first page doesn't carry it.
+   * Opens the "Keyboard shortcuts" sheet. The canvas's table loads with it,
+   * so the first page doesn't carry it.
    */
   async showShortcuts() {
     try {
-      if (this.editorNext && !this.editorShortcuts.length) {
+      if (!this.editorShortcuts.length) {
         const { canvasSheet, keyPlatform } = await import(
           "./editor/state/canvas-commands"
         );
@@ -3591,7 +2798,7 @@ export class App implements CanvasHost {
     this.cdr.markForCheck();
   }
   get shortcuts() {
-    return this.editorNext ? this.editorShortcuts : this.classicShortcuts;
+    return this.editorShortcuts;
   }
   /** "Main sequence" or "Case 1 of route": where a step sits. */
   placeLabel(owner: string) {
@@ -3600,39 +2807,8 @@ export class App implements CanvasHost {
   outlineOwner(node: Node) {
     return this.placeLabel(node.owner);
   }
-  /**
-   * A branch's name on the canvas: a decision case's condition ("Amount >
-   * 1000"), "Otherwise", or a parallel branch's name; shortened to 28
-   * characters for the label (the title has it whole).
-   */
-  branchLabel(owner: string, short = false) {
-    const split = owner.indexOf("/");
-    const step = this.nodeById.get(owner.slice(0, split))?.step;
-    const name = owner.slice(split + 1);
-    let text = name;
-    if (step?.kind === "switch")
-      text =
-        name === "default"
-          ? "Otherwise"
-          : conditionSummary(
-              (
-                (step["cases"] as { when?: unknown }[] | undefined)?.[
-                  Number(name.slice(5)) - 1
-                ] ?? {}
-              ).when,
-              this.model.definition,
-            );
-    return short ? shortLabel(text) : text;
-  }
   shortLabel(text: string) {
     return shortLabel(text);
-  }
-  /** A decision case's condition in a few words. */
-  caseSummary(index: number) {
-    const cases = this.selected?.step["cases"] as
-      | { when?: unknown }[]
-      | undefined;
-    return conditionSummary(cases?.[index]?.when, this.model.definition);
   }
   /** The diagnostics strip's icon: none before the first result. */
   get diagnosticsIcon() {
@@ -3670,14 +2846,6 @@ export class App implements CanvasHost {
     }
     return view.headline;
   }
-  /** "approve, reject": a human task's decisions. */
-  decisionList() {
-    const step = this.selected?.step;
-    const decisions = Array.isArray(step?.["decisions"])
-      ? (step["decisions"] as unknown[]).map(String)
-      : ["approve", "reject"];
-    return decisions.join(", ");
-  }
   /** Adds a decision after the selected human task, one case per decision. */
   async branchOnDecision(id = this.selected?.step.id) {
     if (!id || !(await this.ensureApplied())) return;
@@ -3714,7 +2882,7 @@ export class App implements CanvasHost {
             const rows = diagnosticRows(
               result.diagnostics,
               definition,
-              this.stepDetailsOn(),
+              true,
               reviewOptionsOf(this),
             );
             untracked(() => {
@@ -3925,25 +3093,34 @@ export class App implements CanvasHost {
       headline: "Not validated yet.",
       countLine: "",
     };
-    this.closeSimulation();
   }
   /** Opens the step (or the workflow settings) a diagnostic names and focuses its field. */
   async openDiagnostic(location: DiagnosticLocation) {
     const trigger =
       location.event &&
       triggerIntents(this.model.canvas).find(({ kind }) => kind === "event");
-    if (trigger && stepDetailsEnabled(this as StepDetailsHost)) {
+    if (trigger) {
       await this.openStepDetails(triggerChoiceTarget(trigger.id), {
         revealAll: true,
         focus: { kind: "path", path: ["eventTrigger", location.event!] },
       });
       return;
     }
-    if (
-      stepDetailsEnabled(this as StepDetailsHost) &&
-      location.stepId !== "$workflow"
-    ) {
-      await this.openStepDetails(location.stepId, {
+    // The workflow's input and result are the trigger's and End's step
+    // details; its other settings are the workflow settings.
+    if (location.stepId === "$workflow") {
+      const at = location.field.join("/");
+      const owner =
+        at === "spec/inputSchema"
+          ? "$trigger"
+          : at === "spec/output" || at === "spec/outputSchema"
+            ? "$end"
+            : null;
+      if (!owner) {
+        await this.openSettingsDialog();
+        return;
+      }
+      await this.openStepDetails(owner, {
         revealAll: true,
         focus: {
           kind: "path",
@@ -3952,25 +3129,13 @@ export class App implements CanvasHost {
       });
       return;
     }
-    if (this.tab !== "Designer" && !(await this.selectTab("Designer"))) return;
-    if (location.stepId === "$workflow") {
-      if (!(await this.deselect())) return;
-    } else {
-      const node = this.nodes.find((n) => n.step.id === location.stepId);
-      if (!node) {
-        this.message = `Step ${location.stepId} isn't in the workflow anymore.`;
-        return;
-      }
-      await this.select(node);
-      if (this.model.selected !== location.stepId) return;
-    }
-    this.showInspector = true;
-    this.cdr.markForCheck();
-    const key =
-      location.field.join("/") ||
-      (location.stepId === "$workflow" ? "metadata/name" : "id");
-    // In the field-by-field action input, the data keys name the field.
-    this.focusField(key, location.field[0] === "with" ? location.dataPath : []);
+    await this.openStepDetails(location.stepId, {
+      revealAll: true,
+      focus: {
+        kind: "path",
+        path: [...location.field, ...location.dataPath],
+      },
+    });
   }
   /**
    * Focuses a field once the lazily rendered inspector shows it; inside an
@@ -4005,7 +3170,6 @@ export class App implements CanvasHost {
    */
   async applySuggestion(change: SuggestedChange) {
     // Typed Source text is this suggestion's own business: it applies first.
-    if (!this.leaveInspector()) return;
     const typed = this.sourceBuffer !== this.model.source;
     let current: unknown = this.model.definition;
     if (typed)
@@ -4039,82 +3203,6 @@ export class App implements CanvasHost {
     if (!this.error) this.message = "Applied the suggested edit.";
     this.cdr.markForCheck();
   }
-  /**
-   * What a node shows: a summary line, a status (error, warning or
-   * incomplete) and its accessible name.
-   */
-  nodeInfo(node: Node) {
-    this.nodes;
-    if (
-      this.infoCache.tick !== this.cachedTick ||
-      this.infoCache.steps !== this.diagnosticSteps
-    )
-      this.infoCache = {
-        tick: this.cachedTick,
-        steps: this.diagnosticSteps,
-        info: new Map(),
-      };
-    let info = this.infoCache.info.get(node.step.id);
-    if (!info) {
-      const summary = stepSummary(node.step, this.model.definition);
-      const gaps = this.contractIssues.filter(
-        (gap) => gap.stepId === node.step.id,
-      );
-      const issues = [
-        ...stepIssues(node.step),
-        ...gaps.map((gap) => gap.label),
-      ];
-      const found = this.diagnosticSteps.get(node.step.id);
-      const counts = [
-        found?.errors
-          ? `${found.errors} ${found.errors === 1 ? "error" : "errors"}`
-          : "",
-        found?.warnings
-          ? `${found.warnings} ${found.warnings === 1 ? "warning" : "warnings"}`
-          : "",
-      ].filter(Boolean);
-      const status = found?.errors
-        ? "error"
-        : found?.warnings
-          ? "warning"
-          : issues.length
-            ? "incomplete"
-            : "";
-      const where =
-        node.owner === "root"
-          ? "main sequence"
-          : `in ${this.placeLabel(node.owner)}`;
-      // On the card: "2 problems", or what an incomplete step needs next.
-      const problems = (found?.errors ?? 0) + (found?.warnings ?? 0);
-      const chip =
-        status === "error" || status === "warning"
-          ? `${problems} ${problems === 1 ? "problem" : "problems"}`
-          : status === "incomplete"
-            ? gaps[0]?.label || incompleteChip(node.step) || "Needs attention"
-            : "";
-      const statusText = [
-        counts.length ? `Has ${counts.join(" and ")}.` : "",
-        issues.length ? `Needs attention: ${issues.join(" ")}` : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-      info = {
-        summary,
-        status,
-        statusText,
-        chip,
-        label: [
-          `${node.step.id}, ${this.label(node.step.kind)}, ${where}.`,
-          summary ? `${summary}.` : "",
-          statusText,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      };
-      this.infoCache.info.set(node.step.id, info);
-    }
-    return info;
-  }
   undo() {
     if (this.editingLocked) return;
     // Text typed in Source is settled first; then Undo goes on, unless the
@@ -4131,7 +3219,6 @@ export class App implements CanvasHost {
       });
       return;
     }
-    this.flushInspector();
     const before = this.model.definition;
     const steps = this.model.stepIdSet();
     const identities = stepIdentities(before);
@@ -4153,7 +3240,7 @@ export class App implements CanvasHost {
   ): Promise<"undone" | "changed" | "kept" | "locked"> {
     if (!(await this.settleSource())) return "kept";
     if (this.editingLocked) {
-      this.notify("Editing is paused while the simulation runs.");
+      this.notify(RUNS_READ_ONLY);
       return "locked";
     }
     if (!still()) return "changed";
@@ -4192,7 +3279,6 @@ export class App implements CanvasHost {
       void this.settleSource().then((settled) => settled && this.redo());
       return;
     }
-    this.cancelInspectorCommit();
     const before = this.model.definition;
     const steps = this.model.stepIdSet();
     const identities = stepIdentities(before);
@@ -4273,14 +3359,9 @@ export class App implements CanvasHost {
     if (found?.warningAt) return { kind: "path", path: found.warningAt };
     return { kind: "firstIssue" };
   }
-  private runCache: {
-    nodes: SimulationNodes | null;
-    session: unknown;
-    run: CanvasRun | null;
-  } = { nodes: null, session: null, run: null };
   /**
    * The run the canvas draws: on the Runs tab the chosen run, otherwise
-   * today's simulation; null when there is none.
+   * the step executing for real or Execute's playback; null when there is none.
    */
   canvasRun(): CanvasRun | null {
     if (this.tab === "Runs") return this.runView()?.canvas() ?? null;
@@ -4295,27 +3376,7 @@ export class App implements CanvasHost {
             active: [],
             done: [],
           });
-    const session = this.simulationSession;
-    // With the new editor, the canvas plays back Execute's simulated run.
-    if (!session && this.editorNext) return this.playback();
-    if (
-      this.runCache.nodes !== this.simNodes ||
-      this.runCache.session !== session
-    )
-      this.runCache = {
-        nodes: this.simNodes,
-        session,
-        run: session
-          ? {
-              mode: "simulated",
-              status: this.simNodes.status,
-              current: this.simNodes.current,
-              active: this.simNodes.active,
-              done: this.simNodes.done,
-            }
-          : null,
-      };
-    return this.runCache.run;
+    return this.playback();
   }
   /** A chip under an AI agent: its step details on that slot's section. */
   openSubNode(step: string, slot: string): void {
@@ -4342,41 +3403,23 @@ export class App implements CanvasHost {
     const node = this.nodes.find((n) => n.step.id === id);
     if (node) await this.select(node, open);
   }
-  /** A trigger choice's settings in step details; without step details, a note that they're set at activation. */
+  /** A trigger choice's settings in step details. */
   async openTrigger(id: string) {
-    if (stepDetailsEnabled(this as StepDetailsHost)) {
-      await this.openStepDetails(triggerChoiceTarget(id));
-      return;
-    }
-    const kind = triggerIntents(this.model.canvas).find(
-      (intent) => intent.id === id,
-    )?.kind;
-    if (kind)
-      this.notify(
-        `${await triggerLabel(kind)} is set up when you activate this workflow.`,
-      );
+    await this.openStepDetails(triggerChoiceTarget(id));
   }
   /** The workflow settings, focused on Inputs or Result. */
   async openWorkflowSection(section: WorkflowSection) {
-    if (stepDetailsEnabled(this as StepDetailsHost)) {
-      await this.openStepDetails(
-        section === "spec/inputSchema" ? "$trigger" : "$end",
-      );
-      return;
-    }
-    if (!(await this.deselect())) return;
-    this.showInspector = true;
-    this.cdr.markForCheck();
-    this.focusField(section);
+    await this.openStepDetails(
+      section === "spec/inputSchema" ? "$trigger" : "$end",
+    );
   }
   /** The new editor's Add a step panel and where it inserts; null while closed. */
   addStep: AddStepRequest | null = null;
   /** Keys pressed while Add a step opens; its search replays them. */
   private readonly earlyKeys = new EarlyKeys("weave-add-step-panel");
   /**
-   * A "+", a dropped edge, Add first step, N or /: the Add a step panel in
-   * the new editor (triggers first on an empty workflow), the step picker
-   * in the classic one.
+   * A "+", a dropped edge, Add first step, N or /: the Add a step panel
+   * (triggers first on an empty workflow).
    */
   openPicker(
     insert: { owner: string; index: number },
@@ -4385,31 +3428,23 @@ export class App implements CanvasHost {
   ) {
     if (this.editingLocked || this.model.readonly) return;
     if (this.profile) void this.loadActionCatalog();
-    if (this.editorNext) {
-      const empty =
-        !this.model.definition.spec.steps.length &&
-        !this.model.canvas.triggers?.length;
-      this.picker = null;
-      this.earlyKeys.start();
-      this.addStep = {
-        insert,
-        label,
-        anchor,
-        start: empty ? "triggers" : "next",
-        opened: this.model.opened,
-        mark: placeMark(this.model, insert),
-      };
-    } else
-      this.picker = {
-        target: { ...insert, point: { x: 0, y: 0 }, label },
-        anchor,
-      };
+    const empty =
+      !this.model.definition.spec.steps.length &&
+      !this.model.canvas.triggers?.length;
+    this.earlyKeys.start();
+    this.addStep = {
+      insert,
+      label,
+      anchor,
+      start: empty ? "triggers" : "next",
+      opened: this.model.opened,
+      mark: placeMark(this.model, insert),
+    };
     this.cdr.markForCheck();
   }
   /** Add a tool to an agent: the Add a step panel lists its tools; Escape returns focus to what opened it. */
   openToolPanel(request: ToolPanelRequest, anchor: HTMLElement | null) {
-    if (this.editingLocked || this.model.readonly || !this.editorNext) return;
-    this.picker = null;
+    if (this.editingLocked || this.model.readonly) return;
     this.earlyKeys.start();
     this.addStep = {
       // A tool goes into the agent, not at a place in the workflow.
@@ -4424,11 +3459,10 @@ export class App implements CanvasHost {
     this.cdr.markForCheck();
   }
   isPickerOpenAt(insert: { owner: string; index: number }) {
-    const open = this.addStep?.insert ?? this.picker?.target;
+    const open = this.addStep?.insert;
     return !!open && open.owner === insert.owner && open.index === insert.index;
   }
   closePicker() {
-    this.picker = null;
     this.addStep = null;
     this.earlyKeys.stop();
     this.cdr.markForCheck();
@@ -4510,25 +3544,7 @@ export class App implements CanvasHost {
       void this.openStepDetails("$trigger");
       return;
     }
-    if (stepDetailsEnabled(this as StepDetailsHost)) {
-      void this.openStepDetails(triggerChoiceTarget(id));
-      return;
-    }
-    const label = await triggerLabel(kind);
-    if (!current()) return;
-    this.notify(
-      `Added the ${label} trigger. Set it up when you activate the workflow.`,
-    );
-    this.cdr.markForCheck();
-    afterNextRender(
-      () =>
-        document
-          .querySelector<HTMLElement>(
-            `[data-tile="${CSS.escape(`$trigger:${id}`)}"] .tile-body`,
-          )
-          ?.focus(),
-      { injector: this.injector },
-    );
+    void this.openStepDetails(triggerChoiceTarget(id));
   }
   moveStep(id: string, insert: { owner: string; index: number }) {
     this.connectingNode = "";
@@ -4540,7 +3556,7 @@ export class App implements CanvasHost {
       this.notify(
         this.model.readonly
           ? "Fix the source before changing the canvas."
-          : "Editing is paused while the simulation runs.",
+          : RUNS_READ_ONLY,
       );
       return false;
     }
@@ -4628,7 +3644,7 @@ export class App implements CanvasHost {
       this.notify(
         this.model.readonly
           ? "Fix the source before pasting steps."
-          : "Editing is paused while the simulation runs.",
+          : RUNS_READ_ONLY,
       );
       return null;
     }
@@ -4790,7 +3806,7 @@ export class App implements CanvasHost {
       this.notify(
         this.model.readonly
           ? "Fix the source before tidying the canvas."
-          : "Editing is paused while the simulation runs.",
+          : RUNS_READ_ONLY,
       );
       return false;
     }
@@ -4812,39 +3828,13 @@ export class App implements CanvasHost {
   }
   /** Selects a step and moves focus into its details: their title, or the step name to rename it. */
   async openStep(id: string, focus: "details" | "rename" | "issues") {
-    // Blur can rename the tile before its double-click reaches the canvas.
-    const renamed = this.inspectorRename;
-    this.inspectorRename = null;
-    if (
-      renamed &&
-      renamed.from === id &&
-      renamed.model === this.model &&
-      renamed.opened === this.model.opened &&
-      renamed.revision === this.model.revision &&
-      renamed.source === this.model.source &&
-      renamed.to === this.model.selected &&
-      !this.nodes.some((node) => node.step.id === id)
-    )
-      id = renamed.to;
-    if (stepDetailsEnabled(this as StepDetailsHost)) {
-      await this.openStepDetails(id, {
-        focus:
-          focus === "issues"
-            ? this.badgeFocus(id)
-            : { kind: focus === "rename" ? "rename" : "first" },
-        revealAll: focus === "issues",
-      });
-      return;
-    }
-    const node = this.nodes.find((n) => n.step.id === id);
-    if (!node) return;
-    await this.select(node);
-    if (this.model.selected !== id) return;
-    this.focusLater(() =>
-      focus === "rename"
-        ? document.querySelector<HTMLElement>("#step-name-input")
-        : document.querySelector<HTMLElement>(".inspector-header h2"),
-    );
+    await this.openStepDetails(id, {
+      focus:
+        focus === "issues"
+          ? this.badgeFocus(id)
+          : { kind: focus === "rename" ? "rename" : "first" },
+      revealAll: focus === "issues",
+    });
   }
   /** Deletes steps as one undo step; one step goes through `remove`, which moves focus to its neighbor. */
   async removeSteps(ids: readonly string[]) {
@@ -4862,7 +3852,6 @@ export class App implements CanvasHost {
     this.perform(() => (copies = this.model.duplicateRun(ids)));
     if (this.error || !copies.length) return;
     this.notify(`Duplicated ${ids.length} steps.`);
-    this.loadInspector();
     this.focusStep(copies[0]);
   }
   /** A step kind dropped on a "+" of the left-to-right canvas. */
@@ -4875,7 +3864,7 @@ export class App implements CanvasHost {
   }
   /** The workflow's views; the new editor adds the workflow's runs. */
   get editorViews() {
-    return this.editorNext ? nextEditorViews : classicEditorViews;
+    return editorViews;
   }
   /**
    * The run open in the Runs tab. The tab's own chunk sets it; the shell
@@ -4885,19 +3874,16 @@ export class App implements CanvasHost {
   /** Shows another view; leaving Source asks about text typed there. False when it stays. */
   async selectTab(tab: string): Promise<boolean> {
     if (tab !== this.tab) {
-      if (!this.leaveInspector()) return false;
       if (this.tab === "Source" && !(await this.settleSource())) return false;
       void this.flushAutosave();
       this.forgetRun();
     }
     this.tab = tab;
     if (tab === "Designer") this.outlineNotice = false;
-    if (tab !== "Designer" && window.innerWidth <= 1280)
-      this.showInspector = false;
     this.cdr.markForCheck();
     return true;
   }
-  /** Designer | Source | Outline: arrow keys, Home and End move between them. */
+  /** Canvas | Source | Outline | Runs: arrow keys, Home and End move between them. */
   viewKey(event: KeyboardEvent) {
     const views = this.editorViews;
     const index = views.indexOf(this.tab);
@@ -4934,54 +3920,6 @@ export class App implements CanvasHost {
   private forgetRun() {
     this.runView()?.close();
     this.runView.set(null);
-  }
-  paneResize(event: PointerEvent, pane: "palette" | "inspector") {
-    this.resizing = {
-      pane,
-      x: event.clientX,
-      initial: pane === "palette" ? this.paletteWidth : this.inspectorWidth,
-    };
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  }
-  paneMove(event: PointerEvent) {
-    const r = this.resizing;
-    if (!r) return;
-    const delta = (event.clientX - r.x) * (r.pane === "palette" ? 1 : -1);
-    this.setPane(r.pane, r.initial + delta);
-  }
-  setPane(pane: "palette" | "inspector", width: number) {
-    const available =
-      this.windowWidth - (this.navFull ? 224 : 64) - 48 - 32 - 400;
-    const maximum =
-      pane === "palette"
-        ? Math.min(256, available - this.inspectorWidth)
-        : Math.min(INSPECTOR_MAX, available - this.paletteWidth);
-    if (pane === "palette")
-      this.paletteWidth = Math.max(176, Math.min(maximum, width));
-    else {
-      this.inspectorWidth = Math.max(INSPECTOR_MIN, Math.min(maximum, width));
-      store(inspectorWidthKey, String(this.inspectorWidth));
-    }
-  }
-  paneKey(event: KeyboardEvent, pane: "palette" | "inspector") {
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      const width =
-        pane === "palette" ? this.paletteWidth : this.inspectorWidth;
-      this.setPane(
-        pane,
-        width +
-          (event.key === "ArrowRight" ? 16 : -16) *
-            (pane === "palette" ? 1 : -1),
-      );
-    }
-    if (event.key === "Home") {
-      if (pane === "palette") this.paletteWidth = 208;
-      else {
-        this.inspectorWidth = defaultInspectorWidth();
-        store(inspectorWidthKey, String(this.inspectorWidth));
-      }
-    }
   }
   @HostListener("window:resize") resize() {
     this.windowWidth = window.innerWidth;
@@ -5026,53 +3964,6 @@ export class App implements CanvasHost {
     return this.selected?.step.kind === "parallel"
       ? Object.keys(this.selected.step["branches"] as Record<string, unknown>)
       : [];
-  }
-  caseIndexes() {
-    return this.selected?.step.kind === "switch"
-      ? (this.selected.step["cases"] as unknown[]).map((_, i) => i)
-      : [];
-  }
-  manageBranch(
-    operation: "add" | "remove" | "rename" | "up" | "down",
-    name?: string,
-    event?: Event,
-  ) {
-    if (!this.propertyValid() || !this.selected) return;
-    this.flushInspector();
-    const id = this.selected.step.id;
-    this.perform(() => {
-      this.model.editBranches(
-        id,
-        operation,
-        name,
-        event ? this.value(event) : undefined,
-      );
-    });
-  }
-  updateWorkflowOptions() {
-    if (!this.workflowValid()) return;
-    this.perform(() =>
-      this.model.updateWorkflow(JSON.parse(this.workflowBuffer) as Workflow),
-    );
-  }
-  switchPropertyMode() {
-    if (!this.leaveInspector()) return;
-    if (this.advancedProperties) {
-      try {
-        const step = JSON.parse(this.inspectorBuffer) as Step;
-        if (
-          step.id !== this.selected?.step.id ||
-          step.kind !== this.selected?.step.kind
-        )
-          throw Error("Step identity and kind cannot change in the inspector.");
-        this.propertyStep = step;
-      } catch (e) {
-        this.fail(e);
-        return;
-      }
-    }
-    this.advancedProperties = !this.advancedProperties;
-    this.propertyValid.set(true);
   }
   get canManageMembers() {
     if (!this.profile?.tenantId) return false;
@@ -5345,103 +4236,6 @@ export class App implements CanvasHost {
       this.cdr.markForCheck();
     }
   }
-  private bufferStep(): Step {
-    return JSON.parse(this.inspectorBuffer) as Step;
-  }
-  /** False while Advanced JSON holds text that is not a step yet. */
-  get bufferReadable() {
-    try {
-      this.bufferStep();
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  /** The buffered step for an edit, or null with an explanation when its JSON is invalid. */
-  private editableStep(): Step | null {
-    try {
-      return this.bufferStep();
-    } catch {
-      this.error =
-        "Fix the step configuration JSON in Advanced JSON before changing the action.";
-      this.errorCode = "";
-      return null;
-    }
-  }
-  private setBuffer(step: Step, refreshGrid = false, field = "step") {
-    this.inspectorBuffer = JSON.stringify(step, null, 2);
-    if (refreshGrid) this.propertyStep = structuredClone(step);
-    this.queueInspector("step", this.inspectorBuffer, field);
-  }
-  stepEdit(value: unknown, field = "step") {
-    const step = value as Step;
-    // A mounted grid can retain the ID from before a live rename.
-    if (this.selected) step.id = this.selected.step.id;
-    // Fields edited outside the property table keep their buffered values.
-    if (step.kind === "action") {
-      const buffer = this.bufferStep();
-      for (const key of this.inspectorHiddenFields)
-        if (buffer[key] === undefined) delete step[key];
-        else step[key] = buffer[key];
-    }
-    this.setBuffer(step, false, field);
-    if (step.kind === "action") this.syncActionContract();
-  }
-  actionVersionEdit(value: unknown) {
-    const step = this.editableStep();
-    if (!step) return;
-    step["uses"] = (value as Step)["uses"];
-    this.setBuffer(step, false, "uses");
-    this.syncActionContract();
-  }
-  /**
-   * Fields the property table leaves out because the inspector shows them
-   * already: the connection slot and, field by field, the input; and the
-   * action version when the published actions picker chooses it.
-   */
-  get inspectorHiddenFields() {
-    if (this.selected?.step.kind !== "action") return noHiddenFields;
-    return this.actionInputMode === "fields" && this.actionContract
-      ? actionFieldsPickerHiddenFields
-      : actionPickerHiddenFields;
-  }
-  /** True when the inspector holds edits that are not applied to the workflow yet. */
-  get inspectorDirty() {
-    const step = this.selected?.step;
-    if (!step || !this.inspectorBuffer) return false;
-    try {
-      return JSON.stringify(this.bufferStep()) !== JSON.stringify(step);
-    } catch {
-      return true;
-    }
-  }
-  /**
-   * Where the inspector's fields sit, so their data suggestions follow the
-   * compiler's scope rules (computed lazily by the forms).
-   */
-  get referenceContext(): ReferenceContext {
-    const key = `${this.tick()}:${this.model.selected}:${this.contractCache.size}`;
-    if (this.scopeCache.key !== key || !this.scopeCache.value)
-      this.scopeCache = {
-        key,
-        value: {
-          definition: this.model.definition,
-          stepId: this.model.selected || "$workflow",
-          actionOutput: (uses) =>
-            (
-              this.contractCache.get(uses)?.["spec"] as Record<string, unknown>
-            )?.["outputSchema"],
-          decisionOutput: (uses) =>
-            (
-              this.decisionContracts.get(uses)?.["spec"] as Record<
-                string,
-                unknown
-              >
-            )?.["outputSchema"],
-        },
-      };
-    return this.scopeCache.value!;
-  }
   /** Example JSON to schema, through the local Studio host (never fetched). */
   inferSchema: InferSchema = async (samples) =>
     (await import("./forms/ui/schema-designer")).inferViaHttpAction(
@@ -5558,51 +4352,17 @@ export class App implements CanvasHost {
     };
     await Promise.all([read(), read(), read()]);
   }
-  /** The catalog entry for the action version the inspector buffer uses. */
-  get selectedCatalogAction() {
-    if (this.selected?.step.kind !== "action") return undefined;
-    let uses = "";
-    try {
-      uses = String(this.bufferStep()["uses"] ?? "");
-    } catch {
-      return undefined;
-    }
-    return this.actionVersions.find(
-      (item) => `${item["name"]}@${item["version"]}` === uses,
-    );
-  }
-  get integrationState():
-    | "offline"
-    | "identity"
-    | "forbidden"
-    | "loading"
-    | "error"
-    | "empty"
-    | "ready" {
-    if (!this.profile) return "offline";
-    if (!this.identity) return "identity";
-    if (!this.can("catalog.read") || this.catalogError?.status === 403)
-      return "forbidden";
-    if (this.catalogState === "error") return "error";
-    if (this.catalogState !== "ready") return "loading";
-    return this.actionVersions.length ? "ready" : "empty";
-  }
   /**
-   * Shows the contract for the action version in the inspector buffer. Results
-   * are fenced by a generation and by the buffered version, so a slow or
-   * repeated load never restores an action the person moved away from.
+   * Loads the contract of the selected action step's version. Results are
+   * fenced by a generation and by the step's version, so a slow or repeated
+   * load never restores an action the person moved away from.
    */
-  syncActionContract(fresh = false) {
+  syncActionContract() {
     if (this.selected?.step.kind !== "action") return;
-    let uses = "";
-    try {
-      uses = String(this.bufferStep()["uses"] ?? "");
-    } catch {
-      return;
-    }
+    const uses = String(this.selected.step["uses"] ?? "");
     const cached = this.contractCache.get(uses);
     if (cached) {
-      if (this.actionContract !== cached) this.showContract(cached, fresh);
+      if (this.actionContract !== cached) this.showContract(cached);
       return;
     }
     const item = this.actionVersions.find(
@@ -5617,18 +4377,12 @@ export class App implements CanvasHost {
       return;
     }
     if (this.contractPending === uses) return;
-    void this.fetchContract(String(item["id"]), uses, fresh);
+    void this.fetchContract(String(item["id"]), uses);
   }
   private contractPending = "";
-  retryContract() {
-    this.contractPending = "";
-    this.syncActionContract();
-  }
-  private async fetchContract(id: string, uses: string, fresh: boolean) {
+  private async fetchContract(id: string, uses: string) {
     const generation = ++this.contractGeneration,
-      scope = this.profile,
-      opened = this.model.opened,
-      nodeId = this.selected?.step.id;
+      scope = this.profile;
     this.contractPending = uses;
     this.actionContract = null;
     this.contractState = "loading";
@@ -5651,26 +4405,16 @@ export class App implements CanvasHost {
       this.infoCache.tick = -1;
       if (generation !== this.contractGeneration) return;
       this.contractPending = "";
-      // Contracts are keyed by version: show it only if the inspector still uses it.
-      let current = "";
-      try {
-        current =
-          this.selected?.step.kind === "action"
-            ? String(this.bufferStep()["uses"] ?? "")
-            : "";
-      } catch {
-        current = "";
-      }
+      // Contracts are keyed by version: show it only if the selected step still uses it.
+      const current =
+        this.selected?.step.kind === "action"
+          ? String(this.selected.step["uses"] ?? "")
+          : "";
       if (current !== uses) {
         this.contractState = "idle";
         return;
       }
-      this.showContract(
-        document,
-        fresh &&
-          opened === this.model.opened &&
-          nodeId === this.selected?.step.id,
-      );
+      this.showContract(document);
     } catch (e) {
       if (generation !== this.contractGeneration) return;
       this.contractPending = "";
@@ -5680,142 +4424,14 @@ export class App implements CanvasHost {
       this.cdr.markForCheck();
     }
   }
-  /**
-   * Shows a contract. A freshly chosen action also gets boolean defaults in
-   * its input; reselecting a step never changes its buffer.
-   */
-  private showContract(contract: Record<string, unknown>, fresh: boolean) {
+  /** Shows the selected action step's contract; the step itself never changes. */
+  private showContract(contract: Record<string, unknown>) {
     this.actionContract = contract;
     this.contractState = "ready";
     this.contractError = "";
-    const step = this.bufferStep();
-    let input = step["with"];
-    if (fresh && this.actionInputFields() && fieldable(input)) {
-      input = this.freshInput(input);
-      this.setBuffer({ ...step, with: input });
-    }
-    // A newly chosen action uses the workflow's only compatible slot (WP-19),
-    // also in place of a slot chosen for the previous action that doesn't fit.
-    const requirement = this.actionRequirement();
-    const current = String(step["connection"] ?? "");
-    if (
-      fresh &&
-      (!current ||
-        (requirement &&
-          !slotsFitting(requirement, this.workflowSlots).some(
-            (slot) => slot.name === current,
-          )))
-    ) {
-      const plan = planSlot(requirement, this.workflowSlots);
-      if (plan.connection && !plan.add)
-        this.setBuffer({ ...this.bufferStep(), connection: plan.connection });
-    }
-    this.actionInputMode =
-      this.actionInputFields() && fieldable(input) ? "fields" : "expression";
-    this.actionInitialInput = input;
-    this.actionMissing = [];
-    this.actionInputValid.set(true);
-    if (fresh && this.pendingInspector) {
-      if (this.actionChoiceRevision !== null)
-        this.pendingInspector.continueRevision = this.actionChoiceRevision;
-      this.flushInspector();
-      this.actionChoiceRevision = null;
-    }
-  }
-  /**
-   * The input of a newly chosen action: inputs its schema doesn't allow are
-   * dropped (allowed extra inputs stay) and required yes/no inputs start
-   * at their default or false; bound inputs keep their binding.
-   */
-  private freshInput(input: unknown): unknown {
-    const schema = this.actionInputSchema() as Record<string, unknown>;
-    const declared = (schema["properties"] ?? {}) as Record<string, unknown>;
-    const patterns = Object.keys(
-      (schema["patternProperties"] ?? {}) as Record<string, unknown>,
-    );
-    const allowed = (key: string) =>
-      key in declared ||
-      patterns.some((pattern) => {
-        try {
-          return new RegExp(pattern, "u").test(key);
-        } catch {
-          return false;
-        }
-      }) ||
-      schema["additionalProperties"] !== false;
-    const keep = (data: Record<string, unknown>) =>
-      Object.fromEntries(Object.entries(data).filter(([key]) => allowed(key)));
-    if (isRecord(input) && isRecord(input["object"])) {
-      const fields: Record<string, unknown> = keep(input["object"]);
-      for (const [name, value] of Object.entries(this.withDefaults({})))
-        if (!(name in fields)) fields[name] = { literal: value };
-      return { object: fields };
-    }
-    const literal =
-      isRecord(input) && isRecord(input["literal"]) ? input["literal"] : {};
-    return { literal: this.withDefaults(keep(structuredClone(literal))) };
-  }
-  /** A literal object input, also recovered from a mapped object of literals. */
-  private literalInput(input: unknown): Record<string, unknown> | null {
-    const value = (input ?? {}) as Record<string, unknown>;
-    if (isRecord(value["literal"])) return structuredClone(value["literal"]);
-    if (
-      isRecord(value["object"]) &&
-      Object.values(value["object"]).every(
-        (child) => isRecord(child) && "literal" in child,
-      )
-    )
-      return Object.fromEntries(
-        Object.entries(value["object"]).map(([key, child]) => [
-          key,
-          structuredClone((child as { literal: unknown }).literal),
-        ]),
-      );
-    return null;
-  }
-  /**
-   * Required, non-secret yes/no inputs start at their default or false, and
-   * required constants at their value; optional ones stay unset (absent is
-   * not false).
-   */
-  private withDefaults(literal: Record<string, unknown>) {
-    const data = structuredClone(literal);
-    const schema = this.actionInputSchema();
-    for (const name of schema.required ?? []) {
-      const field = schema.properties?.[name] as
-        | Record<string, unknown>
-        | undefined;
-      if (
-        !field ||
-        field["x-secret"] === true ||
-        field["writeOnly"] === true ||
-        data[name] !== undefined
-      )
-        continue;
-      if ("const" in field) data[name] = structuredClone(field["const"]);
-      else if (field["type"] === "boolean")
-        data[name] =
-          typeof field["default"] === "boolean" ? field["default"] : false;
-    }
-    return data;
   }
   actionSpec() {
     return (this.actionContract?.["spec"] ?? {}) as Record<string, unknown>;
-  }
-  actionImplementation() {
-    return (this.actionSpec()["implementation"] ?? {}) as Record<
-      string,
-      unknown
-    >;
-  }
-  actionInputSchema() {
-    return (this.actionSpec()["inputSchema"] ?? {}) as Schema;
-  }
-  actionInputFields() {
-    return (
-      this.actionInputSchema().type === "object" &&
-      Object.keys(this.actionInputSchema().properties ?? {}).length > 0
-    );
   }
   actionRequirement() {
     return (this.actionSpec()["connection"] ?? null) as {
@@ -5823,20 +4439,11 @@ export class App implements CanvasHost {
       required?: boolean;
     } | null;
   }
-  sideEffectLabel() {
-    const effect = String(this.actionSpec()["sideEffect"] ?? "");
-    return sideEffects[effect] ?? (effect || "Not declared");
-  }
   retryLabel() {
     const retry = (this.actionSpec()["retry"] ?? {}) as Record<string, number>;
     const attempts = retry["maxAttempts"] ?? 1;
     if (attempts <= 1) return "One attempt, no automatic retry";
     return `Up to ${attempts} attempts, waiting ${retry["initialDelaySeconds"] ?? 1}–${retry["maxDelaySeconds"] ?? 30} seconds between them`;
-  }
-  connectionRequirementLabel() {
-    const requirement = this.actionRequirement();
-    if (!requirement) return "No connection needed";
-    return `${requirement.required === false ? "Optional" : "Requires a"} ${requirement.connector} connection`;
   }
   /** Connection slots declared by the workflow (spec.connections). */
   get workflowSlots(): ConnectionSlot[] {
@@ -5862,227 +4469,6 @@ export class App implements CanvasHost {
           (requirement.required === false || slot.required)),
     );
   }
-  bufferedConnection() {
-    try {
-      return String(this.bufferStep()["connection"] ?? "");
-    } catch {
-      return "";
-    }
-  }
-  chooseConnectionSlot(event: Event | string) {
-    const name = typeof event === "string" ? event : this.value(event);
-    const step = this.editableStep();
-    if (!step) return;
-    if (name) step["connection"] = name;
-    else delete step["connection"];
-    this.setBuffer(step);
-  }
-  suggestedSlotName() {
-    const connector = (
-      this.actionRequirement()?.connector ??
-      this.newSlotConnector ??
-      ""
-    ).split("@")[0];
-    const base =
-      connector
-        .replace(/[^A-Za-z0-9_.-]/g, "-")
-        .replace(/^[^A-Za-z0-9]+/, "") || "connection";
-    const used = new Set(this.workflowSlots.map((slot) => slot.name));
-    let name = base,
-      n = 2;
-    while (used.has(name)) name = `${base}-${n++}`;
-    return name;
-  }
-  slotUseCount(name: string) {
-    return this.nodes.filter(
-      (node) =>
-        (["action", "llm"].includes(node.step.kind) &&
-          node.step["connection"] === name) ||
-        usesSlot(node.step, name),
-    ).length;
-  }
-  slotConnectorOptions() {
-    return [
-      ...new Set([
-        ...this.workflowSlots.map((slot) => slot.connector),
-        ...(this.actionRequirement()
-          ? [this.actionRequirement()!.connector]
-          : []),
-      ]),
-    ];
-  }
-  async updateConnectionSlot(previous: string, slot: ConnectionSlot) {
-    if (
-      this.editingLocked ||
-      this.model.readonly ||
-      !(await this.ensureApplied())
-    )
-      return;
-    this.perform(() => changeSlot(this.model, previous, slot));
-    this.cdr.markForCheck();
-  }
-  async removeConnectionSlot(name: string) {
-    if (
-      this.editingLocked ||
-      this.model.readonly ||
-      !(await this.ensureApplied())
-    )
-      return;
-    const count = this.slotUseCount(name);
-    if (
-      !(await this.dialogs.confirm({
-        title: "Remove connection slot?",
-        // The agents whose model or tools run on it are named, not counted twice.
-        message: slotRemovalMessage(
-          name,
-          count,
-          this.nodes
-            .filter((node) => usesSlot(node.step, name))
-            .map((node) => node.step.id),
-        ),
-        confirmLabel: "Remove slot",
-      }))
-    )
-      return;
-    this.perform(() => changeSlot(this.model, name, null));
-    if (this.error) return;
-    const revision = this.model.revision;
-    this.notify(`Removed connection slot ${name}.`, {
-      label: "Undo",
-      run: async () => {
-        const done = await this.undoIfUnchanged(
-          () => this.model.revision === revision,
-        );
-        if (done === "changed")
-          this.notify("The workflow changed since. Use Undo in the toolbar.");
-      },
-    });
-    this.cdr.markForCheck();
-  }
-  connectionSlotButton() {
-    const name =
-      this.actionRequirement()
-        ?.connector.split("@")[0]
-        .replace(/^weave-/, "") ?? "";
-    const label =
-      name === "postgresql" ? "PostgreSQL" : name === "http" ? "HTTP" : name;
-    return label ? `Add a ${label} connection slot` : "Add connection slot";
-  }
-  /** Declares and selects the slot as a single reversible change. */
-  addConnectionSlot() {
-    if (this.editingLocked || this.model.readonly) return;
-    const requirement = this.actionRequirement();
-    const slot = {
-      name: (this.newSlotNameEdited
-        ? this.newSlotName
-        : this.suggestedSlotName()
-      ).trim(),
-      connector: requirement?.connector ?? this.newSlotConnector.trim(),
-      required:
-        requirement?.required !== false && !!requirement
-          ? true
-          : this.newSlotRequired,
-    };
-    this.slotError = slotValidation(slot, this.workflowSlots);
-    if (this.slotError) return;
-    const buffered = this.selected ? this.editableStep() : null;
-    if (this.selected && !buffered) return;
-    this.perform(() =>
-      this.model.batch(() => {
-        changeSlot(this.model, "", slot);
-        if (buffered)
-          this.model.update(
-            buffered.id,
-            JSON.stringify({ ...buffered, connection: slot.name }),
-          );
-      }),
-    );
-    if (this.error) return;
-    this.newSlotName = "";
-    this.newSlotNameEdited = false;
-    this.newSlotConnector = "";
-    this.message = `Added connection slot ${slot.name}.`;
-    this.cdr.markForCheck();
-  }
-  /** Plain-language reasons the selected action step cannot run yet. */
-  integrationIssues() {
-    let step: Step;
-    try {
-      step = this.bufferStep();
-    } catch {
-      return ["Fix the step configuration JSON."];
-    }
-    const issues: string[] = [];
-    const uses = String(step["uses"] ?? "");
-    if (!uses || uses === placeholderAction)
-      issues.push(
-        this.integrationState === "ready"
-          ? "Choose a published action."
-          : "Enter the action version to call.",
-      );
-    else if (
-      this.integrationState === "ready" &&
-      !this.selectedCatalogAction &&
-      !this.catalogAppending
-    )
-      issues.push(
-        `${uses} is not in the published catalog for this project. Choose a published action.`,
-      );
-    const contract = this.actionContract;
-    if (contract) {
-      const literal = this.literalInput(step["with"]);
-      // Field by field, a field bound to data or a formula counts as set.
-      const missing =
-        this.actionInputMode === "fields"
-          ? this.actionMissing
-          : literal && this.actionInputFields()
-            ? missingRequired(withoutSecrets(this.actionInputSchema()), literal)
-            : [];
-      if (missing.length)
-        issues.push(`Fill in the required inputs: ${missing.join(", ")}.`);
-    }
-    const connection = String(step["connection"] ?? "");
-    const requirement = contract ? this.actionRequirement() : null;
-    const slot = this.workflowSlots.find((s) => s.name === connection);
-    if (connection && !slot)
-      issues.push(
-        `The workflow has no connection slot named ${connection}. Choose another slot or add it.`,
-      );
-    else if (requirement && !connection && requirement.required !== false)
-      issues.push(`Choose a connection slot for ${requirement.connector}.`);
-    else if (
-      requirement &&
-      slot &&
-      !this.compatibleSlots().some((s) => s.name === slot.name)
-    )
-      issues.push(
-        `Slot ${slot.name} does not provide a required ${requirement.connector} connection.`,
-      );
-    else if (contract && !requirement && connection)
-      issues.push("This action does not use a connection. Clear the slot.");
-    return issues;
-  }
-  chooseCatalogAction(id: string) {
-    if (!id || !this.selected || this.selected.step.kind !== "action") return;
-    const item = this.actionVersions.find((entry) => entry["id"] === id);
-    if (!item) return;
-    const step = this.editableStep();
-    if (!step) return;
-    this.actionChoiceRevision = null;
-    step["uses"] = `${item["name"]}@${item["version"]}`;
-    this.setBuffer(step, true);
-    this.syncActionContract(true);
-    this.flushInspector();
-    this.actionChoiceRevision = this.model.revision;
-  }
-  /** The action version in the inspector buffer, for the action picker. */
-  bufferedUses(): string | null {
-    try {
-      return String(this.bufferStep()["uses"] ?? "") || null;
-    } catch {
-      return null;
-    }
-  }
   /** Action contracts already loaded, for the action pickers' details. */
   get catalogContracts(): ReadonlyMap<string, Record<string, unknown>> {
     if (this.contractView.revision !== this.contractRevision)
@@ -6098,12 +4484,6 @@ export class App implements CanvasHost {
     else this.contractCache.delete(uses);
     this.contractRevision++;
     this.infoCache.tick = -1;
-  }
-  /** The selected step's slot when it names a weave-http@2.0.0 connection. */
-  httpSlot(): string {
-    const name = this.bufferedConnection();
-    const slot = this.workflowSlots.find((s) => s.name === name);
-    return slot?.connector === "weave-http@2.0.0" ? name : "";
   }
   /** Opens the API action builder; "step" fills the selected action step. */
   async openApiBuilder(context: UseContext, tab: BuilderTab = "describe") {
@@ -6226,136 +4606,6 @@ export class App implements CanvasHost {
     const bridge = await import("./integrations/editor-bridge");
     bridge.startFromTemplate(this, choice);
   }
-  actionInputChange(expression: unknown) {
-    const step = this.editableStep();
-    if (!step) return;
-    step["with"] = expression;
-    this.setBuffer(step);
-  }
-  /**
-   * Switches between field-by-field input and one custom expression for the
-   * whole input. Fields can't show some expressions; replacing one asks first.
-   * An invalid draft keeps the switch from hiding it.
-   */
-  async customInput(custom: boolean) {
-    if (!this.leaveInspector()) return;
-    const step = this.editableStep();
-    if (!step) return;
-    if (!custom && !fieldable(step["with"])) {
-      if (
-        !(await this.dialogs.confirm({
-          title: "Edit the input field by field?",
-          message:
-            "The input is one custom expression that fields can't show. Editing field by field replaces it with empty fields.",
-          confirmLabel: "Replace with fields",
-          cancelLabel: "Keep the expression",
-        }))
-      )
-        return;
-      step["with"] = { literal: this.withDefaults({}) };
-      this.setBuffer(step, true);
-    }
-    this.actionInitialInput = step["with"];
-    // The whole-input expression starts from the input typed so far.
-    this.propertyStep = structuredClone(step);
-    this.actionInputMode = custom ? "expression" : "fields";
-    this.actionInputValid.set(true);
-    this.cdr.markForCheck();
-  }
-  async copyOutputReference() {
-    const reference = `/steps/${this.selected?.step.id}/output`;
-    try {
-      await navigator.clipboard.writeText(reference);
-      this.message = `Copied ${reference}.`;
-    } catch {
-      this.message = `Copy ${reference} from the inspector.`;
-    }
-    this.cdr.markForCheck();
-  }
-  async useActionOutput() {
-    if (
-      !this.selected ||
-      !this.actionContract ||
-      this.model.readonly ||
-      this.editingLocked ||
-      !this.canApply ||
-      this.selected.owner !== "root"
-    )
-      return;
-    this.flushInspector();
-    const opened = this.model.opened,
-      revision = this.model.revision,
-      stepId = this.selected.step.id;
-    const schema = structuredClone(this.actionSpec()["outputSchema"] ?? {});
-    if (
-      !(await this.dialogs.confirm({
-        title: "Replace the workflow result?",
-        message:
-          "This uses the action's output and schema as the workflow result. The current result mapping will be replaced. You can undo this change.",
-        confirmLabel: "Replace result",
-        cancelLabel: "Keep current result",
-      }))
-    )
-      return;
-    if (
-      opened !== this.model.opened ||
-      revision !== this.model.revision ||
-      stepId !== this.selected?.step.id ||
-      this.editingLocked ||
-      this.model.readonly
-    ) {
-      this.notify(
-        "The draft changed while the dialog was open. Review the result again.",
-      );
-      return;
-    }
-    const doc = structuredClone(this.model.definition);
-    doc.spec.output = { ref: `/steps/${stepId}/output` };
-    doc.spec["outputSchema"] = schema;
-    this.perform(() => this.model.updateWorkflow(doc));
-    if (this.error) return;
-    const changedRevision = this.model.revision;
-    this.notify("Workflow result updated.", {
-      label: "Undo",
-      run: async () => {
-        const done = await this.undoIfUnchanged(
-          () =>
-            this.model.opened === opened &&
-            this.model.revision === changedRevision,
-        );
-        if (done === "changed")
-          this.notify("The workflow changed since. Use Undo in the toolbar.");
-      },
-    });
-    this.cdr.markForCheck();
-  }
-  serializeStep(step: unknown) {
-    return JSON.stringify(step, null, 2);
-  }
-  get canApply() {
-    return (
-      !this.model.readonly &&
-      this.propertyValid() &&
-      (this.actionInputMode !== "fields" ||
-        !this.actionContract ||
-        this.actionInputValid())
-    );
-  }
-  updateStep() {
-    const form = document.querySelector<HTMLFormElement>(".action-input-form");
-    if (
-      this.selected?.step.kind === "action" &&
-      this.actionInputMode === "fields" &&
-      form &&
-      !form.reportValidity()
-    )
-      return;
-    if (!this.canApply) return;
-    this.perform(() =>
-      this.model.update(this.model.selected, this.inspectorBuffer),
-    );
-    if (!this.error) this.message = "Changes applied.";
-  }
   renameWorkflow(event: Event) {
     this.perform(() => this.model.renameWorkflow(this.value(event)));
   }
@@ -6390,10 +4640,7 @@ export class App implements CanvasHost {
   }
   pointerDown(event: PointerEvent, node: Node) {
     if (event.button !== 0 || this.model.readonly || this.editingLocked) return;
-    // Switching away from unapplied edits asks first; no drag starts meanwhile.
-    const asks = this.model.selected !== node.step.id && !!this.editsPending;
     void this.select(node, false);
-    if (asks) return;
     this.dragNode = {
       id: node.step.id,
       start: { x: event.clientX, y: event.clientY },
@@ -6491,28 +4738,6 @@ export class App implements CanvasHost {
     this.message =
       "Choose an insertion target to move this step in the structured sequence.";
   }
-  /**
-   * A "+" moves the step chosen with "Move" there; otherwise it opens the
-   * step picker at that position (a second click closes it).
-   */
-  connectTo(target: Target, event?: Event) {
-    if (this.editingLocked) return;
-    if (this.connectingNode) {
-      const id = this.connectingNode;
-      this.connectingNode = "";
-      this.moveTo(id, target);
-      return;
-    }
-    if (this.pickerOpenAt(target)) {
-      this.picker = null;
-      return;
-    }
-    const anchor = event?.currentTarget;
-    if (this.model.readonly || !(anchor instanceof HTMLElement)) return;
-    this.picker = { target, anchor };
-    this.connectingNode = "";
-    if (this.profile) void this.loadActionCatalog();
-  }
   private moveTo(id: string, target: Target) {
     this.perform(() => {
       if (this.model.unplaced.some((step) => step.id === id))
@@ -6533,121 +4758,6 @@ export class App implements CanvasHost {
       },
     });
     this.focusStep(id);
-  }
-  nodeActions(node: Node): RowMenuItem[] {
-    const disabled = this.model.readonly || this.editingLocked;
-    return [
-      ...(node.step.kind === "humanTask"
-        ? [
-            {
-              label: "Add paths for answers",
-              disabled,
-              run: () => void this.branchOnDecision(node.step.id),
-            },
-          ]
-        : []),
-      { label: "Move to…", disabled, run: () => this.startMove(node.step.id) },
-      {
-        label: "Duplicate",
-        disabled,
-        run: () => void this.duplicate(node.step.id),
-      },
-      {
-        label: "Delete step",
-        disabled,
-        danger: true,
-        run: () => void this.remove(node.step.id),
-      },
-    ];
-  }
-  pickerOpenAt(target: Target) {
-    return (
-      this.picker?.target.owner === target.owner &&
-      this.picker.target.index === target.index
-    );
-  }
-  /** Inserts the picked step at the picker's "+" and focuses the new node. */
-  async insertFromPicker(choice: StepPickerChoice) {
-    if (choice.common || stepDetailsEnabled(this as StepDetailsHost))
-      return this.insertFromPickerAndOpen(choice);
-    const picker = this.picker;
-    this.picker = null;
-    if (!picker || !(await this.ensureApplied())) return;
-    if (choice.uses) {
-      // A published action comes with its connection slot (WP-19).
-      const bridge = await import("./integrations/editor-bridge");
-      await bridge.insertCatalogAction(
-        this,
-        { uses: choice.uses },
-        picker.target,
-        true,
-      );
-      return;
-    }
-    this.perform(() =>
-      this.model.insert(
-        choice.kind,
-        picker.target.owner,
-        picker.target.index,
-        choice.uses ? { uses: choice.uses } : {},
-      ),
-    );
-    if (this.error) return;
-    const id = this.model.selected;
-    this.message = `Inserted ${id}, ${this.label(choice.kind)}.`;
-    this.revealSelected();
-    this.cdr.markForCheck();
-    afterNextRender(
-      () =>
-        document
-          .querySelector<HTMLElement>(
-            `[data-step="${CSS.escape(id)}"] :is(.node-body, .tile-body)`,
-          )
-          ?.focus(),
-      { injector: this.injector },
-    );
-  }
-  /** Where a "+" puts a step, for the picker's title: "after check". */
-  pickerPlace(target: Target) {
-    return target.label.replace(/^Add a step(?: here,)?\s*/, "");
-  }
-  private openInsertionAtFocus(element: HTMLElement) {
-    if (this.editingLocked || this.model.readonly) return;
-    const slot = element.closest<HTMLElement>(".insertion-target");
-    const id =
-      element.closest("[data-step]")?.getAttribute("data-step") ??
-      this.model.selected;
-    const node = this.nodeById.get(id);
-    const target = slot
-      ? this.targets.find(
-          (target) =>
-            target.owner === slot.dataset["owner"] &&
-            target.index === Number(slot.dataset["index"]),
-        )
-      : node
-        ? this.targets.find(
-            (target) =>
-              target.owner === node.owner && target.index === node.index + 1,
-          )
-        : this.targets.find(
-            (target) => target.owner === "root" && target.index === 0,
-          );
-    if (!target) return;
-    if (this.zoom < 0.4) {
-      this.setView(0.4, this.pan);
-      afterNextRender(() => this.openInsertionAtFocus(element), {
-        injector: this.injector,
-      });
-      return;
-    }
-    const anchor =
-      document.querySelector<HTMLElement>(
-        `.insertion-target[data-owner="${CSS.escape(target.owner)}"][data-index="${target.index}"]`,
-      ) ?? document.querySelector<HTMLElement>(".first-step");
-    if (!anchor) return;
-    this.revealTarget(target);
-    this.picker = { target, anchor };
-    if (this.profile) void this.loadActionCatalog();
   }
   /** The canvas element and its size, or null while it isn't shown. */
   private canvasBox() {
@@ -6671,8 +4781,6 @@ export class App implements CanvasHost {
   }
   /** "+" and "−": ×1.2 or ÷1.2 around the canvas center. */
   zoomBy(factor: number) {
-    // The person chose a view: a fit still waiting for the canvas yields.
-    this.needsFit = false;
     const box = this.canvasBox();
     const center = box
       ? { x: box.width / 2, y: box.height / 2 }
@@ -6687,32 +4795,6 @@ export class App implements CanvasHost {
   /** Below 60 % the canvas emphasizes names, lanes and problem markers. */
   get overview() {
     return this.zoom < OVERVIEW_BELOW;
-  }
-  needsFit = false;
-  /** The next fit keeps a viewport restored with the workflow instead. */
-  private restoredView = false;
-  scheduleFit() {
-    this.needsFit = true;
-    this.cdr.detectChanges();
-  }
-  fitAfterRender() {
-    if (!this.needsFit) return;
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        // A view the person chose meanwhile (zoom, Fit all) stays.
-        if (!this.needsFit) return;
-        if (this.view === "designer" && this.tab === "Designer") {
-          const kept = this.restoredView
-            ? usableViewport(this.model.layout.viewport)
-            : null;
-          this.restoredView = false;
-          if (kept) this.setView(kept.zoom, kept.pan);
-          else this.fit();
-          this.needsFit = false;
-          this.cdr.markForCheck();
-        }
-      }),
-    );
   }
   /** The full extent includes lane borders and insertion targets. */
   private graphBounds(): Bounds {
@@ -6756,7 +4838,6 @@ export class App implements CanvasHost {
   }
   /** "Fit all" (⇧1): include the complete workflow, including End. */
   fitAll() {
-    this.needsFit = false;
     const box = this.canvasBox();
     if (!box) return;
     const view = fitAllView(this.graphBounds(), box);
@@ -6769,24 +4850,6 @@ export class App implements CanvasHost {
     if (changed) this.perform(() => this.model.autoLayout());
     this.fitAll();
     this.notify(changed ? "Layout tidied" : "Layout is already tidy");
-  }
-  /** Scroll pans; Ctrl or ⌘ with the wheel (or a pinch) zooms at the pointer. */
-  panCanvas(event: WheelEvent) {
-    event.preventDefault();
-    this.needsFit = false;
-    if (event.ctrlKey || event.metaKey) {
-      const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
-      const view = zoomAt(
-        { zoom: this.zoom, pan: this.pan },
-        wheelFactor(event.deltaY),
-        { x: event.clientX - box.left, y: event.clientY - box.top },
-      );
-      this.setView(view.zoom, view.pan);
-    } else
-      this.setView(this.zoom, {
-        x: this.pan.x - event.deltaX,
-        y: this.pan.y - event.deltaY,
-      });
   }
   /**
    * Pans so a step's card sits at least `margin` px inside the canvas, for
@@ -6805,57 +4868,10 @@ export class App implements CanvasHost {
     if (pan.x !== this.pan.x || pan.y !== this.pan.y)
       this.setView(this.zoom, pan);
   }
-  /**
-   * The canvas moves only by its pan. When the browser scrolls it anyway,
-   * to show a focused step or "+", the scroll becomes pan: the graph stays
-   * where the browser put it, and the next pan starts from there.
-   */
-  scrollToPan(event: Event) {
-    const element = event.target as HTMLElement;
-    const dx = element.scrollLeft;
-    const dy = element.scrollTop;
-    if (!dx && !dy) return;
-    element.scrollLeft = 0;
-    element.scrollTop = 0;
-    this.setView(this.zoom, { x: this.pan.x - dx, y: this.pan.y - dy });
-  }
-  /**
-   * Runs a reveal once the browser's own scroll to show focus has become
-   * pan (scroll events come before the next frame's callbacks), so the two
-   * don't add up.
-   */
-  private afterFocusScroll(reveal: () => void) {
-    requestAnimationFrame(() => reveal());
-  }
-  /** Keyboard focus on a "+" pans it into view, like a step. */
-  targetFocused(target: Target) {
-    this.afterFocusScroll(() => this.revealTarget(target));
-  }
-  revealTarget(target: Target, margin = 64) {
-    const box = this.canvasBox();
-    if (!box) return;
-    const width = target.empty ? 208 : 24;
-    const height = target.empty ? 48 : 20;
-    const pan = reveal(
-      { zoom: this.zoom, pan: this.pan },
-      {
-        x: target.point.x - width / 2,
-        y: target.point.y - height / 2,
-        width,
-        height,
-      },
-      box,
-      margin,
-    );
-    if (pan.x !== this.pan.x || pan.y !== this.pan.y)
-      this.setView(this.zoom, pan);
-  }
   /** Keeps the selected step visible once the panels settle. */
   revealSelected() {
     const id = this.model.selected;
     if (!id) return;
-    // An explicit selection or edit supersedes a still-pending initial fit.
-    this.needsFit = false;
     afterNextRender(
       () =>
         requestAnimationFrame(() => {
@@ -6881,14 +4897,6 @@ export class App implements CanvasHost {
         injector: this.injector,
       },
     );
-  }
-  graphHeight() {
-    this.nodes;
-    return this.graphSize.height;
-  }
-  graphWidth() {
-    this.nodes;
-    return this.graphSize.width;
   }
   connectionPath(
     model: StructuredCanvasAdapter,
@@ -6963,7 +4971,7 @@ export class App implements CanvasHost {
       const rows = list.diagnosticRows(
         outcome.result.diagnostics ?? [],
         this.model.definition,
-        this.stepDetailsOn(),
+        true,
         list.reviewOptionsOf(this),
       );
       const listed = list.listedResult(
@@ -7262,9 +5270,8 @@ export class App implements CanvasHost {
       } catch (e) {
         this.fail(e);
       } finally {
-        this.cdr.markForCheck();
         this.busy = "";
-        this.scheduleFit();
+        this.cdr.markForCheck();
       }
     } else await this.readDetail();
   }
@@ -7543,13 +5550,7 @@ export class App implements CanvasHost {
       return this.draftRevision === undefined
         ? true
         : await this.flushPlatformDocuments(generation);
-    this.flushInspector();
-    if (
-      this.model.readonly ||
-      this.model.unplaced.length ||
-      this.inspectorProblem ||
-      this.sourcePending
-    )
+    if (this.model.readonly || this.model.unplaced.length || this.sourcePending)
       return false;
     const draftId = this.draftId;
     const source = this.model.source;
@@ -7664,6 +5665,8 @@ export class App implements CanvasHost {
   testData: TestDataService | null = null;
   /** True once the test data service is made. */
   readonly testDataReady = signal(false);
+  /** The designer waits for the test data service, whose code didn't load: it says so with Try again. */
+  readonly testDataFailed = signal(false);
   private testDataLoading: Promise<TestDataService> | null = null;
   /**
    * The test data service, made once when the test data tools load. A failed
@@ -7687,6 +5690,8 @@ export class App implements CanvasHost {
               this.model.definition.spec.steps ?? [],
               (item) => item.id === stepId,
             )?.kind as string) === "agent",
+          // A called workflow's step, from its draft here or the published copy.
+          ...tools.calleeTestDataHooks(this),
         });
         this.execution ??= tools.createExecutionService({
           api: this.api,
@@ -7722,15 +5727,42 @@ export class App implements CanvasHost {
             {},
         });
         this.testDataReady.set(true);
+        this.testDataFailed.set(false);
         this.cdr.markForCheck();
         return this.testData;
       },
       (error: unknown) => {
         this.testDataLoading = null;
+        this.testDataFailed.set(true);
+        this.cdr.markForCheck();
         throw error;
       },
     );
     return this.testDataLoading;
+  }
+  /**
+   * Try again, after the designer's code didn't load. A browser keeps a
+   * failed load of a module for the page's life (WebKit, Firefox and older
+   * Chromium never fetch it again), so only a fresh page loads it: once
+   * Studio answers, Studio reloads and the person opens the workflow again;
+   * the editor never opened, so no edit is lost. While Studio doesn't
+   * answer, the notice comes back instead of the browser's error page.
+   */
+  async retryTestData() {
+    this.testDataFailed.set(false);
+    try {
+      await this.api.request("/studio/session");
+    } catch (e) {
+      // An HTTP answer, even a refusal, means Studio is there to reload from.
+      if (!(e instanceof ApiError)) {
+        this.testDataFailed.set(true);
+        this.cdr.markForCheck();
+        return;
+      }
+    }
+    // Edits not kept anywhere still make the browser ask first.
+    this.reloadChosen = true;
+    location.reload();
   }
   /** Execute step, Execute previous steps and Execute workflow (null until the test data tools load). */
   execution: ExecutionService | null = null;
@@ -8212,11 +6244,13 @@ export class App implements CanvasHost {
         },
         (error: unknown) => {
           this.toolsLoading = null;
-          this.notify(
-            "Studio couldn't load what test data needs. Reload the page to try again.",
-            undefined,
-            "danger",
-          );
+          // The designer waiting for them says it in place, with Try again.
+          if (this.view !== "designer" || this.testDataReady())
+            this.notify(
+              "Studio couldn't load what test data needs. Reload the page to try again.",
+              undefined,
+              "danger",
+            );
           throw error;
         },
       );
@@ -8245,23 +6279,6 @@ export class App implements CanvasHost {
     const states = this.tools.pinStatesOf(data, prints, this.foreignPins);
     this.pinStatesMemo = { prints, data, foreign: this.foreignVersion, states };
     return states;
-  }
-  private simulationDataMemo: {
-    data: StudioTestData;
-    value: { input?: Json; pins: Record<string, Json> } | null;
-  } | null = null;
-  /** What the simulation's editors start from: the test input and each step's pinned output, or null. */
-  simulationTestData(): { input?: Json; pins: Record<string, Json> } | null {
-    const service = this.testData;
-    if (!service) return null;
-    service.version();
-    this.toolsReady();
-    const data = service.data();
-    if (this.simulationDataMemo?.data === data)
-      return this.simulationDataMemo.value;
-    const value = this.tools ? this.tools.simulationDataOf(data) : null;
-    this.simulationDataMemo = { data, value };
-    return value;
   }
   pinFromElsewhere(id: string): boolean {
     this.pinStates();
@@ -8773,9 +6790,7 @@ export class App implements CanvasHost {
     if (this.model.readonly || this.model.unplaced.length) return;
     // The actions of Call an API, email and file steps publish first, after
     // validation; their dialog is the confirmation.
-    const owned = await this.publishOwnedFirst("publish", () =>
-      this.validate(),
-    );
+    const owned = await this.publishOwnedFirst(() => this.validate());
     if (owned === "stopped") return;
     if (
       owned === "none" &&
@@ -8805,6 +6820,7 @@ export class App implements CanvasHost {
         undefined,
         "Publish workflow",
       );
+      this.publishedSource = source;
       this.activation = null;
       // The platform now holds exactly these edits, as a published version.
       if (source === this.model.source) {
@@ -9143,118 +7159,22 @@ export class App implements CanvasHost {
     this.selectedRecord = null;
     void this.refresh();
   }
-  /**
-   * Compiles the workflow (reusing a compile of the same source) and opens
-   * the simulation setup for the artifact; the panel emits the requests.
-   */
-  async simulate() {
-    if (!(await this.ensureApplied())) return;
-    // A simulation compiles against the project, so the workflow's own actions publish first.
-    if ((await this.publishOwnedFirst("simulate")) === "stopped") return;
-    const source = this.model.source,
-      format = this.model.format;
-    this.busy = "simulate";
-    try {
-      const result = this.can("compile")
-        ? await (await this.validator()).compile(source, format)
-        : await this.api.request<Validation>(
-            `${this.api.project}/compiler/compile`,
-            "POST",
-            { source, format },
-          );
-      if (!result.artifact) {
-        this.shownResult = result;
-        this.showDiagnostics(result as Validation);
-        throw Error(
-          "Simulation needs a fully compiled workflow. Fix the problems in the diagnostics first.",
-        );
-      }
-      // A new artifact starts a new session: controls must match what runs.
-      this.debugSession = null;
-      this.simulationError = null;
-      this.simulation = {
-        artifact: result.artifact as Record<string, unknown>,
-      };
-      this.message = "Set up the simulation. No real systems are called.";
-    } catch (e) {
-      this.fail(e);
-    } finally {
-      this.cdr.markForCheck();
-      this.busy = "";
-    }
-  }
-  get simulationSession() {
-    return this.debugSession as DebugSessionData | null;
-  }
-  createDebug(body: DebugCreateBody) {
-    return this.debugRequest(`${this.api.project}/debug/sessions`, body);
-  }
-  debugCommand(body: DebugCommandBody) {
-    const session = this.simulationSession;
-    if (!session) return Promise.resolve();
-    return this.debugRequest(
-      `${this.api.project}/debug/sessions/${encodeURIComponent(session.id)}/commands`,
-      body,
-      { "If-Match": `"${session.revision}"` },
-    );
-  }
-  /** Failures stay in the simulation panel, never in the page banner. */
-  private async debugRequest(
-    path: string,
-    body: unknown,
-    headers: Record<string, string> = {},
-  ) {
-    if (this.busy) return;
-    this.simulationError = null;
-    this.busy = "simulate";
-    try {
-      this.debugSession = await this.api.request<Record<string, unknown>>(
-        path,
-        "POST",
-        body,
-        headers,
-      );
-    } catch (e) {
-      const plain = describeError(e);
-      if (plain.code === "WV-STUDIO-SESSION" && !this.paired) return;
-      this.simulationError = { ...plain };
-    } finally {
-      this.busy = "";
-      this.cdr.markForCheck();
-    }
-  }
-  closeSimulation() {
-    this.simulation = null;
-    this.debugSession = null;
-    this.simulationError = null;
-    this.simNodes = {
-      status: "",
-      current: [],
-      active: [],
-      breakpoints: [],
-      done: [],
-    };
-  }
   // ------------------------------------------------------- step details
   /** What step details show (with "Use the new editor" on). */
   readonly stepDetails = inject(StepDetailsService);
   /**
-   * Opens step details for a step, "$trigger" or "$end", after applying the
-   * inspector's pending edits. False when the new editor is off, the step is
-   * gone, or the inspector holds an edit it can't apply.
+   * Opens step details for a step, "$trigger" or "$end", after settling
+   * text typed in Source. False when the step is gone, or the typed text
+   * stays unapplied.
    */
   async openStepDetails(
     target: string,
     request: Partial<StepDetailsRequest> = {},
   ): Promise<boolean> {
-    if (
-      !stepDetailsEnabled(this as StepDetailsHost) ||
-      this.view !== "designer"
-    )
-      return false;
+    if (this.view !== "designer") return false;
     const selected = this.model.selected;
     if (!(await this.ensureApplied())) return false;
-    // Applying the inspector may have renamed the selected step.
+    // Applying the typed source may have renamed the selected step.
     if (
       target === selected &&
       this.model.selected &&
@@ -9265,23 +7185,12 @@ export class App implements CanvasHost {
       if (!this.nodes.some((n) => n.step.id === target)) return false;
       if (this.model.selected !== target) {
         this.model.selected = target;
-        this.loadInspector();
+        this.loadSelectedContract();
       }
     }
-    this.showInspector = false;
     this.stepDetails.open(openRequest(target, request));
     this.cdr.markForCheck();
     return true;
-  }
-  /** A click on a step selects it; with step details on, it selects only. */
-  nodeClick(node: Node) {
-    void this.select(node, !stepDetailsEnabled(this as StepDetailsHost));
-  }
-  /** Enter on Start opens the trigger's details when step details are on. */
-  openTriggerDetails(event: Event) {
-    if (!stepDetailsEnabled(this as StepDetailsHost)) return;
-    event.preventDefault();
-    void this.openStepDetails("$trigger");
   }
   /**
    * What an insert started with: the workflow, its opening, the account and
@@ -9328,47 +7237,6 @@ export class App implements CanvasHost {
     this.openInserted(this.model.selected, current);
   }
   /**
-   * The picker's insert with the new editor: a kind, a published action or
-   * a common action at the picker's "+", then the new step's details.
-   */
-  async insertFromPickerAndOpen(choice: StepPickerChoice): Promise<void> {
-    const picker = this.picker;
-    this.picker = null;
-    const current = this.insertOwner();
-    if (!picker || !(await this.ensureApplied()) || !current()) return;
-    let id = "";
-    if (choice.common)
-      id = await this.insertCommon(choice.common, picker.target, current);
-    else if (choice.uses) {
-      const bridge = await import("./integrations/editor-bridge");
-      if (!current()) return;
-      // The real ID, or "" when the workflow changed while the action's details loaded.
-      id = await bridge.insertCatalogAction(
-        this,
-        { uses: choice.uses },
-        picker.target,
-        true,
-      );
-    } else {
-      this.perform(() =>
-        this.model.insert(
-          choice.kind,
-          picker.target.owner,
-          picker.target.index,
-          {},
-        ),
-      );
-      if (!this.error) {
-        id = this.model.selected;
-        this.message = `Inserted ${id}, ${this.label(choice.kind)}.`;
-      }
-    }
-    this.cdr.markForCheck();
-    if (!id || !current()) return;
-    this.revealSelected();
-    this.openInserted(id, current);
-  }
-  /**
    * Inserts Call an API, an email or a file step at `target` with the action
    * the workflow owns for it, as one undo step. Returns the new step's ID,
    * or "" when nothing was inserted (also when the workflow, account or view
@@ -9407,29 +7275,19 @@ export class App implements CanvasHost {
     this.message = `Inserted ${inserted}, ${action.label}.`;
     return inserted;
   }
-  /** True while step details replace the inspector ("Use the new editor"). */
-  stepDetailsOn(): boolean {
-    return stepDetailsEnabled(this as StepDetailsHost);
-  }
   /**
    * Opens workflow settings (the editor bar's gear) the way step details
-   * open: the inspector's pending edits apply first. Text typed in Source
-   * applies as Apply changes would, from Source with editing allowed,
-   * without asking; while the source has an error, or while editing is
-   * paused, nothing is applied, the dialog stays closed and a toast says
-   * why. The text is kept. (Leaving Source asks about typed text, so
-   * elsewhere none is left.)
+   * open. Text typed in Source applies as Apply changes would, from Source
+   * with editing allowed, without asking; while the source has an error, or
+   * while editing is paused, nothing is applied, the dialog stays closed
+   * and a toast says why. The text is kept. (Leaving Source asks about typed
+   * text, so elsewhere none is left.)
    */
   async openSettingsDialog(): Promise<boolean> {
-    if (
-      !stepDetailsEnabled(this as StepDetailsHost) ||
-      this.view !== "designer"
-    )
-      return false;
-    if (!this.leaveInspector()) return false;
+    if (this.view !== "designer") return false;
     if (this.sourceBuffer !== this.model.source) {
       const refused = this.editingLocked
-        ? "Editing is paused while the simulation runs."
+        ? RUNS_READ_ONLY
         : this.tab !== "Source" || this.model.readonly
           ? "Apply or discard the changes typed in Source first."
           : "";
@@ -9451,31 +7309,26 @@ export class App implements CanvasHost {
   private ownedPublishedNow = 0;
   /**
    * Publishes the actions of Call an API, email and file steps that aren't
-   * published yet, in step details' dialog, before Publish… or Simulate goes
-   * on, once `check` passes; published actions changed since (in Source)
+   * published yet, in step details' dialog, before Publish… goes on, once
+   * `check` passes; published actions changed since (in Source)
    * take their next version first. "none" when there were none, "stopped"
    * when any is left unpublished (the dialog or the banner says why).
    */
   private async publishOwnedFirst(
-    purpose: "publish" | "simulate",
-    check = async () => true,
+    check: () => Promise<boolean>,
   ): Promise<"none" | "published" | "stopped"> {
-    if (purpose === "publish") this.ownedPublishedNow = 0;
+    this.ownedPublishedNow = 0;
     let commands: typeof import("./editor/ndv/owned/owned-commands");
     try {
       commands = await import("./editor/ndv/owned/owned-commands");
     } catch (error) {
-      console.error(`Studio couldn't load what ${purpose} needs`, error);
-      this.error = commandNotLoaded(purpose);
+      console.error("Studio couldn't load what Publish… needs", error);
+      this.error = PUBLISH_NOT_LOADED;
       this.errorCode = "";
       this.cdr.markForCheck();
       return "stopped";
     }
-    const { result, published } = await commands.publishOwnedFirst(
-      this,
-      purpose,
-      check,
-    );
+    const { result, published } = await commands.publishOwnedFirst(this, check);
     // The code may arrive after the click was drawn: show what it decided
     // (a refusal in the banner, say) without waiting for another change.
     this.cdr.markForCheck();
@@ -9506,62 +7359,6 @@ export class App implements CanvasHost {
     this.cdr.markForCheck();
     return true;
   }
-  /** Where the simulated run is, for a node's accessible name. */
-  simulationNote(id: string) {
-    const nodes = this.simNodes;
-    return nodes.current.includes(id)
-      ? " The simulation is here."
-      : nodes.active.includes(id)
-        ? " The simulation is waiting here."
-        : nodes.done.includes(id)
-          ? " The simulation finished this step."
-          : nodes.breakpoints.includes(id)
-            ? " The simulation pauses before this step."
-            : "";
-  }
-  /**
-   * The live thread: where the simulated run is (gold, one pulse per
-   * move), the steps it finished (jade check) and those it hasn't reached
-   * (faded), and the edges it took.
-   */
-  simState(id: string): "live" | "done" | "unreached" | "" {
-    const nodes = this.simNodes;
-    if (!this.simulationSession) return "";
-    if (nodes.current.includes(id) || nodes.active.includes(id)) return "live";
-    if (nodes.done.includes(id)) return "done";
-    return "unreached";
-  }
-  /** True when the simulated run went from one card to the next. */
-  edgeTaken(key: string) {
-    if (!this.simulationSession) return false;
-    const [from, to] = key.split(">");
-    const reached = (id: string) =>
-      id === "$start" ||
-      this.simNodes.done.includes(id) ||
-      (id === "$end" && ["succeeded"].includes(this.simNodes.status));
-    const here = (id: string) =>
-      reached(id) ||
-      this.simNodes.current.includes(id) ||
-      this.simNodes.active.includes(id);
-    // An empty branch's card counts as passed when what follows it is.
-    const through = (id: string) =>
-      id.startsWith("$empty:") ? false : here(id);
-    return reached(from) && through(to) && from !== to;
-  }
-  /** Bumped when the live step moves, so its card pulses once. */
-  livePulse = 0;
-  private liveKey = "";
-  simulationNodes(nodes: SimulationNodes) {
-    this.simNodes = nodes;
-    const key = [...nodes.current, ...nodes.active].join(",");
-    if (key && key !== this.liveKey) {
-      this.livePulse++;
-      const live = nodes.current[0] ?? nodes.active[0];
-      if (live) this.revealStep(live, 64);
-    }
-    this.liveKey = key;
-    this.cdr.markForCheck();
-  }
   async export() {
     if (!(await this.ensureApplied())) return;
     if (this.model.error || this.model.unplaced.length) {
@@ -9579,62 +7376,27 @@ export class App implements CanvasHost {
             : "application/yaml",
         content: this.model.source,
       },
-      this.editorNext
-        ? {
-            name: `${filename}.canvas.json`,
-            mime: "application/json",
-            content: canvasFile(this.model.canvas, await this.semanticDigest()),
-          }
-        : {
-            name: `${filename}.layout.json`,
-            mime: "application/json",
-            content: JSON.stringify(
-              {
-                draftId: this.draftId,
-                draftRevision: this.draftRevision,
-                schemaVersion: 1,
-                semanticDigest: await this.semanticDigest(),
-                ...this.model.layout,
-                viewport: { ...this.pan, zoom: this.zoom },
-              },
-              null,
-              2,
-            ),
-          },
+      {
+        name: `${filename}.canvas.json`,
+        mime: "application/json",
+        content: canvasFile(this.model.canvas, await this.semanticDigest()),
+      },
     ];
-    // The new editor's test data goes beside the workflow, after a word about run data.
-    if (this.editorNext) {
-      const testData = await this.testDataForFile();
-      if (testData === undefined) return;
-      if (testData)
-        files.push({
-          name: `${filename}.testdata.json`,
-          mime: "application/json",
-          content: JSON.stringify(testData, null, 2),
-        });
-    }
-    const model = this.model;
+    // Test data goes beside the workflow, after a word about run data.
+    const testData = await this.testDataForFile();
+    if (testData === undefined) return;
+    if (testData)
+      files.push({
+        name: `${filename}.testdata.json`,
+        mime: "application/json",
+        content: JSON.stringify(testData, null, 2),
+      });
     const deliveries = files.map((file) =>
       exportFile(file.name, file.mime, file.content),
     );
     // A download that could not start is offered as copies instead.
     if (deliveries.includes("unconfirmed")) this.exportFallback = files;
     else this.message = exportNotice(files.map((f) => f.name));
-    this.cdr.markForCheck();
-    // The canvas file keeps them; only the classic layout file leaves them out.
-    if (this.editorNext) return;
-    // With the classic editor, steps whose actions aren't published lose
-    // their settings in the layout file. The note's code loads on demand,
-    // after the files are on their way: when it can't load, the files are
-    // delivered without the note.
-    try {
-      const note = (
-        await import("./editor/ndv/owned/owned-commands")
-      ).exportNote(model);
-      if (note) this.notify(note);
-    } catch (error) {
-      console.error("Studio couldn't load the note for Save to file", error);
-    }
     this.cdr.markForCheck();
   }
   /**
@@ -9706,7 +7468,6 @@ export class App implements CanvasHost {
     canvasFile: File | null = null,
     testDataFile: File | null = null,
   ) {
-    if (this.view === "designer" && !this.leaveInspector()) return;
     this.flushLocalSave();
     if (file.size > 1024 * 1024) {
       this.error = "Workflow source is limited to 1 MiB.";
@@ -9725,7 +7486,6 @@ export class App implements CanvasHost {
     if (generation !== this.importGeneration) return;
     const { source, canvas: canvasText } = read;
     this.keptLocally = false;
-    this.restoredView = false;
     this.model = new StructuredCanvasAdapter();
     this.draftId = crypto.randomUUID();
     this.openedFromFiles.add(this.draftId);
@@ -9751,7 +7511,7 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
+    this.cdr.markForCheck();
     if (read.testData !== null) void this.offerTestDataFile(read.testData);
     else if (read.testDataUnreadable)
       this.notify(
@@ -9992,7 +7752,6 @@ export class App implements CanvasHost {
     this.identityFailure = null;
     this.published = null;
     this.activation = null;
-    this.closeSimulation();
     this.validation?.invalidate();
   }
   // --- platform connection ---------------------------------------------------
@@ -10290,6 +8049,18 @@ export class App implements CanvasHost {
       confirmLabel: action,
       cancelLabel: "Stay here",
     });
+  }
+  /**
+   * The session paired again in local mode: the workflow open from the
+   * platform stays as a local copy, kept on this computer at once, so a
+   * reload brings it back and the status chip says it is saved.
+   */
+  private keepAsLocalCopy() {
+    if (!this.workflowOpen) return;
+    this.detachPlatformDraft();
+    this.dirty = true;
+    this.keepLocally();
+    this.flushLocalSave();
   }
   /** The open workflow stays as a local copy once its platform or workspace changes. */
   private detachPlatformDraft() {
@@ -10888,16 +8659,6 @@ export class App implements CanvasHost {
       ? loadingWorkspace
       : workspaceFallback(environment);
   }
-  /** "Acme / Payments / Production". */
-  get workspaceFullText() {
-    const environment = this.profile?.environmentId;
-    if (!environment) return "";
-    const names = this.workspaceNames;
-    if (names) return workspaceLong(names);
-    return this.workspaceLoading
-      ? loadingWorkspace
-      : workspaceFallback(environment);
-  }
   get environmentName() {
     return this.workspaceNames?.environment ?? null;
   }
@@ -11344,8 +9105,12 @@ export class App implements CanvasHost {
           JSON.stringify(this.model.definition)
             ? "Draft saved"
             : "Unsaved";
-      } else if (p.path.endsWith("/workflows")) this.published = r;
-      else if (p.path.endsWith("/activations")) this.activation = r;
+      } else if (p.path.endsWith("/workflows")) {
+        this.published = r;
+        this.publishedSource = String(
+          (p.body as { source?: unknown }).source ?? "",
+        );
+      } else if (p.path.endsWith("/activations")) this.activation = r;
       else if (
         /\/runs\/[^/]+\/(pause|resume)$/.test(p.path) &&
         isRecord(r["state"]) &&
@@ -11533,15 +9298,10 @@ export class App implements CanvasHost {
       });
       return;
     }
-    if (this.view === "designer") {
-      const refused = !this.leaveInspector();
-      // Text typed in Source asks first; the same way goes on once it's settled.
-      const asks = !refused && this.sourcePending;
-      if (refused || asks) {
-        const again = this.stayInHistory(position);
-        if (asks) this.replayAfterSource(again);
-        return;
-      }
+    // Text typed in Source asks first; the same way goes on once it's settled.
+    if (this.view === "designer" && this.sourcePending) {
+      this.replayAfterSource(this.stayInHistory(position));
+      return;
     }
     this.historyPosition = Number.isInteger(position) ? position : 0;
     this.historyUrl = location.href;
@@ -11554,9 +9314,9 @@ export class App implements CanvasHost {
       if (designer[1] === this.draftId) {
         this.view = "designer";
         this.testDataForAccount();
-        this.loadInspector();
+        this.loadSelectedContract();
         this.loadWorkflowSettings();
-        this.scheduleFit();
+        this.cdr.markForCheck();
       } else void this.restoreWorkflow(designer[1]);
       return;
     }
@@ -11600,13 +9360,11 @@ export class App implements CanvasHost {
     // Open dialogs own the keyboard; they close themselves on Escape.
     if (target.closest?.(".modal-panel") || this.dialogs.current()) return;
     if (event.key === "Escape") {
-      // The first Escape ends a gesture or returns to the workflow settings;
-      // the next one hides the inspector.
+      // Escape ends a gesture, or returns to the workflow settings.
       if (this.connectingNode || this.dragNode || this.dragPreview) {
         this.cancelMove();
       } else if (this.view === "designer" && this.model.selected)
         void this.deselect();
-      else if (this.windowWidth <= 1280) this.closeInspector();
     }
     if (this.view !== "designer") return;
     // Step shortcuts act only while focus is on the canvas or the outline, never
@@ -11622,35 +9380,13 @@ export class App implements CanvasHost {
       event.preventDefault();
       void this.runCommand(this.profile ? "save" : "export");
     }
-    // The new canvas runs its own keys.
-    if (this.editorNext && target.closest?.(".canvas-v2")) return;
-    if (!this.editorNext && command && event.key === "0") {
-      event.preventDefault();
-      this.zoomReset();
-    }
-    if (
-      !this.editorNext &&
-      !command &&
-      event.shiftKey &&
-      (event.key === "!" || event.code === "Digit1")
-    ) {
-      event.preventDefault();
-      this.fitAll();
-    }
+    // The canvas runs its own keys.
+    if (target.closest?.(".canvas-v2")) return;
     if (!command && event.key === "?") {
       event.preventDefault();
       void this.showShortcuts();
     }
     if (!onGraph) return;
-    if (
-      !command &&
-      !event.altKey &&
-      (event.key === "/" || event.key.toLowerCase() === "a")
-    ) {
-      event.preventDefault();
-      this.openInsertionAtFocus(target);
-      return;
-    }
     if (!command && (event.key === "+" || event.key === "=")) this.zoomBy(1.2);
     if (!command && event.key === "-") this.zoomBy(1 / 1.2);
     if (event.key === "Delete" || event.key === "Backspace") {
@@ -11676,7 +9412,7 @@ export class App implements CanvasHost {
           )
         ];
       if (n) {
-        void this.select(n, this.showInspector);
+        void this.select(n, false);
         this.focusStep(n.step.id);
       }
     }
@@ -11686,11 +9422,7 @@ export class App implements CanvasHost {
    * move through the steps and select them.
    */
   outlineKey(event: KeyboardEvent, index: number) {
-    if (
-      event.key === "Enter" &&
-      stepDetailsEnabled(this as StepDetailsHost) &&
-      this.nodes[index]
-    ) {
+    if (event.key === "Enter" && this.nodes[index]) {
       event.preventDefault();
       void this.openStepDetails(this.nodes[index].step.id);
       return;

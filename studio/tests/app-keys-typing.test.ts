@@ -36,7 +36,6 @@ function fixture() {
   const runCommand = vi.fn();
   Object.assign(app, {
     view: "designer",
-    editorNext: false,
     stepDetails: { ownedPublish: () => false },
     dialogs: { current: () => null },
     model: { selected: "" },

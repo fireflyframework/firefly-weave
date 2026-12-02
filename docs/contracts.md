@@ -182,19 +182,19 @@ environment variables, or file access. The compiler checks arity, types, and sco
 [compiler reference](reference/compiler.md#cli-and-published-catalog-contract)
 explains evaluation rules.
 
-In Studio, the property editor writes these same forms, which it calls **Value**
-(`literal`), **Data** (`ref`), **Fields** (`object`), **List** (`array`), and
-**Formula** (`op`). See
+In Studio, step details write these same forms: a **Fixed** value as a
+`literal`, and a **Mapped** formula as a `ref`, an `op`, an `object` or an
+`array`. See
 [Decide where a value comes from](guides/studio-step-reference.md#decide-where-a-value-comes-from).
-An action input whose schema lists fields is edited field by field instead, with
-**Value**, **Data**, or **Formula** on each row; Studio still stores the result
-as one of these expressions (see
-[Map the input](guides/studio-step-reference.md#4-map-the-input)).
+An action input whose schema lists fields is edited field by field instead, each
+field Fixed or Mapped; Studio still stores the result as one of these
+expressions (see
+[Map the input](guides/studio-step-reference.md#map-the-input)).
 
 ## Steps
 
 Every step has an `id` and a `kind`. The `kind` decides which other fields are
-allowed. The Studio column shows the name the step picker uses; the BPMN column
+allowed. The Studio column shows the step's name in Studio; the BPMN column
 helps if you know process modeling from another tool:
 
 | `kind` | Studio name | Closest BPMN idea | Other fields |

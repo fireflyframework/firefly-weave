@@ -101,7 +101,6 @@ describe("modal sheet: what it covers", () => {
       '[role="alert"]',
       "weave-modal",
       "weave-dialog-host",
-      "weave-step-picker",
       "weave-resolve-incident-dialog",
     ])
       expect(keepUsable).toContain(selector);

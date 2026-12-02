@@ -17,15 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import {
-  closeSheet,
-  insertStep,
-  newWorkflow,
-  offline,
-  showView,
-  sourceText,
-  withClassicDesigner,
-} from "./support";
+import { insertStep, showView, sourceText } from "./support";
 import { openStoredWorkflow } from "./canvas-po";
 import {
   openStepFixture,
@@ -204,43 +196,6 @@ for (const size of sizes)
     });
   });
 
-test.describe("step details beside the classic inspector", () => {
-  test.use({ viewport: { width: 1440, height: 900 } });
-  // Below 768 px the classic inspector covers the canvas, so a pending
-  // inspector edit can't meet a double-click there.
-  test("opening step details applies the inspector's pending edit first", async ({
-    page,
-  }) => {
-    const details = await openStepFixture(page);
-    await details.node("lookup").click();
-    const toggle = page.getByRole("button", { name: "Show inspector" });
-    if (await toggle.isVisible()) await toggle.click();
-    await page.getByLabel("Step name", { exact: true }).fill("lookup-customer");
-    await details.node("lookup").dblclick();
-    await expect(details.dialogFor("lookup-customer")).toBeVisible();
-  });
-});
-
-test.describe("step details stay off without the new editor", () => {
-  test.beforeEach(async ({ page }) => {
-    await withClassicDesigner(page);
-  });
-  test("double-click on a step keeps the classic designer", async ({
-    page,
-  }) => {
-    await offline(page);
-    await newWorkflow(page);
-    await insertStep(page, "Transform");
-    await page.locator("[data-step] .node-body").first().dblclick();
-    await closeSheet(page);
-    await expect(
-      page.getByRole("dialog", { name: /^Step details: / }),
-    ).toHaveCount(0);
-    // Nothing of step details is on the page, so none of it works in the background.
-    await expect(page.locator("weave-step-details-mount")).toHaveCount(0);
-  });
-});
-
 // Step details belong to the workflow they were opened on: leaving it
 // closes them, and another workflow with the same step IDs opens without them.
 test.describe("step details and another workflow", () => {
@@ -269,27 +224,6 @@ test.describe("step details and another workflow", () => {
     // Step details still open on request.
     await details.open("lookup");
     await expect(details.dialogFor("lookup")).toBeVisible();
-  });
-
-  test("with the new editor turned off in between, the classic designer opens without step details", async ({
-    page,
-  }) => {
-    const details = await openStepFixture(page);
-    await details.open("lookup");
-    await page.goBack();
-    const workflows = page.url();
-    await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("tab", { name: "Preferences" }).click();
-    await page.getByRole("switch", { name: "Use the new editor" }).uncheck();
-    // Back to the workflows within Studio, which keeps what it holds in memory.
-    await page.goBack();
-    await page.goBack();
-    await expect(page).toHaveURL(workflows);
-    await page.getByLabel("Choose a workflow file").setInputFiles(other());
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    await expect(page.locator("[data-step]").first()).toBeVisible();
-    await expect(details.dialog).toHaveCount(0);
-    await expect(page.locator("weave-step-details-mount")).toHaveCount(0);
   });
 
   test("Back from one workflow's step details to another workflow closes them and doesn't open them there", async ({

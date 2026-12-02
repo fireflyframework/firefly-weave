@@ -74,7 +74,7 @@ import { FormulaField } from "./formula-field";
 import { parseTemplate } from "../../formula/grammar";
 import { printFormula } from "../../formula/printer";
 import { escapeTemplateText } from "../../formula/template";
-import type { FormSession } from "./form-session";
+import type { FieldLine, FormSession } from "./form-session";
 import { normalizeIdentifier } from "./identifiers";
 import { Toggletip } from "./toggletip";
 import {
@@ -496,6 +496,16 @@ export class ParamField implements OnInit {
         "required"
     )
       return { kind: "none" as const, text: "" };
+    // Why the list has nothing to offer (still loading, a failed read and its
+    // Try again, no access, none yet) says more than "required" does.
+    const source = this.choicesState();
+    if (
+      source &&
+      ((line.kind !== "error" && line.kind !== "warning") ||
+        this.session().problems(this.spec(), this.readOnly())[0]?.code ===
+          "required")
+    )
+      return source;
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
@@ -552,6 +562,22 @@ export class ParamField implements OnInit {
         ? { kind: "hint" as const, text: this.spec().hint! }
         : { kind: "none" as const, text: "" };
     return line;
+  }
+  /** A resource list's word on its source (spec.choicesState), while the list shows and the field is editable. */
+  private choicesState(): FieldLine | null {
+    const spec = this.spec();
+    if (
+      spec.type !== "resource" ||
+      !spec.choicesState ||
+      this.readOnly() ||
+      this.resource()?.mode() !== "list"
+    )
+      return null;
+    const session = this.session();
+    const state = spec.choicesState(
+      session.controller.ndvContext(session.target),
+    );
+    return state && { ...state, sourceError: state.kind === "error" };
   }
   /** A notice's text in parts: odd parts were between backticks, and read as code. */
   noticeParts(): string[] {
@@ -888,6 +914,14 @@ export class ParamField implements OnInit {
         : String(this.fixedValue() ?? "");
   }
   text(event: Event) {
+    if (
+      this.spec().identifier &&
+      this.identifierBefore?.field !== this.fieldIdentity()
+    )
+      this.identifierBefore = {
+        field: this.fieldIdentity(),
+        text: String(this.fixedValue() ?? ""),
+      };
     const appeared = this.session().typeText(
       this.spec(),
       (event.target as HTMLInputElement).value,
@@ -903,10 +937,23 @@ export class ParamField implements OnInit {
         { injector: this.injector },
       );
   }
-  /** Identifiers are typed freely and stored normalized when the field is left. */
+  /**
+   * The text an identifier box showed before the person typed in it, until
+   * the box is left; null when nothing was typed since it took focus.
+   */
+  private identifierBefore: { field: string; text: string } | null = null;
+  /**
+   * Identifiers are typed freely and stored normalized when the field is
+   * left. Only typed text is: a stored value that isn't an ID stays as it is
+   * until the person changes it, and validation names the problem.
+   */
   identifierLeft(event: Event) {
     const input = event.target as HTMLInputElement;
-    const normalized = normalizeIdentifier(input.value);
+    const before = this.identifierBefore;
+    this.identifierBefore = null;
+    const changed =
+      before?.field === this.fieldIdentity() && before.text !== input.value;
+    const normalized = changed ? normalizeIdentifier(input.value) : "";
     if (normalized && normalized !== input.value) {
       input.value = normalized;
       this.session().write(
@@ -963,9 +1010,17 @@ export class ParamField implements OnInit {
     const split = splitDuration(
       typeof seconds === "number" ? seconds : this.spec().default,
     );
+    const splitUnit = Object.keys(UNIT_CODE).find(
+      (u) => UNIT_CODE[u] === split.unit,
+    );
+    // A stored amount above zero shows in its largest whole unit (60 minutes
+    // is an hour). Empty, zero or below, it names no unit of its own: the
+    // box keeps the unit the person chose, so the next amount is read in it.
     const unit =
       this.typed()?.unit ??
-      Object.keys(UNIT_CODE).find((u) => UNIT_CODE[u] === split.unit) ??
+      (typeof seconds === "number" && seconds > 0 ? splitUnit : undefined) ??
+      this.session().durationUnit(this.spec()) ??
+      splitUnit ??
       "minutes";
     const usable = this.units().includes(unit) ? unit : this.units()[0];
     if (typeof seconds !== "number") return { amount: "", unit: usable };
@@ -993,6 +1048,7 @@ export class ParamField implements OnInit {
     );
   }
   duration(amountText: string, unit: string) {
+    this.session().chooseDurationUnit(this.spec(), unit);
     if (!amountText.trim()) {
       // Like a number's: the box stays empty while the person retypes.
       this.session().clear(this.spec());

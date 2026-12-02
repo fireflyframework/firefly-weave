@@ -15,9 +15,8 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The "Call an action" journey: explicit catalog states, the action's
-// requirements, connection slots, schema-driven input and activation bindings.
-import { selectChoice, withClassicDesigner } from "./support";
+// The "Call an action" journey: the Action field's catalog states, a later
+// step reading the action's output, and the activation's connection bindings.
 import { test, expect, Page } from "@playwright/test";
 import {
   allCapabilities,
@@ -25,79 +24,82 @@ import {
   connected,
   insertStep,
   newWorkflow,
-  offline,
-  sourceText,
 } from "./support";
-import {
-  actionPicker,
-  chooseAction,
-  paletteIntegrations,
-} from "./integrations-po";
+import { DesignerPage } from "./designer-po";
+import { StepDetailsPage } from "./step-details-po";
 import { Activations } from "./platform-activations";
-
-const contract = (page: Page) => page.locator(".integration-contract");
-const inspectorHeading = (page: Page) => page.locator(".inspector header h2");
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await withClassicDesigner(page);
 });
 
-test("offline: explains how to connect and declares a connection slot", async ({
-  page,
-}) => {
-  await offline(page);
-  await newWorkflow(page);
+/** A workflow whose action step reads from a PostgreSQL slot. */
+const lookupWorkflow = `apiVersion: weave/v1alpha1
+kind: Workflow
+metadata:
+  name: untitled-workflow
+  version: 1.0.0
+spec:
+  inputSchema:
+    type: object
+  outputSchema:
+    type: object
+  connections:
+    weave-postgresql:
+      connector: weave-postgresql@1.0.0
+      required: true
+  steps:
+    - id: call-action-1
+      kind: action
+      uses: sql.lookup@1.0.0
+      connection: weave-postgresql
+      with:
+        literal:
+          parameters:
+            customerId: customer-104
+  output:
+    literal: {}
+`;
+/** A workflow whose action, unknown to the catalog, needs a crm slot. */
+const crmWorkflow = lookupWorkflow
+  .replace(
+    "weave-postgresql:\n      connector: weave-postgresql@1.0.0",
+    "crm:\n      connector: crm@1.0.0",
+  )
+  .replace("uses: sql.lookup@1.0.0", "uses: custom.lookup@1.0.0")
+  .replace("connection: weave-postgresql", "connection: crm");
+
+/** Adds Call an action through Add a step; its step details open on it. */
+async function callAnAction(page: Page) {
   await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText(
-    "Connect to a platform in Settings",
-  );
-  await expect(contract(page)).not.toContainText("profile");
-  await expect(contract(page)).toContainText(
-    "Enter the action version to call.",
-  );
-  await page
-    .getByLabel("Action version", { exact: true })
-    .fill("crm.lookup@2.0.0");
-  await contract(page).getByText("Add connection slot").click();
-  await page.getByLabel("New slot name", { exact: true }).fill("crm");
-  await page
-    .getByLabel("New slot connector", { exact: true })
-    .fill("crm@1.0.0");
-  await page.getByRole("button", { name: "Add slot", exact: true }).click();
-  await expect(
-    page.getByLabel("Connection slot", { exact: true }),
-  ).toHaveAttribute("data-value", "crm");
-  await inspectorHeading(page).click();
-  const source = await sourceText(page);
-  expect(source).toContain("uses: crm.lookup@2.0.0");
-  expect(source).toContain("connection: crm");
-  expect(source).toMatch(
-    /connections:\s+crm:\s+connector: crm@1\.0\.0\s+required: true/,
-  );
-});
-
+  const details = new StepDetailsPage(page);
+  await expect(details.dialogFor("call-action-1")).toBeVisible();
+  return details;
+}
+const actionField = (details: StepDetailsPage) =>
+  details.dialog.getByRole("combobox", { name: "Action", exact: true });
 test("catalog states: loading, then the published actions", async ({
   page,
 }) => {
   await connected(page, { catalogDelays: [800] });
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText("Loading published actions");
-  await expect(actionPicker(page)).toBeVisible();
-  await expect(contract(page)).toContainText("Choose a published action.");
+  const details = await callAnAction(page);
+  await expect(details.field("action")).toContainText(
+    "Loading published actions",
+  );
+  await actionField(details).click();
+  await expect(
+    page.getByRole("listbox", { name: "Action options" }).getByRole("option"),
+  ).toHaveText(["sql.lookup@1.0.0", "crm.lookup@2.0.0"]);
 });
 
 test("catalog states: empty catalog", async ({ page }) => {
   await connected(page, { catalog: [] });
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText(
+  const details = await callAnAction(page);
+  await expect(details.field("action")).toContainText(
     "This project has no published actions yet.",
   );
-  await expect(
-    page.getByRole("button", { name: "Refresh actions" }),
-  ).toBeVisible();
 });
 
 test("catalog states: missing catalog permission", async ({ page }) => {
@@ -105,12 +107,9 @@ test("catalog states: missing catalog permission", async ({ page }) => {
     capabilities: allCapabilities.filter((c) => c !== "catalog.read"),
   });
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText(
-    "Your account cannot read the action catalog in this workspace.",
-  );
-  await expect(contract(page)).toContainText("catalog.read");
+  const details = await callAnAction(page);
   expect(recorder.catalogPages).toBe(0);
+  await expect(details.field("action")).toContainText("catalog.read");
 });
 
 test("catalog states: a failed query explains and retries", async ({
@@ -121,102 +120,35 @@ test("catalog states: a failed query explains and retries", async ({
     catalogFailures: 2,
   });
   await newWorkflow(page);
-  // The palette's Integrations section asks first and explains the failure.
-  await expect(paletteIntegrations(page)).toContainText(
-    "Published actions couldn't be loaded.",
-  );
-  expect(recorder.catalogPages).toBe(1);
-  // A new action step asks again; that answer fails too.
-  await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText(
-    "Published actions could not be loaded.",
-  );
-  await expect(contract(page)).toContainText("Support code: WV-UNAVAILABLE");
-  await expect(contract(page)).not.toContainText("{");
-  await contract(page).getByRole("button", { name: "Try again" }).click();
-  await expect(actionPicker(page)).toBeVisible();
+  const details = await callAnAction(page);
+  const field = details.field("action");
+  await expect(field).toContainText("could not be loaded");
+  await expect(field).toContainText("Support code: WV-UNAVAILABLE");
+  await expect(field).not.toContainText("{");
+  await field.getByRole("button", { name: "Try again" }).click();
+  await actionField(details).click();
+  await expect(
+    page.getByRole("listbox", { name: "Action options" }).getByRole("option"),
+  ).toHaveText(["sql.lookup@1.0.0", "crm.lookup@2.0.0"]);
   expect(recorder.catalogPages).toBe(3);
 });
 
-test("requirements, required inputs and a compatible slot complete the step", async ({
-  page,
-}) => {
+test("a later step can read the action step's output", async ({ page }) => {
   await connected(page);
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await chooseAction(page, "sql.lookup@1.0.0");
-  const requirements = page.locator(".integration-requirements");
-  await expect(requirements).toContainText("Connector");
-  await expect(requirements).toContainText("weave-postgresql@1.0.0");
-  await expect(requirements).toContainText("read");
-  await expect(requirements).toContainText("Read only");
-  await expect(requirements).toContainText("30 seconds");
-  await expect(requirements).toContainText("Up to 3 attempts");
-  await expect(requirements).toContainText(
-    "Requires a weave-postgresql@1.0.0 connection",
-  );
-  const issues = page.locator(".integration-issues");
-  await expect(issues).toContainText("Fill in the required inputs: Parameters");
-  await expect(issues).toContainText(
-    "Choose a connection slot for weave-postgresql@1.0.0.",
-  );
-  await page.getByLabel(/^Customer ID/).fill("customer-104");
-  await selectChoice(page.getByLabel(/^Region(\s*\(optional\))?$/), "us");
-  await page.getByRole("button", { name: "Add Tags item" }).click();
-  await page.getByLabel("Tags item 1", { exact: true }).fill("priority");
-  await page.getByRole("button", { name: "Add Tags item" }).click();
-  await page.getByLabel("Tags item 2", { exact: true }).fill("emea");
-  // An optional yes/no input is "Not set", "Yes" or "No".
-  await selectChoice(page.getByLabel(/^Dry run(\s*\(optional\))?$/), "true");
-  await expect(issues).not.toContainText("required inputs");
-  await page
-    .getByRole("button", {
-      name: "Add a PostgreSQL connection slot",
-      exact: true,
-    })
-    .click();
-  await expect(page.getByLabel("Connection slot", { exact: true })).toHaveValue(
-    "weave-postgresql",
-  );
-  await expect(issues).toHaveCount(0);
-  await inspectorHeading(page).click();
-  await expect(page.locator(".apply-state")).toHaveCount(0);
-  const source = await sourceText(page);
-  expect(source).toContain("connection: weave-postgresql");
-  expect(source).toMatch(/parameters:\s+customerId: customer-104\s+region: us/);
-  expect(source).toMatch(/tags:\s+- priority\s+- emea/);
-  expect(source).toContain("dryRun: true");
-  expect(source).toMatch(
-    /connections:\s+weave-postgresql:\s+connector: weave-postgresql@1\.0\.0\s+required: true/,
-  );
-});
-
-test("later steps discover the action output reference", async ({ page }) => {
-  await connected(page);
-  await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await expect(contract(page)).toContainText("/steps/call-action-1/output");
-  await expect(
-    page.getByRole("button", { name: "Copy output reference" }),
-  ).toBeVisible();
+  await insertStep(page, "sql.lookup");
+  const details = new StepDetailsPage(page);
+  await details.close();
   await insertStep(page, "Transform");
-  await page
-    .getByRole("radiogroup", { name: "Value expression mode", exact: true })
-    .getByRole("radio", { name: "Data" })
-    .click();
-  const reference = page.getByRole("combobox", {
-    name: "Value reference",
-    exact: true,
+  await expect(details.dialogFor("transform-1")).toBeVisible();
+  const source = details.dialog.getByRole("combobox", {
+    name: "Input source",
   });
-  await reference.fill("");
-  await reference.press("ArrowDown");
-  const options = page.getByRole("listbox").getByRole("option");
-  await expect(options).toHaveCount(2);
-  expect(
-    await options.evaluateAll((items) =>
-      items.map((o) => o.getAttribute("data-ref")),
-    ),
-  ).toEqual(["/steps/call-action-1/output", "/input"]);
+  // The step right before comes first, then the workflow's input.
+  await expect(source.getByRole("option")).toContainText([
+    "call-action-1 · 1 step back",
+    "Workflow input",
+  ]);
 });
 
 test("activation binds each connection slot to an environment connection", async ({
@@ -275,16 +207,7 @@ test("activation binds each connection slot to an environment connection", async
     );
   });
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await chooseAction(page, "sql.lookup@1.0.0");
-  await page.getByLabel(/^Customer ID/).fill("customer-104");
-  await page
-    .getByRole("button", {
-      name: "Add a PostgreSQL connection slot",
-      exact: true,
-    })
-    .click();
-  await inspectorHeading(page).click();
+  await new DesignerPage(page).setSource(lookupWorkflow);
   await command(page, "Publish…");
   await page
     .getByRole("dialog")
@@ -337,16 +260,7 @@ test("activation without connection permission accepts revision IDs", async ({
     }),
   );
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await page
-    .getByLabel("Action version", { exact: true })
-    .fill("custom.lookup@1.0.0");
-  await contract(page).getByText("Add connection slot").click();
-  await page
-    .getByLabel("New slot connector", { exact: true })
-    .fill("crm@1.0.0");
-  await page.getByRole("button", { name: "Add slot", exact: true }).click();
-  await inspectorHeading(page).click();
+  await new DesignerPage(page).setSource(crmWorkflow);
   await command(page, "Publish…");
   await page
     .getByRole("dialog")
@@ -401,16 +315,7 @@ test("activation keeps its dialog open while it runs and shows failures inline",
     );
   });
   await newWorkflow(page);
-  await insertStep(page, "Call an action");
-  await page
-    .getByLabel("Action version", { exact: true })
-    .fill("custom.lookup@1.0.0");
-  await contract(page).getByText("Add connection slot").click();
-  await page
-    .getByLabel("New slot connector", { exact: true })
-    .fill("crm@1.0.0");
-  await page.getByRole("button", { name: "Add slot", exact: true }).click();
-  await inspectorHeading(page).click();
+  await new DesignerPage(page).setSource(crmWorkflow);
   await command(page, "Publish…");
   await page
     .getByRole("dialog")

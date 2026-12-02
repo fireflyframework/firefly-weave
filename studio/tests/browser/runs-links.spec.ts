@@ -105,7 +105,7 @@ test("leaving the Runs tab drops the run from the address", async ({
   await runs.row(RUN_IDS.failed).click();
   await expect(page).toHaveURL(/run=/);
   const id = draftOf(page);
-  await runs.tabs.getByRole("tab", { name: "Designer" }).click();
+  await runs.tabs.getByRole("tab", { name: "Canvas", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`/workflows/${id}/designer$`));
 });
 

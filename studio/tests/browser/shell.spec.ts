@@ -19,18 +19,13 @@ SPDX-License-Identifier: Apache-2.0
 // desktop shell, plain-language errors and navigation semantics.
 import { test, expect, Page } from "@playwright/test";
 import {
-  withClassicDesigner,
+  addStep,
   allCapabilities,
   command,
   connected,
-  insertStep,
   newWorkflow,
   offline,
 } from "./support";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const desktopShell = (page: Page) =>
   page.addInitScript(() => {
@@ -173,7 +168,7 @@ test(
   async ({ page }) => {
     await connected(page);
     await newWorkflow(page);
-    await insertStep(page, "Transform");
+    await addStep(page, "Transform");
     // Publish waits in More until the draft is saved; More opens the dialog.
     const publish = page.getByRole("button", { name: "More", exact: true });
     await command(page, "Publish…");
@@ -224,13 +219,13 @@ test("export in the desktop shell downloads both files to the shell", async ({
   await desktopShell(page);
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   const names: string[] = [];
   page.on("download", (download) => names.push(download.suggestedFilename()));
   await command(page, "Save to file");
   await expect.poll(() => names.length).toBe(2);
   expect(names.sort()).toEqual([
-    "untitled-workflow.layout.json",
+    "untitled-workflow.canvas.json",
     "untitled-workflow.yaml",
   ]);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -244,7 +239,7 @@ test("export offers copies when no download can start", async ({ page }) => {
   });
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   await command(page, "Save to file");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("Save your exported files");
@@ -256,7 +251,7 @@ test("export offers copies when no download can start", async ({ page }) => {
   ).toBeVisible();
   await expect(
     dialog.getByRole("button", {
-      name: "Copy untitled-workflow.layout.json",
+      name: "Copy untitled-workflow.canvas.json",
     }),
   ).toBeVisible();
   await dialog.getByRole("button", { name: "Done" }).click();
@@ -274,7 +269,7 @@ test(
     await command(page, "Save to file");
     await expect.poll(() => names.length).toBe(2);
     expect(names.sort()).toEqual([
-      "untitled-workflow.layout.json",
+      "untitled-workflow.canvas.json",
       "untitled-workflow.yaml",
     ]);
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -386,12 +381,11 @@ test("the desktop shell never asks for a terminal pairing code", async ({
   await expect(card).not.toContainText("terminal");
 });
 
-test("an ended session keeps designer edits for after pairing again", async ({
-  page,
-}) => {
+/** A connected workflow with one step, whose Studio session ends and pairs again in local mode. */
+async function pairAgainWithEdits(page: Page) {
   await connected(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   await page.route("**/studio/local/validate", (r) =>
     r.fulfill({ status: 401, json: { code: "WV-STUDIO-SESSION" } }),
   );
@@ -410,10 +404,26 @@ test("an ended session keeps designer edits for after pairing again", async ({
   );
   await page.getByLabel("Pairing code").fill("fresh-code");
   await page.getByRole("button", { name: "Pair browser" }).click();
+}
+
+test("an ended session keeps designer edits for after pairing again", async ({
+  page,
+}) => {
+  await pairAgainWithEdits(page);
+  await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
+});
+
+test("after pairing again in local mode, the open workflow is kept on this computer and says so", async ({
+  page,
+}) => {
+  await pairAgainWithEdits(page);
   await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
   await expect(page.locator(".editor-identity .status-chip")).toHaveText(
-    "Saved",
+    /^Saved/,
   );
+  // A reload in local mode opens it again from this computer.
+  await page.reload();
+  await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
 });
 
 test("an ended desktop session with unsaved edits offers export instead of reloading", async ({
@@ -429,7 +439,10 @@ test("an ended desktop session with unsaved edits offers export instead of reloa
     });
   });
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  // The draft saves itself when step details close: hold that save, so the
+  // edit is still unsaved when the session ends.
+  await page.route("**/drafts/*", () => undefined);
+  await addStep(page, "Transform");
   await page.route("**/studio/local/validate", (r) =>
     r.fulfill({ status: 401, json: { code: "WV-STUDIO-SESSION" } }),
   );

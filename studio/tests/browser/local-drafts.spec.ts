@@ -20,18 +20,8 @@ SPDX-License-Identifier: Apache-2.0
 // editing", Workflows lists "On this computer", and a browser that refuses
 // storage says so.
 import { test, expect, Page } from "@playwright/test";
-import {
-  withClassicDesigner,
-  connected,
-  insertStep,
-  newWorkflow,
-  offline,
-} from "./support";
+import { addStep, connected, newWorkflow, offline } from "./support";
 import { platformHost } from "./platform-host";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const steps = (page: Page) => page.locator("[data-step]");
 
@@ -50,8 +40,8 @@ for (const viewport of [
       }) => {
         await offline(page);
         await newWorkflow(page);
-        for (const step of ["Transform", "Wait for time", "Human task"])
-          await insertStep(page, step);
+        for (const step of ["Transform", "Wait for time", "Approve or reject"])
+          await addStep(page, step);
         await expect(steps(page)).toHaveCount(3);
         const address = page.url();
         expect(address).toMatch(/\/workflows\/[^/]+\/designer$/);
@@ -67,7 +57,7 @@ for (const viewport of [
         await expect(steps(page)).toHaveCount(3);
         expect(page.url()).toBe(address);
         await expect(page).toHaveTitle(
-          "untitled-workflow | Designer | Firefly Weave Studio",
+          "untitled-workflow | Canvas | Firefly Weave Studio",
         );
       });
 
@@ -76,7 +66,7 @@ for (const viewport of [
       }) => {
         await offline(page);
         await newWorkflow(page);
-        await insertStep(page, "Transform");
+        await addStep(page, "Transform");
         await page.getByRole("button", { name: "Home", exact: true }).click();
         // Leaving says where the workflow is kept.
         const leave = page.getByRole("dialog", {
@@ -141,7 +131,7 @@ for (const viewport of [
       test("a new workflow keeps the previous one", async ({ page }) => {
         await offline(page);
         await newWorkflow(page);
-        await insertStep(page, "Transform");
+        await addStep(page, "Transform");
         await page
           .getByRole("button", { name: "Workflows", exact: true })
           .click();
@@ -149,7 +139,7 @@ for (const viewport of [
         await page
           .getByRole("button", { name: "New workflow", exact: true })
           .click();
-        await insertStep(page, "Wait for time");
+        await addStep(page, "Wait for time");
         await page
           .getByRole("button", { name: "Workflows", exact: true })
           .click();
@@ -166,22 +156,18 @@ for (const viewport of [
             throw new DOMException("Storage is blocked", "SecurityError");
           };
           Storage.prototype.setItem = refuse;
-          // The classic designer stays chosen; everything else is refused.
-          Storage.prototype.getItem = (key: string) => {
-            if (key === "ui:weave.editorNext") return "false";
-            return refuse();
-          };
+          Storage.prototype.getItem = refuse;
         });
         await offline(page);
         await newWorkflow(page);
-        await insertStep(page, "Transform");
+        await addStep(page, "Transform");
         const notice = page.getByRole("alert").filter({
           hasText: "Studio can't keep drafts in this browser.",
         });
         await expect(notice).toContainText(
           "Use Save to file to keep your work.",
         );
-        await insertStep(page, "Wait for time");
+        await addStep(page, "Wait for time");
         await expect(steps(page)).toHaveCount(2);
         await expect(notice).toHaveCount(1);
         // Leaving says the truth: nothing is kept here.
@@ -202,7 +188,7 @@ test("the desktop app keeps local drafts on this computer, through the host", as
   });
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   await expect(page.locator(".status-chip")).toContainText(
     /^Saved \d{2}:\d{2}$/,
     { timeout: 10_000 },
@@ -286,7 +272,7 @@ test("Back into a file opened and left unchanged says it wasn't kept, not that i
 test("the back button returns to the open workflow", async ({ page }) => {
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   await page.getByRole("button", { name: "Workflows", exact: true }).click();
   await page.getByRole("button", { name: "Leave", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
@@ -307,7 +293,7 @@ test("the reload guard holds only edits that aren't kept anywhere", async ({
     });
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   // Kept on this computer (the guard saves a waiting autosave first).
   expect(await guarded()).toBe(false);
   await expect
@@ -321,7 +307,7 @@ test("the reload guard holds only edits that aren't kept anywhere", async ({
       throw new DOMException("full", "QuotaExceededError");
     };
   });
-  await insertStep(page, "Wait for time");
+  await addStep(page, "Wait for time");
   expect(await guarded()).toBe(true);
 });
 
@@ -337,7 +323,10 @@ test("connected, unsaved designer edits keep the reload guard on", async ({
       return event.defaultPrevented;
     }),
   ).toBe(false);
-  await insertStep(page, "Transform");
+  // The draft saves itself when step details close: hold that save, so the
+  // edit is still unsaved.
+  await page.route("**/drafts/*", () => undefined);
+  await addStep(page, "Transform");
   expect(
     await page.evaluate(() => {
       const event = new Event("beforeunload", { cancelable: true });
@@ -352,7 +341,7 @@ test("a draft whose notes and settings can't be read opens without them and says
 }) => {
   await offline(page);
   await newWorkflow(page);
-  await insertStep(page, "Transform");
+  await addStep(page, "Transform");
   await expect(page.locator(".status-chip")).toContainText(
     /^Saved \d{2}:\d{2}$/,
     { timeout: 10_000 },

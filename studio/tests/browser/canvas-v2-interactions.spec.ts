@@ -118,9 +118,6 @@ for (const gesture of [
       .poll(async () => (await body.boundingBox())!.x - before.x)
       .toBeCloseTo(80, 0);
     await expect(body).toHaveAttribute("aria-pressed", selected!);
-    await expect(
-      page.getByRole("complementary", { name: "Inspector" }),
-    ).toBeHidden();
     await expect(addStepSearch(page)).toHaveCount(0);
     expect(await sourceText(page)).toBe(source);
     expect(await canvas.rootSteps()).toEqual([
