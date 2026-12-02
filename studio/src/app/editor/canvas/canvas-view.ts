@@ -3040,7 +3040,6 @@ export class CanvasView implements OnInit, DoCheck {
         ? `You're looking at ${run}. Go back to editing to change the workflow.`
         : "The workflow is read-only on the Runs tab. Go back to editing to change it.";
     }
-    if (h.editingLocked) return "Editing is paused while the simulation runs.";
     if (h.model.readonly) return "Fix the source before changing steps.";
     return null;
   }

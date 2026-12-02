@@ -428,12 +428,12 @@ describe("step details requests", () => {
 });
 
 describe("step details edits and failures", () => {
-  it("does not edit while a simulation is running", () => {
+  it("does not edit on the Runs tab", () => {
     const { host, model, controller } = setup();
     const before = model.source;
-    host.editingLocked = true;
+    Object.assign(host, { editingLocked: true, viewingRuns: true });
     expect(controller.readOnlyReason()).toBe(
-      "A simulation is running. Stop it to edit.",
+      "Steps are read-only on the Runs tab. Go back to editing to change this step.",
     );
     expect(
       controller.commit(

@@ -77,6 +77,7 @@ function session(target: string) {
     actionVersions: [],
     label: (kind: string) => kind,
     editingLocked: false,
+    viewingRuns: false,
     profile: null,
     api: {} as never,
     diagnostics: null,
@@ -85,7 +86,7 @@ function session(target: string) {
     cacheDecisionContract: () => undefined,
     can: () => true,
     refreshView: () => undefined,
-  } as unknown as StepDetailsHost & { editingLocked: boolean };
+  } as unknown as StepDetailsHost & { viewingRuns: boolean };
   const controller = new StepDetailsController(host);
   const form = new FormSession(host, controller, openRequest(target), {
     confirm: async () => true,
@@ -262,7 +263,7 @@ describe("the URL of Call an API", () => {
     expect(f.form.applyDrop(f.url, drag("/steps/lookup/output"), end)).toBe(
       false,
     );
-    (f.host as { editingLocked: boolean }).editingLocked = true;
+    (f.host as { viewingRuns: boolean }).viewingRuns = true;
     expect(f.form.applyDrop(f.url, drag("/input/email"), end)).toBe(false);
     expect(f.saved()).toBe(before);
     expect(f.announcements.join()).not.toContain("Mapped");
@@ -306,9 +307,9 @@ describe("the URL of Call an API", () => {
     const f = apiSession("/customers/{customerId}");
     const snapshot = f.form.urlSnapshot(f.url);
     const before = f.saved();
-    (f.host as { editingLocked: boolean }).editingLocked = true;
+    (f.host as { viewingRuns: boolean }).viewingRuns = true;
     expect(f.form.typeUrl(f.url, "/x", snapshot)).toBe(false);
-    (f.host as { editingLocked: boolean }).editingLocked = false;
+    (f.host as { viewingRuns: boolean }).viewingRuns = false;
     expect(f.form.typeUrl({ ...f.url, label: "Other" }, "/x", snapshot)).toBe(
       false,
     );
@@ -392,9 +393,10 @@ describe("a decision's conditions", () => {
 
   it("refuse drops while the workflow can't change", () => {
     const f = conditions();
-    (f.host as { editingLocked: boolean }).editingLocked = true;
+    (f.host as { viewingRuns: boolean }).viewingRuns = true;
     expect(f.form.conditionDrop(f.when, drag("/input/amount"))).toEqual({
-      reason: "A simulation is running. Stop it to edit.",
+      reason:
+        "Steps are read-only on the Runs tab. Go back to editing to change this step.",
     });
     expect(f.form.dropFit(f.when, drag("/input/amount")).fit).toBe("refused");
   });

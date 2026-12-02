@@ -2145,7 +2145,8 @@ export class StepDetailsController {
     // A chosen run still loading reads as the run it will show.
     if (this.host.viewingRuns && shown?.loading && shown.chosen)
       return `You're looking at run ${shortId(shown.chosen)}. Go back to editing to change this step.`;
-    if (this.host.viewingRuns)
+    // Editing is locked only while the Runs tab shows.
+    if (this.host.viewingRuns || this.host.editingLocked)
       return shown?.listed
         ? "Choose a run to see what this step did in it. Go back to editing to change this step."
         : "Steps are read-only on the Runs tab. Go back to editing to change this step.";
@@ -2153,8 +2154,6 @@ export class StepDetailsController {
       return target === "$workflow"
         ? "Fix the source to edit workflow settings."
         : "Fix the source to edit this step.";
-    if (this.host.editingLocked)
-      return "A simulation is running. Stop it to edit.";
     return null;
   }
   /**
