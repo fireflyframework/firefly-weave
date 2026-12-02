@@ -27,7 +27,7 @@ SPDX-License-Identifier: Apache-2.0
 // no icon name without a drawing.
 // The platform and the local host are mocked; the local authoring endpoints
 // and the simulation artifact use the repository's real Python code.
-import { selectChoice, withClassicDesigner } from "./support";
+import { insertStep, selectChoice } from "./support";
 import { test, expect, Locator, Page, Request, Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -139,17 +139,7 @@ import {
   useNewEditor,
 } from "./canvas-po";
 import { AddStepPanel, languageFeatures } from "./add-step-po";
-import {
-  debugSession,
-  later,
-  simulatedSource,
-  simulationArtifact,
-} from "./simulation-artifact";
-import {
-  chooseAction,
-  openPaletteIntegrations,
-  openYaml,
-} from "./integrations-po";
+import { openYaml } from "./integrations-po";
 import {
   hasPython,
   localAuthoring,
@@ -1214,24 +1204,23 @@ async function hosted(
 
 const wizardHeading = (page: Page) => page.locator("#wizard-heading");
 
-/** Closes an inspector overlay that covers the toolbar on narrow layouts. */
+/** Closes the open step's details, if any. */
 async function closeInspector(page: Page) {
-  const close = page.getByRole("button", { name: "Close inspector" });
-  if (await close.isVisible()) await close.click();
+  await new DesignerPage(page).closeStep();
 }
 
-/**
- * Appends a palette step, opening the narrow-layout palette when needed.
- */
+/** Adds a step of this kind with Add a step, then closes its details. */
 async function addStep(page: Page, kind: StepKind) {
-  const toggle = page.getByRole("button", { name: "Insert step", exact: true });
-  const popup = await toggle.isVisible();
-  const item = page
-    .locator(".palette")
-    .getByRole("button", { name: stepLabels[kind], exact: true });
-  if (!(await item.isVisible())) await toggle.click();
-  await item.click();
-  if (popup) await expect(item).toBeHidden();
+  // Add a step offers a human task by what it asks.
+  await insertStep(
+    page,
+    kind === "humanTask"
+      ? "Approve or reject"
+      : kind === "fail"
+        ? "Stop with error"
+        : stepLabels[kind],
+  );
+  await closeInspector(page);
 }
 
 /** Opens a main view from the navigation. */
@@ -3360,13 +3349,10 @@ ${paths}
   },
 
   async "workflows-local"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     await hosted(page, {});
     await newWorkflow(page);
     await addStep(page, "transform");
     await addStep(page, "humanTask");
-    await closeInspector(page);
     await open(page, "Workflows");
     await page
       .getByRole("dialog", { name: "Leave untitled-workflow?" })
@@ -3767,139 +3753,55 @@ ${paths}
     await shot("37-ai-connection-failed", { end: ".modal-panel" });
   },
   async "designer-lanes"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(resolve("tests/fixtures/vendor-payment-approval.yaml"));
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    const canvas = page.getByRole("button", { name: "Show canvas" });
-    if (await canvas.isVisible()) await canvas.click();
-    await expect(page.locator('[data-step="record-result"]')).toBeAttached();
+    await openStepFixture(
+      page,
+      resolve("tests/fixtures/vendor-payment-approval.yaml"),
+    );
+    const canvas = new CanvasPage(page);
+    await canvas.ready();
     await closeInspector(page);
-    await page.getByRole("button", { name: "Fit all", exact: true }).click();
-    await expect(
-      page.locator('.lane-header[data-owner="pay-and-notify/ledger"]'),
-    ).toBeVisible();
-    await expect(
-      page.locator('.lane-header[data-owner="pay-and-notify/email"]'),
-    ).toBeVisible();
-    await expect(page.locator('[data-terminal="rejected"]')).toBeVisible();
-    await expect(page.locator('.edge[data-from="rejected"]')).toHaveCount(0);
+    await new DesignerPage(page).fit();
+    await expect(canvas.branchLabel("pay-and-notify/ledger")).toBeVisible();
+    await expect(canvas.branchLabel("pay-and-notify/email")).toBeVisible();
+    await expect(canvas.tile("rejected")).toBeVisible();
     await shot("38-designer-lanes");
   },
 
   async "inspector-fields"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     await offline(page);
     await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.append("transform");
-    await designer.selectStep("transform-1");
-    const fields = designer.inspector.locator('[data-field="value"]');
-    const name = fields.getByRole("textbox", {
-      name: "Field name",
-      exact: true,
-    });
-    await name.fill("customer");
-    await name.press("Tab");
+    await insertStep(page, stepLabels.transform);
+    const details = new StepDetailsPage(page);
+    const fields = details.field("value");
     await fields
-      .getByLabel("Property value", { exact: true })
-      .fill("Northwind");
+      .getByRole("textbox", { name: "Name of row 1", exact: true })
+      .fill("customer");
+    // From the keyboard, so the new row's focus ring shows.
     await fields
-      .getByRole("button", { name: "+ Add field", exact: true })
-      .click();
-    await expect(name.nth(1)).toBeFocused();
-    await shot("39-inspector-fields", { end: ".inspector-body" });
-  },
-
-  async "inspector-paths-settings"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(resolve("tests/fixtures/vendor-payment-approval.yaml"));
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    const showCanvas = page.getByRole("button", {
-      name: "Show canvas",
-      exact: true,
-    });
-    if (await showCanvas.isVisible()) await showCanvas.click();
-    await closeInspector(page);
-    await page.getByRole("button", { name: "Fit all", exact: true }).click();
-    const designer = new DesignerPage(page);
-    await designer.selectStep("route");
-    await expect(designer.inspector.locator(".decision-path")).toHaveCount(3);
-    await shot("39-path-cards", { end: ".inspector-body" });
-    await designer.inspector
-      .getByRole("button", { name: "Workflow settings", exact: true })
-      .click();
+      .getByRole("button", { name: "Add field", exact: true })
+      .focus();
+    await page.keyboard.press("Enter");
     await expect(
-      designer.inspector.getByRole("heading", { name: "Inputs", exact: true }),
-    ).toBeVisible();
-    const rows = designer.inspector.locator(
-      '[data-field="spec/inputSchema"] .sd-summary',
-    );
-    await expect(rows.first()).toBeVisible();
-    await shot("39-workflow-settings", { end: ".inspector-body" });
-  },
-
-  async "condition-operators"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await offline(page);
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.setSource(`apiVersion: weave/v1alpha1
-kind: Workflow
-metadata: {name: region-rules, version: 1.0.0}
-spec:
-  inputSchema:
-    type: object
-    properties:
-      region: {type: string, title: Region, enum: [Europe, North America, Asia]}
-  outputSchema: {type: object}
-  steps:
-    - id: route
-      kind: switch
-      cases:
-        - when: {op: {name: in, args: [{ref: /input/region}, {literal: [Europe, North America]}]}}
-          steps: []
-          output: {literal: {}}
-      default: {steps: [], output: {literal: {}}}
-  output: {literal: {}}
-`);
-    await designer.selectStep("route");
-    const field = designer.inspector.locator('[data-field="cases/0/when"]');
-    await field.getByRole("button", { name: "Add item", exact: true }).click();
-    await expect(
-      field.getByLabel("Condition 1 item 3", { exact: true }),
+      fields.getByRole("textbox", { name: "Name of row 2", exact: true }),
     ).toBeFocused();
-    await selectChoice(
-      field.getByLabel("Condition 1 item 3", { exact: true }),
-      '"Asia"',
-    );
-    await shot("39-condition-operators", { end: ".inspector-body" });
+    // The next Tab reaches the row's value box, which shows no focus ring yet.
+    await shot("39-inspector-fields", {
+      end: ".sd-tabpanel:not([hidden])",
+      tabs: 0,
+    });
   },
 
   async "designer-canvas"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     await offline(page);
     await newWorkflow(page);
     const designer = new DesignerPage(page);
     await expect(designer.canvas).toBeVisible();
     await shot("40-designer-empty");
-    await closeInspector(page);
     await addStep(page, "switch");
     await addStep(page, "parallel");
-    await closeInspector(page);
     await designer.fit();
     await expect(
-      page.locator('.lane-header[data-owner="decision-1/case 1"]'),
+      new CanvasPage(page).branchLabel("decision-1/case 1"),
     ).toBeVisible();
     await shot("41-designer-branches");
     const kinds: StepKind[] = [
@@ -3911,16 +3813,18 @@ spec:
       "fail",
     ];
     for (const kind of kinds) await addStep(page, kind);
-    await closeInspector(page);
     await designer.fit();
     await shot("42-designer-steps");
-    await page.locator('[data-step="decision-1"] .node-body').focus();
-    await page.keyboard.press("/");
+    await page
+      .getByRole("toolbar", { name: "Workflow commands" })
+      .getByRole("button", { name: "Add a step", exact: true })
+      .click();
     await expect(
-      page.getByRole("combobox", { name: "Search steps and actions" }),
+      page.locator(".add-step-panel").getByRole("combobox"),
     ).toBeFocused();
     await shot("43-designer-step-picker", { tabs: 0 });
     await page.keyboard.press("Escape");
+    await expect(page.locator(".add-step-panel")).toHaveCount(0);
     // Default names say what a step does (decision-1, call-action-1).
     for (const [id, kind] of [
       ["decision-1", "switch"],
@@ -3930,18 +3834,14 @@ spec:
       ["wait-1", "wait"],
       ["signal-1", "signal"],
       ["fail-1", "fail"],
+      ["approval-1", "humanTask"],
     ]) {
       await designer.selectStep(id);
       await shot(`44-inspector-${kind}`, {
-        end: ".inspector-body",
+        end: ".sd-tabpanel:not([hidden])",
       });
+      await designer.closeStep();
     }
-    await designer.selectStep("approval-1");
-    const form = designer.inspector.locator('[data-field="formSchema"]');
-    await form.getByRole("button", { name: "Add field" }).click();
-    await form.getByLabel("Field name").fill("comment");
-    await expect(form.locator(".sd-preview")).toContainText("Comment");
-    await shot("44-inspector-humanTask", { end: ".inspector-body" });
   },
 
   async "human-task-files"({ page, shot }) {
@@ -3993,69 +3893,30 @@ spec:
     await shot("human-task-files", { end: ".record-detail, .page-content" });
   },
 
-  async "human-task-inspector"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await offline(page);
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.append("humanTask");
-    await designer.selectStep("approval-1");
-    await expect(designer.inspector.locator(".human-section > h3")).toHaveText([
-      "Who",
-      "What they see",
-      "How they answer",
-    ]);
-    const deadlines = designer.inspector.locator(".human-deadlines");
-    await expect(deadlines.locator(":scope > summary")).toHaveText(
-      "Deadlines Optional",
-    );
-    await expect(deadlines).not.toHaveAttribute("open", "");
-    await shot("human-task-who", { end: ".inspector-body" });
-    const answers = designer.inspector.getByRole("heading", {
-      name: "How they answer",
-      exact: true,
-    });
-    await answers.scrollIntoViewIfNeeded();
-    await shot("human-task-answers", { end: ".inspector-body" });
-  },
-
   async "designer-schema"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await offline(page);
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await closeInspector(page);
-    await designer.fit();
-    await page
-      .getByRole("button", { name: "Start — workflow settings" })
-      .click();
-    const input = designer.inspector.locator('[data-field="spec/inputSchema"]');
-    await input.getByRole("button", { name: "Add field" }).click();
-    await input.getByLabel("Field name").fill("customerId");
+    const details = await openStepFixture(page);
+    await details.trigger().dblclick();
+    const input = details.field("inputSchema");
+    const names = input.getByLabel("Field name");
+    await input.getByRole("button", { name: "Add field", exact: true }).click();
+    await names.last().fill("customerId");
     await input
       .getByRole("checkbox", { name: /^Required: .customerId.$/ })
       .check();
-    await input.getByRole("button", { name: "Add field" }).click();
-    await input.getByLabel("Field name").nth(1).fill("amount");
-    await expect(input).toContainText("What people starting a run will see");
+    await input.getByRole("button", { name: "Add field", exact: true }).click();
+    await names.last().fill("amount");
     await input.scrollIntoViewIfNeeded();
-    await shot("45-schema-designer", { end: ".inspector-body" });
+    await shot("45-schema-designer", { end: ".sd-tabpanel:not([hidden])" });
   },
 
   async "designer-diagnostics"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     await offline(page);
     await localProblems(page);
     await newWorkflow(page);
     const designer = new DesignerPage(page);
-    await closeInspector(page);
     await addStep(page, "transform");
     await addStep(page, "transform");
     await addStep(page, "wait");
-    await closeInspector(page);
     await expect(designer.diagnostics).toContainText("2 errors");
     await designer.fit();
     await shot("46-diagnostics-errors");
@@ -4066,127 +3927,7 @@ spec:
     await shot("47-source-with-errors");
   },
 
-  async "designer-action"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    await connected(page);
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.setSource(`apiVersion: weave/v1alpha1
-kind: Workflow
-metadata:
-  name: customer-lookup
-  version: 1.0.0
-spec:
-  inputSchema:
-    type: object
-    properties:
-      customerId: { type: string, title: Customer ID }
-  outputSchema:
-    type: object
-  connections:
-    db:
-      connector: weave-postgresql@1.0.0
-  steps:
-    - id: action-1
-      kind: action
-      uses: your-action@1.0.0
-      with:
-        literal: {}
-  output:
-    literal: {}
-`);
-    await designer.selectStep("action-1");
-    await chooseAction(page, "sql.lookup@1.0.0");
-    await page.locator(".action-details > summary").click();
-    await expect(page.locator(".integration-requirements")).toBeVisible();
-    await shot("48-inspector-action-contract", { end: ".inspector-body" });
-  },
-
-  async "designer-simulation"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
-    const artifact = simulationArtifact();
-    test.skip(!artifact, "Needs the repository's Python environment.");
-    await connected(page, { capabilities: [...allCapabilities, "compile"] });
-    const replies = [
-      debugSession(2, "waiting", ["approval"], ["action-1", "wait-1"], {
-        approval: later(3600),
-      }),
-      debugSession(
-        3,
-        "waiting",
-        ["review"],
-        ["action-1", "wait-1", "approval"],
-      ),
-    ];
-    let commands = 0;
-    await page.route(`${project}/compiler/compile`, (r) =>
-      r.fulfill({
-        json: {
-          ok: true,
-          validationOk: true,
-          partial: false,
-          errorCount: 0,
-          diagnostics: [],
-          artifact,
-        },
-      }),
-    );
-    await page.route(`${project}/debug/sessions`, (r: Route) =>
-      r.fulfill({
-        status: 201,
-        json: debugSession(1, "waiting", ["wait-1"], ["action-1"], {
-          "wait-1": later(60),
-        }),
-      }),
-    );
-    await page.route(`${project}/debug/sessions/*/commands`, (r: Route) =>
-      r.fulfill({ json: replies[commands++] }),
-    );
-    await newWorkflow(page);
-    const designer = new DesignerPage(page);
-    await designer.setSource(simulatedSource);
-    await closeInspector(page);
-    await command(page, "Simulate");
-    const setup = page.getByRole("dialog", { name: "Simulate this workflow" });
-    await setup.getByLabel(/customer ?id/i).fill("c-104");
-    await shot("50-simulation-setup");
-    await setup.getByRole("tab", { name: /Action results/ }).click();
-    await setup
-      .locator('[data-node="action-1"]')
-      .getByLabel(/eligible/i)
-      .check();
-    await shot("50-simulation-setup-results");
-    await setup.getByRole("button", { name: "Start simulation" }).click();
-    // A region beside the canvas, or a modal sheet where it covers it.
-    const simulation = page
-      .getByRole("region", { name: "Simulation", exact: true })
-      .or(page.getByRole("dialog", { name: "Simulation", exact: true }));
-    await expect(simulation).toContainText("Waiting");
-    await expect(page.locator('[data-step="wait-1"]')).toHaveClass(
-      /\bis-live\b/,
-    );
-    await shot("51-simulation-wait");
-    await simulation
-      .getByRole("button", { name: "Finish the wait at wait-1 (1 min)" })
-      .click();
-    await expect(page.locator('[data-step="approval"]')).toHaveClass(
-      /\bis-live\b/,
-    );
-    await shot("52-simulation-signal");
-    await simulation
-      .getByRole("button", { name: "Send customer-approved" })
-      .click();
-    await expect(
-      simulation.getByRole("radio", { name: "approve" }),
-    ).toBeVisible();
-    await shot("53-simulation-human-task");
-  },
-
   async "designer-activation"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     const getPet = {
       apiVersion: "weave/v1alpha1",
       kind: "Action",
@@ -4452,14 +4193,11 @@ spec:
   },
 
   async "api-builder"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     test.skip(!hasPython, "Needs the repository's Python environment.");
     await httpPlatform(page);
     await localAuthoring(page);
     await newWorkflow(page);
-    const palette = await openPaletteIntegrations(page);
-    await palette.getByRole("button", { name: "New API action" }).click();
+    await insertStep(page, "New API action");
     await expect(
       builder(page).getByLabel("Name", { exact: true }),
     ).toBeFocused();
@@ -4505,14 +4243,11 @@ spec:
   },
 
   async "openapi-import"({ page, shot }) {
-    // A scene of the classic designer, which the new editor replaces.
-    await withClassicDesigner(page);
     test.skip(!hasPython, "Needs the repository's Python environment.");
     await httpPlatform(page);
     await localAuthoring(page);
     await newWorkflow(page);
-    const palette = await openPaletteIntegrations(page);
-    await palette.getByRole("button", { name: "New API action" }).click();
+    await insertStep(page, "New API action");
     await builder(page).getByRole("tab", { name: "Import OpenAPI" }).click();
     const panel = page.getByRole("tabpanel", { name: "Import OpenAPI" });
     await shot("65-openapi-import");
@@ -4986,7 +4721,7 @@ spec:
     await newWorkflow(page);
     const canvas = new CanvasPage(page);
     await canvas.ready();
-    await hideStepDetails(page, size.width);
+    await hideStepDetails(page);
     await expect(canvas.insertTarget("Add first step")).toBeVisible();
     await shot("100-canvas-empty");
   },
@@ -4999,7 +4734,7 @@ spec:
     await new DesignerPage(page).setSource(everyRole);
     const canvas = new CanvasPage(page);
     await canvas.ready();
-    await hideStepDetails(page, size.width);
+    await hideStepDetails(page);
     // The keys reach the canvas from the canvas: Fit view, then zoom out. Focus
     // leaves it before each capture so no ring surrounds the whole canvas.
     await canvas.root.focus();
@@ -5039,7 +4774,7 @@ spec:
   // A larger workflow opens at no less than 50%, with its names readable.
   async "canvas-v2-large"({ page, shot, size }) {
     const canvas = await openWorkflow(page);
-    await hideStepDetails(page, size.width);
+    await hideStepDetails(page);
     await expect.poll(() => canvas.zoomPercent()).toBeGreaterThanOrEqual(50);
     await shot("105-canvas-large");
   },
@@ -5047,7 +4782,7 @@ spec:
   async "canvas-v2-selection"({ page, shot, size }) {
     const canvas = await openWorkflow(page);
     await canvas.tileBody("prepare-request").click();
-    await hideStepDetails(page, size.width);
+    await hideStepDetails(page);
     await canvas.tileBody("approval").click({ modifiers: ["Shift"] });
     await expect(
       canvas.root.getByRole("toolbar", { name: "Selected steps" }),
@@ -5305,11 +5040,10 @@ spec:
   },
 
   // The editor's navigation: nothing chosen (full at 1440 px and wider, the
-  // rail below), and collapsed by the person. A step is selected, and shown
-  // on the right where there is room for it.
+  // rail below), and collapsed by the person. A step is selected.
   async "editor-nav-expanded"({ page, shot, size }) {
     const canvas = await openWorkflow(page);
-    await selectStep(page, canvas, size.width);
+    await selectStep(page, canvas);
     await shot("88-editor-nav-expanded");
   },
 
@@ -5326,7 +5060,7 @@ spec:
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
     }
-    await selectStep(page, canvas, size.width);
+    await selectStep(page, canvas);
     await shot("89-editor-nav-collapsed");
   },
   async incidents({ page, shot }) {
@@ -5648,7 +5382,7 @@ spec:
     await expect(status.getByRole("status")).toContainText("Not looking yet");
     await shot("209-kubernetes-connect-invalid");
   },
-  async connections({ page, shot }) {
+  async "step-connections"({ page, shot }) {
     const state: ConnectionsState = {
       bindable: {
         [PRODUCTION]: [
@@ -7330,31 +7064,22 @@ async function panIntoView(
 }
 
 /**
- * Hides the inspector beside the canvas. Up to 1280 px it isn't there: a
- * click on a step on the new canvas only selects it.
+ * Checks that no step details cover the canvas: the new editor opens them
+ * only on a double-click or Enter, never beside the canvas.
  */
-async function hideStepDetails(page: Page, width: number) {
-  const details = new DesignerPage(page).inspector;
-  if (width <= 1280) return expect(details).toBeHidden();
-  await expect(details).toBeVisible();
-  await page
-    .getByRole("button", { name: "Hide inspector", exact: true })
-    .click();
-  await expect(details).toBeHidden();
+async function hideStepDetails(page: Page) {
+  await expect(new DesignerPage(page).inspector).toBeHidden();
 }
 
 /**
- * Selects a step on the new canvas: a click only selects it. Wider than
- * 1280 px the inspector beside the canvas shows it; opening it (Enter)
- * would cover the window, the navigation too, with its step details.
+ * Selects a step on the new canvas: a click only selects it, and leaves its
+ * details closed.
  */
-async function selectStep(page: Page, canvas: CanvasPage, width: number) {
+async function selectStep(page: Page, canvas: CanvasPage) {
   const tile = canvas.tileBody("prepare-request");
   await tile.click();
   await expect(tile).toHaveAttribute("aria-pressed", "true");
-  const details = new DesignerPage(page).inspector;
-  if (width <= 1280) await expect(details).toBeHidden();
-  else await expect(details).toBeVisible();
+  await expect(new DesignerPage(page).inspector).toBeHidden();
 }
 
 /** Step details on crm-lookup, connected to Production with acme-crm-1 chosen and tested. */

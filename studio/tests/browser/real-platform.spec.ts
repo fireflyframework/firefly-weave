@@ -76,7 +76,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DesignerPage } from "./designer-po";
 import { openYaml } from "./integrations-po";
-import { addStep, command, selectChoice, withClassicDesigner } from "./support";
+import { addStep, command, insertStep } from "./support";
+import { StepDetailsPage, settingsGear } from "./step-details-po";
 import {
   acme,
   acmeControl,
@@ -387,25 +388,25 @@ test("10: quick integration from Studio runs against the real platform", async (
     "Set WEAVE_E2E_ACME_ORIGIN to the Acme fixture origin this platform approved; scripts/acceptance.py does.",
   );
   const { person } = setup();
-  // The API action builder, the inspector and the canvas here are the classic
-  // designer's.
-  await withClassicDesigner(page);
   const s = await session(page);
   const suffix = randomBytes(3).toString("hex");
   const name = `e2e-integration-${suffix}`;
   const action = `get-order-status-${suffix}`;
+  const workflow = `order-status-${suffix}`;
   await pair(page, s.host!, "10-pairing");
   await connectAndSignIn(page, name, person);
   const designer = new DesignerPage(page);
 
-  // Describe GET /orders/{id}/status of the Acme fixture in the API action
-  // builder, from a new workflow.
+  // Home's "Call an API" template: one required text input, a step whose
+  // path parameter "id" reads it, the step's answer as the workflow's result
+  // and the "api" connection slot. Its action is a placeholder.
   await openSidebar(page, "Home");
-  await page.getByRole("button", { name: "New workflow", exact: true }).click();
-  // At this width the palette is beside the canvas; its catalog loads first.
-  const palette = page.locator("weave-palette-integrations");
-  await expect(palette).toBeVisible({ timeout: 30_000 });
-  await palette.getByRole("button", { name: "New API action" }).click();
+  await page.getByRole("button", { name: "Use template: Call an API" }).click();
+  await expect(designer.node("call-api")).toBeVisible({ timeout: 30_000 });
+
+  // Describe GET /orders/{id}/status of the Acme fixture in the API action
+  // builder, from Add a step.
+  await insertStep(page, "New API action");
   const builder = page.getByRole("dialog", { name: "New API action" });
   await expect(builder.getByLabel("Name", { exact: true })).toBeFocused();
   await page.keyboard.type(action);
@@ -433,7 +434,7 @@ test("10: quick integration from Studio runs against the real platform", async (
   await expect(preview).not.toContainText("shipped");
   await shot(page, "10-describe");
 
-  // Publish the action, then insert it with its connection slot.
+  // Publish the action, then close the builder.
   await builder.getByRole("button", { name: "Publish action" }).click();
   await page
     .getByRole("dialog", { name: `Publish ${action} 1.0.0?` })
@@ -443,65 +444,66 @@ test("10: quick integration from Studio runs against the real platform", async (
     timeout: 60_000,
   });
   await shot(page, "10-published");
-  await builder.getByRole("button", { name: "Insert into workflow" }).click();
+  await builder
+    .getByRole("button", { name: "Close the API action builder" })
+    .click();
   await expect(builder).toHaveCount(0);
-  await expect(designer.node("call-action-1")).toBeVisible();
 
-  // The workflow: a unique name and one required text field, "id".
-  await designer.deselect();
-  await designer.inspectorField("Name").fill(`order-status-${suffix}`);
-  const inputSchema = designer.inspector.locator(
-    '[data-field="spec/inputSchema"]',
-  );
-  await inputSchema.getByRole("button", { name: "Add field" }).click();
-  await inputSchema.getByLabel("Field name").fill("id");
-  await selectChoice(
-    inputSchema.getByLabel("Type of “id”", { exact: true }),
-    "string",
-  );
-  await inputSchema.getByRole("checkbox", { name: "Required: “id”" }).check();
-  await page.locator(".inspector-header h2").click();
-
-  // The action reads its path parameter from the workflow input, and its
-  // answer becomes the workflow's result.
-  await designer.selectStep("call-action-1");
-  const form = page.locator(".action-input-form");
-  await form
-    .locator('[data-path="path"] .schema-field')
-    .getByRole("button", { name: "Use data", exact: true })
-    .click();
-  await form.getByRole("combobox", { name: /^ID/ }).fill("/input/id");
-  await page.locator(".inspector-header h2").click();
-  await designer.inspector
-    .getByRole("button", { name: "Use action output as workflow result" })
-    .click();
+  // The template's step calls the published action, chosen in its Action
+  // field: the slot, the path parameter's input and the result stay.
+  await designer.selectStep("call-api");
+  const details = new StepDetailsPage(page);
+  const listed = details.dialog.getByRole("radio", {
+    name: "From list",
+    exact: true,
+  });
+  if ((await listed.getAttribute("aria-checked")) !== "true")
+    await listed.click();
+  const actionField = details.dialog.getByRole("combobox", {
+    name: "Action",
+    exact: true,
+  });
+  await actionField.click();
   await page
-    .getByRole("dialog", { name: "Replace the workflow result?" })
-    .getByRole("button", { name: "Replace result", exact: true })
-    .click();
+    .getByRole("listbox", { name: "Action options" })
+    .getByRole("option", { name: `${action}@1.0.0`, exact: true })
+    .click({ timeout: 30_000 });
+  await expect(actionField).toHaveValue(`${action}@1.0.0`);
+  await designer.closeStep();
+
+  // The workflow's unique name, in Workflow settings.
+  await settingsGear(page).click();
+  const settings = page.getByRole("dialog", { name: "Workflow settings" });
+  await settings
+    .getByRole("textbox", { name: "Name", exact: true })
+    .fill(workflow);
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settings).toHaveCount(0);
   await shot(page, "10-mapped");
   const source = await designer.source();
+  expect(source).toContain(`name: ${workflow}`);
   expect(source).toContain(`uses: ${action}@1.0.0`);
-  expect(source).toContain("connection: acme");
-  expect(source).toMatch(/id:\s+ref: \/input\/id/);
-  expect(source).toMatch(
-    /connections:\s+acme:\s+connector: weave-http@2\.0\.0/,
-  );
+  expect(source).toContain("connection: api");
+  expect(source).toMatch(/id:\s+ref: \/input\/recordId/);
+  expect(source).toMatch(/output:\s+ref: \/steps\/call-api\/output/);
+  expect(source).toMatch(/connections:\s+api:\s+connector: weave-http@2\.0\.0/);
 
-  // The connection for the slot, from the inspector: origin only, no secret.
-  // The platform accepts its plain-HTTP origin because the private-origin
-  // policy approved it.
-  await designer.selectStep("call-action-1");
-  await designer.inspector
-    .getByRole("button", { name: "Create a connection for this API" })
+  // The connection for the slot, from the step's Connection field: origin
+  // only, no secret. The platform accepts its plain-HTTP origin because the
+  // private-origin policy approved it.
+  await designer.selectStep("call-api");
+  await details.dialog
+    .getByRole("combobox", { name: "Connection", exact: true })
+    .click();
+  await page
+    .getByRole("listbox", { name: "Connection options" })
+    .getByRole("option", { name: /^Create connection/ })
     .click();
   const connect = page.getByRole("dialog", { name: "New API connection" });
-  await expect(
-    connect.getByLabel("Connection name", { exact: true }),
-  ).toHaveValue("acme");
-  await expect(connect.getByLabel("API address", { exact: true })).toHaveValue(
-    acme,
-  );
+  // Create connection doesn't yet fill in the slot's name or the described
+  // API's address: they are typed here.
+  await connect.getByLabel("Connection name", { exact: true }).fill("acme");
+  await connect.getByLabel("API address", { exact: true }).fill(acme);
   // Create needs the connector version the dialog's own check finds; a click
   // while it's still checking only says so (http-connection.spec.ts), and sends
   // nothing.
@@ -542,11 +544,12 @@ test("10: quick integration from Studio runs against the real platform", async (
   expect(granted.status, granted.stdout + granted.stderr).toBe(0);
   await page.keyboard.press("Escape");
   await expect(connect).toHaveCount(0);
+  await designer.closeStep();
 
   // Publish, then activate: the slot's connection and the release are pinned.
   await command(page, "Publish…");
   const publish = page.getByRole("dialog", {
-    name: `Publish order-status-${suffix} 1.0.0?`,
+    name: `Publish ${workflow} 1.0.0?`,
   });
   await shot(page, "10-publish");
   await publish.getByRole("button", { name: "Publish version" }).click();
@@ -567,7 +570,7 @@ test("10: quick integration from Studio runs against the real platform", async (
     integrations.release_id,
     { timeout: 30_000 },
   );
-  await expect(activate.getByLabel(/^acme/)).toHaveValue(revision);
+  await expect(activate.getByLabel(/^api/)).toHaveValue(revision);
   await shot(page, "10-activate");
   const submit = activate.getByRole("button", { name: "Activate version" });
   await submit.scrollIntoViewIfNeeded();
@@ -580,7 +583,7 @@ test("10: quick integration from Studio runs against the real platform", async (
   await expect(
     run.getByLabel("Version to run", { exact: true }),
   ).not.toHaveValue("");
-  await run.getByRole("textbox", { name: /^ID/ }).fill("O-1");
+  await run.getByLabel("Record ID").fill("O-1");
   await shot(page, "10-start-run");
   const started = page.waitForResponse(
     (r) =>
