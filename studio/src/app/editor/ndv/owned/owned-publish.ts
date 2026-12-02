@@ -499,10 +499,11 @@ export class OwnedPublisher {
   private stopped(): false {
     const rows = this.rows();
     const done = this.counted("published");
-    const stopped =
-      this.ports.purpose === "publish"
-        ? "The workflow wasn't published."
-        : "The simulation didn't start.";
+    const stopped = {
+      publish: "The workflow wasn't published.",
+      simulate: "The simulation didn't start.",
+      execute: "The step didn't run.",
+    }[this.ports.purpose];
     const next = rows.some((row) => row.proposal)
       ? "Publish as suggested publishes the rest."
       : "Try again publishes the rest.";
