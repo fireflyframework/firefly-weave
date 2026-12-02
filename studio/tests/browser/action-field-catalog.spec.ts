@@ -99,10 +99,19 @@ test("names the permission an account without catalog access needs, and By name 
 test("explains a failed read with its support code, and Try again lists the actions", async ({
   page,
 }) => {
-  const recorder = await connected(page, {
-    catalogStatus: 503,
-    catalogFailures: 2,
-  });
+  const recorder = await connected(page);
+  // The catalog fails until this test says otherwise: Studio reads it again
+  // whenever a step needs it after a failure, so a count of failed reads
+  // would run out on a slower machine before the field says so.
+  const catalog = { failing: true };
+  await page.route(/\/projects\/[^/]+\/actions\?/, (route) =>
+    catalog.failing
+      ? route.fulfill({
+          status: 503,
+          json: { code: "WV-UNAVAILABLE", message: "Catalog unavailable" },
+        })
+      : route.fallback(),
+  );
   await newWorkflow(page);
   const details = await callAnAction(page);
   const field = details.field("action");
@@ -121,6 +130,7 @@ test("explains a failed read with its support code, and Try again lists the acti
   await expect(field).not.toContainText("{");
   await expect(field.getByRole("alert")).toBeVisible();
   const read = recorder.catalogPages;
+  catalog.failing = false;
   await field.getByRole("button", { name: "Try again" }).click();
   await expect(field).not.toContainText("could not be loaded");
   expect(recorder.catalogPages).toBeGreaterThan(read);
