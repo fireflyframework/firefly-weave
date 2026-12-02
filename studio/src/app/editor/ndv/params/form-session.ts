@@ -242,6 +242,12 @@ export class FormSession {
   private drafts = new Map<string, Path>();
   /** Fields with `emptyMapped` switched to Fixed while they hold their default. */
   private fixedChosen = new Set<string>();
+  /**
+   * The unit last chosen beside each duration's amount in this session. A
+   * stored amount that is empty, zero or below names no unit of its own, and
+   * the next amount typed is read in the unit the person chose.
+   */
+  private durationUnits = new Map<string, string>();
   /** Where a field's editor puts the caret when it next appears (`{{` typed in a Fixed field). */
   private editorRequests = new Map<string, Omit<EditorRequest, "seq">>();
   /**
@@ -535,6 +541,13 @@ export class FormSession {
   // ------------------------------------------------------- value modes
   private key(spec: ParamSpec) {
     return spec.id + pointer(spec.path);
+  }
+  /** The unit last chosen beside a duration's amount in this session; null when none was. */
+  durationUnit(spec: ParamSpec): string | null {
+    return this.durationUnits.get(this.key(spec)) ?? null;
+  }
+  chooseDurationUnit(spec: ParamSpec, unit: string): void {
+    this.durationUnits.set(this.key(spec), unit);
   }
   mode(spec: ParamSpec): "fixed" | "mapped" | null {
     // Conditions choose their data row by row; a URL is always a template

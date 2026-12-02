@@ -1010,9 +1010,17 @@ export class ParamField implements OnInit {
     const split = splitDuration(
       typeof seconds === "number" ? seconds : this.spec().default,
     );
+    const splitUnit = Object.keys(UNIT_CODE).find(
+      (u) => UNIT_CODE[u] === split.unit,
+    );
+    // A stored amount above zero shows in its largest whole unit (60 minutes
+    // is an hour). Empty, zero or below, it names no unit of its own: the
+    // box keeps the unit the person chose, so the next amount is read in it.
     const unit =
       this.typed()?.unit ??
-      Object.keys(UNIT_CODE).find((u) => UNIT_CODE[u] === split.unit) ??
+      (typeof seconds === "number" && seconds > 0 ? splitUnit : undefined) ??
+      this.session().durationUnit(this.spec()) ??
+      splitUnit ??
       "minutes";
     const usable = this.units().includes(unit) ? unit : this.units()[0];
     if (typeof seconds !== "number") return { amount: "", unit: usable };
@@ -1040,6 +1048,7 @@ export class ParamField implements OnInit {
     );
   }
   duration(amountText: string, unit: string) {
+    this.session().chooseDurationUnit(this.spec(), unit);
     if (!amountText.trim()) {
       // Like a number's: the box stays empty while the person retypes.
       this.session().clear(this.spec());
