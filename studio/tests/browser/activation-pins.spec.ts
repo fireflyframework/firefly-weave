@@ -187,7 +187,7 @@ test("with the published version, the connector release is preselected", async (
   });
 });
 
-test("after editing a published workflow, the published version's slots are bound", async ({
+test("after editing a published workflow, Activate waits for the published version, then binds its slots", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -204,7 +204,8 @@ test("after editing a published workflow, the published version's slots are boun
     .getByRole("button", { name: "Publish version" })
     .click();
   // The editor renames the slot after publishing: "audit" exists only in the
-  // editor, "pets" only in the published version.
+  // editor, "pets" only in the published version. That draft isn't the
+  // version published, so Activate says what comes first and opens nothing.
   await designer.setSource(
     source
       .replace("    pets:\n", "    audit:\n")
@@ -212,11 +213,19 @@ test("after editing a published workflow, the published version's slots are boun
   );
   await command(page, "Activate…");
   const dialog = page.getByRole("dialog");
+  await expect(
+    page.getByRole("status").filter({
+      hasText: "Publish this version before activating it.",
+    }),
+  ).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  // Renamed back, the workflow is the published version again: Activate
+  // opens before the autosave of that change, and binds its slot.
+  await designer.setSource(source);
+  await command(page, "Activate…");
   await expect(dialog).toContainText(/Activate \S+ \d+\.\d+\.\d+/);
   await expect(dialog.getByRole("status")).toHaveCount(0);
-  // Only the published version's slot is offered and bound.
   await dialog.getByRole("button", { name: "Review", exact: true }).click();
-  await expect(dialog.getByLabel(/^audit/)).toHaveCount(0);
   await expect(dialog.getByLabel(/^pets/)).toHaveValue(revision);
   await dialog.getByRole("button", { name: "Activate version" }).click();
   await expect(dialog).toHaveCount(0);

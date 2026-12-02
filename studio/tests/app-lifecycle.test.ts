@@ -138,3 +138,43 @@ describe("the bar after an edit of a published version is saved", () => {
     },
   );
 });
+
+describe("Activate and Start run follow the workflow, not the save", () => {
+  it("stay open while the triggers kept after an activation wait for the autosave, and close on an edit", async () => {
+    const { app, model, publish } = connected();
+    Object.assign(app, {
+      view: "designer",
+      identity: {
+        workspaces: [],
+        grants: [
+          { capabilities: ["release.activate", "run.start"], resources: [] },
+        ],
+      },
+    });
+    await publish();
+    await app.activate();
+    await app.confirmActivation(ASK);
+    // The dialog keeps the trigger it created in the canvas, as after every
+    // activation; the autosave sends it 2 s later.
+    app.activationTriggers({
+      intents: [
+        {
+          id: "trigger-5f6a7b8c",
+          kind: "event",
+          resources: { development: "t-1" },
+        },
+      ],
+      attention: null,
+      first: true,
+    });
+    expect(app.dirty).toBe(true);
+    expect(app.blocker("activate")).toBe("");
+    expect(app.blocker("run")).toBe("");
+    // An edit of the workflow is no longer the version activated.
+    app.perform(() => model.insert("wait"));
+    expect(app.blocker("activate")).toBe(
+      "Publish this version before activating it.",
+    );
+    expect(app.blocker("run")).toBe("Activate this version to start runs.");
+  });
+});
