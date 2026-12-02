@@ -76,7 +76,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DesignerPage } from "./designer-po";
 import { openYaml } from "./integrations-po";
-import { command, selectChoice, withClassicDesigner } from "./support";
+import { addStep, command, selectChoice, withClassicDesigner } from "./support";
 import {
   acme,
   acmeControl,
@@ -208,8 +208,6 @@ test("5-6: silent refresh after expiry, then an ended session keeps local work",
 }) => {
   test.setTimeout(360_000);
   const { person } = setup();
-  // Local authoring here draws a step with the classic designer's palette.
-  await withClassicDesigner(page);
   const s = await session(page);
   const name = uniqueName("e2e-expiry");
   await pair(page, s.host!, "05-pairing");
@@ -245,10 +243,7 @@ test("5-6: silent refresh after expiry, then an ended session keeps local work",
     await page
       .getByRole("button", { name: "New workflow", exact: true })
       .click();
-    await page
-      .locator(".palette-step")
-      .filter({ hasText: "Transform" })
-      .click();
+    await addStep(page, "Transform");
     await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
     await page.getByRole("button", { name: "Validate", exact: true }).click();
     const diagnostics = page.locator(".diagnostics");

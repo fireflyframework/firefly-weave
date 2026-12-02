@@ -20,12 +20,10 @@ SPDX-License-Identifier: Apache-2.0
 // the room the chrome gives back.
 import { test, expect, type Page } from "@playwright/test";
 import {
-  withClassicDesigner,
+  addStep,
   allCapabilities,
-  closeSheet,
   command,
   connected,
-  insertStep,
   newWorkflow,
   offline,
   viewSwitcher,
@@ -33,19 +31,20 @@ import {
 import { DesignerPage } from "./designer-po";
 import { Activations } from "./platform-activations";
 
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
-
 const project = "**/studio/api/api/v1/tenants/tenant/projects/project";
 const environment = `${project}/environments/development`;
 const versionId = "11111111-1111-4111-8111-111111111111";
 
 const toolbar = (page: Page) =>
   page.getByRole("toolbar", { name: "Workflow commands" });
-/** Exactly one primary command, and what it says. */
+/**
+ * Exactly one primary command for the lifecycle, and what it says. Execute
+ * workflow, the editor's other filled button, runs a test and is no step of it.
+ */
 async function primary(page: Page) {
-  const primaries = page.locator(".editor-toolbar button.primary");
+  const primaries = page.locator(
+    ".editor-toolbar button.primary:not(.execute-workflow)",
+  );
   await expect(primaries).toHaveCount(1);
   return primaries;
 }
@@ -94,8 +93,7 @@ for (const viewport of [
     }) => {
       await offline(page);
       await newWorkflow(page);
-      await insertStep(page, "Wait for time");
-      await closeSheet(page);
+      await addStep(page, "Wait for time");
       // The autosave settles on its own: the chip doesn't stay on "Saving…".
       await expect(page.locator(".editor-identity .status-chip")).toHaveText(
         /^Saved \d{2}:\d{2}$/,
@@ -109,21 +107,12 @@ for (const viewport of [
         toolbar(page).getByRole("button", { name: "Connect to a platform" }),
       ).toBeVisible();
       await toolbar(page).locator(".toolbar-help > summary").click();
-      // Simulate stays focusable and says why it can't run.
-      await command(page, "Simulate");
-      await expect(page.locator(".command-note")).toHaveText(
-        "Connect to a platform to run simulations.",
-      );
-      await expect(page.locator(".command-note")).toHaveAttribute(
-        "role",
-        "status",
-      );
       // ⌘/Ctrl S saves to file locally (a download starts).
       const download = page.waitForEvent("download");
-      await page.locator(".canvas").focus();
+      await page.locator(".canvas-v2").focus();
       await page.keyboard.press("ControlOrMeta+s");
       expect((await download).suggestedFilename()).toMatch(
-        /untitled-workflow\.(yaml|layout\.json)$/,
+        /untitled-workflow\.(yaml|canvas\.json)$/,
       );
     });
 
@@ -133,17 +122,12 @@ for (const viewport of [
       await connected(page);
       const calls = await lifecyclePlatform(page);
       await newWorkflow(page);
-      await insertStep(page, "Wait for time");
-      await closeSheet(page);
+      // Closing the new step's details saves the draft by itself.
+      await addStep(page, "Wait for time");
       const chip = page.locator(".editor-identity .status-chip");
-      await expect(await primary(page)).toHaveText("Save draft");
-      await expect(chip).toHaveText("Unsaved");
-
-      await (await primary(page)).click();
       await expect.poll(() => calls).toEqual(["save"]);
       await expect(await primary(page)).toHaveText("Publish…");
       await expect(chip).toHaveText(/^Saved \d{2}:\d{2}$/);
-      await expect(page.locator(".toast")).toContainText("Draft saved.");
 
       await (await primary(page)).click();
       await page
@@ -182,10 +166,12 @@ for (const viewport of [
         page.getByRole("menuitem", { name: "Save to file" }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
-      // An edit makes saving the next step again.
-      await insertStep(page, "Transform");
-      await closeSheet(page);
-      await expect(await primary(page)).toHaveText("Save draft");
+      // An edit saves itself as a draft. What the bar leads with next is
+      // checked with the shell's own fix for it.
+      await addStep(page, "Transform");
+      await expect
+        .poll(() => calls)
+        .toEqual(["save", "publish", "activate", "save"]);
     });
 
     test("a blocked command stays focusable and says why when pressed", async ({
@@ -207,6 +193,10 @@ for (const viewport of [
       await publish.click({ force: true });
       await expect(page.locator(".command-note")).toHaveText(
         "Your account can't publish workflows in this workspace.",
+      );
+      await expect(page.locator(".command-note")).toHaveAttribute(
+        "role",
+        "status",
       );
       // Start run needs an active version first.
       await command(page, "Start run…");
@@ -235,7 +225,7 @@ test.describe("1280x720", () => {
       await newWorkflow(page);
       // Steps without problems: an open diagnostics list takes its own room.
       for (const label of ["Transform", "Wait for time", "Transform"])
-        await insertStep(page, label);
+        await addStep(page, label);
       // Measure the settled bar: the status chip's longest steady text.
       await expect(page.locator(".status-chip")).toHaveAttribute(
         "title",
@@ -243,7 +233,7 @@ test.describe("1280x720", () => {
           ? /^Saved \d{2}:\d{2}$/
           : /^(Unsaved|Saved \d{2}:\d{2}|Not saved: retry)$/,
       );
-      const canvas = await page.locator(".canvas").boundingBox();
+      const canvas = await page.locator(".canvas-v2").boundingBox();
       const bar = await page.locator(".editor-bar").boundingBox();
       // The views and the commands never overlap, whatever the font.
       const views = await page.locator(".editor-views").boundingBox();
@@ -303,8 +293,7 @@ test("the views are a tab list; Source gives the text the whole width", async ({
   const source = tabs.getByRole("tab", { name: "Source" });
   await expect(source).toBeFocused();
   await expect(source).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".palette")).toBeHidden();
-  await expect(page.locator(".inspector")).toBeHidden();
+  await expect(page.locator(".canvas-v2")).toBeHidden();
   const text = page.getByRole("textbox", { name: "Workflow source" });
   expect(
     await text.evaluate((e) => {
@@ -316,10 +305,10 @@ test("the views are a tab list; Source gives the text the whole width", async ({
   const grid = await page.locator(".editor-grid").boundingBox();
   expect(box!.width).toBeGreaterThan(grid!.width - 60);
   await page.keyboard.press("End");
-  await expect(tabs.getByRole("tab", { name: "Outline" })).toBeFocused();
+  await expect(tabs.getByRole("tab", { name: "Runs" })).toBeFocused();
   await page.keyboard.press("Home");
   await expect(designer).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator(".canvas")).toBeVisible();
+  await expect(page.locator(".canvas-v2")).toBeVisible();
 });
 
 test("on a narrow screen a workflow opens on its outline, with the canvas a click away", async ({

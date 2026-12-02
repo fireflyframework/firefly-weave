@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
 */
 import { expect, test } from "@playwright/test";
 import {
-  withClassicDesigner,
+  addStep,
   allCapabilities,
   command,
   connected,
@@ -25,10 +25,6 @@ import {
   sourceText,
 } from "./support";
 import { DesignerPage } from "./designer-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 const proposal = `apiVersion: weave/v1alpha1
 kind: Workflow
@@ -165,8 +161,7 @@ test("context defaults off, stale proposals cannot replace later edits, and relo
   await panel
     .getByRole("button", { name: "Close Weave AI", exact: true })
     .click();
-  const designer = new DesignerPage(page);
-  await designer.append("wait");
+  await addStep(page, "Wait for time");
   await page.getByRole("button", { name: "Ask Weave AI", exact: true }).click();
   await panel
     .getByRole("button", { name: "Review workflow", exact: true })
@@ -221,11 +216,7 @@ test("Set up Weave AI with unsaved edits keeps the designer and its address when
       : r.fallback(),
   );
   await newWorkflow(page);
-  await page
-    .locator(".palette")
-    .getByRole("button", { name: "AI task", exact: true })
-    .click();
-  await page.keyboard.press("Escape");
+  await addStep(page, "AI task");
   const designer = page.url();
   expect(designer).toMatch(/\/designer$/);
   await page.getByRole("button", { name: "Ask Weave AI", exact: true }).click();
@@ -237,7 +228,7 @@ test("Set up Weave AI with unsaved edits keeps the designer and its address when
     .getByRole("dialog", { name: /^Leave/ })
     .getByRole("button", { name: "Keep editing" })
     .click();
-  await expect(page.locator(".palette")).toBeVisible();
+  await expect(page.locator(".canvas-v2")).toBeVisible();
   await expect(page.getByRole("tab", { name: "AI models" })).toHaveCount(0);
   await expect(page).toHaveURL(designer);
   // The designer's address is still in history: Back leaves it, and

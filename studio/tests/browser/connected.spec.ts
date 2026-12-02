@@ -15,15 +15,18 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-import { withClassicDesigner, runSummaries, selectChoice } from "./support";
+import {
+  addStep,
+  insertStep,
+  newWorkflow,
+  runSummaries,
+  selectChoice,
+} from "./support";
+import { StepDetailsPage } from "./step-details-po";
 import { execFileSync } from "node:child_process";
 import { test, expect, Page } from "@playwright/test";
-import { chooseAction } from "./integrations-po";
 import { python, pythonAvailable } from "../python-path";
 
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 const profile = {
   name: "Test platform",
   baseUrl: "https://weave.invalid",
@@ -124,7 +127,6 @@ test("draft conflict retains source and lost save reconciles the same request id
 }) => {
   await connected(page);
   await page.getByRole("button", { name: "New workflow", exact: true }).click();
-  await page.locator(".palette-step").filter({ hasText: "Transform" }).click();
   const keys: string[] = [];
   let calls = 0;
   await page.route("**/drafts/*", async (r) => {
@@ -139,7 +141,8 @@ test("draft conflict retains source and lost save reconciles the same request id
       },
     });
   });
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  // Closing the new step's details saves the draft at once: no answer comes.
+  await addStep(page, "Transform");
   await expect(page.locator(".unknown-banner")).toContainText(
     'Studio didn\'t get an answer for "Save draft".',
   );
@@ -150,7 +153,8 @@ test("draft conflict retains source and lost save reconciles the same request id
   await page.route("**/drafts/*", (r) =>
     r.fulfill({ status: 409, json: { code: "WV-REVISION", revision: 2 } }),
   );
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  // The next edit saves too, and the server's draft has moved on.
+  await addStep(page, "Wait for time");
   await expect(page.getByRole("dialog")).toContainText(
     "Draft changed on the server",
   );
@@ -603,29 +607,14 @@ test("catalog integration fields compile against the real Python action contract
       },
     }),
   );
-  await page.getByRole("button", { name: "New workflow", exact: true }).click();
-  await page
-    .locator(".palette-step")
-    .filter({ hasText: "Call an action" })
-    .click();
-  await chooseAction(page, "lookup-customer@1.0.0");
-  await page.locator(".action-details > summary").click();
-  await expect(page.getByText("crm@1.0.0", { exact: true })).toBeVisible();
-  await page.locator(".inspector-header h2").click();
-  await page
+  await newWorkflow(page);
+  await insertStep(page, "lookup-customer");
+  const details = new StepDetailsPage(page);
+  await expect(details.dialog).toBeVisible();
+  await details.dialog
     .getByRole("textbox", { name: "Customer identifier", exact: true })
     .fill("customer-104");
-  await page.locator(".inspector-header h2").click();
-  await page
-    .getByRole("button", {
-      name: "Use action output as workflow result",
-      exact: true,
-    })
-    .click();
-  await page
-    .getByRole("dialog", { name: "Replace the workflow result?" })
-    .getByRole("button", { name: "Replace result", exact: true })
-    .click();
+  await details.close();
   await page.getByRole("tab", { name: "Source", exact: true }).click();
   const source = await page
     .getByRole("textbox", { name: "Workflow source" })

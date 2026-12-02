@@ -591,43 +591,33 @@ export async function newWorkflow(page: Page) {
   // The designer loads with its first use: wait until it is on screen,
   // its lists rendered too.
   await expect(page.locator(".editor-bar")).toBeVisible();
-  // The classic designer draws its palette; the new editor its canvas (or,
-  // on a phone, the outline first).
-  await expect(
-    page.locator(".palette-step, .canvas-v2, .outline").first(),
-  ).toBeAttached();
+  // The editor draws its canvas (on a phone, the outline first).
+  await expect(page.locator(".canvas-v2, .outline").first()).toBeAttached();
   // Below 600 px a workflow opens on its outline; these specs use the canvas.
   const canvas = page.getByRole("button", { name: "Show canvas" });
   if (await canvas.isVisible()) await canvas.click();
 }
-// Inserts a step by its label: with the new editor, from the toolbar's Add a
-// step; otherwise from the palette, opening its popover on narrow layouts.
-// The popover is a modal sheet there: the insert closes it before anything else.
+// Inserts a step by its label with the toolbar's Add a step: its search
+// finds the entry, and a click on it adds the step (step details open on it).
 export async function insertStep(page: Page, label: string) {
-  const addStep = page
+  await page
     .getByRole("toolbar", { name: "Workflow commands" })
-    .getByRole("button", { name: "Add a step", exact: true });
-  if (await addStep.isVisible()) {
-    await addStep.click();
-    const panel = page.locator(".add-step-panel");
-    // The panel focuses its search once it is drawn and bound.
-    await expect(panel.getByRole("combobox")).toBeFocused();
-    await panel.getByRole("combobox").fill(label);
-    await panel
-      .getByRole("option", { name: label, exact: true })
-      .first()
-      .click();
-    await expect(panel).toHaveCount(0);
-    return;
-  }
-  await expect(page.locator(".palette-step").first()).toBeAttached();
-  const step = page
-    .locator(".palette")
-    .getByRole("button", { name: label, exact: true });
-  if (!(await step.isVisible()))
-    await page.getByRole("button", { name: "Insert step" }).click();
-  await step.click();
-  await expect(page.locator(".palette.popover-visible")).toHaveCount(0);
+    .getByRole("button", { name: "Add a step", exact: true })
+    .click();
+  const panel = page.locator(".add-step-panel");
+  // The panel focuses its search once it is drawn and bound.
+  await expect(panel.getByRole("combobox")).toBeFocused();
+  await panel.getByRole("combobox").fill(label);
+  await panel.getByRole("option", { name: label, exact: true }).first().click();
+  await expect(panel).toHaveCount(0);
+}
+/** Adds a step with Add a step, then closes the step details it opens. */
+export async function addStep(page: Page, label: string) {
+  await insertStep(page, label);
+  const details = page.getByRole("dialog", { name: /^Step details: / });
+  await expect(details).toBeVisible();
+  await details.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(details).toHaveCount(0);
 }
 /**
  * Closes a side panel that covers the page as a modal sheet (narrow layouts,

@@ -24,7 +24,6 @@ import {
   connected,
   newWorkflow,
   type CatalogEntry,
-  withClassicDesigner,
   workerAction,
 } from "./support";
 import { DesignerPage } from "./designer-po";
@@ -134,8 +133,6 @@ export async function platform(page: Page, options: Platform = {}) {
     contracts: string[];
     activations: Activations;
   } = { body: null, exports: 0, contracts: [], activations };
-  // Activation is driven from the classic designer here.
-  await withClassicDesigner(page);
   captured.contracts = (
     await connected(page, {
       catalog,
@@ -365,13 +362,11 @@ export async function openActivation(
   const designer = new DesignerPage(page);
   await newWorkflow(page);
   await designer.setSource(workflow);
-  // Selecting the worker action loads its contract, so its task type is known.
+  // Opening the worker action loads its contract, so its task type is known.
   await designer.selectStep("crm");
   if (contracts.length || review)
     await expect.poll(() => contracts).toContain("a2");
-  // On narrow layouts the inspector covers the toolbar; close it first.
-  const close = page.getByRole("button", { name: "Close inspector" });
-  if (await close.isVisible()) await close.click();
+  await designer.closeStep();
   await command(page, "Publish…");
   await page
     .getByRole("dialog")

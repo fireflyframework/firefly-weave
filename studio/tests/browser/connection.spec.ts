@@ -31,11 +31,7 @@ import {
   partnerOption,
   platformHost,
 } from "./platform-host";
-import { withClassicDesigner, runSummary } from "./support";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
+import { addStep, runSummary } from "./support";
 
 const heading = (page: Page) => page.locator("#wizard-heading");
 const wizard = (page: Page) => page.locator("weave-connection-wizard");
@@ -1438,18 +1434,12 @@ test.describe("startup and saved platforms", () => {
     await page
       .getByRole("button", { name: "New workflow", exact: true })
       .click();
-    await page
-      .locator(".palette-step")
-      .filter({ hasText: "Transform" })
-      .click();
-    await page.getByRole("button", { name: "Save draft" }).click();
+    // Closing the new step's details saves the draft at once.
+    await addStep(page, "Transform");
     await expect(page.locator(".editor-identity .status-chip")).toHaveText(
       /^Saved \d{2}:\d{2}$/,
     );
-    await page
-      .locator(".palette-step")
-      .filter({ hasText: "Transform" })
-      .click();
+    await addStep(page, "Transform");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await page.getByRole("button", { name: "Leave designer" }).click();
     await page.getByRole("button", { name: "Add platform" }).click();
@@ -2427,7 +2417,7 @@ test("a platform call after the sign-in ended shows the calm expired notice", as
   // Local authoring carries on: Validate checks on this computer only.
   await page.getByRole("button", { name: "Home", exact: true }).click();
   await page.getByRole("button", { name: "New workflow", exact: true }).click();
-  await page.locator(".palette-step").filter({ hasText: "Transform" }).click();
+  await addStep(page, "Transform");
   await page.getByRole("button", { name: "Validate", exact: true }).click();
   await expect(page.locator(".diagnostics")).toContainText(
     "Sign in again to check actions and connections against the project.",

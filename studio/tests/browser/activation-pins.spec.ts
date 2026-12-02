@@ -19,12 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 // assignments are chosen from the environment instead of typed, and the
 // request carries connector_release_ids.
 import { test, expect } from "@playwright/test";
-import {
-  withClassicDesigner,
-  command,
-  newWorkflow,
-  selectChoice,
-} from "./support";
+import { command, newWorkflow, selectChoice } from "./support";
 import { DesignerPage } from "./designer-po";
 import {
   binding,
@@ -37,10 +32,6 @@ import {
   versionId,
   workerRelease,
 } from "./activation-po";
-
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 
 test("one compatible choice is collapsed and activation fits at 1280x720", async ({
   page,
@@ -206,6 +197,7 @@ test("after editing a published workflow, the published version's slots are boun
   await designer.setSource(source);
   await designer.selectStep("crm");
   await expect.poll(() => captured.contracts).toContain("a2");
+  await designer.closeStep();
   await command(page, "Publish…");
   await page
     .getByRole("dialog")
