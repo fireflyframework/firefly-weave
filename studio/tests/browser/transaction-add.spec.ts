@@ -262,7 +262,7 @@ test.describe("adding a step inside a transaction", () => {
     const canvas = await open(page, MOVE);
     await showView(page, "Outline");
     await page.getByRole("treeitem", { name: /^hold/ }).click();
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await canvas.ready();
     await page
       .getByRole("button", { name: "Add a step", exact: true })

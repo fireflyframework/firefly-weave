@@ -640,6 +640,6 @@ print(r.to_bytes().decode())`;
     expect(result.validationOk, JSON.stringify(result.diagnostics)).toBe(true);
     expect(result.partial).toBe(false);
   }
-  await page.getByRole("tab", { name: "Designer", exact: true }).click();
+  await page.getByRole("tab", { name: "Canvas", exact: true }).click();
   await page.screenshot({ path: "test-results/catalog-integration.png" });
 });

@@ -266,7 +266,7 @@ test.describe("selecting steps", () => {
     await page
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await canvas.ready();
     await boxSelect(canvas, "prepare-request", "approval");
     const bar = canvas.root.getByRole("toolbar", { name: "Selected steps" });

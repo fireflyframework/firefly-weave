@@ -95,7 +95,7 @@ test.describe("a transaction's problems at 1440x900", () => {
     await expect(row).toBeVisible();
     await expect(row).toContainText("Step add · How it's undone");
     const before = await sourceText(page);
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     // One button a row, at its end; the compiler's own edit isn't offered apart.
     const fix = row.getByRole("button", {
       name: "Move submit to the end of transaction move",
@@ -172,7 +172,7 @@ test.describe("a transaction's problems at 1440x900", () => {
     await expect(dialog).toHaveCount(0);
     // Diagnostics has the same fixes: choosing one never chooses for the builder.
     const before = await sourceText(page);
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     const list = await diagnostics(page);
     const row = rowOf(list, UNDECLARED);
     await expect(
@@ -228,7 +228,7 @@ test.describe("a transaction's problems at 1440x900", () => {
     await page.route("**/studio/local/validate", away);
     await applySource(page, moveWorkflow(HOLD + ADD + SUBMIT));
     const changed = await sourceText(page);
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     const publish = page
       .getByRole("button", { name: "Publish…" })
       .or(page.getByRole("menuitem", { name: "Publish…" }));

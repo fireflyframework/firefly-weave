@@ -70,8 +70,8 @@ export class DesignerPage {
   async open() {
     const control = foldsViews(this.page)
       ? viewSwitcher(this.page)
-      : this.page.getByRole("tab", { name: "Designer", exact: true });
-    if (await control.isVisible()) await showView(this.page, "Designer");
+      : this.page.getByRole("tab", { name: "Canvas", exact: true });
+    if (await control.isVisible()) await showView(this.page, "Canvas");
     // Phones open a workflow on its outline, with the canvas a click away.
     const show = this.page.getByRole("button", {
       name: "Show canvas",

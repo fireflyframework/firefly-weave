@@ -1299,7 +1299,7 @@ export class App implements CanvasHost {
     const suffix = "Firefly Weave Studio";
     if (!this.paired || this.connecting) return suffix;
     if (this.view === "designer")
-      return `${this.model.definition.metadata.name} | Designer | ${suffix}`;
+      return `${this.model.definition.metadata.name} | Canvas | ${suffix}`;
     if (this.view === "connect") return `Connect to a platform | ${suffix}`;
     const item = this.nav.find((n) => n.id === this.view);
     return item ? `${item.label} | ${suffix}` : suffix;
@@ -3870,7 +3870,7 @@ export class App implements CanvasHost {
     this.cdr.markForCheck();
     return true;
   }
-  /** Designer | Source | Outline: arrow keys, Home and End move between them. */
+  /** Canvas | Source | Outline | Runs: arrow keys, Home and End move between them. */
   viewKey(event: KeyboardEvent) {
     const views = this.editorViews;
     const index = views.indexOf(this.tab);

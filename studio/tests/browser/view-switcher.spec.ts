@@ -47,7 +47,7 @@ import {
   type WorkflowView,
 } from "./support";
 
-const VIEWS: WorkflowView[] = ["Designer", "Source", "Outline", "Runs"];
+const VIEWS: WorkflowView[] = ["Canvas", "Source", "Outline", "Runs"];
 type Draft = "offline" | "connected";
 /** Longer than any room the bar has, so the name fills the room it gets. */
 const LONG_NAME =
@@ -55,7 +55,7 @@ const LONG_NAME =
 
 /**
  * The step fixture named `name`, opened offline from a file or as a platform
- * draft, on the Designer.
+ * draft, on the canvas.
  */
 async function openDraft(page: Page, draft: Draft, name = LONG_NAME) {
   const text = readFileSync(stepFixture, "utf8").replace(
@@ -112,8 +112,8 @@ const layouts = [
     height: 640,
     bar: 111,
     name: {
-      offline: { Designer: 116, Runs: 168 },
-      connected: { Designer: 90, Runs: 142 },
+      offline: { Canvas: 116, Runs: 168 },
+      connected: { Canvas: 90, Runs: 142 },
     },
   },
   {
@@ -122,8 +122,8 @@ const layouts = [
     height: 844,
     bar: 119,
     name: {
-      offline: { Designer: 146, Runs: 198 },
-      connected: { Designer: 120, Runs: 172 },
+      offline: { Canvas: 146, Runs: 198 },
+      connected: { Canvas: 120, Runs: 172 },
     },
   },
 ] as const;
@@ -174,7 +174,7 @@ for (const layout of layouts)
                 false,
               );
 
-          if (view === "Designer" || view === "Runs")
+          if (view === "Canvas" || view === "Runs")
             expect(
               name.width,
               `${view}: the name's room`,
@@ -200,7 +200,7 @@ for (const layout of layouts)
           );
           commandBars.push(bar.height);
         }
-        // Designer, Source and Outline: the bar as tall as with the tabs.
+        // Canvas, Source and Outline: the bar as tall as with the tabs.
         for (const height of commandBars)
           expect(Math.abs(height - layout.bar)).toBeLessThanOrEqual(1);
         // The switcher stays put when the view changes, Runs included.
@@ -226,11 +226,18 @@ for (const width of [481, 600, 767])
         await openDraft(page, draft);
         await expect(tabs(page)).toBeHidden();
         const switcher = viewSwitcher(page);
-        await expect(switcher).toHaveAccessibleName("Workflow view: Designer");
+        await expect(switcher).toHaveAccessibleName("Workflow view: Canvas");
         const name = await box(workflowName(page));
         const gear = settingsGear(page);
         const gearBox = await box(gear);
         const toggle = await box(switcher);
+        // The version shows beside the name and never under the switcher.
+        const version = await box(
+          page.locator(".editor-identity .version-badge"),
+        );
+        expect(intersects(version, toggle), "version under the switcher").toBe(
+          false,
+        );
         expect(name.width, "the name's room").toBeGreaterThanOrEqual(80);
         expect([gearBox.width, gearBox.height], "gear").toEqual([44, 44]);
         // Nothing covers the gear: a tap at its center reaches it.
@@ -290,7 +297,7 @@ test.describe("the view switcher at 390x844", () => {
   }) => {
     await openStepFixture(page);
     const switcher = viewSwitcher(page);
-    await expect(switcher).toHaveAccessibleName("Workflow view: Designer");
+    await expect(switcher).toHaveAccessibleName("Workflow view: Canvas");
     await expect(switcher).toHaveAttribute("aria-haspopup", "menu");
     await expect(switcher).toHaveAttribute("aria-expanded", "false");
     const menu = page.getByRole("menu");
@@ -299,7 +306,7 @@ test.describe("the view switcher at 390x844", () => {
     // Enter opens the views as radio items, the one shown checked.
     await switcher.focus();
     await page.keyboard.press("Enter");
-    await expect(menu).toHaveAccessibleName("Workflow view: Designer");
+    await expect(menu).toHaveAccessibleName("Workflow view: Canvas");
     await expect(switcher).toHaveAttribute("aria-expanded", "true");
     await expect(items).toHaveText(VIEWS);
     await expect(menu.getByRole("menuitem")).toHaveCount(0);
@@ -386,7 +393,7 @@ test.describe("the view switcher at 390x844", () => {
     const source = page.getByRole("textbox", { name: "Workflow source" });
     const typed = `${await source.inputValue()}\n  broken: [`;
     await source.fill(typed);
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     const question = page.getByRole("dialog", {
       name: "Apply the changes typed in Source?",
     });
@@ -429,6 +436,7 @@ test.describe("the toolbar's More menu at 600x800", () => {
 for (const size of [
   { width: 767, folds: true },
   { width: 768, folds: false },
+  { width: 1440, folds: false },
 ])
   test.describe(`at ${size.width} px`, () => {
     test.use({ viewport: { width: size.width, height: 800 } });

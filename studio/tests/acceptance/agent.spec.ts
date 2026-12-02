@@ -157,7 +157,7 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
     await page
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
-    await page.getByRole("tab", { name: "Designer" }).click();
+    await page.getByRole("tab", { name: "Canvas", exact: true }).click();
 
     // Add a step › Manual form: what the person asks, and who asks it.
     await addStep(page, "Manual form");
@@ -366,7 +366,7 @@ journey("J4", "an AI agent in Studio on Ollama", async (j) => {
 
     const customer = customerFor(j.viewport);
     await startRun(page, "What is the status of my order A-17?", customer);
-    await page.getByRole("tab", { name: "Designer" }).click();
+    await page.getByRole("tab", { name: "Canvas", exact: true }).click();
     await startRun(
       page,
       "Which order did I ask about before? Answer with its ID.",

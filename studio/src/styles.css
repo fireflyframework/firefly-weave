@@ -3670,6 +3670,29 @@ kbd {
   .editor-toolbar .compact-save-label {
     display: none;
   }
+  /* The commands keep one row inside the toolbar: 4 px between them. */
+  .editor-toolbar,
+  .editor-toolbar .toolbar-group {
+    gap: 4px;
+  }
+}
+/* Below 360 px Execute workflow is in More only, as More lists it at every
+   width up to 767 px, and a busy lifecycle label ("Activating…") gives way
+   with an ellipsis before the toolbar overflows. */
+@media (max-width: 359px) {
+  .editor-toolbar .execute-workflow,
+  .editor-toolbar .execute-more {
+    display: none;
+  }
+  .editor-toolbar .toolbar-lifecycle {
+    flex-shrink: 1;
+    min-inline-size: 0;
+  }
+  .editor-toolbar .toolbar-lifecycle > button.primary {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
 }
 
 /* The new editor has no step palette: Add a step replaces it, and the

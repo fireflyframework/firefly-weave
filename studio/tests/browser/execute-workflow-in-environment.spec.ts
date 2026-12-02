@@ -356,7 +356,7 @@ test("an activation about to expire is replaced on the next Execute", async ({
       "aria-labelledby",
       "view-tab-runs",
     );
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
   }
   expect(activations.creates).toHaveLength(2);
 });

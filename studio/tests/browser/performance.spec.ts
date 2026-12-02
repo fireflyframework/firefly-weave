@@ -202,7 +202,7 @@ test(
       await enterSteps(page, count);
       await applyChanges(page);
       const started = await page.evaluate(() => performance.now());
-      await page.getByRole("tab", { name: "Designer", exact: true }).click();
+      await page.getByRole("tab", { name: "Canvas", exact: true }).click();
       await page
         .locator(".canvas-v2[data-ready] [data-step]")
         .nth(count - 1)

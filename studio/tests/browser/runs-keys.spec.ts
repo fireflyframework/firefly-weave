@@ -276,7 +276,7 @@ test("leaving the Runs tab while a tile waits for its run opens nothing there or
   await choose(RUN_IDS.retry);
   await details.node("send").focus();
   await page.keyboard.press("Enter");
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   await expect(details.node("send")).toBeVisible();
   release();
   await settled(page);

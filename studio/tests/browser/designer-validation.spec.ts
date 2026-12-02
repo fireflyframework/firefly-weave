@@ -154,7 +154,7 @@ for (const viewport of [
       await page
         .getByRole("button", { name: "Apply changes", exact: true })
         .click();
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       // The step's tile carries the problem as its issue badge.
       const issue = page.locator('.tile-node[data-tile="b"] .tile-issue');
       await expect(issue).toBeVisible();

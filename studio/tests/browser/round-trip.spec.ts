@@ -148,7 +148,7 @@ test("integration configuration survives YAML and JSON export, import and draft 
 
   await showView(page, "Source");
   await selectChoice(page.getByLabel("Source format", { exact: true }), "json");
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   const jsonFiles = await exported(page, () => command(page, "Save to file"));
   const jsonSource = jsonFiles["integration-round-trip.json"];
   expect(JSON.parse(jsonSource)).toEqual(definition);

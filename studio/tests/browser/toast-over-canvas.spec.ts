@@ -99,7 +99,7 @@ for (const size of sizes)
       // Source has no canvas; back in the designer its tools come back
       // under the toast.
       await showView(page, "Source");
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       await new CanvasPage(page).ready();
       await expect
         .poll(() => clearance(page), { timeout: 2000 })
@@ -119,7 +119,7 @@ for (const size of sizes)
       await expect(deleted).toBeVisible();
       await expect(canvas.tile("summarize")).toHaveCount(0);
       await showView(page, "Source");
-      await showView(page, "Designer");
+      await showView(page, "Canvas");
       await canvas.ready();
       await deleted.getByRole("button", { name: "Undo" }).click();
       await expect(canvas.tile("summarize")).toHaveCount(1);

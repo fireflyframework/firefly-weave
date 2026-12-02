@@ -286,7 +286,7 @@ test("the views are a tab list; Source gives the text the whole width", async ({
   await offline(page);
   await newWorkflow(page);
   const tabs = page.getByRole("tablist", { name: "Workflow views" });
-  const designer = tabs.getByRole("tab", { name: "Designer" });
+  const designer = tabs.getByRole("tab", { name: "Canvas", exact: true });
   await expect(designer).toHaveAttribute("aria-selected", "true");
   await designer.focus();
   await page.keyboard.press("ArrowRight");
@@ -327,7 +327,7 @@ test("on a narrow screen a workflow opens on its outline, with the canvas a clic
   await page.getByRole("button", { name: "Show canvas" }).click();
   await expect(new DesignerPage(page).canvas).toBeVisible();
   await expect(viewSwitcher(page)).toHaveAccessibleName(
-    "Workflow view: Designer",
+    "Workflow view: Canvas",
   );
   await expect(
     page.getByText("Editing on the canvas works best on a wider screen."),

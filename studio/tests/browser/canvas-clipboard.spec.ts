@@ -404,7 +404,7 @@ test.describe("copy and paste of steps", () => {
     await page
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
-    await page.getByRole("tab", { name: "Designer", exact: true }).click();
+    await page.getByRole("tab", { name: "Canvas", exact: true }).click();
     await canvas.ready();
     await canvas.root.focus();
     await page.keyboard.press("ControlOrMeta+v");

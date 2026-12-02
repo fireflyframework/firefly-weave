@@ -2043,7 +2043,7 @@ async function changeScoreMapping(page: Page) {
   await showView(page, "Source");
   const box = page.getByRole("textbox", { name: "Workflow source" });
   const source = await box.inputValue();
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   await applySource(
     page,
     source.replace(
@@ -3169,7 +3169,7 @@ ${paths}
     await source.fill(
       (await source.inputValue()).replace("version: 1.0.0", "version: 1.0.1"),
     );
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await expect(
       page.getByRole("dialog", { name: "Apply the changes typed in Source?" }),
     ).toBeVisible();
