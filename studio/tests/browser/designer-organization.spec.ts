@@ -27,10 +27,10 @@ for (const width of [1440, 1280, 600, 390, 320]) {
     test("toolbar groups remain aligned and keep overflow commands reachable", async ({
       page,
     }) => {
-      test.fixme(
-        width === 320,
-        "TODO(B-ih8c33z6yh3e): at 320 px More ends past the window edge",
-      );
+      // A known fault: at 320 px the toolbar is wider than its room and More
+      // ends past the window edge. This case fails until that is fixed, and
+      // then reports itself so the mark goes.
+      test.fail(width === 320, "At 320 px More ends past the window edge.");
       const canvas = await openNewWorkflow(page);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
