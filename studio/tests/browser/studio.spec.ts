@@ -15,18 +15,10 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-import {
-  withClassicDesigner,
-  selectChoice,
-  sourceText,
-  tokenColor,
-} from "./support";
+import { insertStep, sourceText, tokenColor } from "./support";
 import { test, expect } from "@playwright/test";
-import { settingsGear } from "./step-details-po";
+import { settingsGear, StepDetailsPage } from "./step-details-po";
 
-test.beforeEach(async ({ page }) => {
-  await withClassicDesigner(page);
-});
 async function offline(page: any) {
   await page.route("**/studio/session", async (route: any) =>
     route.fulfill({
@@ -53,77 +45,6 @@ async function offline(page: any) {
   await page.goto("/");
   await page.getByRole("button", { name: "New workflow", exact: true }).click();
 }
-test("a drag outside insertion slots leaves source and undo history unchanged", async ({
-  page,
-}) => {
-  await offline(page);
-  await page
-    .getByRole("button", {
-      name: "Wait for time Wait for an external message",
-      exact: true,
-    })
-    .count();
-  await page
-    .locator(".palette-step")
-    .filter({ hasText: "Wait for time" })
-    .click();
-  await expect(page.locator('[data-step="wait-1"]')).toBeVisible();
-  const node = page.locator('[data-step="wait-1"] .node-body');
-  const box = await node.boundingBox();
-  expect(box).not.toBeNull();
-  await page.mouse.move(box!.x + 50, box!.y + 25);
-  await page.mouse.down();
-  await page.mouse.move(box!.x + 130, box!.y + 70, { steps: 10 });
-  await page.mouse.up();
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  const source = await page
-    .getByRole("textbox", { name: "Workflow source" })
-    .inputValue();
-  expect(source).toContain("durationSeconds: 60");
-  await page.getByRole("tab", { name: "Designer", exact: true }).click();
-  await page.keyboard.press("Control+z");
-  await expect(page.locator('[data-step="wait-1"]')).toHaveCount(0);
-  await page.keyboard.press("Control+Shift+z");
-  await expect(page.locator('[data-step="wait-1"]')).toBeVisible();
-  await page.getByRole("button", { name: "Validate", exact: true }).click();
-  // A local check never claims the catalog passed; it says what it covered.
-  await expect(
-    page.getByText("Checked locally — Validate to check against the project", {
-      exact: true,
-    }),
-  ).toBeVisible();
-});
-test("palette drag inserts and invalid source leaves graph intact", async ({
-  page,
-}) => {
-  await offline(page);
-  const palette = page
-    .locator(".palette-step")
-    .filter({ hasText: "Transform" });
-  // A new workflow's first "+" is the "Add your first step" card.
-  await palette.dragTo(
-    page.getByRole("button", {
-      name: "Add your first step",
-      exact: true,
-    }),
-  );
-  await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  await page
-    .getByRole("textbox", { name: "Workflow source" })
-    .fill("not: [valid");
-  await page
-    .getByRole("button", { name: "Apply changes", exact: true })
-    .click();
-  await expect(
-    page.getByRole("textbox", { name: "Workflow source" }),
-  ).toHaveValue("not: [valid");
-  await page.getByRole("tab", { name: "Designer", exact: true }).click();
-  await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
-  await expect(
-    page.getByText("Read-only until the source is fixed"),
-  ).toBeVisible();
-});
 for (const width of [1600, 1440, 1280, 1024, 768, 390])
   test(`layout stays inside viewport at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 });
@@ -142,90 +63,26 @@ for (const width of [1600, 1440, 1280, 1024, 768, 390])
     ).toBe(true);
   });
 
-test("Start and End remain visual boundaries for empty and populated workflows", async ({
+test("Wait for time's duration writes the seconds and refuses zero", async ({
   page,
 }) => {
   await offline(page);
-  // Start doubles as the way back to the workflow settings.
-  await expect(
-    page.getByRole("button", { name: "Start — workflow settings" }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("img", { name: "Workflow end", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".edges > path")).toHaveCount(1);
-  await page.locator(".palette-step").filter({ hasText: "Transform" }).click();
-  await expect(page.locator(".edges > path")).toHaveCount(2);
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  const source = await page
-    .getByRole("textbox", { name: "Workflow source" })
-    .inputValue();
-  expect(source).not.toContain("$start");
-  expect(source).not.toContain("$end");
-});
-
-test("property table edits wait duration and rejects invalid values", async ({
-  page,
-}) => {
-  await offline(page);
-  await page
-    .locator(".palette-step")
-    .filter({ hasText: "Wait for time" })
-    .click();
-  await expect(page.locator(".property-grid")).toBeVisible();
-  const duration = page.getByRole("spinbutton", {
-    name: "Duration",
-    exact: true,
-  });
-  await selectChoice(
-    page.getByRole("combobox", { name: "Duration unit", exact: true }),
-    "s",
-  );
-  await duration.fill("0");
-  await duration.press("Tab");
-  await expect(page.locator('[data-field="durationSeconds"]')).toContainText(
-    "Enter a positive number of seconds.",
-  );
-  await duration.fill("90");
-  await page.locator(".inspector-header h2").click();
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Workflow source" }),
-  ).toHaveValue(/durationSeconds: 90/);
-});
-
-test("Home import opens a fresh workflow at a readable zoom, Start near the top", async ({
-  page,
-}) => {
-  await offline(page);
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.getByRole("button", { name: "Home", exact: true }).click();
-  await expect(page.locator("weave-home-dashboard")).toBeVisible();
-  await page.locator("weave-home-dashboard input[type=file]").setInputFiles({
-    name: "import.yaml",
-    mimeType: "text/yaml",
-    buffer: Buffer.from(
-      "apiVersion: weave/v1alpha1\nkind: Workflow\nmetadata: {name: imported, version: 1.0.0}\nspec:\n  inputSchema: {type: object}\n  outputSchema: {type: object}\n  steps: []\n  output: {literal: {}}\n",
-    ),
-  });
-  await expect(
-    page.getByRole("heading", { name: "imported", exact: true }),
-  ).toBeVisible();
-  // Centered across, top-aligned: Start sits 32 px below the canvas top.
-  await expect
-    .poll(async () => {
-      const canvas = await page.locator(".canvas").boundingBox();
-      const start = await page
-        .getByRole("button", { name: "Start — workflow settings" })
-        .boundingBox();
-      return (
-        Math.abs(
-          start!.x + start!.width / 2 - (canvas!.x + canvas!.width / 2),
-        ) < 20 && Math.abs(start!.y - (canvas!.y + 32)) < 6
-      );
-    })
-    .toBe(true);
-  await page.screenshot({ path: "test-results/home-import-centered.png" });
+  await insertStep(page, "Wait for time");
+  const details = new StepDetailsPage(page);
+  const wait = details.field("duration");
+  const amount = wait.getByRole("textbox", { name: "Wait for" });
+  await wait
+    .getByRole("combobox", { name: "Wait for unit" })
+    .selectOption("seconds");
+  await amount.fill("90");
+  await amount.press("Tab");
+  await expect(wait).not.toContainText("Enter a whole number");
+  await details.close();
+  expect(await sourceText(page)).toMatch(/durationSeconds: 90\n/);
+  await details.open("wait-1");
+  await amount.fill("0");
+  await amount.press("Tab");
+  await expect(wait).toContainText("Enter a whole number greater than 0.");
 });
 
 // A formula's exists() writes the exists operator: formula-editor.spec.ts.
@@ -253,29 +110,26 @@ test("workflow settings write the workflow's name and its time limit in seconds"
   expect(source).toContain("timeoutSeconds: 120");
 });
 
-test("parallel branches can be added and renamed while populated deletion is guarded", async ({
+test("a parallel step's branches can be added, renamed and removed", async ({
   page,
 }) => {
   await offline(page);
-  await page.locator(".palette-step").filter({ hasText: "Parallel" }).click();
-  await page.getByRole("button", { name: "Add branch", exact: true }).click();
-  await page
-    .getByLabel("Rename branch branch-1", { exact: true })
-    .fill("audit");
-  await page.getByLabel("Rename branch branch-1", { exact: true }).press("Tab");
+  await insertStep(page, "Parallel");
+  const details = new StepDetailsPage(page);
+  const branches = details.field("branches");
+  await branches.getByRole("button", { name: "Add branch" }).click();
+  const added = branches.getByRole("textbox", {
+    name: "Name of Branch 3 of 3",
+  });
+  await added.fill("audit");
+  await added.press("Tab");
+  await expect(added).toHaveValue("audit");
+  await branches.getByRole("button", { name: "Remove audit" }).click();
   await expect(
-    page.getByLabel("Rename branch audit", { exact: true }),
-  ).toBeVisible();
-  await page
-    .getByRole("button", { name: "Remove branch audit", exact: true })
-    .click();
-  await expect(
-    page.getByLabel("Rename branch audit", { exact: true }),
-  ).toHaveCount(0);
-  await page.getByRole("tab", { name: "Source", exact: true }).click();
-  await expect(
-    page.getByRole("textbox", { name: "Workflow source" }),
-  ).not.toHaveValue(/audit:/);
+    branches.getByRole("textbox", { name: /^Name of / }),
+  ).toHaveCount(2);
+  await details.close();
+  expect(await sourceText(page)).not.toMatch(/audit:/);
 });
 
 test("Home disconnected badge stays visible with expanded and collapsed navigation", async ({

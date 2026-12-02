@@ -20,7 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { openWorkflow, vendorPayment } from "./canvas-po";
 import { StepDetailsPage } from "./step-details-po";
-import { offline, withClassicDesigner } from "./support";
+import { offline } from "./support";
 
 const NAV_KEY = "ui:weave.editor.navExpanded";
 const navButton = (page: Page) =>
@@ -183,30 +183,6 @@ test.describe("the editor's navigation", () => {
     await page.setViewportSize({ width: 820, height: 1000 });
     await offline(page);
     await expect(navButton(page)).toHaveCount(1);
-  });
-
-  test("opens the classic editor expanded at 1440 px too", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await withClassicDesigner(page);
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(vendorPayment);
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    await expect(page.locator(".canvas-v2")).toHaveCount(0);
-    await expect(
-      page.getByLabel("Workflow canvas", { exact: true }),
-    ).toBeVisible();
-    await expectExpanded(page);
-    await navButton(page).click();
-    await expectCollapsed(page);
-    await page.reload();
-    await offline(page);
-    await page
-      .getByLabel("Choose a workflow file")
-      .setInputFiles(vendorPayment);
-    await expect(page.locator(".editor-bar")).toBeVisible();
-    await expectCollapsed(page);
   });
 
   test("leaves the other views to their own, unsaved choice", async ({

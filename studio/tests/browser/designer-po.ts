@@ -15,11 +15,12 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// Page object for the workflow designer. It drives the UI the way a person
-// does (real clicks, drags and keys, never `force`) and works at desktop and
-// narrow layouts, where the palette and inspector become popovers.
+// Page object for the workflow editor's canvas. It drives the UI the way a
+// person does (real clicks, double-clicks and keys, never `force`) and works
+// at desktop and narrow layouts.
 import { expect, Locator, Page } from "@playwright/test";
-import { closeSheet, foldsViews, showView, viewSwitcher } from "./support";
+import { fitCanvas } from "./step-details-po";
+import { foldsViews, insertStep, showView, viewSwitcher } from "./support";
 
 export type StepKind =
   | "action"
@@ -43,44 +44,26 @@ export const stepLabels: Record<StepKind, string> = {
   fail: "Fail",
 };
 
-const exactly = (text: string) =>
-  new RegExp(`^\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
-
 export class DesignerPage {
   constructor(readonly page: Page) {}
 
   get canvas(): Locator {
     return this.page.getByLabel("Workflow canvas", { exact: true });
   }
-  /** A side panel beside the canvas, or a modal sheet where it covers it. */
+  /** The open step's details. */
   get inspector(): Locator {
-    return this.page
-      .getByRole("complementary", { name: "Inspector" })
-      .or(this.page.getByRole("dialog", { name: "Inspector" }));
+    return this.page.getByRole("dialog", { name: /^Step details: / });
   }
   get diagnostics(): Locator {
     return this.page.getByRole("region", { name: "Compiler diagnostics" });
   }
-  /** The canvas node of a step. */
+  /** A step's tile on the canvas. */
   node(stepId: string): Locator {
-    return this.page.locator(`[data-step="${stepId}"]`);
+    return this.canvas.locator(`.tile-node[data-tile="${stepId}"]`);
   }
-  /**
-   * An insertion "+" by its accessible name, such as "Add a step here, at
-   * the start" or "Add a step here, in Case 1 of decision-1". On an empty
-   * workflow the start of the main sequence is the "Add your first step"
-   * card instead.
-   */
-  target(label: string): Locator {
-    const target = this.page.getByRole("button", { name: label, exact: true });
-    return label === "Add a step here, at the start"
-      ? target.or(
-          this.page.getByRole("button", {
-            name: "Add your first step",
-            exact: true,
-          }),
-        )
-      : target;
+  /** The part of a step's tile that takes clicks, keys and focus. */
+  body(stepId: string): Locator {
+    return this.node(stepId).locator(".tile-body");
   }
 
   /** Opens the Designer view of the current workflow. */
@@ -89,104 +72,35 @@ export class DesignerPage {
       ? viewSwitcher(this.page)
       : this.page.getByRole("tab", { name: "Designer", exact: true });
     if (await control.isVisible()) await showView(this.page, "Designer");
+    // Phones open a workflow on its outline, with the canvas a click away.
+    const show = this.page.getByRole("button", {
+      name: "Show canvas",
+      exact: true,
+    });
+    await expect(this.canvas.or(show).first()).toBeVisible();
+    if (await show.isVisible()) await show.click();
     await expect(this.canvas).toBeVisible();
   }
 
-  private paletteItem(kind: StepKind): Locator {
-    return this.page
-      .locator(".palette-step")
-      .filter({ hasText: exactly(stepLabels[kind]) });
-  }
-  /** Shows the palette item; returns whether the narrow-layout popover was opened. */
-  private async showPalette(kind: StepKind) {
-    const item = this.paletteItem(kind);
-    const opened = !(await item.isVisible());
-    if (opened)
-      await this.page.getByRole("button", { name: "Insert step" }).click();
-    await expect(item).toBeVisible();
-    return { item, opened };
-  }
-
-  /**
-   * Inserts a step at an insertion target. When the "+" opens a step picker
-   * (`aria-haspopup`), it picks the kind there; otherwise it drags the
-   * palette item onto the target. Returns the inserted node.
-   */
-  async insertAt(kind: StepKind, targetLabel: string): Promise<Locator> {
-    const before = new Set(await this.stepIds());
-    await this.fit();
-    const target = this.target(targetLabel);
-    // A "+" that opens a step picker announces it with aria-haspopup.
-    if (await target.getAttribute("aria-haspopup")) {
-      await target.click();
-      await this.page
-        .getByRole("option", { name: exactly(stepLabels[kind]) })
-        .filter({ visible: true })
-        .first()
-        .click();
-    } else {
-      const { item, opened } = await this.showPalette(kind);
-      await item.dragTo(target);
-      // A drop keeps the narrow-layout palette (a modal sheet) open; close it.
-      if (opened && (await item.isVisible())) await closeSheet(this.page);
-    }
-    let added: string[] = [];
-    await expect
-      .poll(async () => {
-        added = (await this.stepIds()).filter((id) => !before.has(id));
-        return added.length;
-      })
-      .toBe(1);
-    return this.node(added[0]);
-  }
-
-  /** Ids of every step node on the canvas. */
+  /** Ids of every step tile on the canvas (not the trigger or End). */
   stepIds(): Promise<string[]> {
-    return this.page
-      .locator("[data-step]")
+    return this.canvas
+      .locator(".tile-node[data-tile]")
       .evaluateAll((nodes) =>
-        nodes.map((node) => node.getAttribute("data-step") ?? ""),
+        nodes
+          .map((node) => node.getAttribute("data-tile") ?? "")
+          .filter((id) => id && !id.startsWith("$")),
       );
   }
 
-  /** Inserts after the selected step (or at the end) with a palette click. */
+  /** Adds a step of this kind with the toolbar's Add a step. */
   async append(kind: StepKind) {
-    const { item } = await this.showPalette(kind);
-    await item.click();
+    await insertStep(this.page, stepLabels[kind]);
   }
 
-  /**
-   * "Fit all", then back out of the overview (below 60% the canvas hides its
-   * "+" targets): every node on screen, and every target clickable.
-   */
+  /** Shows the whole workflow: Fit view, or its item in the View menu. */
   async fit() {
-    const fit = this.page.getByRole("button", { name: "Fit all", exact: true });
-    if (!(await fit.isVisible())) return;
-    await fit.click();
-    // A wheel step is smaller on high-density screens: check after each.
-    for (let i = 0; i < 8; i++) {
-      await this.settled();
-      if (!(await this.page.locator(".canvas.overview").count())) break;
-      // Ctrl + wheel near the top of the canvas zooms in by 20% around that
-      // point: Start stays in view and the rest of the graph grows downward.
-      const point = await this.canvas.evaluate((canvas) => {
-        const box = canvas.getBoundingClientRect();
-        const x = box.left + box.width / 2;
-        for (let y = Math.max(box.top, 0) + 24; y < box.bottom; y += 24)
-          if (canvas.contains(document.elementFromPoint(x, y))) return { x, y };
-        return null;
-      });
-      if (!point) {
-        await this.page
-          .getByRole("button", { name: "Zoom in", exact: true })
-          .click();
-        continue;
-      }
-      await this.page.mouse.move(point.x, point.y);
-      await this.page.keyboard.down("Control");
-      await this.page.mouse.wheel(0, -Math.log(1.2) / 0.0015);
-      await this.page.keyboard.up("Control");
-    }
+    await fitCanvas(this.page);
     await this.settled();
   }
 
@@ -219,54 +133,36 @@ export class DesignerPage {
   }
 
   /**
-   * Selects a step by clicking its node. On narrow layouts it first closes an
-   * inspector that covers the node, and fits the graph when the node is off
-   * screen.
+   * Opens a step's details with a double-click on its tile, fitting the
+   * workflow first when the tile is off screen. A tile the pointer still
+   * can't reach (a phone's canvas) opens from the keyboard: focus and Enter.
    */
   async selectStep(stepId: string) {
-    // Insertion reveals its new selection after render; observe that view before
-    // deciding whether an earlier node needs Fit all.
     await this.settled();
-    const body = this.node(stepId).locator(".node-body");
-    if (!(await this.reachable(body))) {
-      const close = this.page.getByRole("button", { name: "Close inspector" });
-      if (await close.isVisible()) await close.click();
-      if (!(await this.reachable(body))) {
-        // An explicit view command also supersedes a pending initial fit.
-        await this.fit();
-      }
-      if (!(await this.reachable(body))) {
-        await this.canvas.focus();
-        await body.focus();
-        await this.settled();
-      }
-    }
-    await expect.poll(() => this.reachable(body)).toBe(true);
-    await body.click();
-    await expect(this.node(stepId)).toHaveClass(/\bselected\b/);
-    await expect(this.inspector).toBeVisible();
-  }
-
-  /**
-   * Returns to workflow settings. Uses the "Workflow settings" control when
-   * the designer offers one, otherwise Escape; then waits for the workflow
-   * fields.
-   */
-  async deselect() {
-    const settings = this.page.getByRole("button", {
-      name: "Workflow settings",
-      exact: true,
-    });
-    const visible = settings.filter({ visible: true });
-    if (await visible.count()) await visible.first().click();
+    const body = this.body(stepId);
+    await expect(body).toBeAttached();
+    if (!(await this.reachable(body))) await this.closeStep();
+    if (!(await this.reachable(body))) await this.fit();
+    if (await this.reachable(body)) await body.dblclick();
     else {
-      await this.canvas.focus();
-      await this.page.keyboard.press("Escape");
+      await body.focus();
+      await this.page.keyboard.press("Enter");
     }
     await expect(
-      this.page.locator(".graph-node.selected"),
-      "Deselecting needs a Workflow settings control or Escape-to-deselect",
-    ).toHaveCount(0);
+      this.page.getByRole("dialog", {
+        name: `Step details: ${stepId}`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+
+  /** Closes the open step's details, if any. */
+  async closeStep() {
+    if (!(await this.inspector.isVisible())) return;
+    await this.inspector
+      .getByRole("button", { name: "Close", exact: true })
+      .click();
+    await expect(this.inspector).toHaveCount(0);
   }
 
   /** Reads the workflow source from the Source tab and returns to the Designer. */
@@ -290,7 +186,7 @@ export class DesignerPage {
     await this.open();
   }
 
-  /** A labelled field in the inspector (property table or workflow settings). */
+  /** A labelled field in the open step's details. */
   inspectorField(label: string): Locator {
     return this.inspector.getByLabel(label, { exact: true });
   }

@@ -27,7 +27,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { python, pythonAvailable, repository } from "../python-path";
 import { CanvasPage } from "./canvas-po";
-import { withClassicDesigner } from "./support";
 
 /**
  * A loopback port nothing listens on. A fixed port can stay blocked for a
@@ -178,8 +177,6 @@ test(
       if (m.type() === "error" && m.text().includes("Content Security Policy"))
         errors.push(m.text());
     });
-    // This check goes through the classic designer's palette.
-    await withClassicDesigner(page);
     let host = startHost(configHome, await freePort());
     try {
       // A fresh configuration: no saved platform, so Studio asks how to work.
@@ -212,11 +209,11 @@ test(
       await page
         .getByRole("button", { name: "New workflow", exact: true })
         .click();
-      await page
-        .locator(".palette-step")
-        .filter({ hasText: "Transform" })
-        .click();
-      await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
+      const canvas = new CanvasPage(page);
+      await canvas.ready();
+      await canvas.addFirstStep("Transform");
+      await canvas.closeInspector();
+      await expect(canvas.tile("transform-1")).toBeVisible();
       await page.getByRole("button", { name: "Validate", exact: true }).click();
       // One honest status line: what passed, and what waits for a platform.
       await expect(page.locator(".diagnostics-headline")).toHaveText(
