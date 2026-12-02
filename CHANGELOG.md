@@ -91,6 +91,40 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Studio, desktop app, and CLI
 
+- Studio has one editor. The classic designer, with its step palette,
+  inspector, step picker and **Simulate**, is gone, and so is the **Use the new
+  editor** switch in **Settings › Preferences**. Studio deletes a stored choice
+  when it starts, and `?editor=` in an address changes nothing. `.layout.json`
+  files and workflows kept on this computer still open: Studio keeps their view
+  and lays the steps out itself. Working locally, **Settings** shows
+  **Platforms** alone.
+- When the editor's code can't load, Studio says "Studio couldn't load what the
+  editor needs. Check that Weave Studio is still running, then try again." with
+  **Try again**, instead of showing "Opening the designer…" forever.
+- A problem in the workflow's result opens End's step details on its result
+  fields, and a problem in its input fields opens the trigger's.
+- The view tabs sit level with the workflow's name, and the editor bar is
+  shorter.
+- Pasting or moving an AI agent, or a loop that holds one, into a transaction
+  is refused with "An AI agent can't run inside a transaction."
+- Enter or a double-click on a Runs tile while the chosen run loads opens that
+  run's step once it loads, not the draft.
+- Words on the canvas keep their spaces below 100% zoom on Linux.
+- The Manual form trigger shows the platform-event note instead of warning
+  "This schema uses $ref" about a platform-event input.
+- Leaving an ID field, such as **Error code**, without typing in it keeps the
+  stored value.
+- Invalid selects and pickers show the red edge, the selected step details tab
+  shows in forced colors, field menus take taps on touch screens, an AI
+  agent's tool rows keep their words apart for screen readers, and opening an
+  AI task or AI agent from the keyboard puts focus inside step details.
+- A called step's run output in a workflow's test data is kept on this
+  computer only once Studio has read the published workflows and knows the
+  step isn't an AI agent; until then it lasts for the session.
+- An edit of run output through a step's data port is refused like any other
+  edit of run-made output.
+- The runs list no longer shows an earlier search's results after you type new
+  keys.
 - **Add a step** says when the account can't read the published actions,
   without **Try again**, instead of reporting a failed read. Inside a
   transaction, the **AI agent** entry says why it can't be added there.
