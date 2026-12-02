@@ -207,6 +207,8 @@ export interface FieldLine {
   text: string;
   fixLabel?: string;
   fix?: () => void;
+  /** An error about where the field's choices come from, not its value: the control isn't marked invalid. */
+  sourceError?: boolean;
   /** A hint's short caution after its text ("Not encrypted"), in the warning ink. */
   mark?: string;
   /** A second line under a hint: why something failed (danger), or what this account can't do. */
@@ -3340,7 +3342,8 @@ export class FormSession {
       }
     });
   }
-  firstControl(root: HTMLElement): HTMLElement | null {
+  /** The first control under `root` that takes focus, outside the parts `skip` names. */
+  firstControl(root: HTMLElement, skip = ""): HTMLElement | null {
     return (
       [
         ...root.querySelectorAll<HTMLElement>(
@@ -3348,6 +3351,7 @@ export class FormSession {
         ),
       ].find(
         (target) =>
+          !(skip && target.closest(skip)) &&
           !target.matches(":disabled, [aria-disabled='true']") &&
           target.getClientRects().length &&
           getComputedStyle(target).visibility !== "hidden",

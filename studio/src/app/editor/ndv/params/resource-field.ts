@@ -89,7 +89,7 @@ export class ResourceViewerLayer implements AfterViewInit {
             [hideLabel]="true"
             [controlId]="controlId()"
             [options]="options()"
-            [note]="spec().listNote ?? null"
+            [note]="listNote()"
             [searchText]="spec().searchText ?? null"
             [value]="value()"
             [disabled]="!!readOnly()"
@@ -216,6 +216,17 @@ export class ResourceField {
   }
   modes(): ResourceMode[] {
     return resourceModes(this.spec());
+  }
+  /** The line at the top of the open list: the spec's, or why the list's source has nothing to offer. */
+  listNote(): string | null {
+    const spec = this.spec();
+    if (spec.listNote) return spec.listNote;
+    if (!spec.choicesState || this.readOnly()) return null;
+    const session = this.session();
+    return (
+      spec.choicesState(session.controller.ndvContext(session.target))?.text ??
+      null
+    );
   }
   mode(): ResourceMode {
     this.sync();

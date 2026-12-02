@@ -74,7 +74,7 @@ import { FormulaField } from "./formula-field";
 import { parseTemplate } from "../../formula/grammar";
 import { printFormula } from "../../formula/printer";
 import { escapeTemplateText } from "../../formula/template";
-import type { FormSession } from "./form-session";
+import type { FieldLine, FormSession } from "./form-session";
 import { normalizeIdentifier } from "./identifiers";
 import { Toggletip } from "./toggletip";
 import {
@@ -496,6 +496,16 @@ export class ParamField implements OnInit {
         "required"
     )
       return { kind: "none" as const, text: "" };
+    // Why the list has nothing to offer (still loading, a failed read and its
+    // Try again, no access, none yet) says more than "required" does.
+    const source = this.choicesState();
+    if (
+      source &&
+      ((line.kind !== "error" && line.kind !== "warning") ||
+        this.session().problems(this.spec(), this.readOnly())[0]?.code ===
+          "required")
+    )
+      return source;
     if (line.kind === "error" || line.kind === "warning") return line;
     // A notice's text is its banner: the line under it would say it again.
     if (this.spec().type === "notice" && line.kind === "hint")
@@ -552,6 +562,22 @@ export class ParamField implements OnInit {
         ? { kind: "hint" as const, text: this.spec().hint! }
         : { kind: "none" as const, text: "" };
     return line;
+  }
+  /** A resource list's word on its source (spec.choicesState), while the list shows and the field is editable. */
+  private choicesState(): FieldLine | null {
+    const spec = this.spec();
+    if (
+      spec.type !== "resource" ||
+      !spec.choicesState ||
+      this.readOnly() ||
+      this.resource()?.mode() !== "list"
+    )
+      return null;
+    const session = this.session();
+    const state = spec.choicesState(
+      session.controller.ndvContext(session.target),
+    );
+    return state && { ...state, sourceError: state.kind === "error" };
   }
   /** A notice's text in parts: odd parts were between backticks, and read as code. */
   noticeParts(): string[] {
