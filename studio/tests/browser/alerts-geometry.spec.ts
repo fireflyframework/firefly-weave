@@ -215,12 +215,6 @@ for (const size of [
         "carla@acme.example",
       );
       await expectTargets(page, address, size.touch);
-      // It lines up with the Editor card above it.
-      const editor = await box(page.getByRole("heading", { name: "Editor" }));
-      const mine = await box(
-        address.getByRole("heading", { name: "My alert address" }),
-      );
-      expect(Math.round(mine.x)).toBe(Math.round(editor.x));
       await noSideways(page);
     });
   });

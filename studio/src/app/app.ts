@@ -2405,13 +2405,11 @@ export class App implements CanvasHost {
     if (!this.identity)
       return "Studio is still checking what your account can do.";
     // A draft changed since publishing is not the version that was
-    // published or activated: it is published, then activated, first.
-    const lifecycle = this.lifecycle;
-    if (
-      command === "activate" &&
-      lifecycle !== "published" &&
-      lifecycle !== "active"
-    )
+    // published or activated: it is published, then activated, first. A
+    // change of the canvas alone (the triggers an activation set up, a note)
+    // waiting for its autosave leaves the workflow that version.
+    const version = this.isPublishedVersion;
+    if (command === "activate" && !version)
       return "Publish this version before activating it.";
     const capability = {
       save: "definition.write",
@@ -2421,7 +2419,11 @@ export class App implements CanvasHost {
     }[command];
     if (!this.can(capability))
       return `Your account can't ${verb} in this workspace.`;
-    if (command === "run" && this.view === "designer" && lifecycle !== "active")
+    if (
+      command === "run" &&
+      this.view === "designer" &&
+      !(version && this.activation)
+    )
       return "Activate this version to start runs.";
     if (this.model.readonly && (command === "save" || command === "publish"))
       return "Fix the workflow source first.";
@@ -2429,12 +2431,16 @@ export class App implements CanvasHost {
       return "Wait for the current command to finish.";
     return "";
   }
+  /** The open workflow is the version published: only its canvas may have changed since. */
+  private get isPublishedVersion() {
+    return !!this.published && this.model.source === this.publishedSource;
+  }
   /** Where the open workflow is: local, unsaved, saved, published or active. */
   get lifecycle(): Lifecycle {
     if (!this.profile) return "local";
     if (this.dirty) return "unsaved";
     // An edit saved since publishing is a draft again, whatever that version became.
-    if (this.published && this.model.source === this.publishedSource)
+    if (this.isPublishedVersion)
       return this.activation ? "active" : "published";
     if (this.draftRevision !== undefined) return "saved";
     return "unsaved";

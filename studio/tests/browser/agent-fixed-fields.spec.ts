@@ -28,7 +28,7 @@ import { useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { openRunsTab, VERSIONS } from "./runs-po";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView, sourceText } from "./support";
+import { connected, newWorkflow, sourceText } from "./support";
 
 const UPDATE = {
   apiVersion: "weave/v1alpha1",
@@ -126,15 +126,7 @@ async function openStep(
   await applySource(page, sourceWith(fixed));
   await page.setViewportSize(size);
   const details = new StepDetailsPage(page);
-  if (size.width < 768) {
-    const outline = page.getByRole("tree", { name: "Workflow steps" });
-    if (!(await outline.isVisible())) await showView(page, "Outline");
-    await outline.getByRole("treeitem", { name: /assistant/ }).click();
-    await page
-      .locator("#inspector")
-      .getByRole("button", { name: "Open step details", exact: true })
-      .click();
-  } else await details.open("assistant");
+  await details.open("assistant");
   return details;
 }
 
