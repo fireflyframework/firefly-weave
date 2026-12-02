@@ -44,9 +44,8 @@ HAND_PINNED_ACTION = re.compile(r"(?P<action>[\w.-]+/[\w.-]+)@[0-9a-f]{40} # [\w
 XPLAT_SPECS = (
     "shell.spec.ts",
     "shell-navigation.spec.ts",
-    "designer-canvas.spec.ts",
-    "designer-inspector.spec.ts",
-    "inspector-fields.spec.ts",
+    "canvas-v2-keys.spec.ts",
+    "step-forms.spec.ts",
     "local-drafts.spec.ts",
     "real-host.spec.ts",
 )

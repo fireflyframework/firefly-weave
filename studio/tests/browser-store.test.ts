@@ -265,7 +265,10 @@ describe("the classic designer's stored choice", () => {
           // The classic editor's switch and query, and the platform's debug
           // sessions only the classic Simulate called (Execute uses the host's).
           if (/editorNext|[?&]editor=|api\.project\}\/debug\//.test(line))
-            hits.push(`${file.slice(root.length + 1)}: ${line.trim()}`);
+            // Forward slashes, so the path reads the same on Windows.
+            hits.push(
+              `${file.slice(root.length + 1).replaceAll("\\", "/")}: ${line.trim()}`,
+            );
         });
     expect(hits).toEqual([
       'app/editor/state/browser-store.ts: retired: [uiKey("weave.editorNext")],',

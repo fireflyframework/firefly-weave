@@ -45,44 +45,49 @@ test.describe("the canvas keyboard map", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
   });
 
-  test("arrow keys walk the flow, and Enter and F2 open the focused step", async ({
-    page,
-  }) => {
-    const canvas = await openWorkflow(page);
-    await canvas.tileBody("$trigger:manual").focus();
-    for (const [key, id] of [
-      ["ArrowRight", "prepare-request"],
-      ["ArrowRight", "approval"],
-      ["ArrowRight", "route"],
-      ["ArrowRight", "pay-vendor"],
-      ["ArrowDown", "rejected"],
-      ["ArrowUp", "pay-vendor"],
-      ["ArrowLeft", "route"],
-    ] as const) {
-      await page.keyboard.press(key);
-      await expect(canvas.tileBody(id)).toBeFocused();
-      await expect(canvas.tileBody(id)).toHaveAttribute("aria-pressed", "true");
-    }
-    await page.keyboard.press("Enter");
-    const details = page.getByRole("dialog", {
-      name: "Step details: route",
-      exact: true,
-    });
-    await expect(details).toBeVisible();
-    await expect
-      .poll(() =>
-        details.evaluate((dialog) => dialog.contains(document.activeElement)),
-      )
-      .toBe(true);
-    await canvas.closeInspector();
-    await canvas.tileBody("approval").focus();
-    await page.keyboard.press("F2");
-    await expect(
-      page
-        .getByRole("dialog", { name: "Step details: approval", exact: true })
-        .getByRole("textbox", { name: "Step name" }),
-    ).toBeFocused();
-  });
+  test(
+    "arrow keys walk the flow, and Enter and F2 open the focused step",
+    { tag: "@xplat" },
+    async ({ page }) => {
+      const canvas = await openWorkflow(page);
+      await canvas.tileBody("$trigger:manual").focus();
+      for (const [key, id] of [
+        ["ArrowRight", "prepare-request"],
+        ["ArrowRight", "approval"],
+        ["ArrowRight", "route"],
+        ["ArrowRight", "pay-vendor"],
+        ["ArrowDown", "rejected"],
+        ["ArrowUp", "pay-vendor"],
+        ["ArrowLeft", "route"],
+      ] as const) {
+        await page.keyboard.press(key);
+        await expect(canvas.tileBody(id)).toBeFocused();
+        await expect(canvas.tileBody(id)).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+      }
+      await page.keyboard.press("Enter");
+      const details = page.getByRole("dialog", {
+        name: "Step details: route",
+        exact: true,
+      });
+      await expect(details).toBeVisible();
+      await expect
+        .poll(() =>
+          details.evaluate((dialog) => dialog.contains(document.activeElement)),
+        )
+        .toBe(true);
+      await canvas.closeInspector();
+      await canvas.tileBody("approval").focus();
+      await page.keyboard.press("F2");
+      await expect(
+        page
+          .getByRole("dialog", { name: "Step details: approval", exact: true })
+          .getByRole("textbox", { name: "Step name" }),
+      ).toBeFocused();
+    },
+  );
 
   test("arrow keys reveal distant steps with their labels and pointer targets intact", async ({
     page,
@@ -157,37 +162,41 @@ test.describe("the canvas keyboard map", () => {
       .toBe(true);
   });
 
-  test("N and / open Add a step after the focused step; Ctrl or Command+D duplicates and Delete deletes with Undo", async ({
-    page,
-  }) => {
-    const canvas = await openNewWorkflow(page);
-    await canvas.addFirstStep("Transform");
-    await canvas.closeInspector();
-    await canvas.tileBody("transform-1").focus();
-    await page.keyboard.press("n");
-    const search = addStepSearch(page);
-    await expect(search).toBeFocused();
-    await expect(page.locator(".add-step-title")).toHaveText(
-      "What happens next?",
-    );
-    await expect(
-      page.getByRole("dialog", { name: "What happens next?" }),
-    ).toHaveAccessibleDescription("Add a step after transform-1");
-    await page.keyboard.press("Escape");
-    await expect(search).toHaveCount(0);
-    await canvas.tileBody("transform-1").focus();
-    await page.keyboard.press("/");
-    await expect(search).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(search).toHaveCount(0);
-    await canvas.tileBody("transform-1").focus();
-    await page.keyboard.press("ControlOrMeta+d");
-    expect(await canvas.rootSteps()).toEqual(["transform-1", "transform-2"]);
-    await canvas.tileBody("transform-2").focus();
-    await page.keyboard.press("Delete");
-    await expect(page.locator(".toast")).toContainText("Deleted transform-2.");
-    expect(await canvas.rootSteps()).toEqual(["transform-1"]);
-  });
+  test(
+    "N and / open Add a step after the focused step; Ctrl or Command+D duplicates and Delete deletes with Undo",
+    { tag: "@xplat" },
+    async ({ page }) => {
+      const canvas = await openNewWorkflow(page);
+      await canvas.addFirstStep("Transform");
+      await canvas.closeInspector();
+      await canvas.tileBody("transform-1").focus();
+      await page.keyboard.press("n");
+      const search = addStepSearch(page);
+      await expect(search).toBeFocused();
+      await expect(page.locator(".add-step-title")).toHaveText(
+        "What happens next?",
+      );
+      await expect(
+        page.getByRole("dialog", { name: "What happens next?" }),
+      ).toHaveAccessibleDescription("Add a step after transform-1");
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveCount(0);
+      await canvas.tileBody("transform-1").focus();
+      await page.keyboard.press("/");
+      await expect(search).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(search).toHaveCount(0);
+      await canvas.tileBody("transform-1").focus();
+      await page.keyboard.press("ControlOrMeta+d");
+      expect(await canvas.rootSteps()).toEqual(["transform-1", "transform-2"]);
+      await canvas.tileBody("transform-2").focus();
+      await page.keyboard.press("Delete");
+      await expect(page.locator(".toast")).toContainText(
+        "Deleted transform-2.",
+      );
+      expect(await canvas.rootSteps()).toEqual(["transform-1"]);
+    },
+  );
 
   test("Shift+arrows extend the selection, Ctrl or Command+A selects every step, and Escape hides the toolbar before it clears the selection", async ({
     page,

@@ -658,29 +658,31 @@ for (const size of sizes)
     });
   });
 
-test("fields edit the workflow as typed, and the YAML is unchanged when nothing is edited", async ({
-  page,
-}) => {
-  const details = await openStepFixture(page);
-  const before = await sourceText(page);
-  await details.open("wait-for-payment");
-  await details.close();
-  expect(await sourceText(page)).toBe(before);
-  await details.open("wait-for-payment");
-  await details
-    .field("name")
-    .getByRole("textbox", { name: "Signal name" })
-    .fill("Payment Settled!");
-  await details
-    .field("name")
-    .getByRole("textbox", { name: "Signal name" })
-    .blur();
-  await expect(
-    details.field("name").getByRole("textbox", { name: "Signal name" }),
-  ).toHaveValue("payment-settled");
-  await details.close();
-  expect(await sourceText(page)).toContain("name: payment-settled");
-});
+test(
+  "fields edit the workflow as typed, and the YAML is unchanged when nothing is edited",
+  { tag: "@xplat" },
+  async ({ page }) => {
+    const details = await openStepFixture(page);
+    const before = await sourceText(page);
+    await details.open("wait-for-payment");
+    await details.close();
+    expect(await sourceText(page)).toBe(before);
+    await details.open("wait-for-payment");
+    await details
+      .field("name")
+      .getByRole("textbox", { name: "Signal name" })
+      .fill("Payment Settled!");
+    await details
+      .field("name")
+      .getByRole("textbox", { name: "Signal name" })
+      .blur();
+    await expect(
+      details.field("name").getByRole("textbox", { name: "Signal name" }),
+    ).toHaveValue("payment-settled");
+    await details.close();
+    expect(await sourceText(page)).toContain("name: payment-settled");
+  },
+);
 
 for (const size of [
   { tag: "desktop", width: 1440, height: 900, scale: 1 },
