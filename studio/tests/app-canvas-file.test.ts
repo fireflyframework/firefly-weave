@@ -116,7 +116,6 @@ describe("importing a workflow with a canvas file Studio can't read", () => {
       openTab: () => {},
       resetValidation: () => {},
       changed: () => {},
-      scheduleFit: () => {},
       router: { navigateByUrl: async () => true },
       cdr: { markForCheck: () => {} },
     });

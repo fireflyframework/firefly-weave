@@ -171,7 +171,6 @@ export class IntegrationDialogs {
   backToWorkflow() {
     const host = this.host();
     host.connectionDialog = null;
-    host.showInspector = true;
     host.focusInspector();
     host.refreshView();
   }

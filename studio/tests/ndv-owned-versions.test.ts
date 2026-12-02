@@ -40,7 +40,6 @@ import {
   markPublished,
   moveOwned,
   ownedDraftNote,
-  ownedExportNote,
   pendingOwned,
   publishKey,
   publishedVersionsOf,
@@ -302,14 +301,5 @@ describe("versions of a workflow's own actions", () => {
         triggers: [{ id: "trigger-00000001", kind: "webhook" }],
       }),
     ).toBe("notes and trigger choices");
-  });
-  it("says what Save to file leaves out", () => {
-    expect(ownedExportNote(0)).toBe("");
-    expect(ownedExportNote(1)).toBe(
-      "These files don't keep the settings of 1 action of this workflow's Call an API, email or file steps yet. Publish the workflow to keep it in the project.",
-    );
-    expect(ownedExportNote(2)).toBe(
-      "These files don't keep the settings of 2 actions of this workflow's Call an API, email or file steps yet. Publish the workflow to keep them in the project.",
-    );
   });
 });

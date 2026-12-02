@@ -25,8 +25,6 @@ vi.hoisted(() =>
   }),
 );
 import { StepDetailsMount } from "../src/app/editor/ndv/step-details-mount";
-import { App } from "../src/app/app";
-import { StructuredCanvasAdapter } from "../src/app/model";
 import { CanvasView } from "../src/app/editor/canvas/canvas-view";
 import { emptyCanvas } from "../src/app/editor/state/canvas-sidecar";
 import {
@@ -189,83 +187,5 @@ describe("dialog focus-return ownership", () => {
       if (change === "canvas") canvas = null;
       if (change === "destroy") lifetime.destroyed = true;
       expect(current!()).toBe(false);
-    });
-});
-
-function renamedInspector() {
-  const app = Object.create(App.prototype) as App;
-  const model = new StructuredCanvasAdapter();
-  const step = model.insert("wait");
-  const other = model.insert("wait");
-  model.selected = step.id;
-  Object.assign(app, {
-    model,
-    stepDetails: new StepDetailsService(),
-    view: "designer",
-    cdr: { markForCheck() {} },
-    changed() {},
-    ensureApplied: async () => true,
-    inspectorBuffer: JSON.stringify(step),
-    inspectorTimer: null,
-    pendingInspector: {
-      scope: "rename",
-      id: step.id,
-      text: "pause",
-      key: "id",
-      opened: model.opened,
-    },
-  });
-  Object.defineProperty(app, "editingLocked", { value: false });
-  Object.defineProperty(app, "nodes", { get: () => app.model.nodes() });
-  app.flushInspector();
-  expect(model.selected).toBe("pause");
-  return { app, model, old: step.id, other: other.id };
-}
-
-describe("opening after an inspector rename", () => {
-  it("follows the successful rename once, then refuses the obsolete ID", async () => {
-    const { app, old } = renamedInspector();
-    await app.openStep(old, "details");
-    expect(app.stepDetails.request()?.target).toBe("pause");
-    expect(app.stepDetails.opening()).toBe(1);
-    app.stepDetails.close();
-    await app.openStep(old, "details");
-    expect(app.stepDetails.isOpen()).toBe(false);
-    expect(app.stepDetails.opening()).toBe(1);
-  });
-  for (const change of [
-    "delete",
-    "replace",
-    "edit",
-    "continued edit",
-    "model",
-    "navigation",
-    "selection",
-  ] as const)
-    it(`does not follow stale rename provenance after ${change}`, async () => {
-      const { app, model, old, other } = renamedInspector();
-      if (change === "delete") {
-        model.remove("pause");
-        model.selected = other;
-      }
-      if (change === "replace") model.replace(model.definition);
-      if (change === "edit" || change === "continued edit") {
-        const edit = () =>
-          model.update(
-            "pause",
-            JSON.stringify({ id: "pause", kind: "wait", durationSeconds: 90 }),
-          );
-        if (change === "continued edit")
-          model.continueEdit(model.revision, edit);
-        else edit();
-      }
-      if (change === "model") {
-        app.model = new StructuredCanvasAdapter();
-        app.model.insert("wait", "root", 0, { id: "pause" });
-      }
-      if (change === "navigation") app.view = "home";
-      if (change === "selection") model.selected = other;
-      await app.openStep(old, "details");
-      expect(app.stepDetails.isOpen()).toBe(false);
     });
 });

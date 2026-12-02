@@ -56,13 +56,11 @@ export interface EditorHost {
   focusStep(id: string): void;
   focusInspector(): void;
   newWorkflow(): void;
-  scheduleFit(): void;
   /** Asks Angular to render after asynchronous work. */
   refreshView(): void;
   error: string;
   message: string;
   dirty: boolean;
-  showInspector: boolean;
   showPalette: boolean;
   // The integration dialogs the shell opens.
   apiBuilder: { context: UseContext; tab: BuilderTab; step: string } | null;

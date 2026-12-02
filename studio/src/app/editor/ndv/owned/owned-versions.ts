@@ -267,20 +267,10 @@ export const versionMoveText = (move: VersionMove): string =>
   `${nameOfUses(move.from)} ${versionOfUses(move.from)} is published, so this change starts version ${versionOfUses(move.to)}.`;
 
 /** Why the workflow's actions can't be published for this account. */
-export const publishRefusal = (
-  purpose: "publish" | "simulate" | "execute",
-): string =>
-  purpose === "simulate"
-    ? "Simulating this workflow publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace."
-    : purpose === "execute"
-      ? "Executing this step for real publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace."
-      : "Your account can't publish actions in this workspace.";
-
-/** What Save to file adds while some of the workflow's actions aren't published. */
-export const ownedExportNote = (count: number): string =>
-  count
-    ? `These files don't keep the settings of ${count} ${count === 1 ? "action" : "actions"} of this workflow's Call an API, email or file steps yet. Publish the workflow to keep ${count === 1 ? "it" : "them"} in the project.`
-    : "";
+export const publishRefusal = (purpose: "publish" | "execute"): string =>
+  purpose === "execute"
+    ? "Executing this step for real publishes the actions of its Call an API, email and file steps first, and your account can't publish actions in this workspace."
+    : "Your account can't publish actions in this workspace.";
 
 /** What a canvas holds besides the workflow, for a sentence: "notes and trigger choices". */
 export function canvasExtras(canvas: CanvasSidecar): string {

@@ -89,7 +89,9 @@ export async function runProblemFix(
     fix.kind === "clearUndo" ||
     fix.kind === "waitForCall";
   if (changes && host.editingLocked)
-    return host.notify("Editing is paused while the simulation runs.");
+    return host.notify(
+      "The workflow is read-only on the Runs tab. Go back to editing to change it.",
+    );
   if (fix.kind === "suggestion") {
     await host.applySuggestion(fix.change);
     if (host.error) return;

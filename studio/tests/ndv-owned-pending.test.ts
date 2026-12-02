@@ -70,7 +70,7 @@ describe("a platform check of steps whose own actions aren't published yet", () 
       code: OWNED_UNPUBLISHED,
       severity: "info",
       message:
-        "This step's action is published with the workflow: Publish… and Simulate publish it first.",
+        "This step's action is published with the workflow: Publish… and Execute in an environment publish it first.",
     });
     // Another workflow's action, and a published owned action the catalog lacks, still block.
     expect(checked.diagnostics.slice(1)).toEqual([unknown(1), unknown(2)]);

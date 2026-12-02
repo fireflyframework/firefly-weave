@@ -18,6 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 // A transaction as a builder makes one: what a new one holds, how many steps
 // it has, the transaction a place is in, and grouping steps that exist in
 // one, with the later reads that would break. Only loaded with the editor.
+import { describeDiagnostic } from "../../designer/diagnostic-copy";
 import {
   sequencesOf,
   type ReferenceSite,
@@ -30,6 +31,10 @@ import { blocksOf } from "../step-blocks";
 /** The platform's rule, in its words (TXN_NESTED). */
 export const NESTED_TRANSACTION =
   "A transaction can't contain another transaction.";
+/** The platform's rule, in the words of its compiler finding (TXN_AGENT). */
+const AGENT_IN_TRANSACTION = describeDiagnostic({
+  code: "WV-COMP-TXN_AGENT",
+}).text;
 
 const isTransaction = (step: Step) => (step.kind as string) === "transaction";
 
@@ -103,12 +108,33 @@ export const holdsTransaction = (steps: readonly Step[]): boolean =>
       blocksOf(step).some((block) => holdsTransaction(block.branch.steps)),
   );
 
-/** Why a run can't be grouped where transactions may not nest, or null. */
-export function nestedReason(workflow: Workflow, run: GroupRun): string | null {
-  return enclosingTransaction(workflow, run.owner) ||
-    holdsTransaction(stepsIn(workflow, run))
+/** An AI agent among these steps, or anywhere inside them. */
+const holdsAgent = (steps: readonly Step[]): boolean =>
+  steps.some(
+    (step) =>
+      (step.kind as string) === "agent" ||
+      blocksOf(step).some((block) => holdsAgent(block.branch.steps)),
+  );
+
+/**
+ * Why these steps can't go where a transaction would hold them, or null: a
+ * transaction can't hold another one, nor an AI agent.
+ */
+export function insideTransactionRefusal(
+  steps: readonly Step[],
+): string | null {
+  if (holdsTransaction(steps)) return NESTED_TRANSACTION;
+  return holdsAgent(steps) ? AGENT_IN_TRANSACTION : null;
+}
+
+/**
+ * Why a run can't be grouped in a transaction where it is, or null: inside
+ * one already, or holding what a transaction can't hold.
+ */
+export function groupRefusal(workflow: Workflow, run: GroupRun): string | null {
+  return enclosingTransaction(workflow, run.owner)
     ? NESTED_TRANSACTION
-    : null;
+    : insideTransactionRefusal(stepsIn(workflow, run));
 }
 
 /** A Stop with error and a call that doesn't wait have no output to give. */
@@ -174,7 +200,7 @@ export function groupInTransaction(
   run: GroupRun,
   id: string,
 ): GroupedSteps | { refused: string } {
-  const refused = nestedReason(definition, run);
+  const refused = groupRefusal(definition, run);
   if (refused) return { refused };
   const steps = stepsIn(definition, run);
   const last = steps[steps.length - 1];

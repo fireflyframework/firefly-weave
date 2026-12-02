@@ -756,7 +756,7 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
     }
   });
 
-  it("makes no change while a simulation runs", async () => {
+  it("makes no change on the Runs tab", async () => {
     for (const [name, code] of [
       ["unsafe", "TXN_AFTER_PIVOT_UNSAFE"],
       ["order", "TXN_ORDER"],
@@ -768,7 +768,7 @@ describe.skipIf(!available)("the fix of each transaction finding", () => {
       await runProblemFix(made.host as never, fix!, location!);
       expect([name, made.model.canUndo]).toEqual([name, false]);
       expect(made.toasts).toEqual([
-        "Editing is paused while the simulation runs.",
+        "The workflow is read-only on the Runs tab. Go back to editing to change it.",
       ]);
       expect(made.opened).toEqual([]);
     }
@@ -1048,14 +1048,10 @@ describe.skipIf(!available)("publishing a transaction that isn't safe", () => {
         refreshView: () => undefined,
         actionVersions: [],
       });
-      const outcome = await publishOwnedFirst(
-        host as never,
-        "publish",
-        async () => {
-          check(host);
-          return passes;
-        },
-      );
+      const outcome = await publishOwnedFirst(host as never, async () => {
+        check(host);
+        return passes;
+      });
       return { outcome, summary: publishSummary(host)() };
     };
     const stopped = await publish("order", false);

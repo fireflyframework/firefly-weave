@@ -63,6 +63,23 @@ const PLAIN = steps(
       output: {literal: null}
 `,
 );
+/** hold and add, then a loop whose body holds an AI agent. */
+const AGENT = steps(
+  transform("hold") +
+    transform("add") +
+    `    - id: each
+      kind: forEach
+      items: {literal: []}
+      body:
+        steps:
+          - id: assistant
+            kind: agent
+            uses: weave-agentic-turn@1.0.0
+            instructions: {literal: Answer.}
+            prompt: {literal: Hello.}
+        output: {ref: /item}
+`,
+);
 
 async function open(
   page: Page,
@@ -234,6 +251,34 @@ test.describe("grouping steps at 1440x900", () => {
       "hold",
       "add",
       "move",
+    ]);
+  });
+
+  test("a run that holds an AI agent stays as it is, says why, and the steps beside it still group", async ({
+    page,
+  }) => {
+    const canvas = await open(page, AGENT);
+    const reason = "An AI agent can't run inside a transaction.";
+    await select(canvas, "add", "each");
+    const button = groupButton(page);
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(button).toHaveAccessibleDescription(reason);
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".toast-region")).toContainText(reason);
+    await expect(dialog(page)).toHaveCount(0);
+    expect((await stepsOf(page)).map((step) => step.id)).toEqual([
+      "hold",
+      "add",
+      "each",
+    ]);
+    // The way out: a run without the agent groups.
+    await select(canvas, "hold", "add");
+    await groupButton(page).click();
+    await expect(canvas.tile("transaction-1")).toBeVisible();
+    expect((await stepsOf(page)).map((step) => step.id)).toEqual([
+      "transaction-1",
+      "each",
     ]);
   });
 

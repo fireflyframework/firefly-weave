@@ -48,7 +48,6 @@ function fixture() {
     changed() {
       Object.assign(app, { sourceBuffer: model.source });
     },
-    loadInspector() {},
     focusStep() {},
     // No test data: deleting prunes nothing.
     testData: {

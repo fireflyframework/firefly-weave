@@ -51,8 +51,10 @@ import {
   type OwnedRecipe,
 } from "../ndv/owned/owned-actions";
 import { ownedActionsOf, unpublished } from "../ndv/owned/owned-store";
-import { enclosingTransaction } from "../transactions/group";
-import { insideTransactionRefusal } from "../transactions/points";
+import {
+  enclosingTransaction,
+  insideTransactionRefusal,
+} from "../transactions/group";
 import { emptyCanvas, type CanvasSidecar } from "./canvas-sidecar";
 import { isAiStep } from "../agents/ai-steps";
 import { usesSlot } from "../agents/agent-slots";

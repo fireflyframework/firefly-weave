@@ -164,7 +164,6 @@ async function fixture(principal = "ann") {
     router: { navigateByUrl: async () => true },
     requireTestData: async () => service,
     releaseWizard() {},
-    scheduleFit() {},
     stepDetails: {},
     records: [],
     // No run is open in the Runs tab.

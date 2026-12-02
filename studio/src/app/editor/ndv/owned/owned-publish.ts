@@ -119,10 +119,9 @@ export function publishLabel(
   rows: readonly OwnedRow[],
 ): string {
   const left = count(rows.filter((row) => row.state !== "published").length);
-  if (purpose === "execute") return `Publish ${left} and execute`;
-  return purpose === "publish"
-    ? `Publish ${left} and the workflow`
-    : `Publish ${left} and simulate`;
+  return purpose === "execute"
+    ? `Publish ${left} and execute`
+    : `Publish ${left} and the workflow`;
 }
 const callers = (model: StructuredCanvasAdapter, uses: string): string[] =>
   allSteps(model.definition)
@@ -236,7 +235,7 @@ export class OwnedPublisher {
     if (driftedOwned(model).length) {
       if (this.ports.editingLocked())
         return this.stop(
-          "Stop the simulation first: actions that changed after they were published need new versions.",
+          "Go back to editing first: actions that changed after they were published need new versions.",
         );
       const moved = this.ports.perform(() =>
         model.batch(() => {
@@ -287,7 +286,7 @@ export class OwnedPublisher {
     if (moving.length) {
       if (this.ports.editingLocked()) {
         this.stop(
-          "Stop the simulation first: taken actions need new names or versions.",
+          "Go back to editing first: taken actions need new names or versions.",
         );
         return false;
       }
@@ -499,10 +498,10 @@ export class OwnedPublisher {
   private stopped(): false {
     const rows = this.rows();
     const done = this.counted("published");
-    const stopped =
-      this.ports.purpose === "publish"
-        ? "The workflow wasn't published."
-        : "The simulation didn't start.";
+    const stopped = {
+      publish: "The workflow wasn't published.",
+      execute: "The step didn't run.",
+    }[this.ports.purpose];
     const next = rows.some((row) => row.proposal)
       ? "Publish as suggested publishes the rest."
       : "Try again publishes the rest.";

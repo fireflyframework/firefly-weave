@@ -525,7 +525,6 @@ export class LumiPanel implements DoCheck {
     )
       return;
     this.keepFocus();
-    if (this.host.view !== "clusters") this.host.flushInspector();
     const base = this.capture();
     const generation = this.conversation.generation;
     const message = this.message.trim();

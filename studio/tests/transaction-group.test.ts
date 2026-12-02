@@ -33,7 +33,7 @@ import {
   applyGroup,
   enclosingTransaction,
   groupInTransaction,
-  nestedReason,
+  groupRefusal,
   readsText,
 } from "../src/app/editor/transactions/group";
 import {
@@ -226,9 +226,47 @@ describe("grouping steps in a transaction", () => {
       transform("add"),
     ]);
     expect(refused(deep, 0, 1)).toEqual(reason);
-    expect(nestedReason(deep, run(1, 1))).toBeNull();
+    expect(groupRefusal(deep, run(1, 1))).toBeNull();
     // A transaction's error path isn't inside it.
     expect("refused" in refused(nested(), 0, 0, "move/errorPath")).toBe(false);
+  });
+
+  it("refuses a run that holds an AI agent, at any depth, and changes nothing", () => {
+    const agent = step({
+      id: "assistant",
+      kind: "agent",
+      uses: "weave-agentic-turn@1.0.0",
+    });
+    const reason = { refused: "An AI agent can't run inside a transaction." };
+    const workflows = [
+      holding([transform("hold"), agent]),
+      holding([
+        transform("hold"),
+        step({
+          id: "each",
+          kind: "forEach",
+          items: { literal: [] },
+          body: { steps: [agent], output: { ref: "/item" } },
+        }),
+      ]),
+      holding([
+        step({
+          ...transform("hold"),
+          onError: "errorOutput",
+          errorPath: { steps: [agent], output: { literal: null } },
+        }),
+        transform("add"),
+      ]),
+    ];
+    for (const workflow of workflows) {
+      const before = structuredClone(workflow);
+      expect(groupInTransaction(workflow, run(0, 1), "transaction-1")).toEqual(
+        reason,
+      );
+      expect(workflow).toEqual(before);
+    }
+    // The steps beside the agent still group.
+    expect(groupRefusal(workflows[0]!, run(0, 0))).toBeNull();
   });
 });
 

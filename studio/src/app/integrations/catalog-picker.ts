@@ -15,23 +15,9 @@ limitations under the License.
 Author: Firefly Software Foundation
 SPDX-License-Identifier: Apache-2.0
 */
-// The inspector's searchable action picker over the project's published
-// catalog (WP-19). It turns definitions.list rows, enriched with any action
-// contracts the editor already loaded, into picker entries. Load it lazily
-// (@defer): the shell keeps the catalog and its paging.
-import {
-  ChangeDetectionStrategy,
-  Component,
-  input,
-  output,
-} from "@angular/core";
-import {
-  ActionPicker,
-  actionPickerItem,
-  type ActionPickerChoice,
-  type ActionPickerItem,
-} from "./action-picker";
-import type { EditorHost } from "./editor-host";
+// Entries for the project's published catalog: definitions.list rows,
+// enriched with any action contracts the editor already loaded.
+import { actionPickerItem, type ActionPickerItem } from "./action-picker";
 
 /** Picker entries for catalog rows; retired or unreadable rows are left out. */
 export function catalogItems(
@@ -45,56 +31,4 @@ export function catalogItems(
     );
     return item ? [item] : [];
   });
-}
-
-@Component({
-  selector: "weave-catalog-picker",
-  // A view of the shell's state: checked whenever the shell renders.
-  changeDetection: ChangeDetectionStrategy.Eager,
-  standalone: true,
-  imports: [ActionPicker],
-  template: `<weave-action-picker
-    [actions]="items()"
-    [value]="value()"
-    [label]="label()"
-    [loading]="host().catalogState === 'loading'"
-    [hasMore]="!!host().actionNextCursor"
-    [loadingMore]="host().catalogAppending"
-    [canCreate]="canCreate() && host().can('definition.publish')"
-    [disabled]="disabled()"
-    (choose)="choose.emit($event)"
-    (createAction)="host().openApiBuilder('step')"
-    (loadMore)="host().loadActionCatalog(true)"
-    (retry)="host().loadActionCatalog(false, true)"
-  />`,
-})
-export class CatalogPicker {
-  /** The editor shell, which owns the catalog and its paging. */
-  host = input.required<EditorHost>();
-  /** The `uses` reference the step has now. */
-  value = input<string | null>(null);
-  label = input("Published action");
-  disabled = input(false);
-  canCreate = input(true);
-  choose = output<ActionPickerChoice>();
-
-  private memo: {
-    rows: unknown;
-    contracts: unknown;
-    items: ActionPickerItem[];
-  } | null = null;
-  /** Picker entries, rebuilt when the catalog or the loaded contracts change. */
-  items() {
-    const host = this.host();
-    if (
-      this.memo?.rows !== host.actionVersions ||
-      this.memo.contracts !== host.catalogContracts
-    )
-      this.memo = {
-        rows: host.actionVersions,
-        contracts: host.catalogContracts,
-        items: catalogItems(host.actionVersions, host.catalogContracts),
-      };
-    return this.memo.items;
-  }
 }
