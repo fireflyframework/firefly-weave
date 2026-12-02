@@ -499,38 +499,36 @@ test("10: quick integration from Studio runs against the real platform", async (
     .getByRole("listbox", { name: "Connection options" })
     .getByRole("option", { name: /^Create connection/ })
     .click();
+  // The sheet beside the step starts unnamed, and Create connection doesn't
+  // yet fill in the described API's address: both are typed here
+  // (connection-sheet.spec.ts).
   const connect = page.getByRole("dialog", { name: "New API connection" });
-  // Create connection doesn't yet fill in the slot's name or the described
-  // API's address: they are typed here.
   await connect.getByLabel("Connection name", { exact: true }).fill("acme");
   await connect.getByLabel("API address", { exact: true }).fill(acme);
-  // Create needs the connector version the dialog's own check finds; a click
-  // while it's still checking only says so (http-connection.spec.ts), and sends
-  // nothing.
-  await expect(connect.locator(".readiness .hint[role=status]")).toHaveText(
-    /^Looks ready\./,
-  );
+  await shot(page, "10-connection");
   const created = page.waitForResponse(
     (r) =>
       r.request().method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/connections"),
   );
-  await connect.getByRole("button", { name: "Create connection" }).click();
+  // Create needs the connector version the sheet looks up when it opens; a
+  // click before it has one only says Studio is still checking and sends
+  // nothing, so the click is made again until the sheet closes on the new
+  // connection. A click while it creates sends nothing more.
+  const create = connect.getByRole("button", { name: "Create connection" });
+  await expect(async () => {
+    if (await create.isVisible()) await create.click({ timeout: 2_000 });
+    await expect(connect).toHaveCount(0, { timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   const revision = String(
     ((await (await created).json()) as Record<string, unknown>)["id"],
   );
-  await expect(connect).toContainText("Created acme (revision");
-  // The last step names the real revision ID, ready to run on this computer.
-  await expect(connect.locator("code.grant")).toHaveText(
-    `weave platform integrations grant --connection ${revision} --access read`,
-  );
-  // Letting this computer's release use the connection is an operator step:
-  // Studio's readiness steps name the command, and the operator runs it.
-  await connect.getByRole("button", { name: "Show steps" }).click();
-  await expect(connect).toContainText(
-    "weave platform integrations grant --connection REVISION_ID --access read",
-  );
-  await shot(page, "10-connection");
+  // The step's slot now uses the new connection.
+  await expect(
+    details.dialog.getByRole("combobox", { name: "Connection", exact: true }),
+  ).toHaveValue("acme");
+  // Letting this computer's release use the connection is an operator step,
+  // run here the way the operator runs it.
   const granted = platformCommand(
     "integrations",
     "grant",
@@ -542,8 +540,6 @@ test("10: quick integration from Studio runs against the real platform", async (
     "json",
   );
   expect(granted.status, granted.stdout + granted.stderr).toBe(0);
-  await page.keyboard.press("Escape");
-  await expect(connect).toHaveCount(0);
   await designer.closeStep();
 
   // Publish, then activate: the slot's connection and the release are pinned.
