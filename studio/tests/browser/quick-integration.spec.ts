@@ -597,7 +597,7 @@ for (const [width, height] of [
       await toast.getByRole("button", { name: "View" }).click();
       await expect(page.locator(".record-detail")).toContainText("run-1");
       await expect(
-        page.getByRole("dialog", { name: "Leave the designer?" }),
+        page.getByRole("dialog", { name: "Leave the editor?" }),
       ).toHaveCount(0);
     });
 

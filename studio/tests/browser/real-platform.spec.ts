@@ -274,8 +274,8 @@ test("5-6: silent refresh after expiry, then an ended session keeps local work",
     const listed = runSummaries(page);
     await openSidebar(page, "Runs");
     await page
-      .getByRole("dialog", { name: "Leave the designer?" })
-      .getByRole("button", { name: "Leave designer" })
+      .getByRole("dialog", { name: "Leave the editor?" })
+      .getByRole("button", { name: "Leave editor" })
       .click();
     expect((await listed).status(), "the platform's run summaries").toBe(200);
     // The Run column shows the demo run's short ID; the full ID is in its detail.
@@ -596,7 +596,7 @@ test("10: quick integration from Studio runs against the real platform", async (
   // The toast opens the new run; it succeeds with the fixture's answer.
   await page.locator(".toast").getByRole("button", { name: "View" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Leave the designer?" }),
+    page.getByRole("dialog", { name: "Leave the editor?" }),
   ).toHaveCount(0);
   const detail = page.locator(".record-detail");
   await expect(detail.locator(".run-id .tag")).toHaveText(runId.slice(0, 8), {

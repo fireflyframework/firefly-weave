@@ -1441,7 +1441,7 @@ test.describe("startup and saved platforms", () => {
     );
     await addStep(page, "Transform");
     await page.getByRole("button", { name: "Settings", exact: true }).click();
-    await page.getByRole("button", { name: "Leave designer" }).click();
+    await page.getByRole("button", { name: "Leave editor" }).click();
     await page.getByRole("button", { name: "Add platform" }).click();
     await page
       .getByRole("button", { name: "Use saved platform Globex" })

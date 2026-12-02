@@ -117,9 +117,9 @@ export function insertActionStep(
     : plan.connection
       ? `Inserted ${id}, which calls ${uses} through the connection slot ${plan.connection}.`
       : requirement
-        ? `Inserted ${id}, which calls ${uses}. Choose its connection slot in the inspector.`
+        ? `Inserted ${id}, which calls ${uses}. Choose its connection slot in step details.`
         : detailsMissing
-          ? `Inserted ${id}, which calls ${uses}. Its details didn't load, so no connection slot was chosen; check the step in the inspector.`
+          ? `Inserted ${id}, which calls ${uses}. Its details didn't load, so no connection slot was chosen; check the step in step details.`
           : `Inserted ${id}, which calls ${uses}.`;
   host.focusStep(id);
   return id;

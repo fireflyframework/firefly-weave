@@ -199,10 +199,10 @@ async function change(page: Page, id: string) {
   await page.locator(`[data-step="${names[id]}-step"]`).first().click();
   await page.keyboard.press("ControlOrMeta+d");
 }
-/** Home, answering "Leave designer" if asked, then open a draft from the list. */
+/** Home, answering "Leave editor" if asked, then open a draft from the list. */
 async function switchTo(page: Page, id: string) {
   await page.getByRole("button", { name: "Home", exact: true }).click();
-  const leave = page.getByRole("button", { name: "Leave designer" });
+  const leave = page.getByRole("button", { name: "Leave editor" });
   const home = page
     .getByRole("button", { name: new RegExp(names[id]) })
     .first();

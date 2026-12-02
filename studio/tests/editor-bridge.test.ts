@@ -218,7 +218,7 @@ describe("inserting a published action", () => {
     );
     await insertCatalogAction(h, { uses: "sql.lookup@1.0.0", id: "a1" });
     expect(h.model.definition.spec.steps[0]["connection"]).toBeUndefined();
-    expect(h.message).toContain("Choose its connection slot in the inspector");
+    expect(h.message).toContain("Choose its connection slot in step details");
   });
   it("needs no slot for a worker action, and guesses none without the contract", async () => {
     const worker = host();

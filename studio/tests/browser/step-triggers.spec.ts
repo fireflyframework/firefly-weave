@@ -623,10 +623,11 @@ test.describe("workflow settings and the trigger's details, laid out", () => {
         await openStepFixture(page);
         const d = await density(page);
         const gear = settingsGear(page);
-        // The gear sits on the workflow's name line, a whole target of its own.
+        // The gear sits on the workflow's name line, a whole target of its own:
+        // as tall as the name with a mouse, 44 px on touch and phones.
         const gearBox = await box(gear);
         expectAligned(
-          [gearBox.width, gearBox.height, d.touch ? 44 : 36],
+          [gearBox.width, gearBox.height, d.touch ? 44 : 24],
           "gear size",
         );
         expectAligned(

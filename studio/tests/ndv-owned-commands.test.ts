@@ -205,7 +205,7 @@ describe("Publish… and Save to file for a workflow's own actions", () => {
       published: 0,
     });
     expect(hidden.host.error).toBe(
-      "Open the workflow in the designer to publish its actions.",
+      "Open the workflow on the canvas to publish its actions.",
     );
     const busy = shell();
     busy.ownedPublish.set({

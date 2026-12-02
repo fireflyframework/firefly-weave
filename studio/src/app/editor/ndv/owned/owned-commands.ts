@@ -94,7 +94,7 @@ export function publishOwned(
   request: OwnedPublishRequest,
 ): Promise<OwnedPublishOutcome> {
   const reason = !details.mounted
-    ? "Open the workflow in the designer to publish its actions."
+    ? "Open the workflow on the canvas to publish its actions."
     : details.ownedPublish()
       ? "Wait for the current command to finish."
       : "";
