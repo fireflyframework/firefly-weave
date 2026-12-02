@@ -178,6 +178,25 @@ export interface Choice {
   /** A short fact at the end of the row ("Draft"). */
   aside?: string;
 }
+/**
+ * The project's published actions as step details know them: not connected,
+ * still loading, refused (no catalog.read), a failed read with what went
+ * wrong, none published, or listed.
+ */
+export type ActionCatalogState =
+  | { status: "offline" | "loading" | "forbidden" | "empty" | "ready" }
+  | { status: "error"; error: { message: string; code: string } };
+/**
+ * The line a resource field shows about where its choices come from: why
+ * there are none, with a second line, or a failed read with its fix.
+ */
+export interface ChoicesState {
+  kind: "hint" | "error";
+  text: string;
+  detail?: { text: string; tone: "danger" | "neutral" };
+  fixLabel?: string;
+  fix?(): void;
+}
 /** A button under a field (Edit table, New table). */
 export interface FieldAction {
   id: string;
@@ -254,6 +273,12 @@ export interface ParamSpec {
   choices?: Choice[] | ((ctx: NdvContext) => Promise<Choice[]>);
   /** resource only: what an empty list says instead of "Nothing to choose from yet". */
   emptyChoices?(ctx: NdvContext): string | null;
+  /**
+   * resource only, in its list: why the list's source has nothing to offer
+   * now (loading, a failed read, no access, none yet); null when it has.
+   * It takes the place of the hint and of "required".
+   */
+  choicesState?(ctx: NdvContext): ChoicesState | null;
   /** resource only: what the open list's box says before anything is typed. */
   searchText?: string;
   /** resource only: a line at the top of the open list, not a choice (why some choices are missing). */
@@ -507,6 +532,10 @@ export interface NdvContext {
       connector?: string;
     }): Promise<{ uses: string; title: string }[]>;
     contract(uses: string): Promise<Json | null>;
+    /** Why `actions()` has none to offer, if it hasn't; hosts without it say nothing. */
+    actionsState?(): ActionCatalogState;
+    /** Reads the project's published actions again (Try again). */
+    reloadActions?(): void;
     /**
      * Workflows a step may call; with callableBy, those that don't allow that
      * caller carry `disabled`. `group` says where a version lives ("In this

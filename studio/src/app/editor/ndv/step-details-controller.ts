@@ -222,6 +222,7 @@ import { LoopScopes, enclosingLoops } from "../formula/loops";
 import { isRecordedRun, type RecordedRun } from "../canvas/run-state";
 import { Iterations, itemPicks, resultItems } from "../state/iterations";
 import { SIGN_IN_TO_LIST, type TableCatalog } from "./table-catalog";
+import { actionCatalogState } from "../add-step/catalog-sources";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import type { ActionDraftEntry } from "../state/action-drafts";
 import { HttpActionClient } from "../../integrations/http-action-client";
@@ -372,6 +373,8 @@ export type ControllerHost = Pick<
       StepDetailsHost,
       | "openStepDetails"
       | "catalogState"
+      | "catalogError"
+      | "identity"
       | "loadActionCatalog"
       | "openToolPanel"
       | "actionNextCursor"
@@ -3344,6 +3347,29 @@ export class StepDetailsController {
             return { uses, title: uses };
           }),
         contract: async (uses) => this.actionContract(uses),
+        actionsState: () => {
+          // A host without a catalog has nothing to say of it.
+          if (!host.catalogState) return { status: "offline" };
+          const state = actionCatalogState({
+            profile: host.profile,
+            identity: host.identity ?? null,
+            can: (capability) => host.can(capability),
+            catalogState: host.catalogState,
+            catalogError: host.catalogError ?? null,
+          });
+          if (state === "error")
+            return {
+              status: "error",
+              error: {
+                message: host.catalogError?.message ?? "",
+                code: host.catalogError?.code ?? "",
+              },
+            };
+          return state === "ready" && !host.actionVersions.length
+            ? { status: "empty" }
+            : { status: state };
+        },
+        reloadActions: () => void host.loadActionCatalog?.(false, true),
         workflows: async (filter) => {
           const sources = this.callSources();
           sources.refresh();

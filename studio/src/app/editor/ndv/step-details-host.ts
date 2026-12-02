@@ -79,6 +79,12 @@ export interface StepDetailsHost {
   /** The next page of the project's action list; null after its last page. */
   readonly actionNextCursor?: string | null;
   readonly catalogState: "idle" | "loading" | "ready" | "error";
+  /** Why the action catalog's last read failed; null when it didn't. */
+  readonly catalogError?: {
+    readonly message: string;
+    readonly code: string;
+    readonly status: number;
+  } | null;
   readonly diagnostics: Validation | null;
   readonly diagnosticsDefinition: unknown;
   readonly contractIssues: readonly (ContractGap & { stepId: string })[];

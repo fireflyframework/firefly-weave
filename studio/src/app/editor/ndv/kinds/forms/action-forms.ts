@@ -40,6 +40,7 @@ import {
 import type {
   FormSpec,
   KindContext,
+  ChoicesState,
   NdvContext,
   ParamSpec,
 } from "../../registry";
@@ -406,6 +407,47 @@ export function fileForm(recipe: ConnectorRecipe): FormSpec {
   }
 }
 
+/**
+ * Why the Action field's list has no published action to offer, in the
+ * words the action picker used: loading, a failed read with Try again, no
+ * access (Try again can't help), or none published yet.
+ */
+function actionCatalogLine(ndv: NdvContext): ChoicesState | null {
+  const state = ndv.catalog.actionsState?.();
+  switch (state?.status) {
+    case "loading":
+      return { kind: "hint", text: "Loading published actions…" };
+    case "error": {
+      const { message, code } = state.error;
+      return {
+        kind: "error",
+        text: [
+          "Published actions could not be loaded.",
+          message,
+          code ? `Support code: ${code}` : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+        fixLabel: "Try again",
+        fix: () => ndv.catalog.reloadActions?.(),
+      };
+    }
+    case "forbidden":
+      return {
+        kind: "hint",
+        text: "Your account cannot read the action catalog in this workspace. Ask an administrator for catalog access, or use By name.",
+        detail: { text: "Needed permission: catalog.read", tone: "neutral" },
+      };
+    case "empty":
+      return {
+        kind: "hint",
+        text: "This project has no published actions yet.",
+      };
+    default:
+      return null;
+  }
+}
+
 const actionChoices = (ndv: NdvContext) =>
   ndv.catalog
     .actions()
@@ -424,6 +466,7 @@ export function publishedActionForm(step: Step, ctx: KindContext): FormSpec {
     placeholder: "orders.get@1.0.0",
     hint: "The workflow uses this exact published version.",
     choices: actionChoices,
+    choicesState: actionCatalogLine,
   };
   const fields: ParamSpec[] = [action];
   const requirement = isRecord(spec["connection"]) ? spec["connection"] : null;
