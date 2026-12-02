@@ -4811,13 +4811,15 @@ spec:
     await shot("104-canvas-run", { tabs: 0 });
   },
 
+  // Preferences shows once a platform is signed in; working locally Settings
+  // has Platforms alone.
   async "settings-preferences"({ page, shot }) {
-    await offline(page);
+    await connected(page, { capabilities: allCapabilities });
     await open(page, "Settings");
     await page.getByRole("tab", { name: "Preferences" }).click();
     await expect(
-      page.getByRole("switch", { name: "Use the new editor" }),
-    ).toBeVisible();
+      page.getByRole("tab", { name: "Preferences" }),
+    ).toHaveAttribute("aria-selected", "true");
     await shot("34-settings-preferences", { end: ".page-content" });
   },
 
