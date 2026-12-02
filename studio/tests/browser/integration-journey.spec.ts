@@ -78,14 +78,9 @@ async function callAnAction(page: Page) {
 }
 const actionField = (details: StepDetailsPage) =>
   details.dialog.getByRole("combobox", { name: "Action", exact: true });
-/** Step details don't yet say why published actions are missing: each state reads "Nothing to choose from yet". */
-const CATALOG_STATES_UNSAID =
-  "The Action field doesn't yet say why it has nothing to choose from.";
-
 test("catalog states: loading, then the published actions", async ({
   page,
 }) => {
-  test.fail(true, CATALOG_STATES_UNSAID);
   await connected(page, { catalogDelays: [800] });
   await newWorkflow(page);
   const details = await callAnAction(page);
@@ -99,7 +94,6 @@ test("catalog states: loading, then the published actions", async ({
 });
 
 test("catalog states: empty catalog", async ({ page }) => {
-  test.fail(true, CATALOG_STATES_UNSAID);
   await connected(page, { catalog: [] });
   await newWorkflow(page);
   const details = await callAnAction(page);
@@ -109,7 +103,6 @@ test("catalog states: empty catalog", async ({ page }) => {
 });
 
 test("catalog states: missing catalog permission", async ({ page }) => {
-  test.fail(true, CATALOG_STATES_UNSAID);
   const recorder = await connected(page, {
     capabilities: allCapabilities.filter((c) => c !== "catalog.read"),
   });
@@ -122,7 +115,6 @@ test("catalog states: missing catalog permission", async ({ page }) => {
 test("catalog states: a failed query explains and retries", async ({
   page,
 }) => {
-  test.fail(true, CATALOG_STATES_UNSAID);
   const recorder = await connected(page, {
     catalogStatus: 503,
     catalogFailures: 2,

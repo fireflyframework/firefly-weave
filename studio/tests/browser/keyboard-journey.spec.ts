@@ -182,11 +182,6 @@ for (const size of [
       page,
     }) => {
       test.slow();
-      // Enter on a new Decision's Paths button leaves focus on the page.
-      test.fail(
-        true,
-        "Enter on a new Decision's Paths button still leaves focus on the page.",
-      );
       await keyboardOnly(page);
       await offline(page);
       await tabTo(
