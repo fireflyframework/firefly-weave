@@ -147,31 +147,33 @@ release provisioning.
 
 After the administrator has prepared the environment:
 
-1. Add an **AI task** in Studio and select the canonical AI Action from the
-   connected catalog. If it is missing, the administrator must publish it first.
-2. Open **Configure workflow AI profiles** and create a named profile. The first
-   fields choose the provider, model and maximum response tokens. Describe the
-   expected result with the schema designer. **Advanced model settings** contains
-   optional generation controls, reasoning strategies and execution limits.
-   Start with the `none` reasoning pattern for a single structured answer.
-3. Select that profile on the step. A name such as `summarizer` is local to this
-   workflow; it is not a provider credential or a Weave AI setting.
-4. Supply the **prompt** (the instruction) and **context** (the data to use).
-   Map only the input or earlier step data needed for this task. The provider
-   receives these values, so omit credentials and unnecessary sensitive data.
-5. Choose the **connection slot**. The slot declares the provider Connector;
-   activation binds it to an authorized environment connection revision.
+1. In Studio, choose **Add a step › AI › AI task**. The step calls the
+   canonical AI Action; if the connected catalog lacks it, the administrator
+   must publish it first.
+2. In **Model**, choose one of the approved models of your AI connections.
+   Studio writes the step's AI settings (a named profile under
+   `spec.llmProfiles`, named after the step), the `ai` connection slot and the
+   AI Action together, as one change you can undo. The profile's name is local
+   to this workflow; it is not a provider credential or a Weave AI setting.
+3. Write the **Prompt** (the instruction) and, under **Add option**, the
+   **Context** (the data to use). Map only the input or earlier step data needed
+   for this task. The provider receives these values, so omit credentials and
+   unnecessary sensitive data.
+4. Under **Add option**, **Structured result** describes the fields the model
+   fills in, and **Max output tokens**, **Temperature**, and **Reasoning
+   pattern** tune the settings. Start with the `none` reasoning pattern for a
+   single structured answer.
+5. The `ai` slot declares the provider Connector; activation binds it to an
+   authorized environment connection revision.
 6. Validate the workflow, resolve readiness problems, then publish and activate
    through the normal workflow process. Starting a run is a separate action.
 
-Studio checks model settings against the same profile contract as the API before
-allowing you to continue. Errors such as a per-call timeout longer than the total
-step timeout must be corrected first. This is a configuration check, not proof
-that the selected model is approved or reachable. Expanding or collapsing
-advanced settings preserves edits; clearing an optional control omits that value.
-Weave AI uses the same basic and advanced presentation for its separate profile.
+**Validate** checks the step's AI settings against the same profile contract as
+the API and reports what to correct, such as a per-call timeout longer than the
+total step timeout. This is a configuration check, not proof that the selected
+model is approved or reachable.
 
-The [AI task inspector reference](studio-step-reference.md#ai-task) explains the
+The [AI task step reference](studio-step-reference.md#ai-task) explains the
 Studio controls. The following complete source example summarizes a supplied
 text into a typed string result. `gpt-4o` illustrates an explicit model ID; replace
 it with a model approved and available in your deployment, and update the

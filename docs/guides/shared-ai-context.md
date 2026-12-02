@@ -41,7 +41,7 @@ model profile. Weave AI conversations remain separate.
 | Setting | What it shares |
 | --- | --- |
 | The same workflow AI profile | Provider, model, result schema, and generation limits. It does not share answers. |
-| A result selected in **Shared AI context** | An earlier AI step's accepted result, in this execution only. |
+| A result named under `sharedAiResults` in the context | An earlier AI step's accepted result, in this execution only. |
 | A context expression | Precisely the workflow input or earlier output fields you select. |
 | Weave AI configuration | The Studio assistant's own provider and model. It does not add workflow memory. |
 
@@ -51,26 +51,23 @@ Start with a workflow containing two **AI task** steps in sequence, named
 `summarize` and `write-reply`. Complete the [AI worker setup](ai-workers.md)
 before expecting live model calls.
 
-1. Select `summarize`. Configure its workflow AI profile with the model, limits,
-   and expected result fields. Choose the AI connection slot and review the
-   configuration before applying it.
-2. Give it a prompt such as “Summarize the request in one sentence.” Set its
-   context to the relevant workflow input.
-3. Select `write-reply`. In **Shared AI context**, check **Use result from
-   summarize**. Only earlier AI results available on this execution path appear.
+1. Open `summarize`'s step details. In **Model**, choose the model; under **Add
+   option**, describe the expected result fields with **Structured result**.
+2. Give it a **Prompt** such as “Summarize the request in one sentence.” Under
+   **Add option**, set its **Context** to the relevant workflow input.
+3. Open `write-reply`'s step details, and choose **Edit as YAML** in the step's
+   **More** menu. Write its `context` as an object with two keys: `data`, for
+   any other input, and `sharedAiResults`, with one entry per earlier AI result
+   it reads, as in the `write-reply` step of the YAML below.
 4. Write a prompt that names the context you are providing: “Draft a reply using
    `sharedAiResults.summarize` and the instructions in `data`.”
-5. Keep any additional input in the ordinary **Context** editor. When you select
-   a shared result, Studio preserves the existing expression under `data` and
-   places the selected results under `sharedAiResults`.
-6. Validate the workflow. Publish, bind the connection slot during activation,
+5. Validate the workflow. Publish, bind the connection slot during activation,
    and start a run using the normal [CLI or Studio workflow](cli-tutorial.md).
-7. Inspect the first task's accepted output and the second task's input in the
+6. Inspect the first task's accepted output and the second task's input in the
    run details. Verify that only the intended context was sent.
 
-You can select up to 16 earlier AI results in the convenience picker. Unchecking
-the last selection restores the original context expression. If a referenced
-step is deleted or moved out of scope, Studio flags that unavailable result;
+Only earlier AI results available on this execution path can be read. If a
+referenced step is deleted or moved out of scope, **Validate** reports it;
 remove it or repair the workflow before running. The compiler remains the final
 authority for scope, schema, classification, and payload limits.
 
@@ -134,10 +131,9 @@ spec:
   output: {ref: /steps/write-reply/output/result}
 ```
 
-`data` and `sharedAiResults` are ordinary object keys, not new runtime APIs. The
-Studio picker produces this expression shape so you can inspect and edit the
-same definition in YAML, JSON, or Python. You can use a direct `ref` instead
-when the task needs only one earlier result.
+`data` and `sharedAiResults` are ordinary object keys, not new runtime APIs, so
+you can inspect and edit the same definition in YAML, JSON, or Python. You can
+use a direct `ref` instead when the task needs only one earlier result.
 
 ## Use the Python SDK
 

@@ -503,8 +503,8 @@ as icons below that. Collapse navigation and Expand navigation change the
 choice, which Studio remembers in this browser; expanded navigation fits from
 900 pixels wide. On other pages, navigation shows icons at 1280 pixels or
 narrower.
-At 1024 pixels or narrower, **Insert step** opens the step palette, and at 767
-pixels or narrower, the step inspector opens over the canvas.
+At 767 pixels or narrower, step details fill the window, and the editor's view
+tabs become one menu.
 
 ## Closing Studio and interrupted requests
 
