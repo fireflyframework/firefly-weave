@@ -191,8 +191,7 @@ const request = (
   ctx = context(made),
 ) => real().request(ctx, kind);
 
-const ENDING =
-  " Simulate it, or use Execute workflow in Production, where reviews are real.";
+const ENDING = " Use Execute workflow in Production, where reviews are real.";
 
 describe("what keeps an AI agent from running in an environment", () => {
   it("runs only when every tool is a read-only action nobody reviews", () => {
