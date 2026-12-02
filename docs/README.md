@@ -59,7 +59,7 @@ order-approval example, and which Weave permissions each one needs.
 
 ## Choose your next task
 
-| Your goal | Start here | You will finish with… |
+| Your goal | Start here | What you finish with |
 | --- | --- | --- |
 | Try a workflow without running any service | [Install the CLI](installation.md) → [first workflow](quickstart.md) | A successful local simulation |
 | Draw and edit a workflow | [Studio](guides/studio.md) | A visual editor that works locally and publishes to a connected platform |
@@ -67,6 +67,11 @@ order-approval example, and which Weave permissions each one needs.
 | Connect to a platform your team runs | [Connect the CLI](guides/connect-to-api.md) or [connect Studio](guides/studio.md#connect-to-a-platform) | A saved platform with your sign-in and chosen workspace |
 | Configure each kind of step | [Studio step reference](guides/studio-step-reference.md) | The right properties, expressions, and bindings for each step |
 | Ask a person for a decision | [Human tasks](guides/human-tasks.md) | An assigned, durable approval task |
+| Repeat steps for each item of a list | [Loop over a list](guides/loop-over-items.md) | A loop that runs its steps once per item and returns one result per item |
+| Build a message or a title from workflow data | [Build text with templates](guides/build-text.md) | Text built with `concat` and `join`, checked in a simulation |
+| Reuse a workflow from another one | [Call another workflow](guides/call-workflows.md) | A call that starts the other workflow as a child run and uses its result |
+| Keep a run going when one step fails | [Handle step errors](guides/handle-step-errors.md) | A step that continues, or takes an error path, instead of stopping the run |
+| Undo finished steps when a later one fails | [Undo steps together with a transaction](guides/transactions.md) | Steps that either all go through or are all undone |
 | Call a REST API from a step | [Call a REST API without code](connectors/http-without-code.md) | An Action on the built-in HTTP connector, run from a workflow |
 | Build your own integration | [Build a custom integration](guides/custom-connectors-tutorial.md) | A custom action or an incoming webhook workflow |
 | Implement and run a task handler | [Worker walkthrough](guides/workers.md) → [worker deployment](operations/deployment.md) | An admitted handler that claims and completes work |
@@ -119,7 +124,7 @@ was checked locally, and what you must still verify with your own providers.
 | Workflow language and expressions | [Definition contracts](contracts.md) and [compiler](reference/compiler.md) |
 | AI agent steps, their tools, reviews, and limits | [AI agents](reference/ai-agents.md) |
 | Worker execution | [Worker protocol](reference/worker-protocol.md) |
-| Studio editor extension points, test data and Execute step | [Studio editor contracts](reference/studio-editor-contracts.md) |
+| Studio editor extension points, test data, and Execute step | [Studio editor contracts](reference/studio-editor-contracts.md) |
 | Server and client settings | [Configuration](operations/configuration.md) |
 
 The **API and SDKs** tab holds the browser playground, the Python tutorial, every

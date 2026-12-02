@@ -177,8 +177,8 @@ into one string; `join` takes a list of such values and a separator string. Numb
 are written as JavaScript writes them (`2.0` becomes `2`, `1e21` stays `1e+21`).
 A workflow that uses them compiles to `weave/ir-v1alpha4` and lists `text.concat`
 or `text.join` among its [language features](#language-manifest); decision table
-rules cannot use them yet. There are no function calls, scripts, environment
-variables, or file access. The compiler checks arity, types, and scope; the
+rules cannot use them yet. Expressions have no function calls, scripts,
+environment variables, or file access. The compiler checks arity, types, and scope; the
 [compiler reference](reference/compiler.md#cli-and-published-catalog-contract)
 explains evaluation rules.
 
@@ -201,6 +201,7 @@ helps if you know process modeling from another tool:
 | --- | --- | --- | --- |
 | `action` | **Call an action** | Service task | Required `uses` (exact action reference) and `with` (input expression); optional `connection` slot name |
 | `llm` | **AI task** | Service task | Required `uses` (exact AI action reference), `profile` (an `llmProfiles` entry), `prompt` and `context` expressions, and `connection` slot name |
+| `agent` | **AI agent** | Ad hoc subprocess | Required `uses` (`weave-agentic-turn@1.0.0`), `profile` (an `llmProfiles` entry), `connection` slot name, and `instructions` and `prompt` expressions; optional `context` expression, `tools` (up to 32), `review`, `memory`, and `limits`. The defaults of `tools`, `memory`, and `limits` are written into the stored document. See [AI agent steps](reference/ai-agents.md#step-fields) |
 | `transform` | **Transform** | Script or business rule task (expressions only) | Required `value` expression |
 | `decisionTable` | **Decision table** | Business rule task | Required `uses` (exact decision table reference) and `with` (input expression) |
 | `switch` | **Decision** | Exclusive gateway | Nonempty `cases: [{when, steps, output}]` and required `default: {steps, output}` (the **Otherwise** path in Studio); the first true case wins |
@@ -208,28 +209,29 @@ helps if you know process modeling from another tool:
 | `wait` | **Wait for time** | Timer intermediate event | Required positive integer `durationSeconds` |
 | `signal` | **Wait for signal** | Message intermediate event | Required `name`, positive integer `timeoutSeconds`, and a `payloadSchema` object |
 | `humanTask` | **Human task** | User task | Required `assignment` (the name of an assignment bound at activation), `title` and `context` expressions, and `formSchema`; `decisions` defaults to `approve`, `reject` (1 to 32 unique names); optional positive `dueSeconds` and `expirySeconds` |
-| `fail` | **Fail** | Error end event | Required business-error `code` (a name such as `customer-not-found`) and a nonempty `message` |
+| `fail` | **Stop with error** | Error end event | Required business-error `code` (a name such as `customer-not-found`) and a nonempty `message` |
 | `forEach` | **Loop over items** | Multi-instance subprocess | Required `items` (an expression that gives a list) and `body: {steps, output}`; optional `concurrency` (default 1), `maxItems` (default 1000), and `collect` (`all`, the default, or `nonNull`). The defaults are written into the stored document |
 | `callWorkflow` | **Call a workflow** | Call activity | Required `uses` (exact workflow reference) and `with` (input expression); optional `mode` (`wait`, the default, or `detach`), `onFailure` (`stop` or `continue`, only with `wait`), and `businessKey` expression |
 | `transaction` | **Transaction** | Transaction subprocess with compensation | Required nonempty `steps` and `output`; optional `businessKey` expression and `policy` (`holdSeconds`, `undoRetry`, `undoTimeoutSeconds`). Each step inside it that changes data says how it is undone; see [Transactions](#transactions) |
 
 Weave is not a BPMN engine and does not import BPMN files. Loops, calls to
-other workflows, and transactions are part of the language.
+other workflows, transactions, and AI agents are part of the language.
 
-**New language constructs.** `forEach`, `callWorkflow`, `concat`, and `join`
-each need a language feature: `flow.forEach`, `flow.callWorkflow`, `text.concat`,
-and `text.join`. This version compiles and runs all four; see
-[loops at run time](reference/compiler.md#loops-at-run-time) and
-[Call another workflow](guides/call-workflows.md). A platform that does not list
-`flow.forEach` or `flow.callWorkflow` refuses to publish, import, or activate a
-workflow that uses a loop or a call (`WV-IR-UNSUPPORTED`). A platform runs a construct only when its
-[language manifest](#language-manifest) lists the feature. Step IDs can never
-contain `[`, `#`, or `~`, which keeps
+**New language constructs.** Loops, workflow calls, transactions, step error
+handling, AI agents, conversation memory, platform-event triggers, and the text
+operators `concat` and `join` each need a language feature. This version
+compiles and runs all nine;
+[Language versions and features](#language-versions-and-features) lists the
+construct behind each feature and the release that first ran it. A platform runs
+a construct only when its [language manifest](#language-manifest) lists the
+feature; see [loops at run time](reference/compiler.md#loops-at-run-time) and
+[Call another workflow](guides/call-workflows.md) for two of them. Step IDs can
+never contain `[`, `#`, or `~`, which keeps
 [instance keys](reference/compiler.md#instance-keys) unambiguous.
 
-**Step error handling.** Actions, AI tasks, transforms, decision tables, human
-tasks, signals, transactions, and waiting calls accept `onError: stop |
-continue | errorOutput` and, with `errorOutput` only, an `errorPath` block
+**Step error handling.** Actions, AI tasks, AI agents, transforms, decision
+tables, human tasks, signals, transactions, and waiting calls accept `onError:
+stop | continue | errorOutput` and, with `errorOutput` only, an `errorPath` block
 (`{steps, output}`). Both fields are omitted when absent, so existing documents
 keep their bytes. They need the language feature `flow.onError`. A handled
 failure is recorded as the step's error object `{code, message, outcome,
@@ -296,8 +298,8 @@ activation, under the principal of the calling run, which must still hold
 `run.start` when the child starts. The child has its own history, incidents,
 human tasks, waits and signals, and `RunView.caller` names the call that started
 it; `GET …/runs/{id}/calls` lists a run's calls with each child's run ID and
-status. A waiting call continues when its child ends: with `stop`, a child that
-fails fails the caller with the child's `code` and `message`, and a child that is
+status. A waiting call continues when its child ends: with `stop`, a failed
+child fails the caller with the child's `code` and `message`, and a child that is
 cancelled or times out opens `WV-CALL-INTERRUPTED` on the caller; with
 `continue`, every outcome returns the envelope above. A call that cannot start
 (the pinned activation or its version was retired, `run.start` was removed, or the
@@ -305,8 +307,8 @@ chain is deeper than 8) opens `WV-CALL-START` or `WV-CALL-DEPTH` on a waiting
 caller and is recorded for a detached one. Cancelling or ending a caller cancels
 its waiting children and theirs; detached children keep running, and a detached
 call that is a workflow's last step still starts its child after the caller
-finished. There is no call-level timeout: the child's own `timeoutSeconds` and
-the caller's bound the call.
+finished. A call has no timeout of its own: the child's own `timeoutSeconds`
+and the caller's bound the call.
 
 ### Transactions
 
@@ -390,8 +392,8 @@ definition; they are not legal on a workflow step.
 | `output` | Yes | Expression that computes the run output |
 | `timeoutSeconds` | No | Positive whole-run timeout; omit it for no workflow-wide timeout |
 | `connections` | No (default `{}`) | **Connection slots**: named requirements `{connector: <exact ref>, required: <bool>}`; `required` defaults to `true`. Each slot is bound to an integration connection at activation |
-| `callable` | No | Lets other workflows call this exact version with `callWorkflow`: `{}` allows any workflow in the project, and `{allowedCallers: [order-intake]}` allows only the named workflows (1 to 100 unique names). Studio will write it from a **Called by a workflow** trigger; the manifest marks the field `pending` until then |
-| `eventTrigger` | No | Lets platform events start this workflow: `events` (1 to 12 unique types, such as `transaction.in_doubt`) and an optional `from` list of source workflow names; a workflow reacts to its own events only when `from` names it. The run's input is the platform event, so set `inputSchema: {$ref: weave.platform-event-v1}`, a schema name the platform reserves and supplies to every compile, or a schema the event fits: one the event can't fill is `WV-COMP-TYPE_MISMATCH`, and one the compiler can't prove gets the warning `WV-COMP-UNKNOWN_COMPATIBILITY`. A catalog can't bring its own schema under that name (`WV-COMP-RESERVED_SCHEMA`). Needs the language feature `flow.eventTrigger`; bind the activation with `weave triggers events create`, see [React to a transaction](guides/transactions.md#6-react-to-a-transaction) |
+| `callable` | No | Lets other workflows call this exact version with `callWorkflow`: `{}` allows any workflow in the project, and `{allowedCallers: [order-intake]}` allows only the named workflows (1 to 100 unique names). Studio writes it from a **Called by a workflow** trigger; see [Let other workflows call this one](guides/studio.md#let-other-workflows-call-this-one). Needs the language feature `flow.callWorkflow` |
+| `eventTrigger` | No | Lets platform events start this workflow: `events` (1 to 12 unique types, such as `transaction.in_doubt`) and an optional `from` list of source workflow names; a workflow reacts to its own events only when `from` names it. The run's input is the platform event, so set `inputSchema: {$ref: weave.platform-event-v1}`, a schema name the platform reserves and supplies to every compile, or a schema the event fits: one the event can't fill is `WV-COMP-TYPE_MISMATCH`, and one the compiler can't prove gets the warning `WV-COMP-UNKNOWN_COMPATIBILITY`. A catalog can't bring its own schema under that name (`WV-COMP-RESERVED_SCHEMA`). Needs the language feature `flow.eventTrigger`; see [platform-event triggers](reference/platform-event-triggers.md); bind the activation with `weave triggers events create`, see [React to a transaction](guides/transactions.md#6-react-to-a-transaction) |
 
 A callable workflow, and a loop over a list that builds text for each item:
 
@@ -464,9 +466,10 @@ writing one, see [Call a REST API without code](connectors/http-without-code.md)
 
 ## Language manifest
 
-The **language manifest** lists every step kind, operator, and workflow field the
-language defines, the features each one needs, the features the platform runs,
-and the language limits. Studio will read it to decide what to offer. Read it with
+The **language manifest** lists every step kind, operator, workflow field, and
+shared step field the language defines, the features each one needs, the
+features the platform runs, and the language limits. Studio reads it to decide
+which steps to offer and which ones need a newer platform. Read it with
 `weave remote language` or `GET /api/v1/tenants/{tenant}/projects/{project}/language`
 (`language.read`, capability `catalog.read`); Studio's local host serves the same
 document at `/studio/contracts/language`, and `weave schema export` writes its
@@ -476,9 +479,84 @@ schema as `language-manifest.schema.json`.
 | --- | --- |
 | `version`, `language_version` | `weave/language-manifest-v1` and `weave/v1alpha1` |
 | `ir_versions` | The executable IR versions the platform accepts; `weave/ir-v1alpha4` appears once the platform runs a language feature |
-| `features` | The language features the platform runs: `text.concat` and `text.join` in this version. The capabilities response lists the same values as `language_features`; a platform that omits that field runs none |
+| `features` | The language features the platform runs, sorted: all nine in this version (see [Language versions and features](#language-versions-and-features)). The capabilities response lists the same values as `language_features`; a platform that omits that field runs none |
 | `limits` | `max_loop_items`, `default_loop_max_items`, `max_loop_depth`, `max_concurrency`, `max_run_iterations`, `max_call_depth` |
 | `step_kinds`, `operators`, `workflow_fields` | One entry each, with the `feature` it needs (if any) and `studio`: `ready` when Studio edits it, `pending` until then |
+| `step_fields` | Settings that more than one step kind shares, one entry each: `undo` (how a step inside a transaction is undone: `reserve`, `compensate`, or `irreversible`, on `action` and `callWorkflow` steps) and `onError` (`stop`, `continue`, or `errorOutput`, with its `errorPath` block). Each names its `feature`, the `kinds` that accept it, its `values`, and the step fields each value writes. A server that predates the list sends none, and clients read that as empty |
+
+## Language versions and features
+
+Use this section to check whether a platform runs a workflow before you publish
+it there. Three versions describe the language. The definition and manifest
+versions did not change when the features below arrived; the IR version did:
+`weave/ir-v1alpha4` came in 0.1.0a15 with `text.concat` and `text.join`.
+
+- **`apiVersion: weave/v1alpha1`** is the version of every definition document.
+- **`weave/language-manifest-v1`** is the version of the
+  [language manifest](#language-manifest). Each release has only added entries
+  to it; no entry was ever removed or renamed.
+- **The IR version** is the version of the compiled executable. The compiler
+  picks the highest level that any construct in the workflow needs, so a
+  workflow that uses none of the newer constructs keeps its earlier IR version
+  and digest. The second table in this section lists the levels.
+
+A platform lists a language feature in its manifest and capabilities once it
+runs the constructs that need it:
+
+| Feature | What needs it | IR version | First release that runs it |
+| --- | --- | --- | --- |
+| `ai.agent` | An `agent` step | `weave/ir-v1alpha4` | 0.1.0a18 |
+| `ai.memory` | An `agent` step with `memory.scope: conversation` | `weave/ir-v1alpha4` | 0.1.0a20 |
+| `flow.callWorkflow` | A `callWorkflow` step, or an AI agent tool whose target is a `workflow`; the workflow field `callable` also needs it | `weave/ir-v1alpha4` | 0.1.0a16 |
+| `flow.eventTrigger` | The workflow field `eventTrigger` | Unchanged: the executable doesn't list it | 0.1.0a19 |
+| `flow.forEach` | A `forEach` step | `weave/ir-v1alpha4` | 0.1.0a16 |
+| `flow.onError` | `onError: continue` or `onError: errorOutput` on a step; an explicit `stop` needs nothing | `weave/ir-v1alpha4` | 0.1.0a18 |
+| `flow.transaction` | A `transaction` step, and the undo fields `confirm`, `cancel`, `holdSeconds`, `compensate`, and `irreversible` | `weave/ir-v1alpha4` | 0.1.0a18; 0.1.0a17 compiles it but refuses to publish it |
+| `text.concat` | The `concat` operator in any expression | `weave/ir-v1alpha4` | 0.1.0a15 |
+| `text.join` | The `join` operator in any expression | `weave/ir-v1alpha4` | 0.1.0a15 |
+
+To check one workflow, compile it and compare the `features` in the artifact's
+`executable` with `language_features` in `weave remote capabilities`: the
+platform runs the workflow only when it lists every one. A workflow that
+declares `callable` or `eventTrigger` also needs `flow.callWorkflow` or
+`flow.eventTrigger` in that list, though the artifact doesn't name them.
+
+The compiler checks the workflow fields `callable` and `eventTrigger`: a
+compiler that doesn't support `flow.callWorkflow` or `flow.eventTrigger` refuses
+them. The executable never lists these two features, so a workflow that only
+declares one of them keeps its IR version. Studio reads the same manifest: its
+step picker shows a step whose feature the platform doesn't list as **Needs a
+platform with …** and doesn't add it.
+
+The IR versions, from the lowest:
+
+| IR version | Selected when the workflow has |
+| --- | --- |
+| `weave/ir-v1alpha1` | None of the constructs below |
+| `weave/ir-v1alpha2` | A human task |
+| `weave/ir-v1alpha3` | `contains`, `notContains`, `in`, `notIn`, `startsWith`, or `endsWith`; a decision table step; or an AI task |
+| `weave/ir-v1alpha4` | Any language feature; the executable's `features` lists each one, sorted |
+
+![The artifact records its IR version and features; the platform runs the workflow only when it lists every feature, and otherwise answers WV-IR-UNSUPPORTED](diagrams/language-feature-check.svg)
+
+Read the top row from left to right, then follow the artifact down to the
+check. The compiler records the IR version and the features in the artifact;
+the platform compares them with the features it lists before it publishes,
+imports, or activates the workflow.
+[Open diagram at full size](diagrams/language-feature-check.svg)
+
+**What a platform without a feature does.** It refuses to publish, import, or
+activate a workflow whose executable lists a feature it doesn't run, with
+`WV-IR-UNSUPPORTED` and `result.missing_features`; a catalog list shows such a
+version as unavailable with `reason: ir_unsupported`. A platform whose compiler
+doesn't compile a construct yet refuses it earlier with
+`WV-COMP-UNSUPPORTED_FEATURE`, and one that predates the construct refuses its
+fields as unknown. A run already in progress that needs a feature the platform
+no longer lists, for example after a rollback, waits until a platform that runs
+the feature picks it up again; see
+[Runs that need a newer server](operations/upgrades.md#runs-that-need-a-newer-server).
+To upgrade a platform and its clients, follow
+[Language manifest compatibility](operations/upgrades.md#language-manifest-compatibility).
 
 ## Values and budgets
 
@@ -554,7 +632,7 @@ Every extra that needs PyFly pins the published **PyFly 26.9.15** wheel by direc
 URL and SHA-256, and `uv.lock` records the artifact and its dependencies. See
 [runtime version and lifecycle](reference/local-runtime.md#runtime-version-and-lifecycle).
 `contracts.openapi.create_openapi_generator` returns the native OpenAPI generator
-with Weave's constraint policy; base compiler and schema exports remain PyFly-free.
+with Weave's constraint policy; the base compiler and schema exports don't depend on PyFly.
 See [native OpenAPI](reference/native-openapi.md). Provider specifics stay outside
 the contracts package.
 

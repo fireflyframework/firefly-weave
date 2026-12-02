@@ -51,6 +51,7 @@ orders the guides for each role.
 | Can I call a REST API without writing a connector? | [Call a REST API without code](connectors/http-without-code.md), [HTTP profile reference](connectors/http-profiles.md) | [Describe, allow, pin, and run](diagrams/no-code-integration.svg) |
 | Why is a definition invalid? | [Authoring lab](guides/workflow-authoring.md), [compiler](reference/compiler.md) | [Diagnostics and repair](diagrams/authoring-diagnostic-loop.svg) |
 | What do schemas check? | [Definition contracts](contracts.md), [schema profile](reference/schema-profile.md) | [Definition and value boundaries](diagrams/authoring-schema-boundaries.svg) |
+| Can this platform run the workflow? | [Language versions and features](contracts.md#language-versions-and-features) | [The language feature check](diagrams/language-feature-check.svg) |
 | How do I debug without calling a provider? | [Simulation](reference/simulation.md) | [Commands and virtual time](diagrams/authoring-simulation-controls.svg) |
 | What is the difference between a worker and an operator? | [Worker walkthrough](guides/workers.md) | [People and execution processes](diagrams/worker-and-operator-roles.svg) |
 | Which component runs inside my product? | [Host integration](guides/host-integration.md), [embedding](reference/embedding.md) | [Three execution boundaries](diagrams/authoring-execution-boundaries.svg) |
@@ -127,6 +128,7 @@ last column lists every page that embeds or links the diagram.
 | [Check the object you receive and return](diagrams/authoring-schema-boundaries.svg) | Which values the input and output schemas accept or reject, using the echo workflow | [Read and write definition contracts](contracts.md), [Write schemas that Weave accepts](reference/schema-profile.md) |
 | [Move execution and time separately](diagrams/authoring-simulation-controls.svg) | The simulator's commands: inspect, step, continue, deliver a signal or decision, and advance virtual time | [Simulate a workflow run without side effects](reference/simulation.md) |
 | [From a written workflow to durable work](diagrams/compiler-execution.svg) | Compile without services or secrets, then publish, activate, and execute on the platform | [Architecture: follow one run through Weave](architecture.md) |
+| [The language feature check](diagrams/language-feature-check.svg) | The compiler records the IR version and the language features a workflow needs; the platform publishes, activates, and runs it only when it lists every feature, and otherwise answers `WV-IR-UNSUPPORTED` | [Read and write definition contracts](contracts.md#language-versions-and-features) |
 
 ### Call APIs and other systems
 
