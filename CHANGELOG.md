@@ -109,7 +109,11 @@ SPDX-License-Identifier: Apache-2.0
   **Platforms** alone.
 - When the editor's code can't load, Studio says "Studio couldn't load what the
   editor needs. Check that Weave Studio is still running, then try again." with
-  **Try again**, instead of showing "Opening the designer…" forever.
+  **Try again**, instead of showing "Opening the designer…" forever. **Try
+  again** reloads Studio once it answers, because a browser may keep a failed
+  load of that code.
+- A change request's page no longer goes back to "Making the plan" when an
+  older read answers after **Plan this change**.
 - A problem in the workflow's result opens End's step details on its result
   fields, and a problem in its input fields opens the trigger's.
 - The view tabs sit level with the workflow's name, and the editor bar is
