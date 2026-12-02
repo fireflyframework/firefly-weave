@@ -30,7 +30,6 @@ import {
   Injector,
   ViewEncapsulation,
   afterNextRender,
-  computed,
   effect,
   untracked,
   inject,
@@ -61,7 +60,8 @@ import {
   type View,
 } from "../../designer/viewport";
 import { Modal } from "../../dialog";
-import { durationText, shortId } from "../../format";
+import { durationText } from "../../format";
+import { RunTileWait } from "./run-tile-wait";
 import { Icon } from "../../icon";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import {
@@ -609,20 +609,14 @@ export class CanvasView implements OnInit, DoCheck {
         });
       });
     });
-    // A tile opened while the chosen run was read opens once that run shows.
-    // Another run chosen, a read that failed or leaving the tab drops it;
-    // so do Escape and moving on to another tile (escape, movedOn).
+    // A tile opened while the chosen run was read opens once that run shows,
+    // unless the person moved on (RunTileWait); a refused read opens nothing.
     effect(() => {
       const shown = this.host().runView?.() ?? null;
       untracked(() => {
-        const wanted = this.openWhenShown();
-        if (!wanted) return;
-        if (!this.viewingRuns() || shown?.chosen !== wanted.run)
-          return this.openWhenShown.set(null);
-        if (shown.loading) return;
-        this.openWhenShown.set(null);
-        if (!this.host().runData) return;
-        afterNextRender(() => this.openDetails(wanted.id), {
+        const id = this.tileWait.shown(shown, this.viewingRuns());
+        if (!id || !this.host().runData) return;
+        afterNextRender(() => this.openDetails(id), {
           injector: this.injector,
         });
       });
@@ -1794,18 +1788,7 @@ export class CanvasView implements OnInit, DoCheck {
     this.openDetails(id);
   }
   /** A tile to open once the run being read shows, on the Runs tab. */
-  private readonly openWhenShown = signal<{
-    id: string;
-    run: string | null;
-  } | null>(null);
-  /** Said while a tile waits for its run: nothing else shows the wait. */
-  readonly waitSaid = computed(() => {
-    const wanted = this.openWhenShown();
-    if (!wanted) return "";
-    return wanted.run
-      ? `Step details open once run ${shortId(wanted.run)} loads.`
-      : "Step details open once the run loads.";
-  });
+  readonly tileWait = new RunTileWait();
   /**
    * Opens a tile's step details: a trigger's, End's (the workflow's result)
    * or a step's. On the Runs tab the canvas still draws the draft while the
@@ -1815,7 +1798,7 @@ export class CanvasView implements OnInit, DoCheck {
     const h = this.host();
     const shown = h.runView?.();
     if (this.viewingRuns() && shown?.loading) {
-      this.openWhenShown.set({ id, run: shown.chosen });
+      this.tileWait.hold(id, shown.chosen);
       return;
     }
     if (id.startsWith("$trigger:")) this.openTrigger(id);
@@ -1976,13 +1959,12 @@ export class CanvasView implements OnInit, DoCheck {
    * tile and toolbar, and the canvas between tiles, keep it.
    */
   private movedOn(element: Element) {
-    const wanted = this.openWhenShown();
-    if (!wanted) return;
     const holder = element.closest?.("[data-tile], [data-toolbar-for]");
-    const tile =
+    this.tileWait.reached(
       holder?.getAttribute("data-tile") ??
-      holder?.getAttribute("data-toolbar-for");
-    if (tile && tile !== wanted.id) this.openWhenShown.set(null);
+        holder?.getAttribute("data-toolbar-for") ??
+        "",
+    );
   }
   /** The pointer or focus reached a step: a toolbar Escape hid elsewhere may show again. */
   private reached(id: string) {
@@ -3726,7 +3708,7 @@ export class CanvasView implements OnInit, DoCheck {
    * a tile waiting for its run: on the Runs tab it goes on to the run's row.
    */
   private escape(target: HTMLElement): boolean {
-    this.openWhenShown.set(null);
+    this.tileWait.end();
     if (this.placingNote) {
       this.placingNote = "";
       this.cdr.markForCheck();
