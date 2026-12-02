@@ -24,7 +24,7 @@ import { stringify } from "yaml";
 import { openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView } from "./support";
+import { connected, newWorkflow } from "./support";
 
 const source = (name: string) =>
   stringify({
@@ -72,19 +72,10 @@ const lookUp = {
   },
 };
 
-/** Step details on the agent: a double click on its tile, or the outline's panel below 768 px. */
+/** Step details on the agent: a double click on its tile, at every width. */
 async function openAgent(page: Page): Promise<StepDetailsPage> {
   const details = new StepDetailsPage(page);
-  if ((page.viewportSize()?.width ?? 0) < 768) {
-    const outline = page.getByRole("tree", { name: "Workflow steps" });
-    if (!(await outline.isVisible())) await showView(page, "Outline");
-    await outline.getByRole("treeitem", { name: /assistant/ }).click();
-    await page
-      .locator("#inspector")
-      .getByRole("button", { name: "Open step details", exact: true })
-      .click();
-    await expect(details.dialogFor("assistant")).toBeVisible();
-  } else await details.open("assistant");
+  await details.open("assistant");
   return details;
 }
 

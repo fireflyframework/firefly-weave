@@ -1043,15 +1043,7 @@ test.describe("an AI agent", () => {
         ),
       });
       const details = new StepDetailsPage(page);
-      if (viewport.width < 768) {
-        const outline = page.getByRole("tree", { name: "Workflow steps" });
-        if (!(await outline.isVisible())) await showView(page, "Outline");
-        await outline.getByRole("treeitem", { name: /assistant/ }).click();
-        await page
-          .locator("#inspector")
-          .getByRole("button", { name: "Open step details", exact: true })
-          .click();
-      } else await details.open("assistant");
+      await details.open("assistant");
       const tools = details.field("tools");
       await tools.getByRole("button", { name: /^look_up, / }).click();
       const name = details.field("tools.0.name").locator("input");
@@ -1241,7 +1233,7 @@ test.describe("an AI agent", () => {
       }
     });
 
-  test("on a phone, the outline's panel names the agent and opens its step details", async ({
+  test("on a phone, Enter on the agent's Outline row opens its step details", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -1251,29 +1243,17 @@ test.describe("an AI agent", () => {
         records: { connector: "weave-http@2.0.0", required: true },
       }),
     });
-    const outline = page.getByRole("tree", { name: "Workflow steps" });
-    if (!(await outline.isVisible())) await showView(page, "Outline");
-    await outline.getByRole("treeitem", { name: /assistant/ }).click();
-    // Below 768 px the inspector is a sheet, a dialog named Inspector.
-    const panel = page.locator("#inspector");
-    await expect(panel.getByRole("heading", { level: 2 })).toHaveText(
-      "AI agent",
-    );
-    await expect(panel).not.toContainText("Additional properties preserved");
-    const open = panel.getByRole("button", {
-      name: "Open step details",
-      exact: true,
-    });
-    // 12 px apart from Advanced JSON, under it.
-    const json = (await panel
-      .getByRole("button", { name: "Advanced JSON", exact: true })
-      .boundingBox())!;
-    const button = (await open.boundingBox())!;
-    expect(json.y - (button.y + button.height)).toBeGreaterThanOrEqual(12);
-    await open.click();
+    await showView(page, "Outline");
+    const row = page
+      .getByRole("tree", { name: "Workflow steps" })
+      .getByRole("treeitem", { name: /assistant/ });
+    await row.click();
+    await row.press("Enter");
     const details = new StepDetailsPage(page);
-    await expect(details.dialogFor("assistant")).toBeVisible();
+    await expect(details.dialogFor("assistant")).toContainText("AI agent");
     await expect(details.field("tools")).toBeVisible();
+    await details.close();
+    await expect(row).toBeFocused();
   });
 
   test("Reviews: leads goes to Who reviews, and a new value names the tools it changes", async ({

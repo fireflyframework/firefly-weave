@@ -24,7 +24,7 @@ import { stringify } from "yaml";
 import { CanvasPage, openStoredWorkflow, useNewEditor } from "./canvas-po";
 import { applySource } from "./owned-actions";
 import { StepDetailsPage } from "./step-details-po";
-import { connected, newWorkflow, showView, tokenColor } from "./support";
+import { connected, newWorkflow, tokenColor } from "./support";
 import {
   RECORDED,
   agentLog,
@@ -133,15 +133,7 @@ async function openAgent(page: Page, size: (typeof SIZES)[number]) {
   await applySource(page, source);
   await page.setViewportSize(size);
   const details = new StepDetailsPage(page);
-  if (size.width < 768) {
-    const outline = page.getByRole("tree", { name: "Workflow steps" });
-    if (!(await outline.isVisible())) await showView(page, "Outline");
-    await outline.getByRole("treeitem", { name: /assistant/ }).click();
-    await page
-      .locator("#inspector")
-      .getByRole("button", { name: "Open step details", exact: true })
-      .click();
-  } else await details.open("assistant");
+  await details.open("assistant");
   return details.field("tools");
 }
 
