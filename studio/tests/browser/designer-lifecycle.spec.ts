@@ -172,6 +172,17 @@ for (const viewport of [
       await expect
         .poll(() => calls)
         .toEqual(["save", "publish", "activate", "save"]);
+      // The edited draft is neither the published nor the active version:
+      // More refuses to activate it or start its runs, and says what comes
+      // first.
+      await toolbar(page).getByRole("button", { name: "More" }).click();
+      await expect(
+        page.getByRole("menuitem", { name: /^Activate…/ }).locator("small"),
+      ).toHaveText("Publish this version before activating it.");
+      await expect(
+        page.getByRole("menuitem", { name: /^Start run…/ }).locator("small"),
+      ).toHaveText("Activate this version to start runs.");
+      await page.keyboard.press("Escape");
     });
 
     test("a blocked command stays focusable and says why when pressed", async ({
@@ -286,7 +297,7 @@ test("the views are a tab list; Source gives the text the whole width", async ({
   await offline(page);
   await newWorkflow(page);
   const tabs = page.getByRole("tablist", { name: "Workflow views" });
-  const designer = tabs.getByRole("tab", { name: "Designer" });
+  const designer = tabs.getByRole("tab", { name: "Canvas", exact: true });
   await expect(designer).toHaveAttribute("aria-selected", "true");
   await designer.focus();
   await page.keyboard.press("ArrowRight");
@@ -327,7 +338,7 @@ test("on a narrow screen a workflow opens on its outline, with the canvas a clic
   await page.getByRole("button", { name: "Show canvas" }).click();
   await expect(new DesignerPage(page).canvas).toBeVisible();
   await expect(viewSwitcher(page)).toHaveAccessibleName(
-    "Workflow view: Designer",
+    "Workflow view: Canvas",
   );
   await expect(
     page.getByText("Editing on the canvas works best on a wider screen."),

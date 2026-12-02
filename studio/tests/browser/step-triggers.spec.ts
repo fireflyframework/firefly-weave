@@ -497,7 +497,7 @@ test.describe("the gear and unapplied edits", () => {
     });
 
   for (const size of sizes)
-    for (const view of ["Designer", "Outline"] as const)
+    for (const view of ["Canvas", "Outline"] as const)
       test(`leaving Source for ${view} asks about typed text first, so the gear never meets it at ${size.tag}`, async ({
         page,
       }) => {

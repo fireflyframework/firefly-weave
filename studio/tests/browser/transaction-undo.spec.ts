@@ -30,7 +30,7 @@ import {
   stepInSource,
   undoSelect,
 } from "./transaction-po";
-import { drawn, sourceText } from "./support";
+import { drawn, showView, sourceText } from "./support";
 
 const UNDECLARED = "This step changes data. Choose how it's undone.";
 const HOLD = `- id: hold
@@ -211,11 +211,7 @@ test.describe("how a step is undone at 1440x900", () => {
     });
     const details = await openMove(page, outside);
     const before = await sourceText(page);
-    await page
-      .getByRole("tab", { name: "Designer" })
-      .or(page.getByRole("button", { name: "Designer" }))
-      .first()
-      .click();
+    await showView(page, "Canvas");
     await details.open("add");
     await details.tab("Settings").click();
     const field = details.field("undo");

@@ -416,15 +416,14 @@ test("an ended session keeps designer edits for after pairing again", async ({
 test("after pairing again in local mode, the open workflow is kept on this computer and says so", async ({
   page,
 }) => {
-  test.fail(
-    true,
-    "After pairing again in local mode, the workflow isn't kept on this computer yet.",
-  );
   await pairAgainWithEdits(page);
   await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
   await expect(page.locator(".editor-identity .status-chip")).toHaveText(
     /^Saved/,
   );
+  // A reload in local mode opens it again from this computer.
+  await page.reload();
+  await expect(page.locator('[data-step="transform-1"]')).toBeVisible();
 });
 
 test("an ended desktop session with unsaved edits offers export instead of reloading", async ({

@@ -1299,7 +1299,7 @@ export class App implements CanvasHost {
     const suffix = "Firefly Weave Studio";
     if (!this.paired || this.connecting) return suffix;
     if (this.view === "designer")
-      return `${this.model.definition.metadata.name} | Designer | ${suffix}`;
+      return `${this.model.definition.metadata.name} | Canvas | ${suffix}`;
     if (this.view === "connect") return `Connect to a platform | ${suffix}`;
     const item = this.nav.find((n) => n.id === this.view);
     return item ? `${item.label} | ${suffix}` : suffix;
@@ -1433,10 +1433,13 @@ export class App implements CanvasHost {
   async pair() {
     if (!this.pairCode.trim() || this.busy) return;
     this.busy = "pair";
+    // The platform the open workflow belonged to before the session ended.
+    const platform = this.profile;
     try {
       await this.api.pair(this.pairCode.trim());
       this.paired = true;
       await this.bootStorage();
+      if (platform && !this.profile) this.keepAsLocalCopy();
       this.pairCode = "";
       this.error = "";
       this.errorCode = "";
@@ -2401,7 +2404,14 @@ export class App implements CanvasHost {
     if (!this.profile) return `Connect to a platform to ${verb}.`;
     if (!this.identity)
       return "Studio is still checking what your account can do.";
-    if (command === "activate" && !this.published)
+    // A draft changed since publishing is not the version that was
+    // published or activated: it is published, then activated, first.
+    const lifecycle = this.lifecycle;
+    if (
+      command === "activate" &&
+      lifecycle !== "published" &&
+      lifecycle !== "active"
+    )
       return "Publish this version before activating it.";
     const capability = {
       save: "definition.write",
@@ -2411,7 +2421,7 @@ export class App implements CanvasHost {
     }[command];
     if (!this.can(capability))
       return `Your account can't ${verb} in this workspace.`;
-    if (command === "run" && this.view === "designer" && !this.activation)
+    if (command === "run" && this.view === "designer" && lifecycle !== "active")
       return "Activate this version to start runs.";
     if (this.model.readonly && (command === "save" || command === "publish"))
       return "Fix the workflow source first.";
@@ -3867,7 +3877,7 @@ export class App implements CanvasHost {
     this.cdr.markForCheck();
     return true;
   }
-  /** Designer | Source | Outline: arrow keys, Home and End move between them. */
+  /** Canvas | Source | Outline | Runs: arrow keys, Home and End move between them. */
   viewKey(event: KeyboardEvent) {
     const views = this.editorViews;
     const index = views.indexOf(this.tab);
@@ -8018,6 +8028,18 @@ export class App implements CanvasHost {
       confirmLabel: action,
       cancelLabel: "Stay here",
     });
+  }
+  /**
+   * The session paired again in local mode: the workflow open from the
+   * platform stays as a local copy, kept on this computer at once, so a
+   * reload brings it back and the status chip says it is saved.
+   */
+  private keepAsLocalCopy() {
+    if (!this.workflowOpen) return;
+    this.detachPlatformDraft();
+    this.dirty = true;
+    this.keepLocally();
+    this.flushLocalSave();
   }
   /** The open workflow stays as a local copy once its platform or workspace changes. */
   private detachPlatformDraft() {

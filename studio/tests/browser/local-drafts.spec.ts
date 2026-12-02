@@ -57,7 +57,7 @@ for (const viewport of [
         await expect(steps(page)).toHaveCount(3);
         expect(page.url()).toBe(address);
         await expect(page).toHaveTitle(
-          "untitled-workflow | Designer | Firefly Weave Studio",
+          "untitled-workflow | Canvas | Firefly Weave Studio",
         );
       });
 

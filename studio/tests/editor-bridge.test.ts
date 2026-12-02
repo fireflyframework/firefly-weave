@@ -354,6 +354,9 @@ describe("using an action from the API action builder", () => {
     h.model.clearHistory();
     h.apiBuilder = { context: "step", tab: "describe", step: "call-action-1" };
     expect(useApiAction(h, use())).toBe("call-action-1");
+    expect(h.message).toBe(
+      "call-action-1 now calls get-pet@1.0.0 through the connection slot pet-store. Map its input in step details.",
+    );
     expect(h.apiBuilder).toBeNull();
     expect(h.model.definition.spec.steps).toHaveLength(1);
     expect(h.model.definition.spec.steps[0]).toMatchObject({

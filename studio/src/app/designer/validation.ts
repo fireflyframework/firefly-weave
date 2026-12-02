@@ -481,7 +481,7 @@ export function summarize(
         ? found
         : result.ownedPending && !result.partial
           ? // The workflow's own actions are all it misses; what depends on them is checked once they publish.
-            `${warned ? `No other errors, ${plural(counts!.warnings, "warning")}.` : "No other problems found."} Steps that call this workflow's own actions are checked again when Publish… or Simulate publishes those actions.`
+            `${warned ? `No other errors, ${plural(counts!.warnings, "warning")}.` : "No other problems found."} Steps that call this workflow's own actions are checked again when Publish… publishes those actions.`
           : "No errors found, but the project catalog check didn't finish. Validate again.",
     };
   }

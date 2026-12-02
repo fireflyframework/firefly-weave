@@ -27,10 +27,6 @@ for (const width of [1440, 1280, 600, 390, 320]) {
     test("toolbar groups remain aligned and keep overflow commands reachable", async ({
       page,
     }) => {
-      // A known fault: at 320 px the toolbar needs more room than it has and
-      // More ends past the window edge. Those two checks assert the fault, so
-      // they fail once it is fixed; everything else is checked as usual.
-      const overflows = width === 320;
       const canvas = await openNewWorkflow(page);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),
@@ -40,8 +36,7 @@ for (const width of [1440, 1280, 600, 390, 320]) {
         needed: e.scrollWidth,
         given: e.clientWidth,
       }));
-      if (overflows) expect(room.needed).toBeGreaterThan(room.given);
-      else expect(room.needed).toBeLessThanOrEqual(room.given);
+      expect(room.needed).toBeLessThanOrEqual(room.given);
       for (const name of ["Edit workflow", "Check workflow", "Save and run"])
         await expect(
           toolbar.getByRole("group", { name, exact: true }),
@@ -73,8 +68,7 @@ for (const width of [1440, 1280, 600, 390, 320]) {
         const more = toolbar.getByRole("button", { name: "More", exact: true });
         const moreBox = (await more.boundingBox())!;
         expect(moreBox.width).toBeGreaterThanOrEqual(60);
-        if (overflows) expect(moreBox.x + moreBox.width).toBeGreaterThan(width);
-        else expect(moreBox.x + moreBox.width).toBeLessThanOrEqual(width);
+        expect(moreBox.x + moreBox.width).toBeLessThanOrEqual(width);
         await more.click();
         for (const name of [
           /^Undo$/,

@@ -227,7 +227,7 @@ test("a webhook set up in step details is created at activation, listens for its
     `You're looking at run ${RUN_IDS.test.slice(0, 8)}`,
   );
   await new StepDetailsPage(page).close();
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
 
   // A new version, activated, moves the same webhook.
   await showView(page, "Source");
@@ -235,7 +235,7 @@ test("a webhook set up in step details is created at activation, listens for its
   await source.fill(
     (await source.inputValue()).replace("version: 1.0.0", "version: 1.1.0"),
   );
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   await page
     .getByRole("dialog", { name: "Apply the changes typed in Source?" })
     .getByRole("button", { name: "Apply changes", exact: true })

@@ -636,7 +636,7 @@ describe("banner copy", () => {
       tone: "checked",
       passedProjectCatalog: false,
       headline:
-        "No other problems found. Steps that call this workflow's own actions are checked again when Publish… or Simulate publishes those actions.",
+        "No other problems found. Steps that call this workflow's own actions are checked again when Publish… publishes those actions.",
     });
     compile.mockResolvedValueOnce({
       validationOk: true,
@@ -655,7 +655,7 @@ describe("banner copy", () => {
     });
     await service.validateNow("v2", "yaml");
     expect(summarize(service.snapshot, ctx).headline).toBe(
-      "No other errors, 1 warning. Steps that call this workflow's own actions are checked again when Publish… or Simulate publishes those actions.",
+      "No other errors, 1 warning. Steps that call this workflow's own actions are checked again when Publish… publishes those actions.",
     );
   });
 });

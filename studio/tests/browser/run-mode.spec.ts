@@ -299,7 +299,7 @@ test.describe("step details in run mode", () => {
     const { runs } = await openRunsTab(page);
     await expect(runs.rows.first()).toBeVisible();
     // Pin a sample of fetch in the draft first.
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     // The editable canvas, not the Runs tab's, is on screen.
     await expect(page.locator(".canvas-v2")).not.toHaveClass(/viewing-runs/);
     await expect(page.locator(".canvas-v2")).toHaveAttribute("data-ready", "");
@@ -490,7 +490,7 @@ test.describe("step details in run mode", () => {
     await expect(output.locator(".pane-json")).toContainText(marker);
     await details.close();
     await runs.canvas.getByRole("button", { name: "Back to editing" }).click();
-    // The Designer shows (its tab names the view at every width).
+    // The canvas shows (its tab names the view at every width).
     await expect(page.locator("#editor-view")).toHaveAttribute(
       "aria-labelledby",
       "view-tab-designer",

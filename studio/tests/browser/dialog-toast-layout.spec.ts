@@ -61,7 +61,7 @@ async function askAboutSource(page: Page): Promise<Locator> {
   await source.fill(
     (await source.inputValue()).replace("version: 1.0.0", "version: 1.0.1"),
   );
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   const dialog = page.getByRole("dialog", {
     name: "Apply the changes typed in Source?",
   });

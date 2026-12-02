@@ -50,6 +50,9 @@ import { readFailedNotice } from "../editor/state/session-only";
 
 /** The narrowest window whose editor bar has room for Execute workflow's split. */
 const SPLIT_MIN_WIDTH = 1024;
+/** What a view's tab says, where it differs from the view's name in the shell. */
+const VIEW_LABELS: Readonly<Record<string, string>> = { Designer: "Canvas" };
+const viewLabel = (view: string) => VIEW_LABELS[view] ?? view;
 
 @Component({
   selector: "weave-designer",
@@ -274,7 +277,7 @@ const SPLIT_MIN_WIDTH = 1024;
             @if (t === "Runs") {
               <weave-icon name="runHistory" [size]="16" />
             }
-            {{ t }}
+            {{ viewLabel(t) }}
           </button>
         }
       </div>
@@ -284,8 +287,8 @@ const SPLIT_MIN_WIDTH = 1024;
         class="editor-view-switcher"
         icon="chevronDown"
         [iconSize]="16"
-        [text]="h.tab"
-        [label]="'Workflow view: ' + h.tab"
+        [text]="viewLabel(h.tab)"
+        [label]="'Workflow view: ' + viewLabel(h.tab)"
         [items]="viewItems()"
       />
       <!-- Every command edits, checks or executes the draft: the Runs tab,
@@ -757,6 +760,8 @@ export class DesignerView implements DoCheck, OnDestroy {
     const item = workflowTestItem(this.host(), this.dialogs);
     return item ? [item] : [];
   }
+  /** The tab's words for a view: the canvas view's tab says Canvas. */
+  protected readonly viewLabel = viewLabel;
   /**
    * More: the shell's commands and, when the bar has no room for the split,
    * Execute workflow in the environment, after Execute workflow (a phone's
@@ -785,7 +790,7 @@ export class DesignerView implements DoCheck, OnDestroy {
       this.viewMenu = {
         key,
         items: views.map((view) => ({
-          label: view,
+          label: viewLabel(view),
           checked: view === h.tab,
           run: () => {
             if (view !== h.tab) void h.selectTab(view);

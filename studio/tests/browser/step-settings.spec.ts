@@ -769,7 +769,7 @@ test.describe("an owned API action's settings", () => {
         await page
           .getByRole("button", { name: "Apply changes", exact: true })
           .click();
-        await showView(page, "Designer");
+        await showView(page, "Canvas");
         await details.openWithKeyboard("get-customer-orders");
         await details.tab("Settings").click();
         await expect(

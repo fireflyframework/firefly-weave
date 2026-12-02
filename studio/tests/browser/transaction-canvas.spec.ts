@@ -955,7 +955,7 @@ test.describe("how each step is undone at 1440x900", () => {
     await expect(page.locator(".toast-region")).toContainText(NESTED);
     await page.keyboard.press("Escape");
     const before = await sourceText(page);
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await canvas.ready();
     await canvas.tileBody("hold").click();
     await canvas.root.evaluate(

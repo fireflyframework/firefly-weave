@@ -233,7 +233,7 @@ export function useApiAction(host: EditorHost, use: HttpActionUse): string {
   );
   if (host.error) return "";
   host.lastUse = { ...use, slot: plan.connection ?? use.slot };
-  host.message = `${id} now calls ${use.uses} through the connection slot ${plan.connection}. Map its input in the inspector.`;
+  host.message = `${id} now calls ${use.uses} through the connection slot ${plan.connection}. Map its input in step details.`;
   host.focusInspector();
   host.refreshView();
   return id;

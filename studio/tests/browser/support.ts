@@ -653,7 +653,7 @@ export async function expectHitTarget(locator: Locator) {
   expect(hit).toBe("self");
 }
 /** A workflow's views, in the order the tabs show them. */
-export type WorkflowView = "Designer" | "Source" | "Outline" | "Runs";
+export type WorkflowView = "Canvas" | "Source" | "Outline" | "Runs";
 /** At 767 px and below the view tabs fold into one view switcher. */
 export const foldsViews = (page: Page): boolean =>
   (page.viewportSize()?.width ?? Infinity) <= 767;
@@ -673,7 +673,7 @@ export async function sourceText(page: Page) {
   const value = await page
     .getByRole("textbox", { name: "Workflow source" })
     .inputValue();
-  await showView(page, "Designer");
+  await showView(page, "Canvas");
   return value;
 }
 /**

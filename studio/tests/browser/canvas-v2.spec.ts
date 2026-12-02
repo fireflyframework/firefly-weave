@@ -655,7 +655,7 @@ test.describe("the left-to-right canvas", () => {
     const canvas = await openWorkflow(page);
     await showView(page, "Outline");
     await page.getByRole("treeitem", { name: /pay-vendor/ }).click();
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await canvas.ready();
     await expect(canvas.tileBody("pay-vendor")).toHaveAttribute(
       "aria-pressed",

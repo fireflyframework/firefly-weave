@@ -424,7 +424,7 @@ test.describe("Add a step when the workflow changes under it", () => {
     await page
       .getByRole("button", { name: "Apply changes", exact: true })
       .click();
-    await showView(page, "Designer");
+    await showView(page, "Canvas");
     await canvas.ready();
     await expect(panel.root).toHaveCount(0);
     await expect(
