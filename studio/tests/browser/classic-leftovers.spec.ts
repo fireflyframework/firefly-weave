@@ -18,8 +18,15 @@ SPDX-License-Identifier: Apache-2.0
 // What a person made before Studio had one editor still opens and saves:
 // layout files and local drafts with lane positions open on the canvas with
 // every step, and Save to file writes the canvas file. When the code the
-// editor needs can't load, the designer says so, and Try again opens it.
-import { expect, test, type Download, type Page } from "@playwright/test";
+// editor needs can't load, the designer says so, and Try again reloads
+// Studio once it answers, so the workflow opens.
+import {
+  expect,
+  test,
+  type Download,
+  type Page,
+  type Route,
+} from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { stringify } from "yaml";
 import { CanvasPage, openStoredWorkflow } from "./canvas-po";
@@ -152,7 +159,28 @@ async function refuseEditorCode(page: Page) {
 const LOAD_FAILED =
   "Studio couldn't load what the editor needs. Check that Weave Studio is still running, then try again. Try again";
 
-test("when the code the editor needs can't load, the designer says so, and Try again opens it to execute", async ({
+/**
+ * Counts the page's loads from now on: Try again reloads Studio, because a
+ * browser that failed to load a module keeps that failure for the page's
+ * life (WebKit, Firefox and older Chromium never fetch it again).
+ */
+function loads(page: Page) {
+  const seen = { count: 0 };
+  page.on("load", () => seen.count++);
+  return seen;
+}
+/** After the reload Studio shows Workflows: the file opens again from Home. */
+async function openAgain(page: Page) {
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Home", exact: true })
+    .click();
+  await page
+    .getByLabel("Choose a workflow file")
+    .setInputFiles([file("order-intake.yaml", workflow)]);
+}
+
+test("when the code the editor needs can't load, the designer says so, and Try again reloads Studio to open it and execute", async ({
   page,
 }) => {
   test.skip(!hasPython, "Create the Python development environment first.");
@@ -168,10 +196,12 @@ test("when the code the editor needs can't load, the designer says so, and Try a
   // One place says it: no toast tells the person to reload instead.
   await expect(page.locator(".toast")).toHaveCount(0);
   code.failing = false;
+  const reloads = loads(page);
   await failed.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => reloads.count).toBe(1);
+  await openAgain(page);
   const canvas = new CanvasPage(page);
   await canvas.ready();
-  await expect(page.locator("#main h1")).toBeFocused();
   await page
     .getByRole("toolbar", { name: "Workflow commands" })
     .getByRole("button", { name: "Execute workflow", exact: true })
@@ -182,7 +212,7 @@ test("when the code the editor needs can't load, the designer says so, and Try a
   ).toHaveText("Completed · 3 steps");
 });
 
-test("when Try again can't load the editor's code either, the notice comes back, and a later Try again opens it", async ({
+test("when Studio doesn't answer, Try again keeps the page and the notice comes back, and once it answers Try again reloads Studio to open it", async ({
   page,
 }) => {
   const code = await refuseEditorCode(page);
@@ -192,17 +222,28 @@ test("when Try again can't load the editor's code either, the notice comes back,
     .setInputFiles([file("order-intake.yaml", workflow)]);
   const failed = page.locator(".designer-load-failed");
   await expect(failed).toHaveText(LOAD_FAILED, { useInnerText: true });
-  const before = code.refused;
+  // Studio stopped: Try again asks it, gets no answer, and says so again
+  // without reloading into the browser's own error page.
+  const asked = { count: 0 };
+  const stopped = (route: Route) => {
+    asked.count++;
+    return route.abort("connectionrefused");
+  };
+  await page.route("**/studio/session", stopped);
+  const reloads = loads(page);
   await failed.getByRole("button", { name: "Try again" }).click();
-  // Try again asked for the code again, was refused again, and says so again.
-  await expect.poll(() => code.refused).toBeGreaterThan(before);
+  await expect.poll(() => asked.count).toBe(1);
   await expect(failed).toHaveText(LOAD_FAILED, { useInnerText: true });
   await expect(page.locator(".designer-loading[role=status]")).toHaveCount(0);
   await expect(page.locator(".toast")).toHaveCount(0);
+  expect(reloads.count).toBe(0);
+  // Studio answers again: Try again reloads it, and the workflow opens.
+  await page.unroute("**/studio/session", stopped);
   code.failing = false;
   await failed.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => reloads.count).toBe(1);
+  await openAgain(page);
   await new CanvasPage(page).ready();
-  await expect(page.locator("#main h1")).toBeFocused();
 });
 
 test("the shortcuts sheet lists only the canvas's keys, and Ctrl/Cmd+0 resets the canvas zoom", async ({

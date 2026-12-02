@@ -5740,14 +5740,29 @@ export class App implements CanvasHost {
     );
     return this.testDataLoading;
   }
-  /** Try again, after the designer's code didn't load: on success the workflow's heading takes focus. */
-  retryTestData() {
+  /**
+   * Try again, after the designer's code didn't load. A browser keeps a
+   * failed load of a module for the page's life (WebKit, Firefox and older
+   * Chromium never fetch it again), so only a fresh page loads it: once
+   * Studio answers, Studio reloads and the person opens the workflow again;
+   * the editor never opened, so no edit is lost. While Studio doesn't
+   * answer, the notice comes back instead of the browser's error page.
+   */
+  async retryTestData() {
     this.testDataFailed.set(false);
-    this.requireTestData().then(
-      () =>
-        this.focusLater(() => document.querySelector<HTMLElement>("#main h1")),
-      () => undefined,
-    );
+    try {
+      await this.api.request("/studio/session");
+    } catch (e) {
+      // An HTTP answer, even a refusal, means Studio is there to reload from.
+      if (!(e instanceof ApiError)) {
+        this.testDataFailed.set(true);
+        this.cdr.markForCheck();
+        return;
+      }
+    }
+    // Edits not kept anywhere still make the browser ask first.
+    this.reloadChosen = true;
+    location.reload();
   }
   /** Execute step, Execute previous steps and Execute workflow (null until the test data tools load). */
   execution: ExecutionService | null = null;
