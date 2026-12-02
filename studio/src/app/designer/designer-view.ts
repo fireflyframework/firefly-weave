@@ -760,13 +760,13 @@ export class DesignerView implements DoCheck, OnDestroy {
     const item = workflowTestItem(this.host(), this.dialogs);
     return item ? [item] : [];
   }
+  /** The tab's words for a view: the canvas view's tab says Canvas. */
+  protected readonly viewLabel = viewLabel;
   /**
    * More: the shell's commands and, when the bar has no room for the split,
    * Execute workflow in the environment, after Execute workflow (a phone's
    * More holds it) or first.
    */
-  /** The tab's words for a view: the canvas view's tab says Canvas. */
-  protected readonly viewLabel = viewLabel;
   moreMenu(): RowMenuItem[] {
     const h = this.host();
     const items = h.moreItems;
