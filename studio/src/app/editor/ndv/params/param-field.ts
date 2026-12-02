@@ -574,7 +574,10 @@ export class ParamField implements OnInit {
     )
       return null;
     const session = this.session();
-    return spec.choicesState(session.controller.ndvContext(session.target));
+    const state = spec.choicesState(
+      session.controller.ndvContext(session.target),
+    );
+    return state && { ...state, sourceError: state.kind === "error" };
   }
   /** A notice's text in parts: odd parts were between backticks, and read as code. */
   noticeParts(): string[] {

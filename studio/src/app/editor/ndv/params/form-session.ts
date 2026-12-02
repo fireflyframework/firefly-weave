@@ -207,6 +207,8 @@ export interface FieldLine {
   text: string;
   fixLabel?: string;
   fix?: () => void;
+  /** An error about where the field's choices come from, not its value: the control isn't marked invalid. */
+  sourceError?: boolean;
   /** A hint's short caution after its text ("Not encrypted"), in the warning ink. */
   mark?: string;
   /** A second line under a hint: why something failed (danger), or what this account can't do. */

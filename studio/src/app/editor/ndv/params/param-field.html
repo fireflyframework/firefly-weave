@@ -24,7 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 @let local = heldText || conditionsProblem();
 <!-- The field's own error marks its own controls only (aria-invalid, and the
      border that follows it), never the fields nested in it. -->
-@let invalid = line.kind === "error" || !!local;
+@let invalid = (line.kind === "error" && !line.sourceError) || !!local;
 @let quiet = row() || card() || spec.labelHidden || spec.type === "conditions";
 <div
   class="param"

@@ -55,7 +55,7 @@ const connectedReady: Catalog = {
 };
 /** How the platform answers a list it can't give now (503 WV-UNAVAILABLE). */
 const UNAVAILABLE = {
-  message: "The platform is not available right now.",
+  message: "Catalog unavailable",
   code: "WV-UNAVAILABLE",
   status: 503,
 };
@@ -133,7 +133,7 @@ describe("the Action field's published actions", () => {
     const failed = field.state()!;
     expect(failed.kind).toBe("error");
     expect(failed.text).toBe(
-      "Published actions could not be loaded. The platform is not available right now. Support code: WV-UNAVAILABLE",
+      "Published actions could not be loaded. Catalog unavailable. Support code: `WV-UNAVAILABLE`",
     );
     expect(failed.fixLabel).toBe("Try again");
     failed.fix!();

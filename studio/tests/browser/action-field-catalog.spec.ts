@@ -107,7 +107,17 @@ test("explains a failed read with its support code, and Try again lists the acti
   const details = await callAnAction(page);
   const field = details.field("action");
   await expect(field).toContainText("Published actions could not be loaded.");
-  await expect(field).toContainText("Support code: WV-UNAVAILABLE");
+  await expect(field).toContainText(
+    "Published actions could not be loaded. Catalog unavailable. Support code: WV-UNAVAILABLE",
+  );
+  // The support code stays on one line, and the read failed, not the field.
+  await expect(field.locator(".param-line code")).toHaveText("WV-UNAVAILABLE");
+  expect(
+    await field
+      .locator(".param-line code")
+      .evaluate((code) => getComputedStyle(code).whiteSpace),
+  ).toBe("nowrap");
+  await expect(actionList(details)).not.toHaveAttribute("aria-invalid", "true");
   await expect(field).not.toContainText("{");
   await expect(field.getByRole("alert")).toBeVisible();
   const read = recorder.catalogPages;

@@ -642,6 +642,10 @@ SPDX-License-Identifier: Apache-2.0
   flex: 1 1 auto;
   min-width: 0;
 }
+/* A support code or a name in a line wraps before it, never inside it. */
+.param-line > .param-line-text code {
+  white-space: nowrap;
+}
 /* A connection's hint: "Not encrypted" in the warning ink, and why its last
    test failed on a line of its own under it, in the danger ink. */
 .param-line:has(> .param-line-detail) {

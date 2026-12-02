@@ -419,12 +419,14 @@ function actionCatalogLine(ndv: NdvContext): ChoicesState | null {
       return { kind: "hint", text: "Loading published actions…" };
     case "error": {
       const { message, code } = state.error;
+      // The platform's message may end without a stop; the code reads as code.
+      const said = message.trim();
       return {
         kind: "error",
         text: [
           "Published actions could not be loaded.",
-          message,
-          code ? `Support code: ${code}` : "",
+          said && !/[.!?]$/.test(said) ? `${said}.` : said,
+          code ? `Support code: \`${code}\`` : "",
         ]
           .filter(Boolean)
           .join(" "),
