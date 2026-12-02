@@ -396,6 +396,11 @@ test.describe("the canvas keyboard map", () => {
   }) => {
     const canvas = await openWorkflow(page);
     await canvas.tileBody("record-result").click();
+    // The click's selection is drawn a frame later: Tab waits for it.
+    await expect(canvas.tileBody("record-result")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await canvas.closeInspector();
     await canvas.tileBody("record-result").focus();
     const inside = await tabStops(page);
@@ -409,6 +414,11 @@ test.describe("the canvas keyboard map", () => {
   }) => {
     const canvas = await openWorkflow(page);
     await canvas.tileBody("approval").click();
+    // The click's selection is drawn a frame later: Tab waits for it.
+    await expect(canvas.tileBody("approval")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await canvas.closeInspector();
     await canvas.tileBody("approval").focus();
     const forward = await tabStops(page);
