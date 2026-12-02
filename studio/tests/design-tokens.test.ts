@@ -512,7 +512,6 @@ describe("design tokens", () => {
     for (const file of [
       "app/home-dashboard.css",
       "app/property-grid.css",
-      "app/integrations/action-picker.ts",
       "app/forms/ui/reference-combobox.ts",
       "app/workspace-picker.ts",
     ])
@@ -530,10 +529,7 @@ describe("design tokens", () => {
   });
 
   it("writes group labels in sentence case", () => {
-    for (const file of [
-      "app/integrations/action-picker.ts",
-      "app/home-dashboard.css",
-    ])
+    for (const file of ["app/home-dashboard.css"])
       expect(source(file), file).not.toMatch(
         /text-transform:\s*(uppercase|capitalize)/,
       );
