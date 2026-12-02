@@ -43,7 +43,10 @@ export type WorkflowFile =
   | string
   | { name: string; mimeType: string; buffer: Buffer };
 /** Workflow text as a file to open. */
-export const yamlFile = (name: string, text: string): WorkflowFile => ({
+export const yamlFile = (
+  name: string,
+  text: string,
+): Exclude<WorkflowFile, string> => ({
   name,
   mimeType: "application/yaml",
   buffer: Buffer.from(text),
