@@ -137,7 +137,6 @@ function host(definition = workflow(), fail = false, held?: Promise<void>) {
     newWorkflow() {
       model.replace(workflow());
     },
-    scheduleFit() {},
     refreshView() {},
     error: "",
     message: "",

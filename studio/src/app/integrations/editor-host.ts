@@ -56,7 +56,6 @@ export interface EditorHost {
   focusStep(id: string): void;
   focusInspector(): void;
   newWorkflow(): void;
-  scheduleFit(): void;
   /** Asks Angular to render after asynchronous work. */
   refreshView(): void;
   error: string;

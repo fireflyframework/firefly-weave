@@ -1964,7 +1964,7 @@ export class App implements CanvasHost {
     else {
       // The designer waits for the test data service; a failure is said where it happens.
       this.requireTestData().catch(() => undefined);
-      this.scheduleFit();
+      this.cdr.markForCheck();
     }
   }
   /**
@@ -2279,7 +2279,6 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
     this.cdr.markForCheck();
     return true;
   }
@@ -2388,7 +2387,7 @@ export class App implements CanvasHost {
     void this.restoreDraftCanvas();
     this.openTab();
     void this.router.navigateByUrl(`/workflows/${this.draftId}/designer`);
-    this.scheduleFit();
+    this.cdr.markForCheck();
   }
   /** "Delete from this computer", with Undo. */
   async deleteLocalDraft(entry: LocalDraftEntry) {
@@ -2445,7 +2444,7 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
+    this.cdr.markForCheck();
   }
   /**
    * Selects a step and shows it in the inspector. `reveal: false` selects
@@ -5464,8 +5463,6 @@ export class App implements CanvasHost {
   }
   /** "+" and "−": ×1.2 or ÷1.2 around the canvas center. */
   zoomBy(factor: number) {
-    // The person chose a view: a fit still waiting for the canvas yields.
-    this.needsFit = false;
     const box = this.canvasBox();
     const center = box
       ? { x: box.width / 2, y: box.height / 2 }
@@ -5480,11 +5477,6 @@ export class App implements CanvasHost {
   /** Below 60 % the canvas emphasizes names, lanes and problem markers. */
   get overview() {
     return this.zoom < OVERVIEW_BELOW;
-  }
-  needsFit = false;
-  scheduleFit() {
-    this.needsFit = true;
-    this.cdr.detectChanges();
   }
   /** The full extent includes lane borders and insertion targets. */
   private graphBounds(): Bounds {
@@ -5528,7 +5520,6 @@ export class App implements CanvasHost {
   }
   /** "Fit all" (⇧1): include the complete workflow, including End. */
   fitAll() {
-    this.needsFit = false;
     const box = this.canvasBox();
     if (!box) return;
     const view = fitAllView(this.graphBounds(), box);
@@ -5563,8 +5554,6 @@ export class App implements CanvasHost {
   revealSelected() {
     const id = this.model.selected;
     if (!id) return;
-    // An explicit selection or edit supersedes a still-pending initial fit.
-    this.needsFit = false;
     afterNextRender(
       () =>
         requestAnimationFrame(() => {
@@ -5963,9 +5952,8 @@ export class App implements CanvasHost {
       } catch (e) {
         this.fail(e);
       } finally {
-        this.cdr.markForCheck();
         this.busy = "";
-        this.scheduleFit();
+        this.cdr.markForCheck();
       }
     } else await this.readDetail();
   }
@@ -8208,7 +8196,7 @@ export class App implements CanvasHost {
     this.changed();
     this.dirty = false;
     this.openTestData();
-    this.scheduleFit();
+    this.cdr.markForCheck();
     if (read.testData !== null) void this.offerTestDataFile(read.testData);
     else if (read.testDataUnreadable)
       this.notify(
@@ -10006,7 +9994,7 @@ export class App implements CanvasHost {
         this.testDataForAccount();
         this.loadInspector();
         this.loadWorkflowSettings();
-        this.scheduleFit();
+        this.cdr.markForCheck();
       } else void this.restoreWorkflow(designer[1]);
       return;
     }
