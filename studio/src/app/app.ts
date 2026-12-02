@@ -1433,10 +1433,13 @@ export class App implements CanvasHost {
   async pair() {
     if (!this.pairCode.trim() || this.busy) return;
     this.busy = "pair";
+    // The platform the open workflow belonged to before the session ended.
+    const platform = this.profile;
     try {
       await this.api.pair(this.pairCode.trim());
       this.paired = true;
       await this.bootStorage();
+      if (platform && !this.profile) this.keepAsLocalCopy();
       this.pairCode = "";
       this.error = "";
       this.errorCode = "";
@@ -8018,6 +8021,18 @@ export class App implements CanvasHost {
       confirmLabel: action,
       cancelLabel: "Stay here",
     });
+  }
+  /**
+   * The session paired again in local mode: the workflow open from the
+   * platform stays as a local copy, kept on this computer at once, so a
+   * reload brings it back and the status chip says it is saved.
+   */
+  private keepAsLocalCopy() {
+    if (!this.workflowOpen) return;
+    this.detachPlatformDraft();
+    this.dirty = true;
+    this.keepLocally();
+    this.flushLocalSave();
   }
   /** The open workflow stays as a local copy once its platform or workspace changes. */
   private detachPlatformDraft() {
