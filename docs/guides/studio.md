@@ -646,7 +646,7 @@ This five-minute exercise works without a platform. You build a workflow that
 waits 30 seconds, watch Studio check it, and save it as a file.
 
 1. **Start a blank workflow.** On **Home**, select **New workflow**. Expected:
-   the **Designer** tab shows **Add first step**, with **Start from a template**
+   the **Canvas** tab shows **Add first step**, with **Start from a template**
    under it. A new workflow is named `untitled-workflow`, version `1.0.0`.
 2. **Name it.** Select the gear next to the version (**Open workflow
    settings**) and change **Name** to `first-wait`. Each change is kept as you
@@ -2859,8 +2859,9 @@ same goes when the environment or your account changed while it was open.
 ## Save, publish, activate and run
 
 The editor header separates **where you are** from **what you can do**. Its
-first row shows the workflow name, version, save state, and Designer / Source /
-Outline views. The second row groups editing controls, validation and simulation,
+first row shows the workflow name, version, save state, and the view switcher
+(Canvas, Source, Outline). The second row groups editing controls, validation and
+**Execute workflow**,
 then the main save or run action. Secondary commands are in **More**; narrow
 screens move additional commands there to keep the primary controls reachable.
 Zoom, Fit all, and Tidy layout remain with the canvas because they affect only

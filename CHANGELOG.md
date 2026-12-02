@@ -135,6 +135,27 @@ SPDX-License-Identifier: Apache-2.0
   edit of run-made output.
 - The runs list no longer shows an earlier search's results after you type new
   keys.
+- The editor's tab is named **Canvas**, Studio says "Opening the editor…" while
+  it loads, and the leave dialog asks "Leave the editor?".
+- After an edit of a published or active version is saved, the bar says
+  **Saved** and offers **Publish…**, and **More** refuses **Activate…** with
+  "Publish this version before activating it." and **Start run…** until the
+  changed version is published and activated.
+- When Studio pairs again without a platform, the open workflow is kept on
+  this computer right away, so a reload keeps the edits.
+- **Group** in a transaction refuses a run of steps that holds an AI agent, like
+  paste and move.
+- The **Action** field says why it has nothing to choose from: the published
+  actions are loading, couldn't be loaded (with the platform's message, its
+  support code and **Try again**), can't be read without `catalog.read`, or
+  aren't there yet.
+- Focus stays in step details after **Paths** or **Path result** adds a field.
+- **Wait for** keeps the unit you chose after an amount it refuses, so 90
+  seconds is no longer stored as 90 minutes.
+- At 320 px the editor toolbar fits: **Execute workflow** moves into **More**
+  below 360 px.
+- When Execute in an environment stops while publishing a step's actions, the
+  dialog says "The step didn't run." instead of "The simulation didn't start."
 - **Add a step** says when the account can't read the published actions,
   without **Try again**, instead of reporting a failed read. Inside a
   transaction, the **AI agent** entry says why it can't be added there.
