@@ -985,6 +985,8 @@ export class App implements CanvasHost {
   draftRevision: number | undefined;
   saveState = "Unsaved";
   published: Record<string, unknown> | null = null;
+  /** The source `published` was made from: an edit since leaves a draft, not that version. */
+  private publishedSource: string | null = null;
   activation: Record<string, unknown> | null = null;
   conflict: Record<string, unknown> | null = null;
   adminPrincipals: Record<string, unknown>[] = [];
@@ -2333,6 +2335,7 @@ export class App implements CanvasHost {
     this.draftCanvasPending = null;
     this.draftCanvasKept = "memory";
     load();
+    this.publishedSource = this.model.source;
     this.resetValidation();
     this.changed();
     this.dirty = false;
@@ -2772,8 +2775,9 @@ export class App implements CanvasHost {
   get lifecycle(): Lifecycle {
     if (!this.profile) return "local";
     if (this.dirty) return "unsaved";
-    if (this.activation) return "active";
-    if (this.published) return "published";
+    // An edit saved since publishing is a draft again, whatever that version became.
+    if (this.published && this.model.source === this.publishedSource)
+      return this.activation ? "active" : "published";
     if (this.draftRevision !== undefined) return "saved";
     return "unsaved";
   }
@@ -7503,6 +7507,7 @@ export class App implements CanvasHost {
         undefined,
         "Publish workflow",
       );
+      this.publishedSource = source;
       this.activation = null;
       // The platform now holds exactly these edits, as a published version.
       if (source === this.model.source) {
@@ -9785,8 +9790,12 @@ export class App implements CanvasHost {
           JSON.stringify(this.model.definition)
             ? "Draft saved"
             : "Unsaved";
-      } else if (p.path.endsWith("/workflows")) this.published = r;
-      else if (p.path.endsWith("/activations")) this.activation = r;
+      } else if (p.path.endsWith("/workflows")) {
+        this.published = r;
+        this.publishedSource = String(
+          (p.body as { source?: unknown }).source ?? "",
+        );
+      } else if (p.path.endsWith("/activations")) this.activation = r;
       else if (
         /\/runs\/[^/]+\/(pause|resume)$/.test(p.path) &&
         isRecord(r["state"]) &&
