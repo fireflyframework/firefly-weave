@@ -18,11 +18,21 @@ SPDX-License-Identifier: Apache-2.0
 // The Runs tab by keyboard, as on every platform the visual tour runs on:
 // the list's keys, Escape back from the canvas and from step details, the
 // keyboard sheet's Runs section, and editing keys that change nothing.
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { listedKinds, openRunsTab, RUN_IDS } from "./runs-po";
 import { StepDetailsPage } from "./step-details-po";
+import { showView } from "./support";
 
 test.use({ viewport: { width: 1440, height: 900 } });
+
+/** Waits two frames: a step the canvas opens once a run shows is open by then. */
+const settled = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  );
 
 test("the list, the canvas and step details work by keyboard", async ({
   page,
@@ -92,13 +102,18 @@ test("Enter on a tile while another run loads opens that run's step once it show
     "true",
   );
   const details = new StepDetailsPage(page);
+  const waiting = page.locator(".canvas-wait-status");
   await details.node("send").focus();
   await page.keyboard.press("Enter");
-  // Nothing opens on the draft while the run is read.
+  // Nothing opens on the draft while the run is read; the wait is said.
+  await expect(waiting).toHaveText(
+    "Step details open once run 3e2f9bac loads.",
+  );
   await expect(details.dialog).toHaveCount(0);
   release();
   await expect(header).toHaveText("Run 3e2f9bac");
   await expect(details.dialogFor("send")).toBeVisible();
+  await expect(waiting).toHaveText("");
   const note = details.dialog.locator(".sd-run-note");
   // The run's step, read-only: not the draft's values.
   await expect(note).toContainText("You're looking at run 3e2f9bac.");
@@ -147,6 +162,129 @@ test("a tile pressed while a run loads opens nothing once another run is chosen,
   await expect(details.dialog).toHaveCount(0);
   release();
   await expect(runs.panel).toContainText("You need run.read in development.");
+  await expect(details.dialog).toHaveCount(0);
+});
+
+// A person who pressed Enter while the run loads and then presses Escape has
+// gone back to the run's row: the run showing later opens nothing.
+test("Escape on the canvas while a tile waits for its run opens nothing once the run shows", async ({
+  page,
+}) => {
+  const { runs, platform } = await openRunsTab(page);
+  const details = new StepDetailsPage(page);
+  const header = runs.canvas.locator(".run-header h2");
+  await runs.row(RUN_IDS.failed).click();
+  await expect(header).toHaveText("Run 1c0d7f8a");
+  // Step details opened once already: a late open would show within frames.
+  await details.openWithKeyboard("send");
+  await page.keyboard.press("Escape");
+  await expect(details.dialog).toHaveCount(0);
+  const release = platform.holdRead();
+  const chosen = runs.row(RUN_IDS.retry);
+  await chosen.click();
+  await expect(chosen).toHaveAttribute("aria-selected", "true");
+  const waiting = page.locator(".canvas-wait-status");
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await expect(waiting).toHaveText(
+    "Step details open once run 3e2f9bac loads.",
+  );
+  // One Escape ends the wait and, as ever, goes back to the run's row.
+  await page.keyboard.press("Escape");
+  await expect(chosen).toBeFocused();
+  await expect(waiting).toHaveText("");
+  release();
+  await expect(header).toHaveText("Run 3e2f9bac");
+  await settled(page);
+  await expect(details.dialog).toHaveCount(0);
+  await expect(chosen).toBeFocused();
+});
+
+// Moving on to another tile, by keyboard or with the pointer, ends the wait;
+// the pointer resting on the pressed tile keeps it.
+test("focus or the pointer on another tile while a tile waits for its run opens nothing once the run shows", async ({
+  page,
+}) => {
+  const { runs, platform } = await openRunsTab(page);
+  const details = new StepDetailsPage(page);
+  const header = runs.canvas.locator(".run-header h2");
+  const waiting = page.locator(".canvas-wait-status");
+  const choose = async (id: string) => {
+    await runs.row(id).click();
+    await expect(runs.row(id)).toHaveAttribute("aria-selected", "true");
+  };
+  await choose(RUN_IDS.failed);
+  await expect(header).toHaveText("Run 1c0d7f8a");
+  await details.openWithKeyboard("send");
+  await page.keyboard.press("Escape");
+  await expect(details.dialog).toHaveCount(0);
+
+  // Focus moves to the step before: nothing opens, focus stays there.
+  let release = platform.holdRead();
+  await choose(RUN_IDS.retry);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await expect(waiting).toHaveText(
+    "Step details open once run 3e2f9bac loads.",
+  );
+  await page.keyboard.press("ArrowLeft");
+  await expect(details.node("wait-for-reply")).toBeFocused();
+  await expect(waiting).toHaveText("");
+  release();
+  await expect(header).toHaveText("Run 3e2f9bac");
+  await settled(page);
+  await expect(details.dialog).toHaveCount(0);
+  await expect(details.node("wait-for-reply")).toBeFocused();
+
+  // The pointer on the pressed tile keeps the wait; on another tile it ends it.
+  release = platform.holdRead();
+  await choose(RUN_IDS.waiting);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await details.node("send").hover();
+  await settled(page);
+  await expect(waiting).toHaveText(
+    "Step details open once run 6b5c2edf loads.",
+  );
+  await details.node("check").hover();
+  await expect(waiting).toHaveText("");
+  release();
+  await expect(header).toHaveText("Run 6b5c2edf");
+  await settled(page);
+  await expect(details.dialog).toHaveCount(0);
+  await expect(details.node("send")).toBeFocused();
+});
+
+// Leaving the Runs tab while a tile waits takes the wait with it: neither the
+// editor nor the run chosen again on return opens step details.
+test("leaving the Runs tab while a tile waits for its run opens nothing there or on return", async ({
+  page,
+}) => {
+  const { runs, platform } = await openRunsTab(page);
+  const details = new StepDetailsPage(page);
+  const header = runs.canvas.locator(".run-header h2");
+  const choose = async (id: string) => {
+    await runs.row(id).click();
+    await expect(runs.row(id)).toHaveAttribute("aria-selected", "true");
+  };
+  await choose(RUN_IDS.failed);
+  await expect(header).toHaveText("Run 1c0d7f8a");
+  await details.openWithKeyboard("send");
+  await page.keyboard.press("Escape");
+  await expect(details.dialog).toHaveCount(0);
+  const release = platform.holdRead();
+  await choose(RUN_IDS.retry);
+  await details.node("send").focus();
+  await page.keyboard.press("Enter");
+  await showView(page, "Designer");
+  await expect(details.node("send")).toBeVisible();
+  release();
+  await settled(page);
+  await expect(details.dialog).toHaveCount(0);
+  await showView(page, "Runs");
+  await choose(RUN_IDS.retry);
+  await expect(header).toHaveText("Run 3e2f9bac");
+  await settled(page);
   await expect(details.dialog).toHaveCount(0);
 });
 

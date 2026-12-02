@@ -61,6 +61,7 @@ import {
 } from "../../designer/viewport";
 import { Modal } from "../../dialog";
 import { durationText } from "../../format";
+import { RunTileWait } from "./run-tile-wait";
 import { Icon } from "../../icon";
 import { RowMenu, type RowMenuItem } from "../../row-menu";
 import {
@@ -608,19 +609,14 @@ export class CanvasView implements OnInit, DoCheck {
         });
       });
     });
-    // A tile opened while the chosen run was read opens once that run shows.
-    // Another run chosen, a read that failed or leaving the tab drops it.
+    // A tile opened while the chosen run was read opens once that run shows,
+    // unless the person moved on (RunTileWait); a refused read opens nothing.
     effect(() => {
       const shown = this.host().runView?.() ?? null;
       untracked(() => {
-        const wanted = this.openWhenShown;
-        if (!wanted) return;
-        if (!this.viewingRuns() || shown?.chosen !== wanted.run)
-          return void (this.openWhenShown = null);
-        if (shown.loading) return;
-        this.openWhenShown = null;
-        if (!this.host().runData) return;
-        afterNextRender(() => this.openDetails(wanted.id), {
+        const id = this.tileWait.shown(shown, this.viewingRuns());
+        if (!id || !this.host().runData) return;
+        afterNextRender(() => this.openDetails(id), {
           injector: this.injector,
         });
       });
@@ -1792,7 +1788,7 @@ export class CanvasView implements OnInit, DoCheck {
     this.openDetails(id);
   }
   /** A tile to open once the run being read shows, on the Runs tab. */
-  private openWhenShown: { id: string; run: string | null } | null = null;
+  readonly tileWait = new RunTileWait();
   /**
    * Opens a tile's step details: a trigger's, End's (the workflow's result)
    * or a step's. On the Runs tab the canvas still draws the draft while the
@@ -1802,7 +1798,7 @@ export class CanvasView implements OnInit, DoCheck {
     const h = this.host();
     const shown = h.runView?.();
     if (this.viewingRuns() && shown?.loading) {
-      this.openWhenShown = { id, run: shown.chosen };
+      this.tileWait.hold(id, shown.chosen);
       return;
     }
     if (id.startsWith("$trigger:")) this.openTrigger(id);
@@ -1869,6 +1865,7 @@ export class CanvasView implements OnInit, DoCheck {
       this.hoveredTile = tile;
       this.reached(tile);
     }
+    this.movedOn(target);
     const header =
       target.closest?.("[data-frame-tip]")?.getAttribute("data-frame-tip") ??
       this.headerOf(target);
@@ -1887,6 +1884,7 @@ export class CanvasView implements OnInit, DoCheck {
     this.markRefused(target);
     this.focusTile = this.toolbarStep(target);
     this.reached(this.focusTile);
+    this.movedOn(target);
     // Keyboard focus on a loop's header shows its whole sentence; a click's doesn't.
     this.focusedHeader = target.matches?.(":focus-visible")
       ? this.headerOf(target)
@@ -1954,6 +1952,19 @@ export class CanvasView implements OnInit, DoCheck {
       scale: 1 / zoom,
       pointer: tile.id !== this.focusedHeader,
     };
+  }
+  /**
+   * The pointer or focus reached an element: on another tile than the one
+   * waiting for its run, the person has moved on and the wait ends. Its own
+   * tile and toolbar, and the canvas between tiles, keep it.
+   */
+  private movedOn(element: Element) {
+    const holder = element.closest?.("[data-tile], [data-toolbar-for]");
+    this.tileWait.reached(
+      holder?.getAttribute("data-tile") ??
+        holder?.getAttribute("data-toolbar-for") ??
+        "",
+    );
   }
   /** The pointer or focus reached a step: a toolbar Escape hid elsewhere may show again. */
   private reached(id: string) {
@@ -3693,9 +3704,11 @@ export class CanvasView implements OnInit, DoCheck {
   /**
    * Escape on the canvas, one meaning per press: end a drag or "Move to…",
    * else hide the toolbars on screen, else clear the selection. A field, a
-   * dialog or an open menu takes Escape first.
+   * dialog or an open menu takes Escape first. Every Escape here also drops
+   * a tile waiting for its run: on the Runs tab it goes on to the run's row.
    */
   private escape(target: HTMLElement): boolean {
+    this.tileWait.end();
     if (this.placingNote) {
       this.placingNote = "";
       this.cdr.markForCheck();
