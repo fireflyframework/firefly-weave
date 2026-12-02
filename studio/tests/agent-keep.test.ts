@@ -28,6 +28,20 @@ import { freshWorkflow, type Step } from "../src/app/model";
 import { agentLog, call, turn } from "./agent-log-fixture";
 
 const RUN = "7d20b5c1-0000-4000-8000-000000000001";
+/** A run Debug in editor copied earlier, which left out a turn of two agents. */
+const EARLIER = "3e5d7a91-0000-4000-8000-000000000002";
+const EARLIER_ASSISTANT = {
+  agent: "assistant",
+  turn: 3,
+  place: 2,
+  text: "look_up_record, turn 3 · Left out.",
+};
+const EARLIER_TRIAGE = {
+  agent: "triage",
+  turn: 2,
+  place: 1,
+  text: "classify, turn 2 · Left out.",
+};
 const ENV = "0f5c3c2e-1111-4111-8111-111111111111";
 
 function workflow() {
@@ -193,7 +207,26 @@ describe("keeping an AI agent's real run as test data", () => {
     if (outcome.kind !== "kept") throw new Error(outcome.kind);
     expect(outcome.undo()).toBe(true);
     expect(made.testData.data().aiTurns).toBeUndefined();
-    expect(made.testData.copyNotes()).toBeNull();
+    expect(made.testData.copyNotes()).toEqual({});
+  });
+  it("Undo gives the agent back what an earlier copy left out of it, and other agents keep theirs", async () => {
+    const made = setup({
+      refused: {
+        "/aiTurns/assistant": {
+          code: "WV-STUDIO-TESTDATA-PATTERN",
+          turns: [0],
+        },
+      },
+    });
+    made.testData.keepCopyNotes(EARLIER, [EARLIER_ASSISTANT, EARLIER_TRIAGE]);
+    const outcome = await keep(made);
+    if (outcome.kind !== "kept") throw new Error(outcome.kind);
+    expect(made.testData.copyNotes()["assistant"]?.runId).toBe(RUN);
+    expect(outcome.undo()).toBe(true);
+    expect(made.testData.copyNotes()).toEqual({
+      assistant: { runId: EARLIER, notes: [EARLIER_ASSISTANT] },
+      triage: { runId: EARLIER, notes: [EARLIER_TRIAGE] },
+    });
   });
   it("Undo does nothing once the test data changed since, and the list stays", async () => {
     const made = setup({
@@ -213,7 +246,7 @@ describe("keeping an AI agent's real run as test data", () => {
     if (!changed.ok) throw new Error(changed.message);
     expect(outcome.undo()).toBe(false);
     expect(made.testData.data().aiTurns?.["assistant"]).toBeDefined();
-    expect(made.testData.copyNotes()?.notes).toHaveLength(1);
+    expect(made.testData.copyNotes()["assistant"]?.notes).toHaveLength(1);
   });
   it("names a turn whose arguments look like a key or a token, and keeps the rest", async () => {
     const made = setup({
@@ -249,17 +282,36 @@ describe("keeping an AI agent's real run as test data", () => {
     });
     await keep(made);
     expect(made.testData.copyNotes()).toEqual({
-      runId: RUN,
-      kept: true,
-      notes: [
-        {
-          agent: "assistant",
-          turn: 1,
-          place: 0,
-          text: "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.",
-        },
-      ],
+      assistant: {
+        runId: RUN,
+        kept: true,
+        notes: [
+          {
+            agent: "assistant",
+            turn: 1,
+            place: 0,
+            text: "look_up_record, turn 1 · Left out: these arguments hold text that looks like a key or a token.",
+          },
+        ],
+      },
     });
+  });
+  it("keeps what an earlier copy left out of other agents, each with its own run", async () => {
+    const made = setup({
+      refused: {
+        "/aiTurns/assistant": {
+          code: "WV-STUDIO-TESTDATA-PATTERN",
+          turns: [0],
+        },
+      },
+    });
+    made.testData.keepCopyNotes(EARLIER, [EARLIER_ASSISTANT, EARLIER_TRIAGE]);
+    await keep(made);
+    expect(made.testData.copyNotes()).toMatchObject({
+      assistant: { runId: RUN, kept: true, notes: [{ turn: 1, place: 0 }] },
+      triage: { runId: EARLIER, notes: [EARLIER_TRIAGE] },
+    });
+    expect(made.testData.copyNotes()["triage"]).not.toHaveProperty("kept");
   });
   it("stops offering a left-out turn back once that agent's turns are saved again, and keeps its line", () => {
     const { testData } = setup();
@@ -277,18 +329,21 @@ describe("keeping an AI agent's real run as test data", () => {
     );
     testData.turnsSavedAgain("assistant");
     expect(testData.copyNotes()).toEqual({
-      runId: RUN,
-      kept: true,
-      notes: [{ agent: "assistant", turn: 1, text: line }, other],
+      assistant: {
+        runId: RUN,
+        kept: true,
+        notes: [{ agent: "assistant", turn: 1, text: line }],
+      },
+      triage: { runId: RUN, kept: true, notes: [other] },
     });
   });
-  it("empties the list an earlier copy left when it leaves nothing out", async () => {
+  it("empties the agent's list an earlier copy left when it leaves nothing out, and keeps other agents'", async () => {
     const made = setup();
-    made.testData.keepCopyNotes("3e5d7a91-0000-4000-8000-000000000002", [
-      { agent: "assistant", turn: 3, place: 2, text: "Left out." },
-    ]);
+    made.testData.keepCopyNotes(EARLIER, [EARLIER_ASSISTANT, EARLIER_TRIAGE]);
     await keep(made);
-    expect(made.testData.copyNotes()).toBeNull();
+    expect(made.testData.copyNotes()).toEqual({
+      triage: { runId: EARLIER, notes: [EARLIER_TRIAGE] },
+    });
   });
   it("keeps nothing when the answer looks like a key or a token", async () => {
     const made = setup({

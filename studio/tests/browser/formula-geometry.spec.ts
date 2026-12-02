@@ -66,6 +66,11 @@ for (const size of sizes)
       await showParameters(page, details.dialog);
       const want = await density(page);
       const title = details.field("title");
+      // The editor draws its box after the parameters open: wait for its height
+      // before measuring the rest against it.
+      await expect
+        .poll(async () => (await box(formulaBox(title))).height, "box height")
+        .toBeGreaterThanOrEqual(want.control - 1);
       const editor = await box(formulaBox(title));
       const expand = await box(
         title.getByRole("button", { name: "Edit formula" }),

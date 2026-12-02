@@ -197,6 +197,7 @@ import {
   type StepKindDescriptor,
 } from "./registry";
 import type { StepDetailsHost } from "./step-details-host";
+import type { ToastAction } from "../../toast";
 import type { BlockedReason } from "../state/execution";
 import type {
   HandledResult,
@@ -321,6 +322,7 @@ export type ControllerHost = Pick<
   | "model"
   | "perform"
   | "notify"
+  | "closeToast"
   | "undo"
   | "undoIfUnchanged"
   | "catalogContracts"
@@ -1149,15 +1151,17 @@ export class StepDetailsController {
     // anew: the Test answer opens with it added there, and keeps naming
     // what was left out after the toast.
     const place = outcome.addTurn;
+    const undo: ToastAction = {
+      label: "Undo",
+      run: () => {
+        if (!outcome.undo())
+          host.notify("The test data changed since, so Undo did nothing.");
+      },
+    };
+    this.keptToast = { runId: run.runId, undo };
     host.notify(
       outcome.text,
-      {
-        label: "Undo",
-        run: () => {
-          if (!outcome.undo())
-            host.notify("The test data changed since, so Undo did nothing.");
-        },
-      },
+      undo,
       "neutral",
       undefined,
       outcome.items,
@@ -1170,6 +1174,19 @@ export class StepDetailsController {
           },
     );
     return { ok: true };
+  }
+  /** Keep's latest toast, by the run it kept from and its Undo. */
+  private keptToast: { runId: string; undo: ToastAction } | null = null;
+  /**
+   * Test answer opened naming what Keep left out of run `runId`, with Add
+   * turn N: Keep's toast, which says the same, closes, as on a phone it
+   * would cover the notice and Save test answer.
+   */
+  keptNoticeShown(runId: string): void {
+    const kept = this.keptToast;
+    if (kept?.runId !== runId) return;
+    this.keptToast = null;
+    this.host.closeToast?.(kept.undo);
   }
   /** The step test whose result the step shows, as test data names its run; null when it shows none. */
   private testCallRun(target: string): RunOrigin | null {

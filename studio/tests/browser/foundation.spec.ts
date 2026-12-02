@@ -63,6 +63,16 @@ const css = (locator: Locator, ...names: string[]) =>
       ),
     names,
   );
+/** Whether the image's file loaded and can be drawn. A visible image may
+ * still be loading into its reserved box: decode() waits for the file, and
+ * rejects when it can't be drawn. */
+const loaded = (image: Locator) =>
+  image.evaluate((e: HTMLImageElement) =>
+    e.decode().then(
+      () => e.complete && e.naturalWidth > 0,
+      () => false,
+    ),
+  );
 /** Tabs until a control matching `selector` has keyboard focus. */
 async function tabTo(page: Page, selector: string, limit = 40) {
   for (let i = 0; i < limit; i++) {
@@ -358,11 +368,7 @@ test.describe("1440x900", () => {
       .getByRole("link", { name: "Firefly Weave Studio home" })
       .locator("img.brand-lockup");
     await expect(lockup).toBeVisible();
-    expect(
-      await lockup.evaluate(
-        (e: HTMLImageElement) => e.complete && e.naturalWidth > 0,
-      ),
-    ).toBe(true);
+    expect(await loaded(lockup)).toBe(true);
     await page.evaluate(() => document.fonts.ready);
     expect(
       await page.evaluate(() => document.fonts.check("14px Manrope")),
@@ -376,12 +382,13 @@ test.describe("1440x900", () => {
     const home = page.getByRole("link", { name: "Firefly Weave Studio home" });
     const lockup = home.locator("img.brand-lockup");
     const mark = home.locator("img.brand-mark");
-    const drawn = (image: Locator) =>
-      image.evaluate((e: HTMLImageElement) => ({
-        loaded: e.complete && e.naturalWidth > 0,
+    const drawn = async (image: Locator) => ({
+      loaded: await loaded(image),
+      ...(await image.evaluate((e: HTMLImageElement) => ({
         width: e.getBoundingClientRect().width,
         padding: getComputedStyle(e).paddingLeft,
-      }));
+      }))),
+    });
     await expect(lockup).toBeVisible();
     await expect(mark).toBeHidden();
     expect(await drawn(lockup)).toMatchObject({ loaded: true, width: 192 });
@@ -440,13 +447,13 @@ test.describe("1440x900", () => {
       exact: true,
     });
     await expect(lockup).toBeVisible();
-    expect(
-      await lockup.evaluate((e: HTMLImageElement) => ({
+    expect({
+      loaded: await loaded(lockup),
+      ...(await lockup.evaluate((e: HTMLImageElement) => ({
         src: new URL(e.src).pathname,
-        loaded: e.complete && e.naturalWidth > 0,
         width: e.getBoundingClientRect().width,
-      })),
-    ).toEqual({
+      }))),
+    }).toEqual({
       src: "/assets/weave-lockup-reversed.svg",
       loaded: true,
       width: 240,

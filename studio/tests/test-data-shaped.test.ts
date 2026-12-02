@@ -233,14 +233,27 @@ describe("what a copy from a run left out, after its toast", () => {
   it("stays with the draft's test data until it is dismissed", async () => {
     const service = new TestDataService(host([]));
     await service.open({ kind: "local", draftId: "d-1" });
-    expect(service.copyNotes()).toBeNull();
+    expect(service.copyNotes()).toEqual({});
     service.keepCopyNotes("9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e", NOTES);
     expect(service.copyNotes()).toEqual({
-      runId: "9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e",
-      notes: NOTES,
+      assistant: {
+        runId: "9b1c4e2a-3f4a-4b5c-8d6e-7f8a9b0c1d2e",
+        notes: NOTES,
+      },
     });
     service.dismissCopyNotes();
-    expect(service.copyNotes()).toBeNull();
+    expect(service.copyNotes()).toEqual({});
+  });
+
+  it("is dismissed agent by agent", async () => {
+    const service = new TestDataService(host([]));
+    await service.open({ kind: "local", draftId: "d-1" });
+    const triage = { agent: "triage", turn: 2, text: "Left out." };
+    service.keepCopyNotes("run-1", [...NOTES, triage]);
+    service.dismissCopyNotes(["assistant"]);
+    expect(service.copyNotes()).toEqual({
+      triage: { runId: "run-1", notes: [triage] },
+    });
   });
 
   it("goes when another draft opens, and when a copy with nothing left out replaces it", async () => {
@@ -248,10 +261,10 @@ describe("what a copy from a run left out, after its toast", () => {
     await service.open({ kind: "local", draftId: "d-1" });
     service.keepCopyNotes("run-1", NOTES);
     service.keepCopyNotes("run-2", []);
-    expect(service.copyNotes()).toBeNull();
+    expect(service.copyNotes()).toEqual({});
     service.keepCopyNotes("run-1", NOTES);
     await service.open({ kind: "local", draftId: "d-2" });
-    expect(service.copyNotes()).toBeNull();
+    expect(service.copyNotes()).toEqual({});
   });
 });
 
@@ -263,7 +276,7 @@ describe("what a copy from a run left out, on sign-out", () => {
       { agent: "assistant", turn: null, text: "Left out." },
     ]);
     service.forget();
-    expect(service.copyNotes()).toBeNull();
+    expect(service.copyNotes()).toEqual({});
   });
 });
 
@@ -280,6 +293,6 @@ describe("what a copy from a run left out, on another Undo", () => {
     );
     if (!changed.ok) throw new Error(changed.message);
     expect(service.restore(changed.previous, service.version())).toBe(true);
-    expect(service.copyNotes()?.runId).toBe("run-1");
+    expect(service.copyNotes()["assistant"]?.runId).toBe("run-1");
   });
 });

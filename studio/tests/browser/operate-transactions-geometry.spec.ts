@@ -713,8 +713,11 @@ for (const size of sizes)
           await offer(page, name).click();
           const asked = dialog(page, name);
           await expect(asked).toBeVisible();
-          if (name === "Mark as reconciled")
+          if (name === "Mark as reconciled") {
             await asked.getByRole("radio", { name: /^Finished/ }).check();
+            // The checklist renders after Finished is chosen: measure the dialog with it shown.
+            await expect(asked.locator(".tick").first()).toBeVisible();
+          }
           const panel = await box(asked);
           expect(panel.width).toBeCloseTo(Math.min(520, size.width - 16), 0);
           // 40 px above and 16 px below at most; on a phone, 8 px beside.

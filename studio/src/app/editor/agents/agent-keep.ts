@@ -54,6 +54,7 @@ export interface KeepRunHost {
     | "restore"
     | "version"
     | "sessionOnly"
+    | "copyNotes"
     | "keepCopyNotes"
     | "dismissCopyNotes"
   >;
@@ -78,9 +79,9 @@ export type KeepRunOutcome =
       /** What was left out, one line each. */
       items: string[];
       /**
-       * The toast's Undo: puts the test data back as it was and takes back
-       * what Test answer says it left out; false, changing nothing, when the
-       * test data changed since.
+       * The toast's Undo: puts the test data back as it was, with what Test
+       * answer said an earlier copy left out of the agent; false, changing
+       * nothing, when the test data changed since.
        */
       undo(): boolean;
       /**
@@ -182,8 +183,10 @@ export async function keepAgentTestRun(
     ...(others ? [others] : []),
   ];
   // Test answer keeps the same lines after the toast, with Add turn N there;
-  // a Keep that left nothing out empties what an earlier copy left.
-  host.testData.keepCopyNotes(runId, lines, { kept: true });
+  // a Keep that left nothing out empties what an earlier copy left out of
+  // this agent, and other agents keep theirs.
+  const before = host.testData.copyNotes()[stepId];
+  host.testData.keepCopyNotes(runId, lines, { kept: true, agents: [stepId] });
   const total = log.turns.length;
   const saved = host.testData.data().aiTurns?.[stepId];
   const count = saved?.turns.length ?? 0;
@@ -207,7 +210,12 @@ export async function keepAgentTestRun(
     items,
     undo: () => {
       if (!host.testData.restore(kept.previous, kept.version)) return false;
-      host.testData.dismissCopyNotes();
+      if (before)
+        host.testData.keepCopyNotes(before.runId, before.notes, {
+          kept: !!before.kept,
+          agents: [stepId],
+        });
+      else host.testData.dismissCopyNotes([stepId]);
       return true;
     },
     addTurn,

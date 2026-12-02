@@ -35,6 +35,11 @@ SPDX-License-Identifier: Apache-2.0
   AI agents only on a platform that marks it so: on 0.1.0a18 to 0.1.0a20,
   **Add a step** says "Studio can't add AI agents yet."
 
+### Operations
+
+- A request whose time for computing ran out refuses its next computation as
+  too long, with `Retry-After: 30`, instead of as busy with no time to wait.
+
 ### AI and connections
 
 - A refused decision on an AI agent stopped by its token budget names
@@ -136,6 +141,8 @@ SPDX-License-Identifier: Apache-2.0
   when kept from run …", with **Add turn N** and **Dismiss**, as it does after
   **Debug in editor**. Without permission to read runs, **Keep the answer only**
   keeps the answer until you close or reload Studio.
+  Opening Test answer closes Keep's message, and Keep leaves what an earlier
+  copy left out of other agents.
 - An agent's Output pane has an **Agent log** view: what the agent did, turn
   by turn, after Execute step, after a test run, and for a recorded run on the
   Runs tab, which needs permission to read runs.
@@ -178,6 +185,13 @@ SPDX-License-Identifier: Apache-2.0
   Notices say which test data lasts only until you close or reload Studio, a
   reload asks first while there is some, and the desktop app's session-ended
   message says how to keep it.
+- On a short screen, a chosen run's canvas on the Runs tab keeps at least
+  240 px, and the run's column scrolls instead.
+
+### Development and testing
+
+- A failed release preparation in an acceptance run names the step that failed
+  and why, with the last lines of that step's log and secrets hidden.
 
 ## 0.1.0a20
 

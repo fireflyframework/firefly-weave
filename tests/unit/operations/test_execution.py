@@ -779,6 +779,33 @@ async def test_the_calls_of_one_request_share_its_time(computing, clock):
         assert await execute_pure(taking(clock, 29, "another"), limited=True) == "another"
 
 
+@pytest.mark.parametrize(
+    ("start", "early"),
+    [(None, 0.5), (524272.30975786137, 0.0)],
+    ids=["the loop runs the time-out just before its deadline", "the clock's floats round the time spent short"],
+)
+async def test_a_request_whose_time_ran_out_starts_no_other_limited_call(computing, clock, start, early):
+    """The loop runs a timer once its deadline is less than its clock's resolution away, and a clock far from zero
+    rounds what a call took: neither leaves the request time once its call's time ran out. Its next limited call is
+    refused as too long, not as busy, and isn't started."""
+    from firefly_weave.operations.execution import ComputedTooLong, request_execution
+
+    if start is not None:
+        clock.started = clock.now = start
+    async with request_execution():
+        assert await execute_pure(taking(clock, 20, "first"), limited=True) == "first"
+        last = asyncio.create_task(execute_pure(computing, limited=True))
+        await computing.started()
+        clock.now += 10 - early * clock.loop._clock_resolution
+        assert await clock.turns_until(last.done)
+        with pytest.raises(ComputedTooLong):
+            await last
+        with pytest.raises(CatalogError) as refused:
+            await execute_pure(lambda: pytest.fail("started"), limited=True)
+        assert isinstance(refused.value, ComputedTooLong)
+        assert refused.value.retry_after == 30
+
+
 async def test_a_call_that_times_out_by_itself_is_not_the_requests_limit(clock):
     from firefly_weave.operations.execution import request_execution
 
