@@ -72,12 +72,10 @@ function fixture() {
     busy: "",
     conflict: null,
     saveForced: false,
-    flushInspector() {},
     forgetRecovery() {},
     flushDraftCanvas: async () => "platform",
     flushPlatformDocuments: async () => true,
   });
-  Object.defineProperty(app, "inspectorProblem", { get: () => "" });
   const autosave = new Autosave((generation) =>
     (
       app as unknown as { autosaveDraft(g: number): Promise<boolean> }

@@ -61,7 +61,6 @@ export interface EditorHost {
   error: string;
   message: string;
   dirty: boolean;
-  showInspector: boolean;
   showPalette: boolean;
   // The integration dialogs the shell opens.
   apiBuilder: { context: UseContext; tab: BuilderTab; step: string } | null;

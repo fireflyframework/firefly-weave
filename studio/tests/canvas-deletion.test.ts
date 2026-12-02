@@ -142,7 +142,6 @@ describe("a delete that waits for its words' code", () => {
       changed() {
         Object.assign(app, { sourceBuffer: model.source });
       },
-      loadInspector() {},
       focusStep() {},
       testData: {
         data: () => ({}),

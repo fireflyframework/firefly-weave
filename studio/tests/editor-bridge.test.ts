@@ -141,7 +141,6 @@ function host(definition = workflow(), fail = false, held?: Promise<void>) {
     error: "",
     message: "",
     dirty: false,
-    showInspector: false,
     showPalette: true,
     apiBuilder: null,
     lastUse: null,
@@ -362,7 +361,6 @@ describe("using an action from the API action builder", () => {
       uses: "get-pet@1.0.0",
       connection: "pet-store",
     });
-    expect(h.showInspector).toBe(true);
     h.model.undo();
     expect(h.model.definition.spec.steps[0]["connection"]).toBeUndefined();
     expect(h.model.definition.spec["connections"]).toBeUndefined();

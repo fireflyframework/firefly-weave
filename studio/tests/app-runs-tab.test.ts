@@ -46,13 +46,11 @@ function onRuns() {
     tab: "Runs",
     windowWidth: 1440,
     outlineNotice: false,
-    showInspector: false,
     runView: signal<RunViewPort | null>({
       canvas: () => null,
       data: {} as RunViewPort["data"],
       close: () => void closed.count++,
     }),
-    leaveInspector: () => true,
     flushAutosave: async () => undefined,
     cdr: { markForCheck: () => undefined },
   });

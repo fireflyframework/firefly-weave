@@ -95,13 +95,10 @@ function connected() {
     keepDraftCanvas() {},
     keepRecovery() {},
     checkLater() {},
-    flushInspector() {},
-    loadInspector() {},
     forgetRecovery() {},
     flushDraftCanvas: async () => "platform",
     flushPlatformDocuments: async () => true,
   });
-  Object.defineProperty(app, "inspectorProblem", { get: () => "" });
   const autosave = new Autosave((generation) =>
     (
       app as unknown as { autosaveDraft(g: number): Promise<boolean> }

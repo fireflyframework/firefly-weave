@@ -29,7 +29,6 @@ import {
   Component,
   computed,
   afterNextRender,
-  DestroyRef,
   effect,
   ElementRef,
   inject,
@@ -116,9 +115,6 @@ export interface RunLogHost {
   readonly executeRefusal?: Signal<string | null>;
   readonly breakpoints: Signal<ReadonlySet<string>>;
   lastTarget: ExecuteTarget | null;
-  /** The Workflow panel shows; the run log closes it to make room below 1,600 px. */
-  showInspector: boolean;
-  readonly windowWidth: number;
   readonly draftId: string;
   /** Step details open a step on this item of a loop (`send[2]`). */
   readonly openedItem?: WritableSignal<{ draftId: string; key: string } | null>;
@@ -1269,21 +1265,6 @@ export class RunLogPanel {
   private readonly injector = inject(Injector);
 
   constructor() {
-    // Below 1,600 px wide the run log takes the Workflow panel's room, so the
-    // canvas keeps enough to show the run; the panel comes back when it closes.
-    let madeRoom: RunLogHost | null = null;
-    afterNextRender(() => {
-      const host = this.host();
-      if (host.windowWidth >= 1600 || !host.showInspector) return;
-      host.showInspector = false;
-      madeRoom = host;
-      host.refreshView();
-    });
-    inject(DestroyRef).onDestroy(() => {
-      if (!madeRoom) return;
-      madeRoom.showInspector = true;
-      madeRoom.refreshView();
-    });
     // Step details ask for themselves what they executed stopped at.
     effect(() => {
       const host = this.host();

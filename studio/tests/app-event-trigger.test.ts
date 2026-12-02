@@ -69,7 +69,6 @@ function shell(inputSchema: unknown) {
     sourceBuffer: model.source,
     cdr: { markForCheck() {} },
     changed() {},
-    loadInspector() {},
     toasts,
     removals: new Set(),
     api: { session: {}, project: "", request: async () => ({}) },
