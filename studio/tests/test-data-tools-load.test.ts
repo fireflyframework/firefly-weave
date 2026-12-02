@@ -119,9 +119,18 @@ describe("the test data service", () => {
   it("is made once, only when the tools load, and then the designer may open", async () => {
     let made = 0;
     const service = { kind: "service" };
+    // The called-workflow hooks the security rule needs reach the service's host.
+    const calleeIsAgent = () => undefined;
+    const calleesRead = async () => undefined;
+    const hosts: Record<string, unknown>[] = [];
     const { app, ready } = fixture(async () => ({
-      createTestDataService: () => (made++, service),
+      createTestDataService: (host: Record<string, unknown>) => (
+        made++,
+        hosts.push(host),
+        service
+      ),
       createExecutionService: () => ({}),
+      calleeTestDataHooks: () => ({ calleeIsAgent, calleesRead }),
     }));
     expect(made).toBe(0);
     const [first, second] = await Promise.all([
@@ -132,6 +141,7 @@ describe("the test data service", () => {
     expect(second).toBe(service);
     await expect(app.requireTestData()).resolves.toBe(service);
     expect(made).toBe(1);
+    expect(hosts[0]).toMatchObject({ calleeIsAgent, calleesRead });
     expect(ready).toEqual([true]);
   });
   it("tries afresh after the tools fail to load", async () => {
@@ -143,6 +153,7 @@ describe("the test data service", () => {
       return {
         createTestDataService: () => service,
         createExecutionService: () => ({}),
+        calleeTestDataHooks: () => ({}),
       };
     });
     await expect(app.requireTestData()).rejects.toThrow();
